@@ -55,6 +55,18 @@ An agent can do all of this with the `genealogy-publish` skill, which `skills sy
 - For an engine workspace, `--focus` and `--generations` are refused in this version. Export the workspace with `export gedcom` to choose them. `--title` and `--language` work for every input.
 - `--language` picks Czech, French or English for headings and labels. `--edition personal` keeps reader-specific wording (see [book export](book-export.md)).
 
+## Posters, for a program that hosts publishing
+
+`engine.core.publication_posters` changes the posters of a finished proof without building the book again. The input must be the file the proof was made from. Sizes are `a3`, `a2`, `50x70`, `a1` and `a0`.
+
+- `set_couple_poster_size(path, out_dir, size)` draws the couple's poster again on other paper, with the people of the book. `build_proof` takes the same choice as `settings["poster_size"]`.
+- `name_choices(path, focus)` lists the family names of the subject's own line and how many people have each spelling in the file. It suggests nothing about which spellings are one family.
+- `set_name_poster(path, out_dir, {"person", "name", "forms", "size"})` adds a second poster of everyone born with a name in the given spellings, side branches included. It is drawn from the whole input, so it names people the book leaves out. Living and restricted people and their descendants are left out and looked for in the finished files. It comes with a "Who is who" as A4 pages, and opens the question `review:name-poster`. `None` instead of a choice removes it, without the input.
+
+A poster that cannot be drawn raises `PosterRefused` and leaves the folder as it was. Its `reason` is `does_not_fit`, `nothing_to_draw`, `blocked`, `unknown_person`, `another_input` or `no_poster`. Any change to a poster deletes the approval.
+
+An edition carries the second poster as the print item `name-poster`. The reader package holds it with the role `name_poster`, and the list with the role `name_list`. The list is never a print item. A new `build_proof` starts without the second poster, so a host adds it again.
+
 ## Privacy
 
 Living people never appear by name. People your GEDCOM marks with a privacy restriction stay hidden in engine versions that carry those restrictions. In earlier versions the report says "restrictions not enforced" and the proof cannot be approved. Photo links on the internet are counted and never downloaded.

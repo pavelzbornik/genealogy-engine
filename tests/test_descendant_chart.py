@@ -415,7 +415,7 @@ def test_explicit_descendant_depth_that_does_not_fit_is_refused(tmp_path):
 
 def test_registry_lists_the_slice_one_kinds():
     assert {"couple", "descendants"} <= set(CHART_KINDS)
-    assert CHART_KINDS["couple"]["layouts"] == ("poster", "spread", "page")
+    assert CHART_KINDS["couple"]["layouts"] == ("poster", "spread", "page", "a3", "a2", "a1", "a0")
     assert CHART_KINDS["descendants"]["layouts"] == ("poster", "page")
 
 

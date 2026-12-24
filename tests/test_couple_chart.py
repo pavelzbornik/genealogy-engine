@@ -354,7 +354,7 @@ def test_unsupported_layout_is_reported_not_raised(cs, tmp_path):
     report = render_couple_chart(con, root, str(tmp_path / "x.html"), partner_a=pid(con, "A"), layout="fan")
     assert report["unsupported"]
     assert "poster" in report["unsupported"] and "spread" in report["unsupported"]
-    assert set(SUPPORTED_LAYOUTS) == {"poster", "spread"}
+    assert set(SUPPORTED_LAYOUTS) == {"poster", "spread", "a3", "a2", "a1", "a0"}
 
 
 def test_html_output_keeps_withheld_facts_out(cs, tmp_path):

@@ -31,7 +31,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
 from .publication_privacy import is_restricted, is_withheld, restricted_events
 
-SUPPORTED_LAYOUTS = ("poster", "spread")
+SUPPORTED_LAYOUTS = ("poster", "spread", "a3", "a2", "a1", "a0")
 AUDIENCES = ("private", "shared")
 # Bump when a report key changes meaning or disappears; callers check it.
 REPORT_VERSION = 1
@@ -682,7 +682,7 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
     from .couple_layout import layout_chart
     from .couple_render import write_chart
 
-    requested = generations or (6 if layout == "poster" else 4)
+    requested = generations or {"spread": 4, "a1": 7, "a0": 7}.get(layout, 6)
     chart = build_couple_chart(con, partner_a, partner_b, generations=requested, locale=locale, audience=audience)
     sheet = layout_chart(chart, layout, theme=theme, auto=generations is None)
     shown = sheet.chart

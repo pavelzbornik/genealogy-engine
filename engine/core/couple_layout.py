@@ -109,6 +109,7 @@ class Sheet:
     fonts: Dict[str, str]
     warnings: List[str] = field(default_factory=list)
     spacing: str = "compact"
+    paper_scale: Optional[float] = None     # against the 70 x 50 cm poster, for an A size
 
 
 def _figure_height(page: "Page") -> float:
@@ -200,6 +201,44 @@ _PROFILES: Dict[str, Tuple[Format, ...]] = {
     "spread": (FORMATS["spread"],),
 }
 
+# The A sizes are the poster drawn for other paper: laid out in the poster's own units on a sheet of the paper's
+# shape, with the type floor that is legible at that size, and then scaled. A large sheet therefore holds more people.
+PAPER: Dict[str, Tuple[int, int, float]] = {"a3": (420, 297, 8.0), "a2": (594, 420, 9.0), "a1": (841, 594, 10.0),
+                                            "a0": (1189, 841, 11.0)}
+
+
+def _paper(layout: str) -> Tuple[Tuple[Format, ...], float]:
+    """The poster's profiles for this paper, in the poster's units, and the scale to the real size."""
+    width, height, floor = PAPER[layout]
+    scale = min(width / FORMATS["poster"].width, height / FORMATS["poster"].height)
+    least = floor / scale
+    return tuple(replace(
+        p, width=width / scale, page_w=width / scale, height=height / scale, min_name=least, min_detail=least,
+        partner_pt=max(p.partner_pt, least), gen_pt=tuple(max(pt, least) for pt in p.gen_pt),
+        kicker_pt=max(p.kicker_pt, least), subtitle_pt=max(p.subtitle_pt, least), note_pt=max(p.note_pt, least),
+        child_pt=max(p.child_pt, least)) for p in _PROFILES["poster"]), scale
+
+
+def _scaled(sheet: "Sheet", layout: str, scale: float) -> "Sheet":
+    """The finished sheet at the size of its paper."""
+    width, height, _ = PAPER[layout]
+
+    def box(b: Box) -> Box:
+        return Box(b.x * scale, b.y * scale, b.w * scale, b.h * scale)
+
+    def line(ln: Line) -> Line:
+        return replace(ln, points=[(x * scale, y * scale) for x, y in ln.points], width_pt=ln.width_pt * scale)
+
+    page, = sheet.pages
+    drawn = Page(width, height, box(page.safe),
+                 [replace(t, x=t.x * scale, y=t.y * scale, w=t.w * scale, h=t.h * scale, size_pt=t.size_pt * scale,
+                          tracking=t.tracking * scale) for t in page.texts],
+                 [replace(s, box=box(s.box)) for s in page.cards], [replace(s, box=box(s.box)) for s in page.swatches],
+                 [line(ln) for ln in page.lines], [line(ln) for ln in page.rules])
+    return replace(sheet, layout=layout, pages=[drawn], trim_mm=(width, height), min_pt=sheet.min_pt * scale,
+                   paper_scale=scale)
+
+
 # Largest first: a sparse tree gets larger type, a dense one shrinks until the outer generations hit the minimum.
 _SCALES = (3.2, 2.9, 2.6, 2.35, 2.1, 1.9, 1.7, 1.6, 1.5, 1.42, 1.34, 1.26, 1.19, 1.12, 1.06, 1.0, 0.94, 0.88, 0.82, 0.77, 0.72, 0.68, 0.64, 0.6,
            0.56, 0.52, 0.48, 0.45)
@@ -242,7 +281,8 @@ class _Builder:
         return max(self.fmt.min_detail, round(det * self.fmt.label_ratio, 2))
 
     def partner_size(self) -> float:
-        return round(self.fmt.partner_pt * min(max(self.scale, 0.7), self.fmt.max_partner_scale), 2)
+        size = round(self.fmt.partner_pt * min(max(self.scale, 0.7), self.fmt.max_partner_scale), 2)
+        return max(self.fmt.min_name, size) if self.fmt.name == "poster" else size
 
     def partner_w(self) -> float:
         return self.fmt.partner_w * min(max(self.scale, 1.0), self.fmt.partner_grow)
@@ -683,8 +723,9 @@ def _fonts(theme: Optional[str]) -> Dict[str, str]:
             "mono": t.css_vars.get("--mono", "Noto Sans Mono")}
 
 
-def _attempt(chart: CoupleChart, fmt: Format, fonts: Dict[str, str]) -> Optional[Sheet]:
-    profiles = _PROFILES.get(fmt.name, (fmt,)) if FORMATS.get(fmt.name) is fmt else (fmt,)
+def _attempt(chart: CoupleChart, fmt: Format, fonts: Dict[str, str],
+             profiles: Optional[Tuple[Format, ...]] = None) -> Optional[Sheet]:
+    profiles = profiles or (_PROFILES.get(fmt.name, (fmt,)) if FORMATS.get(fmt.name) is fmt else (fmt,))
     compact = profiles[-1]
     # Airier profiles only at standard type size or larger: air never costs legibility or depth.
     candidates = [(p, False, [x for x in _SCALES if x >= 1.0]) for p in profiles[:-1]]
@@ -719,28 +760,32 @@ def layout_chart(chart: CoupleChart, layout: str = "poster", theme: Optional[str
                  auto: bool = True) -> Sheet:
     """Lay the chart out at final size. With `auto`, use the most generations (up to the chart's) that fit at the
     format's minimum type size; otherwise fit exactly the chart's generations or raise ChartDoesNotFit."""
-    if layout not in FORMATS:
+    if layout not in FORMATS and layout not in PAPER:
         raise ValueError(f"Unknown layout {layout!r}")
-    fmt, fonts = FORMATS[layout], _fonts(theme)
+    profiles, scale = _paper(layout) if layout in PAPER else (None, 1.0)
+    fmt, fonts = profiles[-1] if profiles else FORMATS[layout], _fonts(theme)
+    legible = f"{fmt.min_detail * scale:g} pt" if profiles else f"{fmt.min_detail} pt"
     want = chart.generations
     start = min(want, fmt.max_generations)
     for g in range(start, 0, -1):
         if not auto and g != want:
             break
-        sheet = _attempt(chart.limited(g), fmt, fonts)
+        sheet = _attempt(chart.limited(g), fmt, fonts, profiles)
         if sheet:
+            if profiles:
+                sheet = _scaled(sheet, layout, scale)
             if g < want:
                 sheet.warnings.append(f"Showing {g} of the {want} requested generations so the type stays at "
-                                      f"{fmt.min_detail} pt or larger.")
+                                      f"{legible} or larger.")
             return sheet
     best = None
     for g in range(min(want, fmt.max_generations), 0, -1):
-        if _attempt(chart.limited(g), fmt, fonts):
+        if _attempt(chart.limited(g), fmt, fonts, profiles):
             best = g
             break
     other = "poster" if layout == "spread" else "spread"
     raise ChartDoesNotFit(
-        f"{want} generations of ancestors do not fit the {layout} at {fmt.min_detail} pt or larger. "
+        f"{want} generations of ancestors do not fit the {layout} at {legible} or larger. "
         + (f"It holds {best} generations here: use --generations {best}, " if best else "Use fewer --generations, ")
         + ("the poster layout, " if other == "poster" else "")
         + "or a chart for one of the partners' parents to continue a line.")

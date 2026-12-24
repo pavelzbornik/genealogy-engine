@@ -72,7 +72,7 @@ def _side_color(side: str, c: Dict[str, str]) -> str:
     return c["accent"] if side == "a" else (c["gold"] if side == "b" else c["ink-faint"])
 
 
-def _shape_svg(sh: Shape, c: Dict[str, str], sw: float) -> str:
+def _shape_svg(sh: Shape, c: Dict[str, str], sw: float, scale: float = 1.0) -> str:
     b = sh.box
     kind, ev = sh.kind, sh.evidence
     fill = "url(#hatch)" if sh.fill == "hatch" else c.get(sh.fill, c["paper"])
@@ -92,7 +92,7 @@ def _shape_svg(sh: Shape, c: Dict[str, str], sw: float) -> str:
            f'fill="{fill}" stroke="{stroke}" stroke-width="{_f(width)}"'
            + (f' stroke-dasharray="{dash}"' if dash else "") + "/>"]
     if kind in ("partner", "person", "child", "withheld", "repeat") and sh.card is not None:
-        bar = 1.6 if b.w > 50 else 1.0
+        bar = (1.6 if b.w / scale > 50 else 1.0) * scale
         out.append(f'<rect x="{_f(b.x)}" y="{_f(b.y)}" width="{_f(bar)}" height="{_f(b.h)}" '
                    f'fill="{_side_color(sh.side, c)}"/>')
     if kind == "unnamed" or ev == "unnamed":
@@ -116,7 +116,8 @@ def _line_svg(ln: Line, c: Dict[str, str]) -> str:
 def _page_html(page: Page, sheet: Sheet, c: Dict[str, str], index: int) -> str:
     bleed = sheet.bleed_mm
     w, h = page.trim_w + 2 * bleed, page.trim_h + 2 * bleed
-    sw = 0.25 if sheet.layout == "poster" else 0.18
+    scale = getattr(sheet, "paper_scale", None)      # an A size of the couple poster keeps its proportions
+    sw = 0.25 * scale if scale else 0.25 if sheet.layout == "poster" else 0.18
     svg = [f'<svg class="sheet-art" xmlns="http://www.w3.org/2000/svg" width="{_f(w)}mm" height="{_f(h)}mm" '
            f'viewBox="{_f(-bleed)} {_f(-bleed)} {_f(w)} {_f(h)}">',
            '<defs><pattern id="hatch" patternUnits="userSpaceOnUse" width="1.6" height="1.6" '
@@ -129,7 +130,7 @@ def _page_html(page: Page, sheet: Sheet, c: Dict[str, str], index: int) -> str:
     svg += [_line_svg(ln, c) for ln in page.lines]
     svg += [f'<circle cx="{_f(x)}" cy="{_f(y)}" r="{_f(r)}" fill="{_named(color, c, "gold")}"/>'
             for x, y, r, color in page.dots]
-    svg += [_shape_svg(sh, c, sw) for sh in page.cards + page.swatches]
+    svg += [_shape_svg(sh, c, sw, scale or 1.0) for sh in page.cards + page.swatches]
     svg.append("</svg>")
     spans = []
     for t in page.texts:

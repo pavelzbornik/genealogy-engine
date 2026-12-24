@@ -19,11 +19,11 @@ from . import branch_names
 from .branch_layout import FAMILY_COLORS, Drawing, groups, layout_families, layout_tree
 from .branch_names import Free as _Free
 from .branches import Branch, Inputs, LineageBranches, Person, derive, load_inputs, protected_years
-from .chart_plate import PLATE_FORMATS, Fit, Plate, clearance_check
+from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, clearance_check
 from .chart_text import PT_MM, ellipsize, family_for, line_height_mm, width_mm
 from .couple_chart import ChartDoesNotFit, chart_strings
 from .couple_layout import Box, Line, Page, _fonts
-from .couple_render import _mix, write_chart
+from .couple_render import _mix, chart_html, write_chart
 
 TEXT: Dict[str, Dict[str, str]] = {
     "en": {
@@ -125,6 +125,8 @@ _paper("a2", 594, 420, .9, 9, 14, 1, 10)
 _paper("a1", 841, 594, 1.2, 10, 20, 2, 13)
 _paper("a0", 1189, 841, 1.6, 11, 26, 3, 16)
 LAYOUTS = tuple(_FORMATS)
+# The list on its own: A4 portrait for a home printer, so without bleed.
+_LIST_PLATE = replace(PLATE_FORMATS["page"], name="list", width=210, height=297, bleed=0)
 
 
 @dataclass
@@ -146,6 +148,7 @@ class BranchSheet:
     continued: List[Dict[str, Any]] = field(default_factory=list)
     named: List[str] = field(default_factory=list)      # everyone with a name beside their dot
     living_named: int = 0
+    list_pages: List[Page] = field(default_factory=list)   # "Who is who", when it is kept apart
 
 
 def _put(plate: Plate, drawing: Drawing, x: float, y: float, scale: float, colors: Mapping[str, str],
@@ -452,13 +455,14 @@ Run = Tuple[str, bool]          # text, bold
 class _List:
     """The "Who is who" sheets: every family of the tree in columns, as many sheets as it takes."""
 
-    def __init__(self, made: _Sheet, title: str, surname: str, notes: List[str]):
+    def __init__(self, made: _Sheet, title: str, surname: str, notes: List[str], fmt: Optional[PlateFormat] = None):
         self.made, self.title, self.surname, self.notes = made, title, surname, notes
+        self.fmt = fmt or made.fmt
         self.count = 1
 
     def pages(self) -> List[Page]:
         """The largest type that keeps the list on one sheet, else the smallest."""
-        floor = self.made.fmt.min_pt
+        floor = self.fmt.min_pt
         for size in (floor * 1.4, floor * 1.2, floor):
             plates = self.sheets(size)
             if len(plates) == 1:
@@ -469,7 +473,7 @@ class _List:
         return [p.page() for p in plates]
 
     def plate(self, n: int) -> Tuple[Plate, Box]:
-        t, fmt = self.made.t, self.made.fmt
+        t, fmt = self.made.t, self.fmt
         plate = Plate(fmt, self.made.plate.fonts)
         plate.inset = fmt.margin
         subtitle = t["sheet"].format(title=self.title, n=n, total=self.count) if self.count > 1 else self.title
@@ -637,8 +641,9 @@ def _audience_tree(inputs: Inputs, lineage: str, audience: str, name_living: boo
 
 def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optional[str] = None,
                        locale: Optional[str] = None, audience: str = "private", name_living: bool = False,
-                       names: bool = True) -> Optional[BranchSheet]:
+                       names: bool = True, separate_list: bool = False) -> Optional[BranchSheet]:
     """The sheets of one lineage, or None when it has neither a direct line nor a family large enough to draw.
+    `separate_list` puts the list on A4 pages of its own, in `list_pages`, instead of on sheets after the tree.
     `names=False` leaves out the names beside the dots and the list, for a caller that only asks whether it fits."""
     from .book_model import strings_for
 
@@ -675,7 +680,12 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
             except Fit:
                 continue
             made.finish(names)
-            pages = [made.plate.page()] + (_List(made, title, surname, notes).pages() if names else [])
+            pages = [made.plate.page()]
+            listed = _List(made, title, surname, notes, _LIST_PLATE if separate_list else None).pages() if names else []
+            if not separate_list:
+                pages, listed = pages + listed, []
+            elif names and not listed:      # everyone is withheld: a page that says so, not a missing file
+                listed = [_List(made, title, surname, notes, _LIST_PLATE).plate(1)[0].page()]
             if living_named:
                 made.warnings.append(f"The sheets name {living_named} living "
                                      f"{'person' if living_named == 1 else 'people'}. Share them with the family only.")
@@ -684,7 +694,7 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
                                min(x.size_pt for page in pages for x in page.texts), _depth(tree), tree.total,
                                made.drawn, withheld, left_out, made.names,
                                SimpleNamespace(title=title, project_name=name, locale=(locale or "en")),
-                               made.plate.fonts, made.warnings, named=made.named, living_named=living_named)
+                               made.plate.fonts, made.warnings, named=made.named, living_named=living_named, list_pages=listed)
     raise ChartDoesNotFit(f"The branches of {name} do not fit the {layout} at a legible size.")
 
 
@@ -719,9 +729,11 @@ def drawable_lineages(con: sqlite3.Connection, audience: str = "private", layout
 
 def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, layout: str, audience: str,
                        theme: Optional[str], locale: Optional[str], report: Dict[str, Any],
-                       inputs: Optional[Inputs] = None, name_living: bool = False) -> Dict[str, Any]:
+                       inputs: Optional[Inputs] = None, name_living: bool = False,
+                       list_path: Optional[str] = None) -> Dict[str, Any]:
     """Lay out and write the sheet; fills in and returns the chart report. A lineage it
-    cannot draw is reported with a sentence in `unsupported` and a stable code in `reason`."""
+    cannot draw is reported with a sentence in `unsupported` and a stable code in `reason`.
+    With `list_path` the chart is the tree alone, and "Who is who" is written there as A4 pages."""
     from .charts import _privacy
 
     inputs = inputs or load_inputs(con)
@@ -735,7 +747,8 @@ def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, lay
         row = con.execute("SELECT json_extract(value, '$.locale') FROM _meta WHERE key='project_json'").fetchone()
         locale = (row and row[0]) or "en"
     try:
-        sheet = layout_branch_tree(inputs, lineage, layout, theme, locale, audience, name_living)
+        sheet = layout_branch_tree(inputs, lineage, layout, theme, locale, audience, name_living,
+                                   separate_list=list_path is not None)
     except ChartDoesNotFit as exc:
         report.update(reason="does_not_fit", unsupported=str(exc))
         return report
@@ -750,7 +763,17 @@ def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, lay
         kept_out = {p.id: p for p in sheet.left_out}
         kept_out.update((pid, inputs.people[pid]) for pid in _private(inputs))
         check = clearance_check([{"id": pid, "full_name": p.name} for pid, p in kept_out.items()], sheet.names, locale)
+    listed = None
+    if list_path is not None:
+        listed = replace(sheet, pages=sheet.list_pages, trim_mm=(int(_LIST_PLATE.width), int(_LIST_PLATE.height)),
+                         bleed_mm=_LIST_PLATE.bleed)
+        if check is not None:
+            check(chart_html(listed, theme))        # before the tree is written, so that a problem stops both
     paths = write_chart(sheet, out_path, theme=theme, check=check)
+    if listed is not None and list_path is not None:
+        written = write_chart(listed, list_path, theme=theme)
+        report["list"] = {"path": written["pdf"] or written["html"], "trim_mm": list(listed.trim_mm),
+                          "pages": len(listed.pages)}
     withheld = {p.id for p in sheet.withheld}
     report.update({
         "path": paths["pdf"] or paths["html"], "html_path": paths["html"], "pdf_path": paths["pdf"],

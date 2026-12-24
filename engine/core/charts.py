@@ -36,7 +36,7 @@ from .couple_chart import REPORT_VERSION, render_couple_chart
 CHART_KINDS: Dict[str, Dict[str, Any]] = {
     "couple": {
         "summary": "Both partners' ancestors around one union; with descendants, the union's family below",
-        "layouts": ("poster", "spread", "page"),
+        "layouts": ("poster", "spread", "page", "a3", "a2", "a1", "a0"),
         "options": ("partner", "generations", "descendants"),
     },
     "descendants": {
@@ -123,7 +123,7 @@ def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optio
             if not 1 <= descendants <= 4:
                 return "--descendants takes 1 to 4 generations below the couple."
             if layout not in ("poster", "page"):
-                return "The extended couple (--descendants) prints as a poster or one page, not a spread."
+                return "The extended couple (--descendants) prints as a poster or one page only."
     if kind == "lifelines" and scope is not None and scope not in spec["scopes"]:
         return f"The lifelines chart has no {scope!r} scope. Its scopes: {', '.join(spec['scopes'])}."
     if kind == "lifelines" and generations is not None and scope is None:

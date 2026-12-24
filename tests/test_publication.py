@@ -513,8 +513,8 @@ def test_a_poster_that_states_a_shared_rendering_is_clear(tmp_path, fake_rendere
     assert chart.calls == [("I1", "I2", "poster", "fr", "shared")]
     assert sorted(p.name for p in (tmp_path / "p" / "proof").glob("poster*")) == ["poster.pdf"]
     assert report["privacy"]["items"]["poster"] == {"shared_clear": True, "audience": "shared", "clearance": "passed"}
-    assert _poster(report) == {"id": "poster", "product": "poster", "trim_mm": [700, 500], "bleed_mm": 3, "sheets": 1,
-                               "warnings": [], "notes": []}
+    assert _poster(report) == {"id": "poster", "product": "poster", "size": "50x70", "trim_mm": [700, 500],
+                               "bleed_mm": 3, "sheets": 1, "warnings": [], "notes": []}
     assert any(f["role"] == "poster" for f in report["files"])
 
 
