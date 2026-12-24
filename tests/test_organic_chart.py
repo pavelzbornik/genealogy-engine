@@ -1,0 +1,279 @@
+"""The organic variants (wings, time, tree) of the bowtie, the family bowtie and the couple chart. All people and
+places are invented."""
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for path in (ROOT, os.path.dirname(os.path.abspath(__file__))):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+import couple_fixture as fx  # noqa: E402
+from engine.core import organic_chart  # noqa: E402
+from engine.core.charts import CHART_KINDS, render_chart  # noqa: E402
+from engine.core.couple_chart import ChartDoesNotFit  # noqa: E402
+from engine.core.organic_layout import SHAPES  # noqa: E402
+from test_couple_chart import _can_render_pdf, _pdf_boxes, _sid, small  # noqa: E402,F401
+from test_descendant_chart import _assert_clean  # noqa: E402
+
+KINDS = ("bowtie", "family-bowtie", "couple")
+
+
+@pytest.fixture(scope="module")
+def fr(tmp_path_factory):
+    root, con = fx.build_workspace(tmp_path_factory.mktemp("fr"), "fr", extended=True)
+    yield root, con
+    con.close()
+
+
+def fid(con, key):
+    return fx.person_id(con, "fr", key)
+
+
+def lay(con, kind, person, shape="time", layout="poster", audience="private", **kw):
+    return organic_chart.layout_organic(con, kind, person, shape, layout=layout, audience=audience, **kw)
+
+
+def words(sheet):
+    return " ".join(t.text for p in sheet.pages for t in p.texts)
+
+
+def visible(markup):
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<style.*?</style>", " ", markup, flags=re.S))).split())
+
+
+@pytest.mark.parametrize("layout,min_pt,trim", [("poster", 10, (700, 500)), ("page", 7, (297, 210))])
+@pytest.mark.parametrize("audience", ["private", "shared"])
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("shape", SHAPES)
+def test_everyone_is_named_legibly_and_nothing_overlaps(fr, kind, shape, layout, min_pt, trim, audience):
+    sheet = lay(fr[1], kind, fid(fr[1], "A"), shape, layout, audience)
+    assert sheet.trim_mm == trim and sheet.bleed_mm == 3
+    _assert_clean(sheet, min_pt)
+    text = words(sheet)
+    assert sheet.unnamed == []
+    for name in ("François", "Joséphine", "Étienne"):
+        assert name in text, name
+    page = sheet.pages[0]
+    for x, y, r, _ in page.dots:
+        assert page.safe.x <= x - r and x + r <= page.safe.right and page.safe.y <= y - r and y + r <= page.safe.bottom
+        for t in page.texts:
+            assert not (t.x < x < t.box.right and t.y < y < t.box.bottom), (t.text, x, y)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_names_do_not_cover_a_branch(fr, kind):
+    page = lay(fr[1], kind, fid(fr[1], "A"), "wings").pages[0]
+    for line in page.lines:
+        for (a, b), (c, d) in zip(line.points, line.points[1:]):
+            for i in range(5):
+                x, y = a + (c - a) * i / 4, b + (d - b) * i / 4
+                hit = [t.text for t in page.texts if t.x < x < t.box.right and t.y < y < t.box.bottom]
+                assert hit == [], hit
+
+
+def test_the_couple_has_a_side_each_and_their_children_below(fr):
+    sheet = lay(fr[1], "couple", fid(fr[1], "A"))
+    at = {t.text: t for t in sheet.pages[0].texts}
+    middle = sheet.pages[0].trim_w / 2
+    assert at["François Lavergne"].x < middle < at["Aimé Morel"].x
+    child = next(t for t in sheet.pages[0].texts if t.text.startswith("René"))
+    assert child.y > at["François Lavergne"].y and sheet.descendant_generations == 1
+    assert "aussi × Léonie Chabert 1914" in words(sheet)
+    assert "Émile" not in words(sheet)          # the child of the other marriage
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("shape", SHAPES)
+def test_shared_leaves_no_trace_of_withheld_people(fr, tmp_path, kind, shape):
+    root, con = fr
+    out = tmp_path / "s.html"
+    report = render_chart(con, root, str(out), kind=kind, person=fid(con, "A"), variant=shape, audience="shared")
+    text = visible(out.read_text(encoding="utf-8"))
+    assert report["clearance"] == [] and report["unsupported"] is None
+    for name in ("Eugénie", "Odette", "Gérard", "vivante)", "Personne"):
+        assert name not in text, name
+
+
+def test_an_unknown_and_a_protected_parent_give_the_same_shared_drawing(fr, tmp_path):
+    """Marie-Thérèse's father's mother is protected. Without her parent link she is unknown."""
+    root, con = fr
+    child, hidden = fid(con, "B_F"), fid(con, "B_FM")
+    draw = {}
+    for name in ("protected", "unknown"):
+        out = tmp_path / f"{name}.html"
+        render_chart(con, root, str(out), kind="bowtie", person=fid(con, "B"), variant="time", audience="shared")
+        draw[name] = out.read_text(encoding="utf-8")
+        con.execute("UPDATE relationships SET status = 'rejected' WHERE from_person_id = ? AND to_person_id = ?", (hidden, child))
+    con.rollback()
+    assert draw["protected"] == draw["unknown"]
+
+
+def test_a_restricted_birth_moves_no_dot(fr, tmp_path):
+    root, con = fr
+    monique = fid(con, "D12")
+    pages = []
+    old = con.execute("SELECT birth_year FROM person_computed WHERE person_id = ?", (monique,)).fetchone()[0]
+    try:
+        for year in (1950, 1931):
+            con.execute("UPDATE person_computed SET birth_year = ? WHERE person_id = ?", (year, monique))
+            pages.append(lay(con, "couple", fid(con, "A"), "time", descendants=2, audience="shared").pages[0])
+    finally:
+        con.execute("UPDATE person_computed SET birth_year = ? WHERE person_id = ?", (old, monique))
+    assert pages[0].dots == pages[1].dots and [t.text for t in pages[0].texts] == [t.text for t in pages[1].texts]
+
+
+def test_a_repeated_ancestor_refers_to_a_number_on_the_sheet(fr):
+    sheet = lay(fr[1], "couple", fid(fr[1], "A"), generations=4)
+    text = words(sheet)
+    refs = set(re.findall(r"voir ((?:Sosa|n°)\s\d+)", text))
+    assert refs
+    for ref in refs:
+        assert len(re.findall(re.escape(ref) + r"(?!\d)", text)) >= 2, ref
+
+
+def test_a_probable_link_is_dashed(fr):
+    con = fr[1]
+    plain = lay(con, "bowtie", fid(con, "A"))
+    assert not any(line.dash for line in plain.pages[0].lines)
+    rel = con.execute("SELECT id FROM relationships WHERE from_person_id = ? AND to_person_id = ?",
+                      (fid(con, "A_FF"), fid(con, "A_F"))).fetchone()[0]
+    con.execute("DELETE FROM relationship_evidence WHERE relationship_id = ?", (rel,))
+    con.execute("INSERT INTO relationship_evidence (relationship_id, confidence, source_file) VALUES (?, 'prob', 'test')",
+                (rel,))
+    try:
+        sheet = lay(con, "bowtie", fid(con, "A"))
+        assert sum(bool(line.dash) for line in sheet.pages[0].lines) == 1
+        assert "probable" in words(sheet)
+    finally:
+        con.rollback()
+
+
+def test_a_cycle_ends_and_is_reported(small, tmp_path):
+    con = small
+    adam, gwen, cara = _sid(con, "Adam"), _sid(con, "Gwen"), _sid(con, "Cara")
+    con.execute("INSERT INTO relationships (id, kind, from_person_id, to_person_id, role, status, source_file) "
+                "VALUES ('rel_test_cycle', 'parent_child', ?, ?, 'mother', 'accepted', 'test')", (cara, gwen))
+    try:
+        report = render_chart(con, tmp_path, str(tmp_path / "c.html"), kind="bowtie", person=adam, variant="tree",
+                              generations=4)
+        assert report["cycles"] == [[adam, gwen, cara, adam]]
+    finally:
+        con.execute("DELETE FROM relationships WHERE id = 'rel_test_cycle'")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_withheld_person_in_the_centre(fr, kind):
+    """A living person's private chart keeps the place without a name; there is no shared one."""
+    con = fr[1]
+    person = fid(con, "G1")
+    if kind == "bowtie":
+        sheet = lay(con, kind, person)
+        assert "Thierry" not in words(sheet) and "René Lavergne" in words(sheet)
+    with pytest.raises(ValueError):
+        lay(con, kind, person, audience="shared")
+
+
+def test_a_family_of_one_generation(tmp_path):
+    root, con, ids = fx.build_tiny_workspace(tmp_path)
+    for kind in KINDS:
+        for shape in SHAPES:
+            sheet = lay(con, kind, ids["Jean"], shape, "page")
+            _assert_clean(sheet, 7)
+            assert (sheet.generations, sheet.unnamed) == (1, [])
+    report = render_chart(con, root, str(tmp_path / "m.html"), kind="couple", person=ids["Paul"], variant="time")
+    assert report["generations"] == 0 and "Jean" in visible((tmp_path / "m.html").read_text(encoding="utf-8"))
+    con.close()
+
+
+def test_a_person_without_parents(tmp_path):
+    root, con, ids = fx.build_tiny_workspace(tmp_path)
+    sheet = lay(con, "bowtie", ids["Marie"])
+    assert sheet.generations == 0 and "Marie Petit" in words(sheet)
+    con.close()
+
+
+# Registry, report and CLI ---------------------------------------------------------------------------------------
+
+
+def test_registry_describes_the_variants():
+    assert CHART_KINDS["bowtie"]["variants"] == ("rect", "curved") + SHAPES
+    for kind in ("family-bowtie", "couple"):
+        assert CHART_KINDS[kind]["variants"] == ("boxed",) + SHAPES
+        assert "variant" in CHART_KINDS[kind]["options"]
+    for kind in KINDS:
+        assert set(CHART_KINDS[kind]["variant_summaries"]) == set(CHART_KINDS[kind]["variants"])
+
+
+@pytest.mark.parametrize("kwargs,needle", [
+    ({"kind": "bowtie", "variant": "boxed"}, "rect, curved, wings, time, tree"),
+    ({"kind": "family-bowtie", "variant": "rect"}, "boxed, wings, time, tree"),
+    ({"kind": "couple", "variant": "curved"}, "boxed, wings, time, tree"),
+    ({"kind": "couple", "variant": "time", "layout": "spread"}, "poster, page"),
+    ({"kind": "couple", "variant": "time", "layout": "a2"}, "poster, page"),
+    ({"kind": "couple", "variant": "time", "descendants": 5}, "1 to 4"),
+])
+def test_what_does_not_apply_is_reported(fr, tmp_path, kwargs, needle):
+    root, con = fr
+    report = render_chart(con, root, str(tmp_path / "x.html"), person=fid(con, "A"), **kwargs)
+    assert report["unsupported"] and needle in report["unsupported"], report["unsupported"]
+    assert not (tmp_path / "x.html").exists()
+
+
+@pytest.mark.parametrize("kind", ["family-bowtie", "couple"])
+def test_boxed_is_the_default(fr, tmp_path, kind):
+    root, con = fr
+    for name, extra in (("a", {}), ("b", {"variant": "boxed"})):
+        render_chart(con, root, str(tmp_path / f"{name}.html"), kind=kind, person=fid(con, "A"), **extra)
+    assert (tmp_path / "a.html").read_bytes() == (tmp_path / "b.html").read_bytes()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_report_has_the_shape_of_version_1(fr, tmp_path, kind):
+    root, con = fr
+    report = render_chart(con, root, str(tmp_path / "r.html"), kind=kind, person=fid(con, "A"), layout="page",
+                          variant="time", audience="shared")
+    assert {"layout", "unsupported", "path", "html_path", "pdf_path", "generations", "requested_generations",
+            "recorded_generations", "numbering", "audience", "people_shown", "continued", "withheld", "privacy",
+            "warnings", "min_pt", "print", "cycles", "clearance", "variant"} <= report.keys()
+    assert report["variant"] == "time" and report["report_version"] == 1 and report["kind"] == kind
+    assert report["print"] == {"trim_mm": [297, 210], "bleed_mm": 3, "pages": 1, "pdf": None}
+    if kind != "bowtie":
+        assert report["descendant_generations"] <= report["requested_descendant_generations"]
+
+
+def test_an_explicit_depth_that_does_not_fit_is_refused(fr, monkeypatch):
+    monkeypatch.setattr(organic_chart, "_missing", lambda sheet: 1)
+    with pytest.raises(ChartDoesNotFit, match="3 ancestor generations"):
+        lay(fr[1], "bowtie", fid(fr[1], "A"), generations=3)
+
+
+@pytest.mark.parametrize("locale,word", [("cs", "Předkové"), ("fr", "ancêtres"), ("en", "ancestors")])
+def test_every_language_has_its_texts(fr, locale, word):
+    assert word in words(lay(fr[1], "bowtie", fid(fr[1], "A"), locale=locale))
+    keys = [set(v) for v in organic_chart.STRINGS.values()]
+    assert keys[0] == keys[1] == keys[2]
+
+
+def test_cli_exports_a_variant(fr, tmp_path, capsys):
+    from engine.__main__ import main
+
+    root, con = fr
+    out = tmp_path / "c.html"
+    assert main(["--root", str(root), "export", "chart", "couple", fid(con, "A"), "--variant", "tree", "-o", str(out)]) == 0
+    assert json.loads(capsys.readouterr().out)["variant"] == "tree" and out.exists()
+
+
+@pytest.mark.skipif(not _can_render_pdf(), reason="WeasyPrint is not available")
+def test_the_pdf_has_the_trim_and_bleed(fr, tmp_path):
+    root, con = fr
+    out = tmp_path / "o.pdf"
+    render_chart(con, root, str(out), kind="couple", person=fid(con, "A"), layout="page", variant="wings")
+    assert out.stat().st_size > 1000 and _pdf_boxes(out)
