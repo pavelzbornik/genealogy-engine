@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Josef Novotný · Family Chronicle (Mock)</title>
+  <style>
+    :root {
+      --bg: #fbf8f2;
+      --paper: #ffffff;
+      --ink: #2b2620;
+      --muted: #6e6153;
+      --line: #e4ddd1;
+      --accent: #8a5a2b;
+      --accent-soft: #f3e6d4;
+      --doc: #3f7d4a;
+      --prob: #b07a1e;
+      --radius: 10px;
+      --serif: Georgia, 'Times New Roman', serif;
+      --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); }
+    a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+    a:hover { color: #5f3b17; }
+    h1, h2, h3 { font-family: var(--serif); font-weight: 400; line-height: 1.2; color: #3b2e22; overflow-wrap: break-word; }
+    h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); margin: 0.2em 0 0.3em; }
+    h2 { font-size: 1.45rem; margin: 1.9rem 0 0.8rem; padding-bottom: 0.3rem; border-bottom: 1px solid var(--line); }
+    h3 { font-size: 1.12rem; margin: 0 0 0.5rem; }
+
+    .site-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; padding: 0.8rem 1.25rem; background: #3b2e22; border-top: 4px solid #e0952f; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
+    .site-header .brand { color: #fbf3e6; font: 1.25rem var(--serif); text-decoration: none; }
+    .site-header nav { display: flex; flex-wrap: wrap; flex: 1; align-items: center; gap: 0.2rem 0.9rem; }
+    .site-header nav a { color: #e8dccb; text-decoration: none; font-size: 0.95rem; padding: 0.15rem 0; border-bottom: 2px solid transparent; }
+    .site-header nav a[aria-current='page'] { color: #fff; border-bottom-color: #efb45f; }
+    .nav-group { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; align-items: center; }
+    .nav-group-2 { padding-left: 1rem; border-left: 1px solid #6b5846; }
+    .nav-group-3 { margin-left: auto; }
+    .menu-btn { display: none; margin-left: auto; font: inherit; color: #fbf3e6; background: transparent; border: 1px solid #8a7660; border-radius: 6px; padding: 0.2rem 0.7rem; }
+
+    main { max-width: 1040px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+    .site-footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 1.8rem 1rem; border-top: 1px solid var(--line); }
+    .muted { color: var(--muted); }
+    .small { font-size: 0.88rem; }
+    .crumbs { font-size: 0.85rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.25rem 0.45rem; margin-bottom: 0.4rem; }
+    .crumbs a { color: var(--muted); }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 0.42rem; margin: 0.4rem 0 1rem; }
+    .chip { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.82rem; padding: 0.16rem 0.62rem; border-radius: 999px; background: var(--accent-soft); color: #5a4632; text-decoration: none; }
+    .chip .dot { width: 0.65rem; height: 0.65rem; border-radius: 50%; display: inline-block; background: #8a5a2b; }
+    .st-doc { background: #e3f0e3; color: #2f6a3b; }
+    .st-prob { background: #f8ecd2; color: #7a5410; }
+    .chip-org { background: var(--paper); border: 1px solid #d5c7b2; border-radius: 10px; color: #3b2e22; padding: 0.42rem 0.78rem; font-size: 0.88rem; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; line-height: 1.35; }
+    .chip-org:hover { border-color: var(--accent); color: var(--accent); }
+    .chip-org .org-yrs { color: var(--muted); font-size: 0.83rem; font-variant-numeric: tabular-nums; }
+    .ev-src-item { display: inline-flex; align-items: baseline; gap: 0.35rem; }
+
+    /* Existing PersonProfile timeline (global.css) */
+    .timeline { list-style: none; padding: 0; margin: 0.8rem 0; border-left: 2px solid var(--line); padding-left: 1.1rem; }
+    .timeline li { position: relative; padding: 0.45rem 0 0.85rem; }
+    .timeline li::before { content: ''; position: absolute; left: -1.42rem; top: 0.75rem; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
+    .timeline .ev-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.55rem; }
+    .timeline .ev-date { font-weight: 600; color: #3b2e22; font-variant-numeric: tabular-nums; }
+    .ev-org-link { display: inline-flex; align-items: center; gap: 0.3rem; font-weight: 600; color: var(--accent); background: #f8f1e5; border: 1px solid #e4d4be; border-radius: 6px; padding: 0.05rem 0.48rem; text-decoration: none; font-size: 0.88rem; }
+    .ev-org-link:hover { border-color: var(--accent); color: #5f3b17; }
+    .ev-src { margin-top: 0.25rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; }
+
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    .card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.1rem; }
+
+    @media (max-width: 760px) {
+      .menu-btn { display: inline-block; }
+      .site-header nav { display: none; }
+      main { padding: 1.1rem 0.9rem 2.2rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#">Family Chronicle</a>
+    <button class="menu-btn" type="button">Menu</button>
+    <nav>
+      <div class="nav-group">
+        <a href="#">Home</a>
+        <a href="#">News</a>
+        <a href="#">Stories</a>
+        <a href="#">Books</a>
+        <a href="#">Overview</a>
+      </div>
+      <div class="nav-group nav-group-2">
+        <a href="#">Lineages</a>
+        <a href="#">Map</a>
+        <a href="#">Places &amp; Houses</a>
+        <a href="#" aria-current="page">Family Tree</a>
+        <a href="#">Records</a>
+      </div>
+      <div class="nav-group nav-group-3">
+        <a href="#">Search</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <div class="crumbs">
+      <a href="#">Family Tree</a>
+      <span>→</span>
+      <a href="#">Novotný line</a>
+      <span>→</span>
+      <span>Josef Novotný</span>
+    </div>
+
+    <h1>Josef Novotný</h1>
+
+    <div class="chips">
+      <span class="chip">1868–1941</span>
+      <span class="chip">Great-grandfather</span>
+      <a class="chip" href="#"><span class="dot"></span>Lineage Novotný</a>
+      <span class="chip st-doc">Verified</span>
+      <span class="chip">Master machinist</span>
+    </div>
+
+    <h2>Life events</h2>
+    <ol class="timeline">
+      <li>
+        <div class="ev-head">
+          <span class="ev-date">14 May 1868</span>
+          <b>Birth</b>
+          <span><a href="#">Lindenfeld</a> (<a href="#">No. 22</a>)</span>
+        </div>
+        <div class="ev-src small">
+          <span class="chip st-doc">doc</span>
+          <a href="#">Parish birth register, Lindenfeld (1868)</a>
+        </div>
+      </li>
+
+      <li>
+        <div class="ev-head">
+          <span class="ev-date">1889–1892</span>
+          <b>Military service</b>
+          <a class="ev-org-link" href="#">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 13.5h11M4 13.5V4.5l4-2 4 2v9M6.5 8h3M6.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            28th Infantry Regiment
+          </a>
+          <span><a href="#">Prague</a></span>
+        </div>
+        <div class="small muted">Corporal, 2nd Battalion · Conscription sheet</div>
+        <div class="ev-src small">
+          <span class="ev-src-item"><span class="chip st-doc">doc</span><a href="#">Military muster roll, 28th Infantry Regiment (1891)</a></span>
+        </div>
+      </li>
+
+      <li>
+        <div class="ev-head">
+          <span class="ev-date">1896–1912</span>
+          <b>Occupation</b>
+          <a class="ev-org-link" href="#">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 13.5h11M4 13.5V4.5l4-2 4 2v9M6.5 8h3M6.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Lindenfeld Mechanical Mill &amp; Foundry
+          </a>
+          <span><a href="#">Lindenfeld</a></span>
+        </div>
+        <div class="small muted">Master machinist · Foundry workshop (2 other relatives worked here)</div>
+        <div class="ev-src small">
+          <span class="ev-src-item"><span class="chip st-doc">doc</span><a href="#">Population census, Lindenfeld (1910)</a></span>
+          <span class="muted">·</span>
+          <span class="ev-src-item"><span class="chip st-doc">doc</span><a href="#">Parish marriage register, Lindenfeld (1896)</a></span>
+        </div>
+      </li>
+
+      <li>
+        <div class="ev-head">
+          <span class="ev-date">22 Nov 1941</span>
+          <b>Death</b>
+          <span><a href="#">Lindenfeld</a> (<a href="#">No. 22</a>)</span>
+        </div>
+        <div class="small muted">Retired machinist, age 73</div>
+        <div class="ev-src small">
+          <span class="chip st-doc">doc</span>
+          <a href="#">Civil death register, Lindenfeld (1941)</a>
+        </div>
+      </li>
+    </ol>
+
+    <section>
+      <h2>Organisations</h2>
+      <div class="chips">
+        <a class="chip chip-org" href="#">
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 13.5h11M4 13.5V4.5l4-2 4 2v9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <b>Lindenfeld Mechanical Mill &amp; Foundry</b>
+          <span class="org-yrs">Master machinist · 1896–1912</span>
+        </a>
+        <a class="chip chip-org" href="#">
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2.5 13.5h11M4 13.5V4.5l4-2 4 2v9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <b>28th Infantry Regiment</b>
+          <span class="org-yrs">Corporal · 1889–1892</span>
+        </a>
+      </div>
+    </section>
+
+    <section>
+      <h2>Houses</h2>
+      <div class="chips">
+        <a class="chip" href="#">Lindenfeld No. 22</a>
+      </div>
+    </section>
+
+    <h2>Family</h2>
+    <div class="grid2">
+      <div class="card">
+        <h3>Parents</h3>
+        <ul style="padding-left:1.1rem;margin:0">
+          <li><b>Father:</b> <a href="#">František Novotný</a> <span class="muted small">(1838–1909)</span></li>
+          <li><b>Mother:</b> <a href="#">Anna Králová</a> <span class="muted small">(1841–1915)</span></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Partners &amp; Children</h3>
+        <p class="small" style="margin:0 0 0.4rem"><b>Partner:</b> <a href="#">Terezie Svobodová</a></p>
+        <ul class="small" style="padding-left:1.1rem;margin:0">
+          <li><a href="#">Karel Novotný</a> <span class="muted">(1894–1963)</span></li>
+        </ul>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    Family Chronicle · Private family site · <a href="#">Download GEDCOM</a>
+  </footer>
+</body>
+</html>
