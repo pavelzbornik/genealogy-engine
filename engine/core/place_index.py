@@ -714,10 +714,16 @@ def resolve_place_from_index(
         )
         if winner is not None:
             pool = [winner]
-            had_prox_filter = True
-        else:
+        elif len(within_prox) > 1:
             pool = within_prox
-            had_prox_filter = True
+        else:
+            # One candidate <= max_km and at least one competing candidate inside (max_km, other_min_km):
+            # keep all competing near candidates so Signal 4 never accepts a narrow-margin guess.
+            pool = [
+                c for c in pool
+                if _haversine_km(pt[0], pt[1], c.lat, c.lon) < QUALIFIER_PROXIMITY_OTHER_MIN_KM
+            ]
+        had_prox_filter = True
 
     # Signal 4: unique match in index (only after ALL explicit parent, district, and proximity constraints passed!)
     if len(pool) == 1:

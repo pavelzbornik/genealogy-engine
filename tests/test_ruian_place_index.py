@@ -180,6 +180,19 @@ SYNTHETIC_RUIAN_XML = """<?xml version="1.0" encoding="UTF-8"?>
         <obi:Okres><oki:Kod>3301</oki:Kod></obi:Okres>
         <obi:Geometrie><obi:DefinicniBod><gml:Point><gml:pos>-764000.00 -1124000.00</gml:pos></gml:Point></obi:DefinicniBod></obi:Geometrie>
       </vf:Obec>
+      <!-- Two competing "Mezník" villages at ~18 km and ~24 km from Háj (-760000, -1120000) -->
+      <vf:Obec gml:id="OB.500160">
+        <obi:Kod>500160</obi:Kod>
+        <obi:Nazev>Mezník</obi:Nazev>
+        <obi:Okres><oki:Kod>3301</oki:Kod></obi:Okres>
+        <obi:Geometrie><obi:DefinicniBod><gml:Point><gml:pos>-778000.00 -1120000.00</gml:pos></gml:Point></obi:DefinicniBod></obi:Geometrie>
+      </vf:Obec>
+      <vf:Obec gml:id="OB.500178">
+        <obi:Kod>500178</obi:Kod>
+        <obi:Nazev>Mezník</obi:Nazev>
+        <obi:Okres><oki:Kod>3301</oki:Kod></obi:Okres>
+        <obi:Geometrie><obi:DefinicniBod><gml:Point><gml:pos>-736000.00 -1120000.00</gml:pos></gml:Point></obi:DefinicniBod></obi:Geometrie>
+      </vf:Obec>
     </vf:Obce>
     <vf:Momc>
       <vf:Momc gml:id="MC.500119">
@@ -324,7 +337,7 @@ def test_build_and_lookup_ruian_index_offline(tmp_path: Path):
     assert st["built"] is True
     assert st["data_date"] == "2026-11-30"
     assert st["licence"] == "CC BY 4.0"
-    assert st["municipality_count"] == 16
+    assert st["municipality_count"] == 18
     assert st["size_bytes"] > 0
 
     # Same-name CastObce of municipality Háj was deduplicated; only one Háj exists
@@ -784,7 +797,7 @@ def test_review_fixes_conflicting_qualifiers_sources_uri_and_parish_seat(tmp_pat
     empty_xml.write_text("<vf:VymennyFormat xmlns:vf='urn:cz:isvs:ruian:schemas:VymennyFormatTypy:v1'/>", encoding="utf-8")
     with pytest.raises(ValueError):
         prov.build(index_path=idx_path, source=str(empty_xml))
-    assert prov.status(idx_path)["municipality_count"] == 16
+    assert prov.status(idx_path)["municipality_count"] == 18
 
     # M2: empty 0-byte or corrupt SQLite file reports built=False instead of crashing
     corrupt_path = tmp_path / "empty.sqlite"
@@ -834,6 +847,16 @@ def test_review_fixes_conflicting_qualifiers_sources_uri_and_parish_seat(tmp_pat
             "name": "Stará Ves", "country": "Česko", "admin_code": "   ",
             "lat": None, "lon": None, "jurisdictions": [],
         },
+        # I1-delta: narrow 18 km vs 24 km proximity margin (< 30 km) must stay ambiguous, never guess!
+        "pl_meznik_narrow_margin": {
+            "name": "Mezník (u Háj)", "country": "CZ",
+            "lat": None, "lon": None, "jurisdictions": [],
+        },
+        # I1: "X u <unknown>" where anchor cannot be resolved must NOT fall through to unique_name!
+        "pl_jedina_unknown_anchor": {
+            "name": "Jediná u Neexistujícího", "country": "CZ",
+            "lat": None, "lon": None, "jurisdictions": [],
+        },
     }
     ws = _build_workspace(tmp_path, places)
     # M4: legacy data/fary.json should also provide parish hints
@@ -870,3 +893,10 @@ def test_review_fixes_conflicting_qualifiers_sources_uri_and_parish_seat(tmp_pat
     # M3 assertion: whitespace admin_code actually written to places.json
     saved = json.loads(pl_path.read_text(encoding="utf-8"))
     assert saved["pl_stara_ves_ws_code"]["admin_code"] == "500089"
+
+    # I1-delta assertions: narrow 18 km vs 24 km margin stays ambiguous, unverified anchor stays unmatched
+    ambig_by_id = {a["place_id"]: a for a in res["ambiguous"]}
+    assert "pl_meznik_narrow_margin" in ambig_by_id
+    assert len(ambig_by_id["pl_meznik_narrow_margin"]["candidates"]) == 2
+    assert "pl_meznik_narrow_margin" not in by_id
+    assert unm_by_id["pl_jedina_unknown_anchor"]["reason"] == "proximity_unverified"
