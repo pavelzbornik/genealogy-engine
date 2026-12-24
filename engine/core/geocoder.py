@@ -97,13 +97,20 @@ def _place_qualifier(place: Dict[str, Any], places: Dict[str, Any]) -> Optional[
     return None
 
 
+def _normalize_country(raw: Optional[str]) -> str:
+    val = str(raw or "").strip().upper()
+    if val in ("ČESKO", "CESKO", "CZECHIA", "CZECH REPUBLIC"):
+        return "CZ"
+    return val
+
+
 def _country_region_hints(places: Dict[str, Any]) -> Dict[str, Tuple[Tuple[float, float], Tuple[float, float, float, float]]]:
     """Compute per-country `(centroid, padded_viewbox)` from already-geocoded places in `data/places.json`."""
     coords_by_ctry: Dict[str, List[Tuple[float, float]]] = {}
     for pl in places.values():
         if not isinstance(pl, dict):
             continue
-        ctry = str(pl.get("country") or "").strip().upper()
+        ctry = _normalize_country(pl.get("country"))
         lat, lon = pl.get("lat"), pl.get("lon")
         if ctry and lat is not None and lon is not None:
             coords_by_ctry.setdefault(ctry, []).append((float(lat), float(lon)))
@@ -128,7 +135,7 @@ def _lookup_for_place(
     fetcher: Optional[Callable[[str], Any]] = None,
 ) -> Tuple[str, Optional[Tuple[float, float, Dict[str, Any]]]]:
     """Dispatch a place record to the matching country adapter."""
-    ctry = str(place.get("country") or "").strip().upper()
+    ctry = _normalize_country(place.get("country"))
     name = place.get("name")
     admin_code = place.get("admin_code")
     fetch_fn = fetcher or polite_fetch_json
@@ -140,13 +147,6 @@ def _lookup_for_place(
         from ..adapters.cz.geocoder import lookup_cz_place_coords
         return "cz-nominatim", lookup_cz_place_coords(name=name, qualifier=qualifier, near=near, viewbox=viewbox, fetcher=fetch_fn)
     return "nominatim", lookup_nominatim_coords(name=name, country=ctry or None, qualifier=qualifier, near=near, viewbox=viewbox, fetcher=fetch_fn)
-
-
-def _normalize_country(raw: Optional[str]) -> str:
-    val = str(raw or "").strip().upper()
-    if val in ("ČESKO", "CESKO", "CZECHIA", "CZECH REPUBLIC"):
-        return "CZ"
-    return val
 
 
 def _apply_place_updates(
@@ -175,7 +175,7 @@ def _apply_place_updates(
                 entry["lat"] = lat_val
                 entry["lon"] = lon_val
                 modified = True
-            if "admin_code" in fields and not entry.get("admin_code"):
+            if "admin_code" in fields and not str(entry.get("admin_code") or "").strip():
                 code_val = str(fields["admin_code"]).strip()
                 if code_val:
                     entry["admin_code"] = code_val

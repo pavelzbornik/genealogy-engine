@@ -22,6 +22,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
+from .layout import parishes_file
 from .reasoner import _haversine_km
 from .storage import CanonicalStore, read_json
 
@@ -221,21 +222,23 @@ def build_workspace_place_context(workspace_root: str) -> Dict[str, Any]:
     """Collect read-only workspace context (parishes and same-person neighbour coordinates)."""
     store = CanonicalStore(workspace_root)
     places = read_json(store.places_path(), {}) or {}
-    parishes_path = os.path.join(store.data_dir, "parishes.json")
+    parishes_path = parishes_file(workspace_root)
     parishes_raw = read_json(parishes_path, {}) or {}
     if not isinstance(parishes_raw, dict):
         parishes_raw = {}
 
-    # Build folded place name -> geocoded places list from workspace
+    # Build folded place name -> geocoded places list from workspace (deduped per place)
     ws_coords_by_name: Dict[str, List[Tuple[str, float, float]]] = defaultdict(list)
     for pid, pl in places.items():
         if not isinstance(pl, dict):
             continue
         if pl.get("lat") is not None and pl.get("lon") is not None:
             lat, lon = float(pl["lat"]), float(pl["lon"])
+            seen_names: Set[str] = set()
             for raw_nm in [pl.get("name")] + list(pl.get("aliases") or []):
                 fn = fold_place_name(raw_nm)
-                if fn:
+                if fn and fn not in seen_names:
+                    seen_names.add(fn)
                     ws_coords_by_name[fn].append((pid, lat, lon))
 
     # Build person -> set of place_ids from accepted events
@@ -280,12 +283,12 @@ def build_workspace_place_context(workspace_root: str) -> Dict[str, Any]:
         if coords:
             person_neighbor_coords[pid] = coords
 
-    # Index parishes.json by folded village name -> list of parish names
+    # Index parishes file (parishes.json or legacy fary.json) by folded village name -> parish names
     parish_names_by_village: Dict[str, List[str]] = defaultdict(list)
     for vname, entry in parishes_raw.items():
         if not isinstance(entry, dict):
             continue
-        p_name = str(entry.get("parish") or "").strip()
+        p_name = str(entry.get("parish") or entry.get("farnost") or "").strip()
         if p_name:
             fv = fold_place_name(vname)
             if fv and p_name not in parish_names_by_village[fv]:
@@ -331,15 +334,16 @@ def _extract_qualifiers(place: Dict[str, Any]) -> Tuple[List[str], List[str]]:
         for chunk in ([outer] if outer else []) + parens:
             if not chunk:
                 continue
-            m_hist = _HIST_DISTRICT_RE.match(chunk)
+            folded_chunk = fold_place_name(chunk)
+            m_hist = _HIST_DISTRICT_RE.match(folded_chunk)
             if m_hist:
                 prox_anchors.append(m_hist.group(1).strip())
                 continue
-            m_near = _NEAR_PREFIX_RE.match(chunk)
+            m_near = _NEAR_PREFIX_RE.match(folded_chunk)
             if m_near:
                 prox_anchors.append(m_near.group(1).strip())
                 continue
-            cleaned = _DISTRICT_PREFIX_RE.sub("", chunk).strip(" ,;-")
+            cleaned = _DISTRICT_PREFIX_RE.sub("", folded_chunk).strip(" ,;-")
             if cleaned:
                 admin_quals.append(cleaned)
 
@@ -386,7 +390,7 @@ def _lookup_name_variants(
         if hits:
             return _prefer_exact_diacritics(base, _dedupe_candidates(hits)), None
 
-    # 2. City part with dash, e.g. "Praha 4 - Podolí" or "Brno - Žabovřesky"
+    # 2. City part with dash, e.g. "Praha 4 - Podolí" or "Velké Město - Podhradí"
     m_dash = _CITY_PART_DASH_RE.match(base)
     if m_dash:
         city = m_dash.group(1).strip()
@@ -397,7 +401,7 @@ def _lookup_name_variants(
         if scoped:
             return _prefer_exact_diacritics(part, _dedupe_candidates(scoped)), None
 
-    # 3. Numbered city suffix like "Písek 1" (only when the full name was not itself a CastObce)
+    # 3. Numbered city suffix like "Velké Město 1" (only when the full name was not itself a part)
     m_num = _CITY_NUMBERED_RE.match(base)
     if m_num:
         city_only = m_num.group(1).strip()
@@ -408,7 +412,7 @@ def _lookup_name_variants(
         if hits:
             return _prefer_exact_diacritics(city_only, _dedupe_candidates(hits)), None
 
-    # 4. "X u Y" proximity pattern (e.g. "Vilémov u Čáslavi") when not an official RÚIAN name
+    # 4. "X u Y" proximity pattern (e.g. "Nová Ves u Městečka") when not an official index name
     m_near = _NAME_NEAR_RE.match(base)
     if m_near:
         village = m_near.group(1).strip()
@@ -436,7 +440,7 @@ def _resolve_anchor_point(
     if len(ws_hits) == 1:
         return ws_hits[0][1], ws_hits[0][2]
 
-    # 2. Check offline index by name, then by genitive (for Czech "u Čáslavi" -> Čáslav)
+    # 2. Check offline index by name, then by genitive (for Czech "u Městečka" -> Městečko)
     idx_hits = provider.lookup_by_name(anchor_text, index_path=index_path)
     if not idx_hits:
         idx_hits = provider.lookup_by_genitive(anchor_text, index_path=index_path)
@@ -515,7 +519,7 @@ def resolve_place_from_index(
     if not raw_name:
         return {"status": "unmatched", "place_id": place_id, "reason": "empty_name", "candidates": []}
 
-    # Guard uncertain readings ("Urtinovice (?)") and non-settlement jurisdiction entries ("Farnost ...")
+    # Guard uncertain readings ("Jediná (?)") and non-settlement jurisdiction entries ("Farnost ...")
     if "?" in raw_name:
         return {"status": "unmatched", "place_id": place_id, "reason": "uncertain_name", "candidates": []}
     if _JURISDICTION_PREFIX_RE.match(fold_place_name(raw_name)):
@@ -559,6 +563,7 @@ def resolve_place_from_index(
     # Gather candidates: primary name first, then aliases & historical_names only if primary has no hit
     pool, near_from_name = _lookup_name_variants(raw_name, provider, index_path)
     matched_via = "name"
+    stripped_near_anchor = bool(near_from_name)
     extra_anchors: List[str] = [near_from_name] if near_from_name else []
 
     if not pool:
@@ -573,6 +578,7 @@ def resolve_place_from_index(
                     label = "alias" if field_name == "aliases" else "historical"
                     matched_via = f"{label}: {alt_str}"
                     if alt_near:
+                        stripped_near_anchor = True
                         extra_anchors.append(alt_near)
                     break
             if pool:
@@ -626,6 +632,7 @@ def resolve_place_from_index(
         }
 
     # Signal 2: parent_place_id hierarchy & proximity consistency (checked even when len(pool) == 1!)
+    had_parent_filter = False
     parent_id = place.get("parent_place_id")
     if parent_id and isinstance(places_map.get(parent_id), dict):
         parent = places_map[parent_id]
@@ -649,23 +656,20 @@ def resolve_place_from_index(
                 "candidates": [c.to_dict() for c in pool],
             }
         pool = filtered
-        if len(pool) == 1:
-            return {
-                "status": "matched", "place_id": place_id, "candidate": pool[0],
-                "method": "parent_place", "matched_via": matched_via,
-            }
+        had_parent_filter = True
 
-    # Signal 3: explicit district / region / municipality / proximity qualifiers (checked even if len(pool) == 1!)
+    # Signal 3: explicit district / region / municipality / proximity qualifiers (validate ALL before accepting!)
     admin_quals, prox_anchors = _extract_qualifiers(place)
     prox_anchors.extend(extra_anchors)
     matched_district_hint: Optional[str] = None
     had_district_filter = False
+    had_prox_filter = False
 
     for qual in admin_quals:
         fq = fold_place_name(qual)
         if not fq:
             continue
-        # Handle "Praha 9" -> also check "Praha" as municipality/region
+        # Handle numbered city districts like "Praha 9" -> also check base city name
         fq_base = re.sub(r"\s+\d+$", "", fq).strip()
         is_known_admin = fq in districts or fq_base in districts
         # Check direct match against candidate district, region, or municipality_name
@@ -679,11 +683,6 @@ def resolve_place_from_index(
             pool = hits
             matched_district_hint = qual
             had_district_filter = True
-            if len(pool) == 1:
-                return {
-                    "status": "matched", "place_id": place_id, "candidate": pool[0],
-                    "method": "district", "matched_via": matched_via,
-                }
         elif is_known_admin:
             # Explicit modern district/region is recognized in the index, yet NO candidate is in it -> reject!
             return {
@@ -691,34 +690,56 @@ def resolve_place_from_index(
                 "candidates": [c.to_dict() for c in pool],
             }
         else:
-            # Unrecognized qualifier (e.g. historical district like "okres Vltavo-Týn") -> try as proximity anchor
+            # Unrecognized qualifier (e.g. historical district like "okres Stará Modrá") -> try as proximity anchor
             prox_anchors.append(qual)
 
-    # Apply explicit proximity anchors ("u Veselí nad Lužnicí", "historický okres Vodňany", etc.)
+    # Apply explicit proximity anchors ("u Velkého Města", "historický okres Háj", etc.)
     for anchor in prox_anchors:
         pt = _resolve_anchor_point(anchor, provider, index_path, ws_coords_by_name, district_hint=matched_district_hint)
         if pt is None:
             continue
+        within_prox = [
+            c for c in pool
+            if _haversine_km(pt[0], pt[1], c.lat, c.lon) <= QUALIFIER_PROXIMITY_MAX_KM
+        ]
+        if not within_prox:
+            return {
+                "status": "unmatched", "place_id": place_id, "reason": "proximity_mismatch",
+                "candidates": [c.to_dict() for c in pool],
+            }
         winner = _filter_by_proximity(
             pool, pt[0], pt[1],
             max_km=QUALIFIER_PROXIMITY_MAX_KM,
             other_min_km=QUALIFIER_PROXIMITY_OTHER_MIN_KM,
         )
         if winner is not None:
-            return {
-                "status": "matched", "place_id": place_id, "candidate": winner,
-                "method": "qualifier_proximity", "matched_via": matched_via,
-            }
+            pool = [winner]
+            had_prox_filter = True
+        else:
+            pool = within_prox
+            had_prox_filter = True
 
-    # Signal 4: unique match in index (only after explicit parent and district constraints passed!)
+    # Signal 4: unique match in index (only after ALL explicit parent, district, and proximity constraints passed!)
     if len(pool) == 1:
+        if stripped_near_anchor and not had_prox_filter:
+            return {
+                "status": "unmatched", "place_id": place_id, "reason": "proximity_unverified",
+                "candidates": [c.to_dict() for c in pool],
+            }
+        if had_parent_filter:
+            method = "parent_place"
+        elif had_prox_filter:
+            method = "qualifier_proximity"
+        elif had_district_filter:
+            method = "district"
+        else:
+            method = "unique_name"
         return {
             "status": "matched", "place_id": place_id, "candidate": pool[0],
-            "method": "district" if had_district_filter else "unique_name",
-            "matched_via": matched_via,
+            "method": method, "matched_via": matched_via,
         }
 
-    # Signal 5: parish / jurisdictions disambiguation (from place.parish, place.jurisdictions, data/parishes.json)
+    # Signal 5: parish / jurisdictions disambiguation (from place.parish, place.jurisdictions, parishes/fary file)
     parish_targets: List[Tuple[str, Optional[Tuple[float, float]]]] = []
     if place.get("parish"):
         parish_targets.append((str(place["parish"]).strip(), None))
@@ -742,13 +763,6 @@ def resolve_place_from_index(
 
     for pname, seat_pt in parish_targets:
         fp = fold_place_name(pname)
-        if fp:
-            muni_hits = [c for c in pool if fold_place_name(c.municipality_name) == fp]
-            if len(muni_hits) == 1:
-                return {
-                    "status": "matched", "place_id": place_id, "candidate": muni_hits[0],
-                    "method": "parish", "matched_via": matched_via,
-                }
         pt = seat_pt or (
             _resolve_anchor_point(pname, provider, index_path, ws_coords_by_name, district_hint=matched_district_hint)
             if pname else None
@@ -765,6 +779,30 @@ def resolve_place_from_index(
                     "status": "matched", "place_id": place_id, "candidate": winner,
                     "method": "parish", "matched_via": matched_via,
                 }
+            # When seat coordinates are known, only accept municipality-name match if consistent with them
+            if fp:
+                muni_hits = [
+                    c for c in pool
+                    if fold_place_name(c.municipality_name) == fp
+                    and _haversine_km(pt[0], pt[1], c.lat, c.lon) <= PARISH_PROXIMITY_MAX_KM
+                ]
+                if len(muni_hits) == 1:
+                    return {
+                        "status": "matched", "place_id": place_id, "candidate": muni_hits[0],
+                        "method": "parish", "matched_via": matched_via,
+                    }
+        elif fp:
+            muni_hits = [c for c in pool if fold_place_name(c.municipality_name) == fp]
+            if len(muni_hits) == 1:
+                idx_munis = [
+                    c for c in provider.lookup_by_name(pname, index_path=index_path)
+                    if c.kind == "municipality"
+                ]
+                if len({c.municipality_code for c in idx_munis}) == 1:
+                    return {
+                        "status": "matched", "place_id": place_id, "candidate": muni_hits[0],
+                        "method": "parish", "matched_via": matched_via,
+                    }
 
     # Signal 6: neighbouring already-geocoded places of the SAME people
     if neighbor_coords:

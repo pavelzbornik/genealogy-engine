@@ -84,7 +84,7 @@ For Czech, Italian, and Austrian offline archive catalogs and queues, see [Centr
 
 `spatial geocode` fills missing coordinates and official municipality codes in `data/places.json`. When a country has a built local place index, the command queries that SQLite index offline before falling back to OpenStreetMap Nominatim.
 
-Build or refresh the Czech index once from official ČÚZK RÚIAN open data (`RUIAN-S-ZA-U`, ~4.7 MB download, ~4.8 MB SQLite index covering all municipalities, municipality parts, city districts, and basic settlement units):
+Build or refresh the Czech index once from official ČÚZK RÚIAN open data (`RUIAN-S-ZA-U`, ~4.7 MB download, ~4.3 MB SQLite index covering all municipalities, municipality parts, city districts, and basic settlement units):
 
 ```bash
 python -I -X utf8 -m engine spatial index update --country CZ

@@ -754,3 +754,119 @@ def test_diacritic_exact_preference_extra_region_and_multi_genitive(tmp_path: Pa
 
     assert by_id["pl_nova_ves_near"]["admin_code"] == "500143"
     assert by_id["pl_nova_ves_near"]["method"] == "qualifier_proximity"
+
+
+def test_review_fixes_conflicting_qualifiers_sources_uri_and_parish_seat(tmp_path: Path):
+    from engine.adapters.cz.ruian import CzRuianProvider, sjtsk_to_wgs84
+    from engine.core.geocoder import geocode_places
+
+    # I4: SQLite path containing special URI characters ('#', '%', space)
+    special_dir = tmp_path / "idx #1 %20"
+    zp = _make_ruian_zip(tmp_path)
+    prov = CzRuianProvider()
+    idx_path = prov.default_index_path(str(special_dir))
+    prov.build(index_path=idx_path, source=str(zp))
+    assert prov.status(idx_path)["built"] is True
+    assert len(prov.lookup_by_name("Háj", index_path=idx_path)) == 1
+
+    # I2: missing local --source must raise FileNotFoundError (no network fallback)
+    called = []
+    with pytest.raises(FileNotFoundError):
+        prov.build(
+            index_path=idx_path,
+            source=str(tmp_path / "does_not_exist.xml.zip"),
+            fetcher=lambda u: called.append(u) or b"",
+        )
+    assert called == []
+
+    # I2: empty/malformed XML must raise ValueError and NOT overwrite valid existing index
+    empty_xml = tmp_path / "empty.xml"
+    empty_xml.write_text("<vf:VymennyFormat xmlns:vf='urn:cz:isvs:ruian:schemas:VymennyFormatTypy:v1'/>", encoding="utf-8")
+    with pytest.raises(ValueError):
+        prov.build(index_path=idx_path, source=str(empty_xml))
+    assert prov.status(idx_path)["municipality_count"] == 16
+
+    # M2: empty 0-byte or corrupt SQLite file reports built=False instead of crashing
+    corrupt_path = tmp_path / "empty.sqlite"
+    corrupt_path.write_bytes(b"")
+    assert prov.status(str(corrupt_path))["built"] is False
+    corrupt_path.write_bytes(b"not a sqlite db")
+    assert prov.status(str(corrupt_path))["built"] is False
+
+    # I1, I3, I5, M3, M4: disambiguation edge cases
+    haj_lat, haj_lon = sjtsk_to_wgs84(-760000.0, -1120000.0)
+    vm_lat, vm_lon = sjtsk_to_wgs84(-550000.0, -1160000.0)
+    places = {
+        "pl_haj": {
+            "name": "Háj", "aliases": ["Haj"], "country": "CZ",
+            "lat": haj_lat, "lon": haj_lon, "admin_code": "500011", "jurisdictions": [],
+        },
+        "pl_far_seat": {
+            "name": "Velké Město", "country": "CZ",
+            "lat": vm_lat, "lon": vm_lon, "admin_code": "500097", "jurisdictions": [],
+        },
+        # I1a: unique name paired with a distant "u <anchor>" must NOT falsely match as unique_name
+        "pl_jedina_far_near": {
+            "name": "Jediná u Městečka", "country": "CZ", "lat": None, "lon": None, "jurisdictions": [],
+        },
+        # I1b: contradictory district and region must reject instead of matching on district alone
+        "pl_lhota_conflict": {
+            "name": "Lhota", "country": "CZ", "district": "okres Modrá", "region": "Východní kraj",
+            "lat": None, "lon": None, "jurisdictions": [],
+        },
+        # I1c: conflicting parent_place_id and district must reject
+        "pl_paseka_conflict": {
+            "name": "Paseka", "country": "CZ", "parent_place_id": "pl_haj", "district": "okres Zelená",
+            "lat": None, "lon": None, "jurisdictions": [],
+        },
+        # I3: accented "historický okres Háj" must parse and disambiguate Lhota to Modrá (near Háj)
+        "pl_lhota_hist_accented": {
+            "name": "Lhota (historický okres Háj)", "country": "CZ",
+            "lat": None, "lon": None, "jurisdictions": [],
+        },
+        # I5: parish name "Háj" with seat_place_id pointing 200 km away (Velké Město) must pick the near one, NOT Háj!
+        "pl_dolni_kout_far_seat": {
+            "name": "Dolní Kout", "country": "CZ", "lat": None, "lon": None,
+            "jurisdictions": [{"kind": "parish", "name": "Háj", "seat_place_id": "pl_far_seat"}],
+        },
+        # M3: whitespace-only admin_code must be populated cleanly and counted accurately
+        "pl_stara_ves_ws_code": {
+            "name": "Stará Ves", "country": "Česko", "admin_code": "   ",
+            "lat": None, "lon": None, "jurisdictions": [],
+        },
+    }
+    ws = _build_workspace(tmp_path, places)
+    # M4: legacy data/fary.json should also provide parish hints
+    _write_json(ws / "data" / "fary.json", {"Březina": {"farnost": "Háj"}})
+    pl_path = ws / "data" / "places.json"
+    pl_all = json.loads(pl_path.read_text(encoding="utf-8"))
+    pl_all["pl_brezina_fary"] = {"name": "Březina", "country": "CZ", "lat": None, "lon": None, "jurisdictions": []}
+    _write_json(pl_path, pl_all)
+
+    res = geocode_places(str(ws), country="CZ", dry_run=False, offline_only=True, index_dir=str(special_dir))
+    by_id = {u["place_id"]: u for u in res["updated"]}
+    unm_by_id = {u["place_id"]: u for u in res["unmatched"]}
+
+    # I1 assertions
+    assert "pl_jedina_far_near" in unm_by_id
+    assert unm_by_id["pl_jedina_far_near"]["reason"] == "proximity_mismatch"
+    assert "pl_lhota_conflict" in unm_by_id
+    assert unm_by_id["pl_lhota_conflict"]["reason"] == "district_mismatch"
+    assert "pl_paseka_conflict" in unm_by_id
+    assert unm_by_id["pl_paseka_conflict"]["reason"] == "district_mismatch"
+
+    # I3 assertion (also tests M4 duplicate self-alias on pl_haj!)
+    assert by_id["pl_lhota_hist_accented"]["admin_code"] == "500020"
+    assert by_id["pl_lhota_hist_accented"]["method"] == "qualifier_proximity"
+
+    # I5 assertion: Dolní Kout in Velké Město (500097) near seat_place_id, NOT Háj (500011)
+    assert by_id["pl_dolni_kout_far_seat"]["admin_code"] == "500097"
+    assert by_id["pl_dolni_kout_far_seat"]["method"] == "parish"
+
+    # M4 legacy fary.json assertion
+    assert by_id["pl_brezina_fary"]["admin_code"] == "500054"
+    assert by_id["pl_brezina_fary"]["method"] == "parish"
+
+    # M3 assertion: whitespace admin_code actually written to places.json
+    saved = json.loads(pl_path.read_text(encoding="utf-8"))
+    assert saved["pl_stara_ves_ws_code"]["admin_code"] == "500089"

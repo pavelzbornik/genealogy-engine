@@ -17,6 +17,7 @@ import datetime
 import io
 import math
 import os
+from pathlib import Path
 import sqlite3
 import tempfile
 import urllib.request
@@ -41,7 +42,7 @@ RUIAN_SERVICE_FEED_URL = "https://atom.cuzk.gov.cz/RUIAN-S-ZA-U/RUIAN-S-ZA-U.xml
 RUIAN_SOURCE_NAME = "ČÚZK RÚIAN (RUIAN-S-ZA-U)"
 RUIAN_LICENCE = "CC BY 4.0"
 RUIAN_ATTRIBUTION = "ČÚZK RÚIAN, CC BY 4.0 (https://geoportal.cuzk.gov.cz)"
-INDEX_SCHEMA_VERSION = "2"
+INDEX_SCHEMA_VERSION = "1"
 PRAGUE_OBEC_CODE = "554782"
 PRAGUE_VUSC_CODE = "19"
 
@@ -167,6 +168,14 @@ def _parse_vfr_stream(xml_stream: Any) -> Tuple[Optional[str], List[Tuple[Any, .
     depth = 0
     section: Optional[str] = None
     wanted_sections = {"PlatnostDatK", "Vusc", "Okresy", "Obce", "CastiObci", "Momc", "KatastralniUzemi", "Zsj"}
+    section_parent_tag = {
+        "Okresy": "Vusc",
+        "Obce": "Okres",
+        "CastiObci": "Obec",
+        "Momc": "Obec",
+        "KatastralniUzemi": "Obec",
+        "Zsj": "KatastralniUzemi",
+    }
 
     for ev, el in ET.iterparse(xml_stream, events=("start", "end")):
         tag = el.tag.split("}")[-1]
@@ -181,6 +190,7 @@ def _parse_vfr_stream(xml_stream: Any) -> Tuple[Optional[str], List[Tuple[Any, .
             if section == "PlatnostDatK" and tag == "ISUI" and el.text:
                 data_date = el.text.strip()[:10]
             elif section != "PlatnostDatK":
+                expected_parent = section_parent_tag.get(section)
                 kod = nazev = parent = pad2 = pos = None
                 for child in el:
                     ctag = child.tag.split("}")[-1]
@@ -188,7 +198,7 @@ def _parse_vfr_stream(xml_stream: Any) -> Tuple[Optional[str], List[Tuple[Any, .
                         kod = child.text.strip()
                     elif ctag == "Nazev" and child.text:
                         nazev = child.text.strip()
-                    elif ctag in ("Vusc", "Okres", "Obec", "KatastralniUzemi"):
+                    elif expected_parent and ctag == expected_parent:
                         for gchild in child:
                             if gchild.tag.split("}")[-1] == "Kod" and gchild.text:
                                 parent = gchild.text.strip()
@@ -311,7 +321,6 @@ def _write_sqlite_index(
                 """CREATE TABLE places (
                     id INTEGER PRIMARY KEY,
                     folded_name TEXT NOT NULL,
-                    genitive_folded TEXT,
                     name TEXT NOT NULL,
                     kind TEXT NOT NULL,
                     municipality_code TEXT NOT NULL,
@@ -335,14 +344,14 @@ def _write_sqlite_index(
             )
             gen_rows: List[Tuple[str, int]] = []
             for idx_num, row in enumerate(rows, start=1):
+                fn, raw_gen = row[0], row[1]
                 con.execute(
                     """INSERT INTO places (
-                        id, folded_name, genitive_folded, name, kind, municipality_code,
+                        id, folded_name, name, kind, municipality_code,
                         municipality_name, part_code, district, region, lat, lon
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (idx_num,) + row,
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (idx_num, fn) + row[2:],
                 )
-                raw_gen = row[1]
                 if raw_gen:
                     for piece in str(raw_gen).replace(",", ";").split(";"):
                         fg = fold_place_name(piece)
@@ -354,7 +363,6 @@ def _write_sqlite_index(
                     gen_rows,
                 )
             con.execute("CREATE INDEX idx_places_folded ON places(folded_name)")
-            con.execute("CREATE INDEX idx_places_genitive ON places(genitive_folded)")
             con.execute("CREATE INDEX idx_place_genitives_fg ON place_genitives(genitive_folded)")
             con.execute("CREATE INDEX idx_places_mcode ON places(municipality_code)")
             con.execute("CREATE INDEX idx_places_pcode ON places(part_code)")
@@ -369,6 +377,11 @@ def _write_sqlite_index(
         except OSError:
             pass
         raise
+
+
+def _ro_uri(path: str) -> str:
+    """Encode an OS path safely as a read-only SQLite URI (handles Windows paths and '#', '%', '?')."""
+    return Path(path).resolve().as_uri() + "?mode=ro"
 
 
 class CzRuianProvider(PlaceIndexProvider):
@@ -389,8 +402,8 @@ class CzRuianProvider(PlaceIndexProvider):
     def session(self, index_path: Optional[str] = None) -> Iterator["CzRuianProvider"]:
         path = os.path.abspath(index_path or self.default_index_path())
         opened_here = False
-        if path not in self._conns and os.path.isfile(path):
-            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        if path not in self._conns and os.path.isfile(path) and os.path.getsize(path) > 0:
+            con = sqlite3.connect(_ro_uri(path), uri=True)
             con.row_factory = sqlite3.Row
             self._conns[path] = con
             opened_here = True
@@ -409,35 +422,42 @@ class CzRuianProvider(PlaceIndexProvider):
         if cached is not None:
             yield cached
             return
-        if not os.path.isfile(path):
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
             yield None
             return
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        con = sqlite3.connect(_ro_uri(path), uri=True)
         con.row_factory = sqlite3.Row
         try:
             yield con
         finally:
             con.close()
 
+    def _unbuilt_status(self, path: str) -> Dict[str, Any]:
+        return {
+            "country": self.country,
+            "provider": self.provider_name,
+            "built": False,
+            "path": path,
+            "size_bytes": os.path.getsize(path) if os.path.isfile(path) else 0,
+            "licence": self.licence,
+            "attribution": self.attribution,
+            "source_name": self.source_name,
+            "source_url": self.source_url,
+        }
+
     def status(self, index_path: Optional[str] = None) -> Dict[str, Any]:
         path = os.path.abspath(index_path or self.default_index_path())
-        if not os.path.isfile(path):
-            return {
-                "country": self.country,
-                "provider": self.provider_name,
-                "built": False,
-                "path": path,
-                "size_bytes": 0,
-                "licence": self.licence,
-                "attribution": self.attribution,
-                "source_name": self.source_name,
-                "source_url": self.source_url,
-            }
-        with self._connection(path) as con:
-            meta: Dict[str, str] = {}
-            if con is not None:
+        if not os.path.isfile(path) or os.path.getsize(path) == 0:
+            return self._unbuilt_status(path)
+        meta: Dict[str, str] = {}
+        try:
+            with self._connection(path) as con:
+                if con is None:
+                    return self._unbuilt_status(path)
                 for row in con.execute("SELECT key, value FROM meta").fetchall():
                     meta[str(row["key"])] = str(row["value"])
+        except sqlite3.DatabaseError:
+            return self._unbuilt_status(path)
         return {
             "country": self.country,
             "provider": meta.get("provider", self.provider_name),
@@ -466,7 +486,9 @@ class CzRuianProvider(PlaceIndexProvider):
         fetch_fn = fetcher or _fetch_bytes
         feed_date: Optional[str] = None
 
-        if source and os.path.isfile(source):
+        if source and not source.startswith(("http://", "https://")):
+            if not os.path.isfile(source):
+                raise FileNotFoundError(f"Source file not found: {source}")
             src_url = os.path.abspath(source)
             if zipfile.is_zipfile(source):
                 with zipfile.ZipFile(source) as zf:
@@ -479,7 +501,7 @@ class CzRuianProvider(PlaceIndexProvider):
                 with open(source, "rb") as fh:
                     data_date, rows, muni_count = _parse_vfr_stream(fh)
         else:
-            if source and (source.startswith("http://") or source.startswith("https://")):
+            if source:
                 src_url = source
             else:
                 src_url, feed_date = discover_latest_ruian_zip_url(fetcher=fetch_fn)
@@ -496,6 +518,9 @@ class CzRuianProvider(PlaceIndexProvider):
             else:
                 buf.seek(0)
                 data_date, rows, muni_count = _parse_vfr_stream(buf)
+
+        if not rows:
+            raise ValueError(f"No place entries parsed from {src_url}; refusing to write an empty index")
 
         resolved_date = data_date or feed_date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         built_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -564,21 +589,12 @@ class CzRuianProvider(PlaceIndexProvider):
         with self._connection(index_path) as con:
             if con is None:
                 return []
-            has_table = con.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='place_genitives'"
-            ).fetchone()
-            if has_table:
-                rows = con.execute(
-                    """SELECT p.* FROM places p
-                       JOIN place_genitives g ON g.place_id = p.id
-                       WHERE g.genitive_folded = ?""",
-                    (fn,),
-                ).fetchall()
-            else:
-                rows = con.execute(
-                    "SELECT * FROM places WHERE genitive_folded = ?",
-                    (fn,),
-                ).fetchall()
+            rows = con.execute(
+                """SELECT p.* FROM places p
+                   JOIN place_genitives g ON g.place_id = p.id
+                   WHERE g.genitive_folded = ?""",
+                (fn,),
+            ).fetchall()
             return [self._row_to_candidate(r) for r in rows]
 
     def lookup_by_code(self, code: str, *, index_path: Optional[str] = None) -> List[PlaceCandidate]:
