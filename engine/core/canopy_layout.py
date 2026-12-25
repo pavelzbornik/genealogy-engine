@@ -16,7 +16,8 @@ from .couple_layout import Box
 from .organic_layout import Node
 
 GAP = 25.0                      # from the middle of the marriage to a partner, in units of `k` millimetres
-COLUMN = 47.0                   # widest place of a descendant without children
+COLUMN = 47.0                   # widest place of a descendant without children, on A0
+_NARROW = 20.0                  # and on small paper, in millimetres, because type shrinks less than paper
 _PARTING = 20.0                 # room between the two partners' ancestors, on the outer edge
 _EVEN = .7                      # 0 gives both partners half of the edge, 1 a share by the number of their ends
 
@@ -76,7 +77,11 @@ def arrange(up: Node, down: Optional[Node], generations: int, area: Box, k: floa
     sink = _sink(generations)
     share = .5 + .215 * sink if below else .72 + .1 * sink
     cx, cy = area.x + area.w / 2, area.y + area.h * share
-    sweep = math.radians(26 - 14 * sink)
+    places = _places(down) if below and down is not None else {}
+    start, end = span or (area.x, area.right)
+    # A wide family below takes the room under the ancestors, who then stay higher.
+    wide = below and down is not None and min(max(COLUMN * k, _NARROW), (end - start) / places[down.id]) * places[down.id] > .55 * area.w
+    sweep = math.radians((26 - 14 * sink) * (.3 if wide else 1.0))
     low = min(430 * k, (area.bottom - cy - 4 * k) / math.sin(sweep))
     got = Canopy(cx, cy, area.w / 2 - 3 * k, cy - area.y - 3 * k, low)
 
@@ -103,10 +108,10 @@ def arrange(up: Node, down: Optional[Node], generations: int, area: Box, k: floa
     parting = got.length * left
     got.room = (got.length - 2 * _PARTING * k) / (sum(need[n.id] for n in up.kids) or 1)
     for kid in up.kids:
-        start, end = (parting + _PARTING * k, got.length) if kid.right else (0.0, parting - _PARTING * k)
+        first, last = (parting + _PARTING * k, got.length) if kid.right else (0.0, parting - _PARTING * k)
         x = cx + (GAP if kid.right else -GAP) * k
-        got.spots[kid.id], got.edges[kid.id] = (x, cy), (start, end)
-        todo = [(kid, start, end)]
+        got.spots[kid.id], got.edges[kid.id] = (x, cy), (first, last)
+        todo = [(kid, first, last)]
         while todo:
             node, a, b = todo.pop()
             # The left side runs from the lower left upwards, so there the father, nearest the middle, comes last.
@@ -132,23 +137,29 @@ def arrange(up: Node, down: Optional[Node], generations: int, area: Box, k: floa
                 todo.append((n, at, to))
                 at = to
     if below and down is not None:
-        _rows(got, down, area, k, span or (area.x, area.right))
+        _rows(got, down, places, area, k, (start, end), low * math.sin(sweep) if wide else 0.0)
     got.curves.sort(key=lambda c: (-c.width, c.child))
     return got
 
 
-def _rows(got: Canopy, down: Node, area: Box, k: float, span: Tuple[float, float]) -> None:
-    """The descendants, one level row per generation, centred under the couple as far as `span` allows."""
+def _places(down: Node) -> Dict[str, int]:
+    """How many descendants without children stand below each one, itself included when there is nobody."""
     places: Dict[str, int] = {}
     for node in reversed(list(down.walk())):
         places[node.id] = sum(places[n.id] for n in node.kids) or 1
+    return places
+
+
+def _rows(got: Canopy, down: Node, places: Dict[str, int], area: Box, k: float, span: Tuple[float, float],
+          under: float) -> None:
+    """The descendants, one level row per generation, centred under the couple as far as `span` allows. `under` is how far
+    the ancestors reach below the couple where a wide family has to stay clear of them."""
     depth = max(n.gen for n in down.walk())
     height = area.bottom - got.cy
-    first, last = .36, {1: .5, 2: .74, 3: .90}.get(depth, .92)
-    levels = [0.0] + [height * (first + (last - first) * i / max(1, depth - 1)) for i in range(depth)]
-    if depth == 1:
-        levels[1] = height * .5
-    got.column = min(COLUMN * k, (span[1] - span[0]) / places[down.id])
+    first = max(height * (.5 if depth == 1 else .36), under + 14 * k if under else 0.0)
+    last = max(first, height * {1: .5, 2: .74, 3: .86}.get(depth, .88))
+    levels = [0.0] + [first + (last - first) * i / max(1, depth - 1) for i in range(depth)]
+    got.column = min(max(COLUMN * k, _NARROW), (span[1] - span[0]) / places[down.id])
     width = got.column * places[down.id]
     left = min(max(got.cx - width / 2, span[0]), span[1] - width)
     todo = [(down, left, (got.cx, got.cy))]

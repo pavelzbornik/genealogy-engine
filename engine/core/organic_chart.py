@@ -11,7 +11,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from . import branch_names
 from .ancestry import build_ancestry
@@ -49,6 +49,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "sides": "{a}\u2019s ancestors on the left \u00b7 {b}\u2019s ancestors on the right",
         "sides_noname": "One partner\u2019s ancestors on each side",
         "wings": "Each step outwards is one generation.",
+        "canopy": "Each step outwards is one generation.",
         "time": "Distance from the centre is time, 50 years an arc.",
         "tree": "Distance from the centre is time, 50 years an arc.",
         "width": "Thicker branches carry more known ancestors.",
@@ -65,6 +66,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "sides": "Předkové vlevo: {a} \u00b7 předkové vpravo: {b}",
         "sides_noname": "Na každé straně předkové jednoho z manželů",
         "wings": "Každý krok ven je jedna generace.",
+        "canopy": "Každý krok ven je jedna generace.",
         "time": "Vzdálenost od středu je čas, oblouk po 50 letech.",
         "tree": "Vzdálenost od středu je čas, oblouk po 50 letech.",
         "width": "Silnější větev nese více známých předků.",
@@ -81,6 +83,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "sides": "Ancêtres de {a} à gauche \u00b7 ancêtres de {b} à droite",
         "sides_noname": "Les ancêtres de chaque conjoint de son côté",
         "wings": "Chaque pas vers l\u2019extérieur est une génération.",
+        "canopy": "Chaque pas vers l\u2019extérieur est une génération.",
         "time": "La distance au centre est le temps, un arc tous les 50 ans.",
         "tree": "La distance au centre est le temps, un arc tous les 50 ans.",
         "width": "Plus une branche est épaisse, plus elle porte d\u2019ancêtres connus.",
@@ -772,18 +775,24 @@ class _Selection:
         self.all_below = found
         return found
 
-    def notes(self, shown: Sequence[Card], dchart: Optional[DescendantChart], build: _Builder, root: Node,
-              below: Optional[Node]) -> List[str]:
+    def repeat_notes(self, kinds: Set[str], build: _Builder) -> List[str]:
+        """What the open dots and the printed numbers mean."""
         s, cs, ws, chart = strings(self.locale), chart_strings(self.locale), wing_strings(self.locale), self.chart
-        kinds = {e.kind for e in build.entries.values()}
-        nodes = list(root.walk()) + (list(below.walk()) if below else [])
-        out = [s["dashed"]] if any(n.dashed for n in nodes) else []
-        out += [s["open"]] if kinds & {"repeat", "unknown"} else []
-        unions = []
+        out = [s["open"]] if kinds & {"repeat", "unknown"} else []
         if build.refs:
             out.append(cs["numbers_book"].format(prefix=chart.prefix) if chart.numbering == "book"
                        else cs["numbers_chart"] if self.couple is not None
                        else ws["numbers_focus"].format(given=getattr(chart, "given", "") or chart.focus.name))
+        return out
+
+    def notes(self, shown: Sequence[Card], dchart: Optional[DescendantChart], build: _Builder, root: Node,
+              below: Optional[Node]) -> List[str]:
+        s, cs = strings(self.locale), chart_strings(self.locale)
+        kinds = {e.kind for e in build.entries.values()}
+        nodes = list(root.walk()) + (list(below.walk()) if below else [])
+        out = [s["dashed"]] if any(n.dashed for n in nodes) else []
+        out += self.repeat_notes(kinds, build)
+        unions = []
         if dchart is not None and any(c.kind == "repeat" or c.show_number for c in dchart.cards()[2:]):
             out.append(desc_strings(self.locale)["numbers"])
         if self.couple is not None:
@@ -879,12 +888,20 @@ def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: st
                    theme: Optional[str], locale: Optional[str], report: Dict[str, Any],
                    name_living: bool = False) -> Dict[str, Any]:
     """Lay out and write one organic variant, and fill in the catalogue's report."""
-    from .chart_plate import clearance_check
-    from .charts import _merge_people, _privacy
     from .couple_render import write_chart
 
     sheet = layout_organic(con, kind, person, shape, partner, layout, generations, descendants, theme, locale, audience,
                            name_living)
+    return report_organic(con, sheet, shape, audience, report, name_living,
+                          lambda check: write_chart(sheet, out_path, theme=theme, check=check))
+
+
+def report_organic(con: sqlite3.Connection, sheet: Sheet, shape: str, audience: str, report: Dict[str, Any],
+                   name_living: bool, write: Callable[[Any], Dict[str, Optional[str]]]) -> Dict[str, Any]:
+    """Let `write` write the sheet, with the check a shared chart has to pass, and fill in the report."""
+    from .chart_plate import clearance_check
+    from .charts import _merge_people, _privacy
+
     selection, dchart = sheet.selection, sheet.descendants
     chart = selection.chart
     withheld = _merge_people(chart.withheld_people, dchart.withheld_people if dchart is not None else [])
@@ -894,7 +911,7 @@ def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: st
     if selection.couple is not None:
         published += [name for unions in selection.couple.other_unions.values() for name, _, _ in unions]
     check = clearance_check(withheld, published, selection.locale) if audience == "shared" else None
-    paths = write_chart(sheet, out_path, theme=theme, check=check)
+    paths = write(check)
     recorded, extra, cycles = dict(selection.recorded), {}, list(getattr(chart, "cycles", []))
     if dchart is not None:
         if selection.measure:

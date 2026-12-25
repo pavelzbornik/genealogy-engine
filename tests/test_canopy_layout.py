@@ -114,3 +114,17 @@ def test_every_end_has_at_least_its_share_of_the_edge():
     got = arrange(up, None, 9, AREA, 1.0)
     room = [got.edges[n.id][1] - got.edges[n.id][0] for n in up.walk() if not n.kids and n.gen == 10]
     assert min(room) > .8 * got.room and max(room) < 2 * got.room
+
+
+@pytest.mark.parametrize("depth", (3, 6, 9))
+def test_a_wide_family_below_stays_clear_of_the_ancestors(depth):
+    up, down = ancestors(depth, thin=1), descendants(0, 8, 0, 9, 6, 0)
+    got = arrange(up, down, depth, AREA, 1.0)
+    above = {n.id for n in up.walk()}
+    first = min(got.spots[n.id][1] for n in down.kids)
+    assert all(got.spots[n][1] < first - 5 for n in above if n in got.spots)
+    one = [c.sample(14) for c in got.curves if c.child in above and max(y for _, y in c.points) > got.cy]
+    two = [c.sample(14) for c in got.curves if c.child not in above]
+    for pa in one:
+        for pb in two:
+            assert not any(crossing(p, q, r, s) for p, q in zip(pa, pa[1:]) for r, s in zip(pb, pb[1:]))
