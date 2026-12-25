@@ -132,7 +132,7 @@ def test_organization_crud_and_sqlite_indexing(tmp_path: Path):
 
     org = show_organization(str(ws), "org_lindenfeld_mill")
     assert org["name"] == "Lindenfeld Mechanical Mill"
-    assert org["url"] == "https://or.justice.cz/ias/ui/rejstrik-$firma?ico=00123456"
+    assert org["url"] == "https://or.justice.cz/ias/ui/rejstrik-$firma?ico=00123456&jenPlatne=VSECHNY"
 
     listed = list_organizations(str(ws), kind="factory", place_id="pl_lindenfeld")
     assert [o["id"] for o in listed] == ["org_lindenfeld_mill"]
@@ -146,7 +146,7 @@ def test_organization_crud_and_sqlite_indexing(tmp_path: Path):
         assert row == (
             "Lindenfeld Mechanical Mill",
             "factory",
-            "https://or.justice.cz/ias/ui/rejstrik-$firma?ico=00123456",
+            "https://or.justice.cz/ias/ui/rejstrik-$firma?ico=00123456&jenPlatne=VSECHNY",
         )
         ids = con.execute("SELECT scheme, code FROM organization_identifiers WHERE organization_id='org_lindenfeld_mill'").fetchall()
         assert ids == [("cz_ico", "00123456")]

@@ -74,7 +74,25 @@ const mapHouses = o.lat != null && o.lon != null
 
   <div class="chips">
     <span class="chip">{kindLabel}</span>
-    {o.years && <span class="chip">{o.years}</span>}
+    {o.to_year != null ? (
+      o.from_year != null ? (
+        <>
+          <span class="chip">{o.years}</span>
+          <span class="chip st-unk">{t.organization.closedBadge}</span>
+        </>
+      ) : (
+        <span class="chip st-unk">{t.organization.closedYear.replace('{year}', String(o.to_year))}</span>
+      )
+    ) : (
+      <>
+        {o.from_year != null && (
+          <span class="chip">{t.organization.sinceYear.replace('{year}', String(o.from_year))}</span>
+        )}
+        {o.is_in_liquidation && (
+          <span class="chip st-soft">{t.organization.inLiquidationBadge}</span>
+        )}
+      </>
+    )}
     {o.seat_place_name && o.seat_place_url && (
       <a class="chip" href={o.seat_place_url}>{o.seat_place_name}</a>
     )}

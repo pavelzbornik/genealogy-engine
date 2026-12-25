@@ -52,8 +52,11 @@ const fmtPersonYrs = (x: any) => {
   return '';
 };
 const formatEventDate = (ev: any) => {
-  if (ev.precision === 'range' && ev.year != null && ev.year_end != null && ev.year !== ev.year_end) {
+  if (ev.year != null && ev.year_end != null && ev.year !== ev.year_end) {
     return `${ev.year}–${ev.year_end}`;
+  }
+  if (ev.kind === 'membership' && ev.year != null && ev.year_end == null && p.is_living && ev.organization_to_year == null) {
+    return t.organization.sinceYear.replace('{year}', String(ev.year));
   }
   return formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—';
 };

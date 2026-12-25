@@ -53,7 +53,7 @@ FORBIDDEN_ORG_FIELDS = frozenset({
 })
 
 REGISTER_URL_TEMPLATES: Dict[str, str] = {
-    "cz_ico": "https://or.justice.cz/ias/ui/rejstrik-$firma?ico={code}",
+    "cz_ico": "https://or.justice.cz/ias/ui/rejstrik-$firma?ico={code}&jenPlatne=VSECHNY",
     "fr_siren": "https://annuaire-entreprises.data.gouv.fr/entreprise/{code}",
 }
 
@@ -98,6 +98,7 @@ _TRADE_UNION_RE = re.compile(
 )
 _HEALTH_RE = re.compile(
     r"\b(?:nemocnic\w*|sanatori\w*|léčebn\w*|lecebn\w*|poliklinik\w*|klinik\w*|psychiatr\w*|"
+    r"psychosoci\w*|pacient\w*|syndrom\w*|hormon\w*|genetick\w*|onemocn\w*|postižen\w*|postizen\w*|"
     r"zdravotn\w*|lékárn\w*|lekarn\w*|hôpital\w*|hopital\w*|clinique\w*|santé|sante|"
     r"mutuelle\w*|hospital\w*|clinic\w*|medical\s+cent(?:er|re)|health\s+cent(?:er|re)|krankenhaus\w*)\b",
     re.I,

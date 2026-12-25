@@ -576,3 +576,81 @@ def test_org_link_czech_legal_forms_private_records_and_elections(tmp_path: Path
     assert not any("Regionální správa" in o["name"] for o in orgs.values())
 
 
+def test_org_link_backfills_event_year_end_from_ref_and_blocks_psychosocial_health(tmp_path: Path):
+    """Pass 1 stores year_end from structured ref['to'] (including on already-linked events) and widens health screening."""
+    root = tmp_path / "end_ws"
+    (root / "data" / "persons").mkdir(parents=True)
+    (root / "data" / "events" / "by-volume").mkdir(parents=True)
+    (root / "data" / "records").mkdir(parents=True)
+    (root / "data" / "relationships").mkdir(parents=True)
+    write_json_atomic(root / "project.json", {
+        "schema_version": 1, "id": "czdemo2", "locale": "cs", "name": "CZ Demo 2",
+        "root_person_id": "P_LIV", "adapters": ["cz"],
+    })
+    write_json_atomic(root / "data" / "places.json", {"pl_lipa": {"id": "pl_lipa", "name": "Lípa"}})
+    write_json_atomic(root / "data" / "addresses.json", {})
+    write_json_atomic(root / "data" / "volumes.json", {
+        "vol_od": {"id": "vol_od", "archive": "OD", "portal": "od", "title": "OD", "kind": "database"},
+    })
+    write_json_atomic(root / "data" / "documents.json", {})
+    write_json_atomic(root / "data" / "persons" / "0.json", {
+        "P_LIV": {"id": "P_LIV", "slug": "jan-novy", "given_name": "Jan", "surname": "Nový", "full_name": "Jan Nový", "sex": "M", "living_override": True},
+    })
+    write_json_atomic(root / "data" / "records" / "od.json", {
+        "r_ended": {"id": "r_ended", "volume_id": "vol_od", "kind": "membership", "title": "Jan Nový, člen, 1996–2021"},
+        "r_open": {"id": "r_open", "volume_id": "vol_od", "kind": "membership", "title": "Jan Nový, člen, od roku 2013"},
+        "r_psycho": {"id": "r_psycho", "volume_id": "vol_od", "kind": "membership", "title": "Psychosociální péče"},
+        "r_syndrome": {"id": "r_syndrome", "volume_id": "vol_od", "kind": "membership", "title": "Pacientský spolek"},
+    })
+    write_json_atomic(root / "data" / "events" / "by-volume" / "od.json", {
+        "ev_ended": {
+            "id": "ev_ended", "kind": "membership", "status": "accepted",
+            "date": {"iso": "1996-05-01", "year": 1996, "month": 5, "day": 1, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV", "role": "principal"}],
+            "evidence": [{"record_id": "r_ended", "confidence": "prob"}],
+        },
+        "ev_open": {
+            "id": "ev_open", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2013-04-10", "year": 2013, "month": 4, "day": 10, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV", "role": "principal"}],
+            "evidence": [{"record_id": "r_open", "confidence": "prob"}],
+        },
+        "ev_psycho": {
+            "id": "ev_psycho", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2018-01-01", "year": 2018, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV", "role": "principal"}],
+            "evidence": [{"record_id": "r_psycho", "confidence": "prob"}],
+        },
+        "ev_syndrome": {
+            "id": "ev_syndrome", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2019-01-01", "year": 2019, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV", "role": "principal"}],
+            "evidence": [{"record_id": "r_syndrome", "confidence": "prob"}],
+        },
+    })
+    refs_path = tmp_path / "refs_end.json"
+    refs_path.write_text(json.dumps({
+        "r_ended": {"ico": "20000001", "official_name": "Stavba Lípa a.s.", "kind": "Akciová společnost", "seat_municipality": "Lípa", "role": "člen představenstva", "from": "1996-05-01", "to": "2021-08-12"},
+        "r_open": {"ico": "20000002", "official_name": "Most Lípa s.r.o.", "kind": "Společnost s ručením omezeným", "seat_municipality": "Lípa", "role": "jednatel", "from": "2013-04-10", "to": None},
+        "r_psycho": {"ico": "20000003", "official_name": "Spolek pro rozvoj psychosociální péče", "kind": "Spolek", "seat_municipality": "Lípa", "role": "předseda"},
+        "r_syndrome": {"ico": "20000004", "official_name": "Asociace pacientů se vzácným syndromem, z.s.", "kind": "Spolek", "seat_municipality": "Lípa", "role": "člen výboru"},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    # First run links orgs and stores year_end=2021 on ev_ended, leaves ev_open without year_end, blocks both health orgs
+    res = link_open_data_organizations(str(root), str(refs_path), apply=True)
+    assert res["organizations_created"] == 2
+    assert res["skipped"]["sensitive_living"] == 2
+    evs = json.loads((root / "data" / "events" / "by-volume" / "od.json").read_text("utf-8"))
+    assert evs["ev_ended"]["date"]["year_end"] == 2021
+    assert "year_end" not in evs["ev_open"]["date"]
+
+    # Simulate an already-linked event missing year_end: re-running backfills year_end cleanly
+    del evs["ev_ended"]["date"]["year_end"]
+    write_json_atomic(root / "data" / "events" / "by-volume" / "od.json", evs)
+    res2 = link_open_data_organizations(str(root), str(refs_path), apply=True)
+    assert res2["events_updated"] == 1
+    evs2 = json.loads((root / "data" / "events" / "by-volume" / "od.json").read_text("utf-8"))
+    assert evs2["ev_ended"]["date"]["year_end"] == 2021
+
+
+

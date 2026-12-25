@@ -142,6 +142,10 @@ export interface Dictionary {
     personHeading: string;
     mapCaptionPlace: string;
     emptyList: string;
+    sinceYear: string;
+    closedYear: string;
+    closedBadge: string;
+    inLiquidationBadge: string;
   };
   record: {
     headingAll: string;
