@@ -19,7 +19,7 @@ for path in (ROOT, os.path.dirname(os.path.abspath(__file__))):
 import canopy_fixture  # noqa: E402
 import couple_fixture as fx  # noqa: E402
 import organic_fixture  # noqa: E402
-from engine.core.canopy_chart import MOST, STRINGS, layout_canopy, recorded  # noqa: E402
+from engine.core.canopy_chart import MOST, STRINGS, Repeated, layout_canopy, recorded, shared_by_both  # noqa: E402
 from engine.core.charts import render_chart  # noqa: E402
 from engine.core.couple_chart import ChartDoesNotFit  # noqa: E402
 from test_couple_chart import _can_render_pdf, _pdf_boxes  # noqa: E402
@@ -107,6 +107,23 @@ def test_everybody_has_a_name_and_nothing_overlaps(wide, depth):
     assert len([e for i, e in sheet.canvas.family.entries.items() if i in dots]) == len(dots)
 
 
+@pytest.mark.parametrize("depth", (3, 6, 9))
+def test_the_partners_names_stand_on_the_same_side(wide, depth):
+    sheet = layout_canopy(wide[1], wide[2], layout="a0", generations=depth, descendants=3, name_living=True)
+    y = sheet.canvas.got.cy
+    bold = {t.text: t.y - y for t in sheet.pages[0].texts if t.font == "serif" and t.style == "bold"}
+    assert abs(bold["Jules"] - bold["Camille"]) < .01
+
+
+@pytest.mark.parametrize("layout", ("page", "a0"))
+def test_type_never_grows_outwards(tmp_path_factory, layout):
+    _, con, person = organic_fixture.build_workspace(tmp_path_factory.mktemp("full"))
+    sheet = layout_canopy(con, person, layout=layout, name_living=True)
+    con.close()
+    along = [t.size_pt for t in sheet.pages[0].texts if t.rotate]
+    assert max(along) <= max(sheet.canvas.parents_pt, sheet.canvas.floor) + 1e-6
+
+
 def test_nine_generations_hold_six_hundred_people_quickly(wide):
     start = time.time()
     sheet = layout_canopy(wide[1], wide[2], layout="a0", generations=9, descendants=3, name_living=True)
@@ -176,6 +193,17 @@ def test_the_panel_names_everybody_between_the_partner_and_the_shared_couple(wid
     without = layout_canopy(wide[1], wide[2], layout="a0", generations=7, name_living=True, link_panel=False)
     assert without.canvas.link_panel is False and "Le lien entre" not in words(without)
     assert len(without.canvas.repeated) == len(sheet.canvas.repeated)
+
+
+def test_a_couple_reached_through_another_shared_couple_comes_last():
+    def couple(number, *places):
+        return Repeated(number, [], [], [(side, pos.bit_length() - 2, pos) for side, pos in places])
+
+    near = couple(1, ("a", 0b10000), ("b", 0b11000))                        # the parents of 1000 and of 1100
+    above = couple(2, ("a", 0b1011000), ("b", 0b1100000))                   # b reaches them through 110000's parents only
+    far = couple(3, ("a", 0b10110100), ("b", 0b11110100))
+    own = couple(4, ("a", 0b1011100), ("a", 0b1011010))
+    assert [r.number for r in shared_by_both([near, above, far, own])] == [1, 3, 2]
 
 
 def test_repeated_ancestors_are_not_drawn_stronger(wide):

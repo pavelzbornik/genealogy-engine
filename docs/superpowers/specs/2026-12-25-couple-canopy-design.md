@@ -8,6 +8,8 @@ All people in this spec, the mock and the tests are invented.
 
 ![Nine generations](2026-12-25-couple-canopy/mock.png)
 
+Built, with another invented family: [built.png](2026-12-25-couple-canopy/built.png).
+
 [Seven generations](2026-12-25-couple-canopy/mock-7.png), [five generations](2026-12-25-couple-canopy/mock-5.png), and the clickable [preview mock](2026-12-25-couple-canopy/mock.html).
 
 Tier: low. The variant keeps the dots, colours, fonts and paper of the organic charts. The owner saw several rounds of drawings, rejected the ones that put shared ancestors in the centre, and approved this layout.
@@ -28,7 +30,7 @@ Tier: low. The variant keeps the dots, colours, fonts and paper of the organic c
 - Ancestors fill the space above, the left partner's on the left, the right partner's on the right, the father before the mother. One step outwards is one generation.
 - Each line gets room by the number of its ends, measured along the outer edge of the sheet and not by angle. The two partners' shares differ less than their numbers of ancestors do, so a small side does not shrink to a strip.
 - Names and years run along the branch and are never upside down. The type grows when there are few people.
-- Text gives way in this order: the years move to the name's line, the name breaks into given name and surname, the years go, the type shrinks to the floor, further given names go. If a name still has no place, the depth does not fit.
+- Text gives way in this order: the years move to the name's line, the name breaks into given name and surname, the years go, the type shrinks to the floor, further given names go. If a name still has no place, the depth does not fit. The whole sheet uses up to 30% smaller type when that saves enough years.
 - A year is printed only when it is recorded. The canopy never prints "~" with an earliest possible year.
 - Probable links are dashed, unknown parents are open dots, and withheld people follow the rules of the other organic variants.
 
@@ -41,7 +43,7 @@ One straight row per generation with level names, centred under the couple. A de
 - An ancestor couple is marked only when the sheet reaches it on two or more lines. At the last generation drawn, nothing points beyond the sheet.
 - Both partners' shared ancestors and repeats inside one family are marked alike: a small circled number at every place. The couple is drawn in full once, at the place with the lowest number, as today. The other lines end there.
 - A list in the bottom left corner names each number and the generations at which it stands.
-- When the partners share ancestors on the sheet, a panel in the bottom right corner shows how each partner descends from them, person by person. It holds up to three couples, the nearest first. `--no-link-panel` leaves it out. When it has no room, the chart leaves it out and says so in `warnings`.
+- When the partners share ancestors on the sheet, a panel in the bottom right corner shows how each partner descends from them, person by person. It holds up to three couples, the nearest first. A couple that a partner reaches only through another shared couple comes after the others. `--no-link-panel` leaves it out. When it has no room, the chart leaves it out and says so in `warnings`.
 - Nothing about repeated ancestors stands in the centre, and their lines are not drawn stronger.
 
 ## Options

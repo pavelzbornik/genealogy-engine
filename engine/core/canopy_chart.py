@@ -128,6 +128,28 @@ def repeated_ancestors(cards: Sequence[Card], hidden: Callable[[Optional[str]], 
     return out
 
 
+def shared_by_both(repeated: Sequence[Repeated]) -> List[Repeated]:
+    """Those with a place on both sides. A couple that a partner reaches only through another of them comes last,
+    because it says little new about how the partners are related."""
+    both = [r for r in repeated if {side for side, _, _ in r.places} == {"a", "b"}]
+
+    def through_another(r: Repeated) -> bool:
+        others = {pos // 2 for o in both if o is not r for _, _, pos in o.places}
+        for side in ("a", "b"):
+            lines = []
+            for at in (pos // 4 for s, _, pos in r.places if s == side):
+                line = set()
+                while at > 1:
+                    line.add(at)
+                    at //= 2
+                lines.append(bool(line & others))
+            if all(lines):
+                return True
+        return False
+
+    return sorted(both, key=through_another)
+
+
 # Room ------------------------------------------------------------------------------------------------------------
 
 
@@ -282,6 +304,7 @@ class _Canvas:
         self.halos: List[Line] = []
         self.warnings: List[str] = []
         self.years_left_out = 0
+        self.parents_pt = 99.0                              # nobody further out has larger type
         self.least_pt = max(self.floor, 15.5 * self.k ** .6)     # of the ancestors' names
         self.link_panel: Optional[bool] = None
         bottom = self.notes()
@@ -424,7 +447,7 @@ class _Canvas:
     def links(self) -> List[Tuple[Repeated, List[List[Tuple[str, str]]]]]:
         """The couples both partners descend from, with each partner's nearest line as (name, colour group)."""
         out = []
-        for r in self.repeated:
+        for r in shared_by_both(self.repeated):
             lines = []
             for side in ("a", "b"):
                 for _, _, pos in (p for p in r.places if p[0] == side):
@@ -579,29 +602,42 @@ class _Canvas:
             else None
 
     def couple(self) -> None:
-        """The partners' names under their dots, outside the descendants' branches, and the year of the marriage."""
+        """The partners' names at the same place beside their dots, below if it is free, and the year of the marriage."""
+        k, pair = self.k, []
         for center, card in zip(self.family.centers, (self.people.couple.partner_a, self.people.couple.partner_b)):
-            x, y = self.got.spots[center.node]
-            left = center.node == "a2"
             row = self.people.tree.row(card.person_id) or {}
             first, last = _split(center.name, "" if center.withheld else str(row.get("surname") or ""))
-            years = "" if center.withheld else recorded(card.years, self.died)
-            for share in (1.0, .85, .7, .55, .4):
-                size = max(self.floor * 1.1, 20 * self.k * share)
-                rows = [_Row(t, size, "ink", "italic" if center.withheld else "bold", "serif") for t in (first, last) if t]
-                rows += [_Row(years, max(self.floor, size * .6))] if years else []
-                sign = 1 if left else -1
-                spots = [(x + sign * 2 * self.k, y + d * self.k, 1.0 if left else 0.0) for d in (7, 9, 12, 16)]
-                spots += [(x - sign * d * self.k, y + 8 * self.k, 1.0 if left else 0.0) for d in (4, 10, 18)]
-                height = sum(line_height_mm(r.size, 1.0) * 1.04 for r in rows)
-                spots += [(x + sign * 2 * self.k, y - height - d * self.k, 0.0 if left else 1.0) for d in (7, 10)]
-                found = next((b for branches in (True, False) for sx, sy, align in spots
-                              for b in [self.level(rows, sx, sy, align)] if self.fits(b, branches)), None)
-                if found:
-                    self.put(found, halo=True)
+            pair.append((center, first, last, "" if center.withheld else recorded(card.years, self.died)))
+
+        def rows(which: Any, size: float) -> List[_Row]:
+            center, first, last, years = which
+            out = [_Row(t, size, "ink", "italic" if center.withheld else "bold", "serif") for t in (first, last) if t]
+            return out + ([_Row(years, max(self.floor, size * .6))] if years else [])
+
+        def place(which: Any, size: float, dx: float, dy: float, outward: bool, above: bool) -> List[Tuple[_Row, Block]]:
+            x, y = self.got.spots[which[0].node]
+            left, found = which[0].node == "a2", rows(which, size)
+            height = sum(line_height_mm(t.size, 1.0) * 1.04 for t in found)
+            return self.level(found, x + (dx if left else -dx) * k, y - height - dy * k if above else y + dy * k,
+                              1.0 if left == outward else 0.0)
+
+        # Inwards from the dot (`dx`), away from it (`dy`), whether the text runs outwards, and on which side of the bar.
+        spots = [(2, d, True, False) for d in (7, 9, 12, 16)] + [(-d, 8, True, False) for d in (4, 10, 18)]
+        spots += [(2, d, False, True) for d in (7, 10)]
+        for branches, share in ((b, f) for f in (1.0, .85, .7, .55, .4) for b in (True, False)):
+            size = max(self.floor * 1.1, 20 * k * share)
+            for spot in spots:
+                both = [place(which, size, *spot) for which in pair]
+                if all(self.fits(b, branches) for b in both) and \
+                        not any(p.meets(q) for _, p in both[0] for _, q in both[1]):
+                    for blocks in both:
+                        self.put(blocks, halo=True)
                     break
             else:
-                raise _DoesNotFit
+                continue
+            break
+        else:
+            raise _DoesNotFit
         union = self.family.union
         if union and union != "\u00d7":
             size = max(self.floor, 11 * self.k)
@@ -709,6 +745,7 @@ class _Canvas:
                         blocks = self.level(rows, sx, sy, align)
                         if self.fits(blocks, branches):
                             self.put(blocks, halo=True)
+                            self.parents_pt = min(self.parents_pt, size)
                             done = True
                             break
                     if done:
@@ -731,7 +768,8 @@ class _Canvas:
             entry, card = self.family.entries[node.id], self.cards.get(int(node.id[1:]))
             if entry.kind in ("person", "repeat") and card is not None:
                 factor = {3: 1.4, 4: 1.2, 5: 1.08}.get(node.gen, 1.0)
-                if not self.along(node, card, curves[node.id], min(max(top, self.floor), base * factor)):
+                if not self.along(node, card, curves[node.id],
+                                  min(max(top, self.floor), base * factor, max(self.floor, self.parents_pt))):
                     raise _DoesNotFit
             elif entry.kind == "unknown" and entry.texts:       # its open dot is explained, so the words may go
                 self.along(node, Card("unknown", "", 0, name=entry.texts[0][0]), curves[node.id], base, optional=True)
@@ -907,8 +945,8 @@ _PAGE = """
   .bar label { display: flex; gap: 8px; align-items: center; min-height: 44px; }
   [hidden] { display: none !important; }
   #facts { margin: 0; padding: 0 16px 12px; }
-  #view { overflow: auto; margin: 0 16px 16px; height: calc(100vh - 150px); min-height: 260px; background: #FFF; }
-  #sized { position: relative; overflow: hidden; }
+  #view { overflow: auto; margin: 0 16px 16px; height: calc(100vh - 150px); min-height: 260px; }
+  #sized { position: relative; overflow: hidden; margin: 0 auto; }
   #sized .sheet-page { margin: 0; box-shadow: none; position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 """
 _SCRIPT = """
