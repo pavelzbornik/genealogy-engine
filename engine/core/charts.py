@@ -22,7 +22,7 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
   below and their shared descendants. `pedigree`: one person's ancestors as a horizontal tree for print. These
   live in wing_charts, wing_layout and pedigree_layout.
 * The organic variants of `couple`, `bowtie` and `family-bowtie` (`variant="wings"`, `"time"` or `"tree"`, poster or
-  page) draw people as dots on coloured branches. They live in organic_chart and organic_layout.
+  page, `couple` also A3 to A0) draw people as dots on coloured branches. They live in organic_chart and organic_layout.
 * `branch-tree`: everyone born with a lineage's surname, one dot each, with the direct line as the trunk (poster,
   page or A3 to A0, larger paper with more detail). It takes a lineage slug instead of a person. "Who is who" sheets
   follow the tree. `name_living` names living people, for the family only. It lives in branch_chart.
@@ -127,8 +127,9 @@ def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optio
             return f"{_OPTION_FLAGS[option]} does not apply to the {kind} chart. It is used by: {_users(option)}."
     if layout not in spec["layouts"]:
         return (f"The {kind} chart has no {layout!r} layout. Its layouts: {', '.join(spec['layouts'])}.")
-    if variant in ORGANIC and variant in spec.get("variants", ()) and layout not in ("poster", "page"):
-        return f"The {variant} variant of the {kind} chart has no {layout!r} layout. Its layouts: poster, page."
+    organic = [la for la in spec["layouts"] if la != "spread"]
+    if variant in ORGANIC and variant in spec.get("variants", ()) and layout not in organic:
+        return f"The {variant} variant of the {kind} chart has no {layout!r} layout. Its layouts: {', '.join(organic)}."
     if name_living and audience == "shared":
         return "--name-living does not go with --shared: a sheet for others never names living people."
     if kind == "couple":

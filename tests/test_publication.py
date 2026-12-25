@@ -506,6 +506,12 @@ def _poster(report):
     return next(layout for layout in report["layouts"] if layout["id"] == "poster")
 
 
+def test_children_do_not_count_as_ancestor_generations_left_out():
+    report = {"generations": 0, "requested_generations": 7, "recorded_generations": {"a": 0, "b": 0, "descendants": 2}}
+    assert publication.chart_warning_codes(report) == []
+    assert publication.chart_warning_codes({**report, "recorded_generations": {"a": 3}}) == ["generations_limited"]
+
+
 def test_a_poster_that_states_a_shared_rendering_is_clear(tmp_path, fake_renderer, monkeypatch):
     chart = _FakeChart(_STATED)
     monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
@@ -513,7 +519,7 @@ def test_a_poster_that_states_a_shared_rendering_is_clear(tmp_path, fake_rendere
     assert chart.calls == [("I1", "I2", "poster", "fr", "shared")]
     assert sorted(p.name for p in (tmp_path / "p" / "proof").glob("poster*")) == ["poster.pdf"]
     assert report["privacy"]["items"]["poster"] == {"shared_clear": True, "audience": "shared", "clearance": "passed"}
-    assert _poster(report) == {"id": "poster", "product": "poster", "size": "50x70", "trim_mm": [700, 500],
+    assert _poster(report) == {"id": "poster", "product": "poster", "size": "50x70", "style": "cards", "trim_mm": [700, 500],
                                "bleed_mm": 3, "sheets": 1, "warnings": [], "notes": []}
     assert any(f["role"] == "poster" for f in report["files"])
 

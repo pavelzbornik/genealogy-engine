@@ -200,11 +200,13 @@ python -I -X utf8 -m engine --root ./tree export chart couple I12 --variant wing
 | `time` | birth year, an arc every 50 years | two wings |
 | `tree` | birth year, an arc every 50 years | the ancestors rise as a crown |
 
-Four family lines have a colour each: the person's grandparents on the bowtie and the family bowtie, the partners' parents on the couple chart. The surname and the number of known ancestors stand beside each line. A branch is thicker the more lines end in it. Descendants are green. A dashed branch is a probable link. An open dot is a person drawn elsewhere, with the number to look for, or an unknown parent.
+Four family lines have a colour each: the person's grandparents on the bowtie and the family bowtie, the partners' parents on the couple chart. The surname and, when there are several, the number of known ancestors stand beside each line. A branch is thicker the more lines end in it. Descendants are green. A dashed branch is a probable link. An open dot is a person drawn elsewhere, with the number to look for, or an unknown parent.
 
 On the family bowtie the partner stands below the person, as on the boxed one. On the couple chart the partners stand left and right of their marriage, each with their own ancestors, and the children hang between them. Without `--descendants` it draws the children. Other marriages are listed in the footer.
 
-Everyone who may be named has a name, with the years where there is room. A sheet that cannot name everyone shows a generation less, first of ancestors and then of descendants, and the children go last. The search starts from six generations of ancestors on the bowtie and five on the other two, and from three generations of descendants on the family bowtie. An explicit `--generations` that does not fit is refused. The footer says how many recorded relatives are not on the sheet. The variants print as a poster or one A4 page. The couple chart's spread and A sizes keep the boxed drawing.
+Everyone who may be named has a name, with the years where there is room. A sheet that cannot name everyone shows a generation less, first of ancestors and then of descendants, and the children go last. The search starts from seven generations of ancestors on the couple chart (five on A4), six on the bowtie and five on the family bowtie, and from three generations of descendants on the family bowtie. An explicit `--generations` that does not fit is refused. The footer says how many recorded relatives are not on the sheet. The variants print as a poster or one A4 page, and the couple chart also on A3 to A0 with the type floors of its boxed A sizes. The spread keeps the boxed drawing.
+
+On the poster and the A sizes a small family is drawn up to twice as large, as long as everyone keeps a name and no generation is lost. The title, the footer and the margins stay as they are.
 
 On an invented tree without a missing ancestor they reach these depths, ancestors and descendants. Long names and crowded years can cost a generation.
 
@@ -288,7 +290,7 @@ The earlier standalone chart tool had ten styles. Each one maps to an engine kin
 | Butterfly | `bowtie --variant curved` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/butterfly.png) |
 | Bowtie | `bowtie` (`--variant rect`, the default) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/bowtie.png) |
 | Family bowtie | `family-bowtie` (`--with`, `--descendants N`) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/family-bowtie.png) |
-| Organic bowtie, family bowtie and couple chart | `--variant wings`, `time` or `tree` | poster, page | [proofs](superpowers/specs/2026-12-24-organic-butterfly/built.png) |
+| Organic bowtie, family bowtie and couple chart | `--variant wings`, `time` or `tree` | poster, page; couple also a3 to a0 | [proofs](superpowers/specs/2026-12-24-organic-butterfly/built.png) |
 | Pedigree | `pedigree` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/pedigree.png) |
 
 ## Report depths

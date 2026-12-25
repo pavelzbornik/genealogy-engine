@@ -416,6 +416,52 @@ def test_a_resized_poster_shows_nobody_outside_the_book(ged, tmp_path, monkeypat
         assert name not in seen["poster.pdf"], name
 
 
+def test_the_couple_poster_takes_another_style_and_goes_back(ged, couple_proof):
+    out, seen = couple_proof
+    before, was, cards = _hashes(out), _report(out), seen["poster.pdf"]
+    assert _poster(was)["style"] == was["settings"]["poster_style"] == "cards"
+    report = set_couple_poster_size(ged, out, "a1", style="tree")
+    assert (_poster(report)["style"], _poster(report)["trim_mm"]) == ("tree", [841, 594])
+    assert "Thicker branches" in seen["poster.pdf"] and "Thicker branches" not in cards
+    after = _hashes(out)
+    assert {k for k in after if after[k] != before.get(k)} == {"proof/poster.pdf", "proof/report.json", "publish.json"}
+    assert report["privacy"] == was["privacy"] and report == _report(out)
+    # Without a style, another size keeps the one it has.
+    assert _poster(set_couple_poster_size(ged, out, "a3"))["style"] == "tree"
+    assert set_couple_poster_size(ged, out, "50x70", style="cards") == was
+    assert _hashes(out)["proof/poster.pdf"] == before["proof/poster.pdf"]
+
+
+def test_a_proof_can_start_with_a_style(ged, tmp_path, monkeypatch):
+    seen = _fake_renderer(monkeypatch, couple=True)
+    report = build_proof(ged, tmp_path / "book", {"focus": COUPLE, "poster_style": "wings", "poster_size": "a2"})
+    assert (_poster(report)["style"], _poster(report)["trim_mm"]) == ("wings", [594, 420])
+    assert report["privacy"]["items"]["poster"]["shared_clear"] and "Each step outwards" in seen["poster.pdf"]
+    # People outside the book are left out, as on the cards.
+    for name in ("Ben Stoan", "Cora", "Alf"):
+        assert name not in seen["poster.pdf"], name
+
+
+def test_a_proof_from_before_styles_has_cards(ged, couple_proof):
+    out, _ = couple_proof
+    report = _report(out)
+    del report["settings"]["poster_style"], _poster(report)["style"]
+    (out / "proof" / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    assert _poster(set_couple_poster_size(ged, out, "a2"))["style"] == "cards"
+
+
+def test_an_unknown_style_is_a_mistake(ged, couple_proof, tmp_path):
+    out, _ = couple_proof
+    before = _hashes(out)
+    with pytest.raises(ValueError, match="cards, wings, tree"):
+        set_couple_poster_size(ged, out, "a1", style="time")
+    with pytest.raises(ValueError, match="cards, wings, tree"):
+        set_couple_poster_size(ged, out, "a1", style="")
+    with pytest.raises(ValueError, match="cards, wings, tree"):
+        build_proof(ged, tmp_path / "x", {"poster_style": "boxed"})
+    assert _hashes(out) == before
+
+
 @pytest.mark.parametrize("change", ["add", "replace", "remove", "resize"])
 def test_trouble_while_saving_leaves_the_folder_as_it_was(ged, couple_proof, monkeypatch, change):
     out, _ = couple_proof
@@ -460,11 +506,12 @@ def test_a_proof_made_from_a_folder_is_refused_and_not_a_crash(tmp_path, couple_
         assert refused.value.reason == "another_input"
 
 
-def test_the_size_stays_when_the_engine_builds_again(ged, couple_proof, tmp_path):
+def test_size_and_style_stay_when_the_engine_builds_again(ged, couple_proof, tmp_path):
     out, _ = couple_proof
-    set_couple_poster_size(ged, out, "a2")
+    set_couple_poster_size(ged, out, "a2", style="tree")
     saved = json.loads((out / "publish.json").read_text(encoding="utf-8"))
-    assert _poster(build_proof(ged, tmp_path / "again", saved["settings"]))["size"] == "a2"
+    again = _poster(build_proof(ged, tmp_path / "again", saved["settings"]))
+    assert (again["size"], again["style"]) == ("a2", "tree")
 
 
 def test_both_posters_can_change_without_touching_each_other(ged, couple_proof):

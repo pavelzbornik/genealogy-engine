@@ -132,10 +132,13 @@ def _marriages(con: sqlite3.Connection) -> Dict[frozenset, List[Tuple[Optional[i
 
 def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[str] = None,
                       generations: Optional[int] = None, locale: Optional[str] = None, audience: str = "private",
-                      all_unions: bool = False, keep_order: bool = False) -> DescendantChart:
+                      all_unions: bool = False, keep_order: bool = False,
+                      measure: bool = True) -> DescendantChart:
     """Select the descendants of `person` and `partner` (default: the partner with the most shared children), or of
     `person` across all their unions with `all_unions`. `generations` limits the depth below the root (default:
-    everything recorded). `keep_order` keeps `person` as the left partner, as the couple chart chose them."""
+    everything recorded). `keep_order` keeps `person` as the left partner, as the couple chart chose them.
+    Without `measure`, `recorded_generations` goes no deeper than `generations`: finding the recorded depth walks
+    the whole tree."""
     if audience not in AUDIENCES:
         raise ValueError(f"audience must be one of {', '.join(AUDIENCES)}")
     limit = MAX_GENERATIONS if generations is None else generations
@@ -353,7 +356,7 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
     # depth.
     drawn_depth = root.depth()
     recorded = drawn_depth
-    if limit < MAX_GENERATIONS and any(n.hidden for n in root.walk()):
+    if measure and limit < MAX_GENERATIONS and any(n.hidden for n in root.walk()):
         recorded = build_descendants(con, person, None if all_unions else partner, locale=loc, audience=audience,
                                      all_unions=all_unions, keep_order=True).recorded_generations
     return DescendantChart(

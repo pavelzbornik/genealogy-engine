@@ -2,7 +2,8 @@
 
 name_choices(path, focus)               the names of the subject's own line, and every spelling in the file
 set_name_poster(path, out_dir, choice)  draw the name's poster and its "Who is who" beside the book, or remove them
-set_couple_poster_size(path, out_dir, size)  draw the couple's poster again on other paper
+set_couple_poster_size(path, out_dir, size, style)  draw the couple's poster again on other paper or in
+                                                    another style
 
 The book holds only the chosen line, so the name's poster is drawn from the whole input in a workspace of its own. Nothing
 else in the proof changes. The engine never decides that two spellings are one family: the owner ticks them.
@@ -22,8 +23,8 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence
 from .branches import fold, is_bearer
 from .import_gedcom import _restricts, parse_gedcom
 from .pdf_facts import pdf_facts
-from .publication import (POSTER_SIZES, REPRODUCIBLE_EPOCH, _attr, _file_entry, _package_reader, _sha256, _shared_clearance,
-                          load_publishing_settings)
+from .publication import (POSTER_SIZES, POSTER_STYLES, REPRODUCIBLE_EPOCH, _attr, _file_entry, _package_reader, _sha256,
+                          _shared_clearance, load_publishing_settings)
 from .publication_privacy import SharedEditionBlocked
 from .publication_select import _parents, filter_gedcom, select_people
 
@@ -286,9 +287,10 @@ def _redact(report: Dict[str, Any]) -> None:
 
 # --- the couple poster --------------------------------------------------------------------------------------------
 
-def set_couple_poster_size(path: Any, out_dir: Any, size: str) -> Dict[str, Any]:
-    """Draw the couple poster of the finished proof in out_dir again in this size, with the people of the book. Raises
-    PosterRefused, with the folder unchanged, when it cannot be drawn."""
+def set_couple_poster_size(path: Any, out_dir: Any, size: str, style: Optional[str] = None) -> Dict[str, Any]:
+    """Draw the couple poster of the finished proof in out_dir again in this size and style, with the people of the
+    book. Without a style it keeps the one it has. Raises PosterRefused, with the folder unchanged, when it cannot be
+    drawn."""
     from .db import connect_db, sync_db
     from .gedcom_fidelity import import_text
     from .publication import _draw_couple_poster
@@ -299,6 +301,10 @@ def set_couple_poster_size(path: Any, out_dir: Any, size: str) -> Dict[str, Any]
     out = Path(out_dir).resolve()
     report = _report(out)
     settings = report["settings"]
+    if style is None:
+        style = settings.get("poster_style") or "cards"
+    if style not in POSTER_STYLES:
+        raise ValueError(f"A couple poster is one of: {', '.join(POSTER_STYLES)}.")
     if not any(f["role"] == "poster" for f in report["files"]) or settings["anchor"] is None:
         raise PosterRefused("no_poster", "This proof has no couple poster.")
     with _workshop(path, out, report) as work:
@@ -312,16 +318,17 @@ def set_couple_poster_size(path: Any, out_dir: Any, size: str) -> Dict[str, Any]
         drawn: Dict[str, Any] = {"layouts": [], "decisions": [], "files": []}
         con = connect_db(db_path, read_only=True)
         try:
-            clearance = _draw_couple_poster(con, ws, work, work, drawn, settings["partners"], settings["language"], size)
+            clearance = _draw_couple_poster(con, ws, work, work, drawn, settings["partners"], settings["language"], size,
+                                            style)
         finally:
             con.close()
         if clearance is None:
             blocked = drawn["layouts"][0]["reason"] == "chart_blocked"
             raise PosterRefused("blocked" if blocked else "does_not_fit", drawn["decisions"][0]["message"])
         _enter(report, drawn, clearance)
-        settings["poster_size"] = size
+        settings["poster_size"], settings["poster_style"] = size, style
         saved = load_publishing_settings(out)
-        saved["settings"] = dict(saved.get("settings") or {}, poster_size=size)
+        saved["settings"] = dict(saved.get("settings") or {}, poster_size=size, poster_style=style)
         return _save(out, work, report, saved, new=("poster.pdf",))
 
 

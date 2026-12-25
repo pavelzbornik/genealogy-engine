@@ -382,8 +382,10 @@ class _Sheet:
         self.arcs = [((cx, cy), ring.r * scale) for ring in drawing.rings]
         self.area = area
 
-    def finish(self, names: bool) -> None:
-        """Name the dots where there is room, then draw the rings, which stop where a text stands."""
+    def finish(self, names: bool, thorough: bool = False) -> None:
+        """Name the dots where there is room, then draw the rings, which stop where a text stands. `thorough` tries the
+        names that found no place again, and keeps their hairlines off other people's branches unless that costs a
+        name."""
         plate, fmt, f = self.plate, self.fmt, self.f
         if names and self.dots:
             lh = line_height_mm(fmt.min_pt, 1.0)
@@ -396,10 +398,18 @@ class _Sheet:
                 free.take(t.x - margin, t.y, t.box.right + margin, t.box.bottom)
             sans = family_for(plate.fonts["sans"])
             people = self.inputs.people
-            for name in branch_names.place(
-                    branch_names.asks(self.tree, people, self.dots, self.hidden, self.withheld, f.detail), free,
-                    self.dots, lambda text, size, bold: width_mm(text, sans, size, "bold" if bold else "regular"),
-                    lambda size: line_height_mm(size, 1.0), fmt.min_pt, f.key):
+            def place(**how: Any) -> List[branch_names.Name]:
+                return branch_names.place(
+                    branch_names.asks(self.tree, people, self.dots, self.hidden, self.withheld, f.detail),
+                    free, self.dots,
+                    lambda text, size, bold: width_mm(text, sans, size, "bold" if bold else "regular"),
+                    lambda size: line_height_mm(size, 1.0), fmt.min_pt, f.key, **how)
+
+            placed = place(retry=thorough)
+            if thorough:
+                tidy = place(retry=True, branches=[line.points for line in plate.lines])
+                placed = tidy if len(tidy) >= len(placed) else placed
+            for name in placed:
                 color = _mix(self.colors[name.ask.group], "#000000", .6)
                 for text, x, y, bold in name.lines:
                     plate.add_text(text, x, y, "sans", name.size, color,
@@ -698,7 +708,7 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
                               share)
             except Fit:
                 continue
-            made.finish(names)
+            made.finish(names, thorough=separate_list)
             pages = [made.plate.page()]
             listed = _List(made, title, surname, notes, _LIST_PLATE if separate_list else None).pages() if names else []
             if not separate_list:

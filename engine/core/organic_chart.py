@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -23,7 +23,7 @@ from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, small_tree_warn
 from .chart_text import PT_MM, family_for, line_height_mm, width_mm
 from .couple_chart import (Card, ChartDoesNotFit, _hidden_events, _Tree, build_couple_chart, chart_strings,
                            children_label)
-from .couple_layout import Box, Line, Sheet, _fonts
+from .couple_layout import PAPER, Box, Line, Page, Sheet, _fonts
 from .couple_render import _mix
 from .descendant_layout import PlateChart, desc_strings
 from .descendants import DCard, DescendantChart, DNode, _descendants, build_descendants, choose_partner
@@ -36,7 +36,12 @@ _COLORS = {"line": COLORS["line"], "desc": BRANCH_COLORS[4],
            **{f"g{i}": BRANCH_COLORS[c] for i, c in enumerate((1, 0, 2, 5))}}
 _WITHHELD, _UNKNOWN = "#B9AB97", "#9E958A"
 _TINT = .62                     # how strong a branch is against the paper
-_MOST = {"bowtie": 6, "family-bowtie": 5, "couple": 5}          # ancestor generations tried first
+# More than any sheet can hold. The file may come from a stranger, and trying such a tree takes very long.
+_MAX_NAME, _MAX_RELATIVES = 300, 60
+# How much larger than usual a small family is drawn, tried one after the other while everyone keeps a name.
+_GROWTH = (1.0, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0)
+# Ancestor generations tried first. The couple goes back as far as on its boxed poster when the line is thin enough.
+_MOST = {"bowtie": 6, "family-bowtie": 5, "couple": 7}
 
 STRINGS: Dict[str, Dict[str, str]] = {
     "en": {
@@ -488,7 +493,9 @@ class _Attempt:
             airy.take(x - r - 7 * k, y - r - 3 * k, x + r + 7 * k, y + r + 3 * k)
         largest = 24.0 if self.family.kind == "bowtie" else 22.0
         largest *= 1 if fmt.name == "poster" else .52
-        wanted = [(ln.group, ln.surname, _count(s, "known", ln.known)) for ln in self.family.lines]
+        # The count of a single ancestor would only repeat the name beside it.
+        wanted = [(ln.group, ln.surname, _count(s, "known", ln.known) if ln.known > 1 else "")
+                  for ln in self.family.lines]
         if self.family.below[0]:
             wanted.append(("desc", *self.family.below))
         for group, title, text in wanted:
@@ -499,7 +506,7 @@ class _Attempt:
             for share in (1.0, .85, .7, .55):
                 size = max(fmt.min_pt, largest * share)
                 w = max(plate.measure(title, "serif", size), plate.measure(text, "sans", fmt.min_pt))
-                h = line_height_mm(size) + line_height_mm(fmt.min_pt)
+                h = line_height_mm(size) + (line_height_mm(fmt.min_pt) if text else 0)
                 spot = nearest_spot(airy, w, h, own, others) or nearest_spot(coarse, w, h, own, others)
                 if spot is not None:
                     break
@@ -507,10 +514,12 @@ class _Attempt:
                 self.unnamed.append(f"line {group}")
                 continue
             x, y = spot
-            for free in (coarse, airy):
-                free.take(x, y, x + w, y + h)
+            for free in (coarse, airy):             # with room around it, or two surnames read as one name
+                free.take(x - 4 * k, y - 2 * k, x + w + 4 * k, y + h + 2 * k)
             plate.add_text(title, x + w / 2, y, "serif", size, _mix(_COLORS[group], "#000000", .72), anchor="middle")
-            plate.add_text(text, x + w / 2, y + line_height_mm(size), "sans", fmt.min_pt, "ink-soft", anchor="middle")
+            if text:
+                plate.add_text(text, x + w / 2, y + line_height_mm(size), "sans", fmt.min_pt, "ink-soft",
+                               anchor="middle")
         self.coarse = coarse
 
     def arcs(self) -> None:
@@ -530,15 +539,61 @@ class _Attempt:
                            for run in visible_runs(arc.points, boxes, self.body, clear)]
 
 
+def _format(layout: str, growth: float = 1.0) -> Tuple[PlateFormat, float]:
+    """The sheet to lay a chart out on, and the scale to print it at. The A sizes are the poster drawn for other paper,
+    and a family that grows is laid out on less room and printed larger. The type floor is that of the paper. Title,
+    footer and margins come out the same whatever the growth."""
+    fmt = PLATE_FORMATS["poster" if layout in PAPER else layout]
+    if layout not in PAPER and growth == 1.0:
+        return fmt, 1.0
+    width, height, floor = PAPER.get(layout, (fmt.width, fmt.height, fmt.min_pt))
+    paper = min(width / fmt.width, height / fmt.height)
+    scale = paper * growth
+
+    def frame(pt: float) -> float:
+        return max(pt / growth, floor / scale)
+    return replace(fmt, width=width / scale, height=height / scale, margin=fmt.margin / growth, min_pt=floor / paper,
+                   title_pt=fmt.title_pt / growth, title_min=fmt.title_min / growth,
+                   subtitle_pt=frame(fmt.subtitle_pt), caption_pt=frame(fmt.caption_pt), label_pt=frame(fmt.label_pt),
+                   family_pt=frame(fmt.family_pt), rule_pt=fmt.rule_pt / growth), scale
+
+
+def _printed(page: Page, scale: float) -> Page:
+    """The page at the size it is printed."""
+    def line(ln: Line) -> Line:
+        return replace(ln, points=[(x * scale, y * scale) for x, y in ln.points], width_pt=ln.width_pt * scale,
+                       dash=(ln.dash[0] * scale, ln.dash[1] * scale) if ln.dash else None)
+
+    return replace(page, trim_w=round(page.trim_w * scale), trim_h=round(page.trim_h * scale),
+                   safe=_scale_box(page.safe, scale),
+                   texts=[replace(t, x=t.x * scale, y=t.y * scale, w=t.w * scale, h=t.h * scale,
+                                  size_pt=t.size_pt * scale, tracking=t.tracking * scale) for t in page.texts],
+                   lines=[line(ln) for ln in page.lines], rules=[line(ln) for ln in page.rules],
+                   dots=[(x * scale, y * scale, r * scale, color) for x, y, r, color in page.dots])
+
+
+def _scale_box(b: Box, scale: float) -> Box:
+    return Box(b.x * scale, b.y * scale, b.w * scale, b.h * scale)
+
+
+def _printed_name(name: branch_names.Name, scale: float) -> branch_names.Name:
+    ask = name.ask
+    return replace(name, ask=replace(ask, x=ask.x * scale, y=ask.y * scale, r=ask.r * scale),
+                   box=_scale_box(name.box, scale), size=name.size * scale, distance=name.distance * scale,
+                   lines=[(text, x * scale, y * scale, bold) for text, x, y, bold in name.lines],
+                   leader=(name.leader[0] * scale, name.leader[1] * scale) if name.leader else None)
+
+
 def _missing(sheet: _Attempt) -> int:
     return len(sheet.unnamed)
 
 
-def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, patient: bool) -> Optional[_Attempt]:
+def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, patient: bool,
+         attempts: Optional[int] = None) -> Optional[_Attempt]:
     """The first attempt with every name, or None. Unless `patient`, a depth far from fitting is given up at once.
     Whoever found no place most often chooses first in the next one."""
     left_out: Counter = Counter()
-    for n, tune in enumerate(tunes(bool(family.down and family.down.kids))):
+    for n, tune in enumerate(tunes(bool(family.down and family.down.kids))[:attempts]):
         try:
             sheet = _Attempt(family, fmt, theme, shape, tune, left_out)
         except Fit:
@@ -559,8 +614,8 @@ class _Selection:
     """Everybody the chart may draw, and the family it draws at a given depth."""
 
     def __init__(self, con: sqlite3.Connection, kind: str, person: str, partner: Optional[str], shape: str,
-                 generations: int, descendants: int, locale: Optional[str], audience: str):
-        self.con, self.kind, self.shape = con, kind, shape
+                 generations: int, descendants: int, locale: Optional[str], audience: str, measure: bool = True):
+        self.con, self.kind, self.shape, self.measure = con, kind, shape, measure
         self.shared = audience == "shared"
         self.tree = _Tree(con)
         self.couple = None
@@ -569,6 +624,7 @@ class _Selection:
             if partner is None:
                 raise ValueError(f"{person} has no {'publishable ' if self.shared else ''}partner. Pass the partner "
                                  "explicitly.")
+        self.refuse_extremes(person, partner)
         if kind == "couple":
             chart: Any = build_couple_chart(con, person, partner, generations=generations, locale=locale,
                                             audience=audience)
@@ -582,17 +638,30 @@ class _Selection:
         self.locale, self.audience = chart.locale, audience
         self.pair = (self.roots[0], self.roots[1] if self.couple else partner)
         self.below: Dict[int, DescendantChart] = {}
+        self.all_below: Optional[Set[str]] = None
         self.depth_down = 0
         if kind != "bowtie":
             self.depth_down = min(descendants, self.select(descendants).generations)
         # An empty slot at the end of a line is not drawn, so it is no generation either.
         self.depth_up = max([c.gen for c in chart.ancestors if c.kind != "blank"] + [0])
 
+    def refuse_extremes(self, person: str, partner: Optional[str]) -> None:
+        """Before any work: names, children or marriages beyond what a sheet can hold."""
+        longest = self.con.execute("SELECT max(max(length(given_name), length(surname), length(full_name))) "
+                                   "FROM persons").fetchone()[0] or 0
+        pair = [p for p in (person, partner) if p]
+        near = {*pair, *(kid for p in pair for kid in self.tree.children.get(p, ()))}
+        most = max(len(found.get(p, ())) for p in near for found in (self.tree.children, self.tree.partners))
+        if longest > _MAX_NAME or most > _MAX_RELATIVES:
+            raise ChartDoesNotFit(f"The tree has a name over {_MAX_NAME} characters, or someone with over "
+                                  f"{_MAX_RELATIVES} children or partners. That is more than any sheet holds.")
+
     def select(self, depth: int) -> DescendantChart:
         """The couple's descendants, selected anew for each depth so that references stay on the sheet."""
         if depth not in self.below:
             self.below[depth] = build_descendants(self.con, self.pair[0], self.pair[1], generations=depth,
-                                                  locale=self.locale, audience=self.audience, keep_order=True)
+                                                  locale=self.locale, audience=self.audience, keep_order=True,
+                                                  measure=self.measure)
         return self.below[depth]
 
     def given(self, pid: Optional[str]) -> str:
@@ -686,10 +755,13 @@ class _Selection:
 
     def descendants_of_the_couple(self) -> Set[str]:
         """Everyone recorded below this marriage whom the chart may draw."""
+        if self.all_below is not None:
+            return self.all_below
         found: Set[str] = set()
         for kid in self.tree.children.get(self.pair[0], set()) & self.tree.children.get(self.pair[1] or "", set()):
             if not is_withheld(self.tree.row(kid) or {}):
                 found |= {kid} | _descendants(self.tree, kid, self.shared)
+        self.all_below = found
         return found
 
     def notes(self, shown: Sequence[Card], dchart: Optional[DescendantChart], build: _Builder, root: Node,
@@ -746,28 +818,40 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
                    theme: Optional[str] = None, locale: Optional[str] = None, audience: str = "private") -> Sheet:
     """Lay one organic variant out at final size, as deep as every name has a place. An explicit `generations` that
     does not fit raises ChartDoesNotFit; the descendants then lose generations, as on the boxed charts."""
-    want = generations or _MOST[kind]
+    want = generations or (5 if kind == "couple" and layout == "page" else _MOST[kind])
     want_down = descendants or (3 if kind == "family-bowtie" else 1)
-    selection = _Selection(con, kind, person, partner, shape, want, want_down, locale, audience)
-    fmt, up, down = PLATE_FORMATS[layout], selection.depth_up, selection.depth_down
+    # The children alone say nothing about the depth below them, and measuring it walks the whole tree.
+    selection = _Selection(con, kind, person, partner, shape, want, want_down, locale, audience,
+                           measure=kind != "couple" or descendants is not None)
+    up, down = selection.depth_up, selection.depth_down
+    fmt, scale = _format(layout)
+    floor = f"{fmt.min_pt * scale:g}"
     for u, d in _depths(up, down, generations is not None):
         family, facts = selection.family(u, d)
         made = _fit(family, fmt, theme, shape, patient=generations is not None)
         if made is None:
             continue
+        for growth in _GROWTH[1:] if kind == "couple" and layout != "page" else ():
+            larger, larger_scale = _format(layout, growth)
+            grown = _fit(family, larger, theme, shape, patient=False, attempts=6)
+            if grown is None:
+                break
+            made, fmt, scale = grown, larger, larger_scale
         chart = selection.chart
         warnings = list(chart.warnings)
         for drawn, asked, what in ((u, up, "ancestor generations"), (d, down, "generations of descendants")):
             if drawn < asked:
                 warnings.append(f"Showing {drawn} of the {asked} {what} so that everyone has a name of at least "
-                                f"{fmt.min_pt} pt.")
-        page = made.plate.page()
-        sheet = Sheet(fmt.name, [page], (int(fmt.width), int(fmt.height)), fmt.bleed, u,
+                                f"{floor} pt.")
+        laid_out = made.plate.page()
+        page = laid_out if scale == 1.0 else _printed(laid_out, scale)
+        sheet = Sheet(layout, [page], (round(page.trim_w), round(page.trim_h)), fmt.bleed, u,
                       min(t.size_pt for t in page.texts),
                       PlateChart(family.header[0], selection.locale, chart.project_name, audience), _fonts(theme),
-                      warnings + small_tree_warnings(fmt, [page]))
+                      warnings + small_tree_warnings(fmt, [laid_out]))
         entries = family.entries.values()
-        sheet.unnamed, sheet.placed = made.unnamed, made.names
+        sheet.unnamed = made.unnamed
+        sheet.placed = made.names if scale == 1.0 else [_printed_name(n, scale) for n in made.names]
         sheet.descendant_generations = d
         sheet.requested = (want, want_down)
         sheet.continued = facts["continued"]
@@ -776,8 +860,8 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
         sheet.names = [p.name for p in [*entries, *made.printed] if p.person_id]
         return sheet
     raise ChartDoesNotFit(f"{up} ancestor generations do not fit the {layout} {kind} ({shape}) with a name of at least "
-                          f"{fmt.min_pt} pt for everyone. Use fewer --generations"
-                          + (" or the poster layout." if layout != "poster" else "."))
+                          f"{floor} pt for everyone. Use fewer --generations"
+                          + (" or the poster layout." if layout == "page" else "."))
 
 
 def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: str, partner: Optional[str],
@@ -801,7 +885,8 @@ def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: st
     paths = write_chart(sheet, out_path, theme=theme, check=check)
     recorded, extra, cycles = dict(selection.recorded), {}, list(getattr(chart, "cycles", []))
     if dchart is not None:
-        recorded["descendants"] = dchart.recorded_generations
+        if selection.measure:
+            recorded["descendants"] = dchart.recorded_generations
         extra = {"descendant_generations": sheet.descendant_generations,
                  "requested_descendant_generations": sheet.requested[1], "merged_unions": dchart.merged_unions}
         cycles += [c for c in dchart.cycles if c not in cycles]
@@ -811,7 +896,7 @@ def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: st
         "recorded_generations": recorded, "numbering": chart.numbering, **extra,
         "audience": audience, "clearance": [] if audience == "shared" else None,
         "people_shown": len(sheet.shown), "continued": sheet.continued, "withheld": privacy["withheld"],
-        "privacy": privacy, "warnings": list(sheet.warnings), "min_pt": sheet.min_pt,
+        "privacy": privacy, "warnings": list(sheet.warnings), "min_pt": round(sheet.min_pt, 2),
         "print": {"trim_mm": list(sheet.trim_mm), "bleed_mm": sheet.bleed_mm, "pages": len(sheet.pages),
                   "pdf": paths["pdf"]},
         "cycles": cycles,

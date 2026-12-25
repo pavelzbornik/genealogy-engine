@@ -281,6 +281,32 @@ def test_the_separate_list_is_legible_inside_its_margins(family, audience):
             assert 10 - .01 <= t.y and t.y + t.h <= 287.01
 
 
+@pytest.mark.parametrize("layout", ["poster", "a3"])
+def test_a_sheet_with_its_own_list_names_at_least_as_many(family, layout):
+    plain, thorough = lay(family, layout), lay(family, layout, separate_list=True)
+    assert len(plain.named) <= len(thorough.named)
+
+
+def test_only_a_sheet_with_its_own_list_places_names_thoroughly(family, monkeypatch):
+    from engine.core import branch_names
+
+    asked, place = {}, branch_names.place
+
+    def spied(*args, **how):
+        found = place(*args, **how)
+        if how.get("branches"):
+            found = found[9:]                       # tidier lines that cost names
+        asked[how.get("retry", False), bool(how.get("branches"))] = len(found)
+        return found
+    monkeypatch.setattr(branch_names, "place", spied)
+    lay(family, "poster")
+    assert set(asked) == {(False, False)}
+    asked.clear()
+    full = lay(family, "poster", separate_list=True)
+    assert set(asked) == {(True, False), (True, True)}
+    assert len(full.named) == asked[True, False] > asked[True, True]
+
+
 def test_the_separate_list_takes_as_many_pages_as_it_needs(family, monkeypatch):
     from dataclasses import replace
 
