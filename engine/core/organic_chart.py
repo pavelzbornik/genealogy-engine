@@ -512,8 +512,8 @@ class _Attempt:
                 self.unnamed.append(f"line {group}")
                 continue
             x, y = spot
-            for free in (coarse, airy):
-                free.take(x, y, x + w, y + h)
+            for free in (coarse, airy):             # with room around it, or two surnames read as one name
+                free.take(x - 4 * k, y - 2 * k, x + w + 4 * k, y + h + 2 * k)
             plate.add_text(title, x + w / 2, y, "serif", size, _mix(_COLORS[group], "#000000", .72), anchor="middle")
             if text:
                 plate.add_text(text, x + w / 2, y + line_height_mm(size), "sans", fmt.min_pt, "ink-soft",

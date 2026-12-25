@@ -34,14 +34,22 @@ def assert_fits(sheet, layout):
     assert sheet.unnamed == [] and sheet.min_pt == min(t.size_pt for t in page.texts)
     _assert_clean(sheet, floor - .01)
     assert_owners_are_clear(sheet)
+    surnames = [t for t in page.texts if t.font == "serif" and t.color.startswith("#")]
+    for n, a in enumerate(surnames):                # two of them side by side read as one name
+        for b in surnames[n + 1:]:
+            gap = max(b.x - a.box.right, a.x - b.box.right, b.y - a.box.bottom, a.y - b.box.bottom)
+            assert gap > .3 * a.h, (a.text, b.text)
     for x, y, r, _ in page.dots:
         assert page.safe.x <= x - r and x + r <= page.safe.right and page.safe.y <= y - r and y + r <= page.safe.bottom
 
 
 @pytest.mark.parametrize("shape", STYLES)
 @pytest.mark.parametrize("layout", list(PAPER))
-def test_every_size_is_legible_and_clean(fr, layout, shape):
+def test_every_size_is_legible_and_clean(fr, tmp_path, layout, shape):
     assert_fits(couple(fr[1], fid(fr[1], "A"), shape, layout), layout)
+    _, con, ids = fx.build_tiny_workspace(tmp_path)
+    assert_fits(couple(con, ids["Jean"], shape, layout), layout)
+    con.close()
 
 
 @pytest.mark.parametrize("layout,least", [("a3", 4), ("a2", 4), ("poster", 4), ("a1", 4), ("a0", 5)])
@@ -52,32 +60,54 @@ def test_a_full_tree_fits_every_size(full, shape, layout, least):
     assert sheet.generations >= least
 
 
-@pytest.mark.parametrize("shape", STYLES)
-def test_a_long_line_goes_as_far_back_as_on_the_cards(tmp_path, shape):
-    """Eight generations of one line: few people, so nothing keeps them off the sheet."""
+# Henri La Vergne, his fathers and their wives. Nothing is known about his wife's parents.
+LINE = [("Henri /La Vergne/", 1897, 1967, "Marguerite /Faucher/", 1899, 1965),
+        ("Martial /La Vergne/", 1869, 1920, "Marguerite /Coudert/", 1868, 1934),
+        ("François /La Vergne/", 1838, 1895, "Françoise /Faucher/", 1838, 1904),
+        ("Pierre /La Vergne/", 1807, 1876, "Berthe /Vialle/", 1812, 1878),
+        ("Joseph /Lavergne/", 1782, 1851, "Marie /Peyrat/", 1782, 1848),
+        ("René /Lavergne/", 1755, 1803, "Marie /Peyrat/", 1756, 1822),
+        ("Guillaume /Lavergne/", 1727, 1803, "Louise /Roubaud/", 1725, 1791),
+        ("Pierre /Lavergne/", 1702, 1768, "Yvonne /Teyssier/", 1707, 1773)]
+
+
+@pytest.fixture(scope="module")
+def line(tmp_path_factory):
+    """Eight generations of one line with few people beside it."""
     from engine.core.db import connect_db, default_db_path
     from engine.core.import_gedcom import import_gedcom_to_workspace
     from engine.core.scaffold import init_workspace
 
-    people = [f"0 @I{n}@ INDI\n1 NAME Adam{'abcdefghi'[n]} /Pradel/\n1 SEX M\n1 BIRT\n2 DATE {1900 - 30 * n}\n"
-              f"1 DEAT\n2 DATE {1960 - 30 * n}\n1 FAMS @F{n}@\n" + (f"1 FAMC @F{n + 1}@\n" if n < 8 else "")
-              for n in range(9)]
-    wife = "0 @W@ INDI\n1 NAME Berthe /Vialle/\n1 SEX F\n1 BIRT\n2 DATE 1902\n1 DEAT\n2 DATE 1970\n1 FAMS @F0@\n"
-    families = ["0 @F0@ FAM\n1 HUSB @I0@\n1 WIFE @W@\n"] + \
-        [f"0 @F{n}@ FAM\n1 HUSB @I{n}@\n1 CHIL @I{n - 1}@\n" for n in range(1, 9)]
-    ged, root = tmp_path / "t.ged", tmp_path / "w"
-    ged.write_text("0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n" + "".join(people) + wife + "".join(families)
-                   + "0 TRLR\n", encoding="utf-8")
-    init_workspace(str(root), project_id="line", name="Pradel", locale="en")
-    import_gedcom_to_workspace(str(ged), str(root), root_person="Adama Pradel")
-    con = connect_db(default_db_path(str(root)))
-    person = con.execute("SELECT id FROM persons WHERE given_name = 'Adama'").fetchone()[0]
-    for layout in PAPER:
-        cards = render_chart(con, str(root), str(tmp_path / "c.html"), "couple", person, layout=layout, audience="shared")
-        sheet = couple(con, person, shape, layout)
-        assert_fits(sheet, layout)
-        assert sheet.generations >= cards["generations"] >= 6, layout
+    def person(key, sex, name, born, died, links):
+        return (f"0 @{key}@ INDI\n1 NAME {name}\n1 SEX {sex}\n1 BIRT\n2 DATE {born}\n1 DEAT\n2 DATE {died}\n"
+                + "".join(f"1 {link}\n" for link in links))
+
+    out = ["0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n"]
+    for n, (man, born, died, wife, wife_born, wife_died) in enumerate(LINE):
+        parents = [f"FAMC @F{n + 1}@"] if n + 1 < len(LINE) else []
+        out += [person(f"H{n}", "M", man, born, died, [f"FAMS @F{n}@", *parents]),
+                person(f"W{n}", "F", wife, wife_born, wife_died, [f"FAMS @F{n}@"]),
+                f"0 @F{n}@ FAM\n1 HUSB @H{n}@\n1 WIFE @W{n}@\n"
+                + (f"1 CHIL @H{n - 1}@\n" if n else "1 CHIL @C1@\n1 CHIL @C2@\n")]
+    out += [person("C1", "M", "Lucien /La Vergne/", 1924, 2004, ["FAMC @F0@"]),
+            person("C2", "F", "Marie /La Vergne/", 1927, 1989, ["FAMC @F0@"]), "0 TRLR\n"]
+    base = tmp_path_factory.mktemp("line")
+    (base / "t.ged").write_text("".join(out), encoding="utf-8")
+    init_workspace(str(base / "w"), project_id="line", name="La Vergne", locale="en")
+    import_gedcom_to_workspace(str(base / "t.ged"), str(base / "w"), root_person="Henri La Vergne")
+    con = connect_db(default_db_path(str(base / "w")))
+    yield base / "w", con, con.execute("SELECT id FROM persons WHERE given_name = 'Henri'").fetchone()[0]
     con.close()
+
+
+@pytest.mark.parametrize("layout", list(PAPER))
+@pytest.mark.parametrize("shape", STYLES)
+def test_a_long_line_goes_as_far_back_as_on_the_cards(line, tmp_path, shape, layout):
+    root, con, person = line
+    cards = render_chart(con, str(root), str(tmp_path / "c.html"), "couple", person, layout=layout, audience="shared")
+    sheet = couple(con, person, shape, layout)
+    assert_fits(sheet, layout)
+    assert sheet.generations >= cards["generations"] >= 6
 
 
 def name_size(sheet, text):
