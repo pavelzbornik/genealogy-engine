@@ -196,6 +196,22 @@ export function privateRecordIds(dbPath?: string): Set<string> {
   ), dbPath);
 }
 
+/** Ids of records whose scans/crops must stay out of static builds (private records plus hidden sensitive-org records). */
+export function hiddenRecordMediaIds(dbPath?: string): Set<string> {
+  return withDb((db) => {
+    const cfg = getProjectConfigFromDb(db);
+    const out = new Set<string>();
+    const rows = db.prepare('SELECT id, private FROM records ORDER BY id').all() as Array<{ id: string; private: number }>;
+    for (const r of rows) {
+      const rid = String(r.id);
+      if (Number(r.private) || isRecordHiddenBySensitiveOrg(db, rid, cfg)) {
+        out.add(rid);
+      }
+    }
+    return out;
+  }, dbPath);
+}
+
 /** Whether a file under crops/ or sources/ (vyrezy/, zdroje/) belongs to a private record, so the media handlers must not serve it. */
 export function isPrivateRecordMedia(relPath: string, dbPath?: string): boolean {
   const id = mediaRecordId(relPath);
@@ -465,12 +481,8 @@ export function isRecordHiddenBySensitiveOrg(db: DatabaseSync, recordId: string,
     WHERE ee.record_id = ? AND e.status <> 'superseded'
   `).all(recordId) as Array<{ id: string; organization_id?: string | null; sensitive_category?: string | null }>;
   if (evRows.length === 0) return false;
+  let hasHiddenLivingSensEv = false;
   for (const ev of evRows) {
-    const cat = normalizeSensitiveCategory(ev.sensitive_category);
-    if (!ev.organization_id || !cat || !hiddenCats.has(cat)) {
-      return false;
-    }
-    // Sensitive hidden org: hidden only if every participant is living (no dead participant).
     const parts = db.prepare(`
       SELECT COALESCE(pc.is_living, 1) AS is_living
       FROM event_participants ep
@@ -479,11 +491,13 @@ export function isRecordHiddenBySensitiveOrg(db: DatabaseSync, recordId: string,
     `).all(String(ev.id)) as Array<{ is_living: number }>;
     const hasLiving = parts.some((p) => Boolean(Number(p.is_living)));
     const hasDead = parts.some((p) => !Boolean(Number(p.is_living)));
-    if (!hasLiving || hasDead) {
-      return false;
+    if (hasDead) return false;
+    const cat = normalizeSensitiveCategory(ev.sensitive_category);
+    if (ev.organization_id && cat && hiddenCats.has(cat) && hasLiving) {
+      hasHiddenLivingSensEv = true;
     }
   }
-  return true;
+  return hasHiddenLivingSensEv;
 }
 
 const CONF_RANK: Record<string, number> = { doc: 4, fam: 3, prob: 2, mh: 1, unk: 0 };
@@ -914,11 +928,12 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     const pid = String(pRow.id);
 
     const orgsEnabled = organizationsEnabledInDb(db, cfg);
-    const hasSensCol = orgsEnabled && hasOrgSensitiveCategoryColumn(db);
+    const hasOrgsTbl = hasOrganizationsTable(db);
+    const hasSensCol = hasOrgsTbl && hasOrgSensitiveCategoryColumn(db);
     const hiddenSensCats = hiddenSensitiveOrgCategories(cfg);
     const personIsLiving = pRow.is_living == null ? true : Boolean(Number(pRow.is_living));
     // Events with place, address, organisation, and evidence
-    const rawEvRows = (orgsEnabled
+    const rawEvRows = (hasOrgsTbl
       ? db.prepare(`
         SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
                e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.occupation, e.detail, e.conflict_note,
@@ -952,11 +967,35 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         WHERE ep.person_id = ?
         ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
       `).all(pid)) as Array<Record<string, any>>;
+    const hiddenEvIdsForPerson = new Set<string>();
     const evRows = rawEvRows.filter((e) => {
       if (!personIsLiving || !e.organization_id) return true;
       const cat = normalizeSensitiveCategory(e.org_sensitive_category);
-      return !(cat && hiddenSensCats.has(cat));
+      if (cat && hiddenSensCats.has(cat)) {
+        hiddenEvIdsForPerson.add(String(e.id));
+        return false;
+      }
+      return true;
     });
+
+    const hiddenRecsForPersonOnly = new Set<string>();
+    if (hiddenEvIdsForPerson.size > 0) {
+      const phH = Array.from(hiddenEvIdsForPerson).map(() => '?').join(',');
+      const hiddenRecCandidates = new Set(
+        (db.prepare(`SELECT DISTINCT record_id FROM event_evidence WHERE event_id IN (${phH}) AND record_id IS NOT NULL`).all(...Array.from(hiddenEvIdsForPerson)) as Array<{ record_id: string }>).map((r) => String(r.record_id)),
+      );
+      const visibleEvIds = evRows.map((e) => String(e.id));
+      const visibleRecIds = new Set<string>();
+      if (visibleEvIds.length > 0) {
+        const phV = visibleEvIds.map(() => '?').join(',');
+        for (const r of db.prepare(`SELECT DISTINCT record_id FROM event_evidence WHERE event_id IN (${phV}) AND record_id IS NOT NULL`).all(...visibleEvIds) as Array<{ record_id: string }>) {
+          visibleRecIds.add(String(r.record_id));
+        }
+      }
+      for (const rid of hiddenRecCandidates) {
+        if (!visibleRecIds.has(rid)) hiddenRecsForPersonOnly.add(rid);
+      }
+    }
 
     const evIds = evRows.map((r) => String(r.id));
     const evEvidenceMap = new Map<string, Array<{ record_id: string | null; confidence: string; title: string | null }>>();
@@ -969,6 +1008,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         WHERE ee.event_id IN (${placeholders})
       `).all(...evIds) as Array<Record<string, any>>;
       for (const s of srcRows) {
+        if (s.record_id && isRecordHiddenBySensitiveOrg(db, String(s.record_id), cfg)) continue;
         const list = evEvidenceMap.get(String(s.event_id)) ?? [];
         list.push({ record_id: s.record_id ?? null, confidence: String(s.confidence), title: s.title ?? null });
         evEvidenceMap.set(String(s.event_id), list);
@@ -1263,7 +1303,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     for (const r of recRows) {
       const rid = String(r.id);
       if (seenRecIds.has(rid)) continue;
-      if (isRecordHiddenBySensitiveOrg(db, rid, cfg)) continue;
+      if (isRecordHiddenBySensitiveOrg(db, rid, cfg) || hiddenRecsForPersonOnly.has(rid)) continue;
       if (String(r.role) === 'relationship_proof' && directRecIds.size > 0 && !directRecIds.has(rid)) continue;
       seenRecIds.add(rid);
       records.push({
@@ -1282,7 +1322,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         archive: String(r.archive || ''),
         portal: String(r.portal || ''),
         scan: String(r.scan || ''),
-        url: String(r.url || ''),
+        url: sanitizeRecordUrl(r.url),
         role: String(r.role || ''),
         confidence: String(r.confidence || 'unk'),
         extraction_state: String(r.extraction_state || 'complete'),
@@ -1717,26 +1757,41 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
     const villageMaps = parseJson<Array<{ img: string; popis?: string; dum?: string }>>(addr.place_maps_json, []);
 
     const hiddenCatsAddr = hiddenSensitiveOrgCategories(cfg);
-    const hasSensAddr = organizationsEnabledInDb(db, cfg) && hasOrgSensitiveCategoryColumn(db);
-    const evRowsRaw = db.prepare(`
-      SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date, e.detail,
-             e.organization_id,
-             ${hasSensAddr ? 'o.sensitive_category' : "''"} AS org_sensitive_category,
-             ep.person_id, ep.role,
-             p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living
-      FROM address_events ae
-      JOIN events e ON e.id = ae.event_id
-      LEFT JOIN organizations o ON o.id = e.organization_id
-      LEFT JOIN event_participants ep ON ep.event_id = e.id
-      LEFT JOIN persons p ON p.id = ep.person_id
-      LEFT JOIN person_computed pc ON pc.person_id = p.id
-      WHERE ae.address_id = ?
-      ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
-    `).all(addressId) as Array<Record<string, any>>;
+    const hasOrgsAddr = hasOrganizationsTable(db);
+    const hasSensAddr = hasOrgsAddr && hasOrgSensitiveCategoryColumn(db);
+    const evRowsRaw = (hasOrgsAddr
+      ? db.prepare(`
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date, e.detail,
+               e.organization_id,
+               ${hasSensAddr ? 'o.sensitive_category' : "''"} AS org_sensitive_category,
+               ep.person_id, ep.role,
+               p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living
+        FROM address_events ae
+        JOIN events e ON e.id = ae.event_id
+        LEFT JOIN organizations o ON o.id = e.organization_id
+        LEFT JOIN event_participants ep ON ep.event_id = e.id
+        LEFT JOIN persons p ON p.id = ep.person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE ae.address_id = ?
+        ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
+      `).all(addressId)
+      : db.prepare(`
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date, e.detail,
+               NULL AS organization_id, '' AS org_sensitive_category,
+               ep.person_id, ep.role,
+               p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living
+        FROM address_events ae
+        JOIN events e ON e.id = ae.event_id
+        LEFT JOIN event_participants ep ON ep.event_id = e.id
+        LEFT JOIN persons p ON p.id = ep.person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE ae.address_id = ?
+        ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
+      `).all(addressId)) as Array<Record<string, any>>;
     const evRows = evRowsRaw.filter((r) => {
       const cat = normalizeSensitiveCategory(r.org_sensitive_category);
       if (r.organization_id && cat && hiddenCatsAddr.has(cat)) {
-        if (!r.person_id || Boolean(r.is_living ?? 1)) return false;
+        if (r.person_id && Boolean(r.is_living ?? 1)) return false;
       }
       return true;
     });
@@ -1895,6 +1950,9 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
       ORDER BY COALESCE(from_year, 0), name
     `).all(placeId) as Array<Record<string, any>>;
 
+    const hiddenCatsPlace = hiddenSensitiveOrgCategories(cfg);
+    const hasOrgsPlace = hasOrganizationsTable(db);
+    const hasSensPlace = hasOrgsPlace && hasOrgSensitiveCategoryColumn(db);
     const houses = db.prepare(`
       SELECT a.id, a.label, a.house_number, a.lat, a.lon, a.precision, a.extra_json,
              COUNT(DISTINCT ae.event_id) AS ev_count,
@@ -1909,17 +1967,37 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
       ORDER BY CAST(COALESCE(a.house_number, '99999') AS INTEGER), a.label
     `).all(placeId) as Array<Record<string, any>>;
 
-    const housePeopleRows = db.prepare(`
-      SELECT DISTINCT ae.address_id, p.id, p.full_name, pc.birth_year
-      FROM addresses a
-      JOIN address_events ae ON ae.address_id = a.id
-      JOIN events e ON e.id = ae.event_id AND e.status <> 'superseded'
-      JOIN event_participants ep ON ep.event_id = e.id
-      JOIN persons p ON p.id = ep.person_id
-      LEFT JOIN person_computed pc ON pc.person_id = p.id
-      WHERE a.place_id = ? AND ep.role NOT IN (${sqlRoleList(PRESENT_ROLES)})
-      ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
-    `).all(placeId) as Array<Record<string, any>>;
+    const housePeopleRaw = (hasOrgsPlace
+      ? db.prepare(`
+        SELECT DISTINCT ae.address_id, p.id, p.full_name, pc.birth_year, pc.is_living,
+               e.organization_id, ${hasSensPlace ? 'o.sensitive_category' : "''"} AS org_sensitive_category
+        FROM addresses a
+        JOIN address_events ae ON ae.address_id = a.id
+        JOIN events e ON e.id = ae.event_id AND e.status <> 'superseded'
+        LEFT JOIN organizations o ON o.id = e.organization_id
+        JOIN event_participants ep ON ep.event_id = e.id
+        JOIN persons p ON p.id = ep.person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE a.place_id = ? AND ep.role NOT IN (${sqlRoleList(PRESENT_ROLES)})
+        ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+      `).all(placeId)
+      : db.prepare(`
+        SELECT DISTINCT ae.address_id, p.id, p.full_name, pc.birth_year, pc.is_living,
+               NULL AS organization_id, '' AS org_sensitive_category
+        FROM addresses a
+        JOIN address_events ae ON ae.address_id = a.id
+        JOIN events e ON e.id = ae.event_id AND e.status <> 'superseded'
+        JOIN event_participants ep ON ep.event_id = e.id
+        JOIN persons p ON p.id = ep.person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE a.place_id = ? AND ep.role NOT IN (${sqlRoleList(PRESENT_ROLES)})
+        ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+      `).all(placeId)) as Array<Record<string, any>>;
+    const housePeopleRows = housePeopleRaw.filter((r) => {
+      const cat = normalizeSensitiveCategory(r.org_sensitive_category);
+      if (r.organization_id && cat && hiddenCatsPlace.has(cat) && Boolean(r.is_living ?? 1)) return false;
+      return true;
+    });
 
     const peopleByHouse = new Map<string, Array<{ id: string; name: string }>>();
     const housedPersonIds = new Set<string>();
@@ -1940,20 +2018,30 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
       WHERE e.place_id = ? AND e.status <> 'superseded' AND e.year IS NOT NULL
     `).get(placeId) as { min_y: number | null; max_y: number | null } | undefined;
 
-    const hiddenCatsPlace = hiddenSensitiveOrgCategories(cfg);
-    const hasSensPlace = organizationsEnabledInDb(db, cfg) && hasOrgSensitiveCategoryColumn(db);
-    const otherPeopleRaw = db.prepare(`
-      SELECT DISTINCT p.id, p.slug, p.full_name, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living,
-             e.organization_id, ${hasSensPlace ? 'o.sensitive_category' : "''"} AS org_sensitive_category
-      FROM events e
-      LEFT JOIN organizations o ON o.id = e.organization_id
-      JOIN event_participants ep ON ep.event_id = e.id
-      JOIN persons p ON p.id = ep.person_id
-      LEFT JOIN person_computed pc ON pc.person_id = p.id
-      WHERE e.place_id = ? AND e.address_id IS NULL AND e.status <> 'superseded'
-      ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
-      LIMIT 300
-    `).all(placeId) as Array<Record<string, any>>;
+    const otherPeopleRaw = (hasOrgsPlace
+      ? db.prepare(`
+        SELECT DISTINCT p.id, p.slug, p.full_name, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living,
+               e.organization_id, ${hasSensPlace ? 'o.sensitive_category' : "''"} AS org_sensitive_category
+        FROM events e
+        LEFT JOIN organizations o ON o.id = e.organization_id
+        JOIN event_participants ep ON ep.event_id = e.id
+        JOIN persons p ON p.id = ep.person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE e.place_id = ? AND e.address_id IS NULL AND e.status <> 'superseded'
+        ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+        LIMIT 300
+      `).all(placeId)
+      : db.prepare(`
+        SELECT DISTINCT p.id, p.slug, p.full_name, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living,
+               NULL AS organization_id, '' AS org_sensitive_category
+        FROM events e
+        JOIN event_participants ep ON ep.event_id = e.id
+        JOIN persons p ON p.id = ep.person_id
+        LEFT JOIN person_computed pc ON pc.person_id = p.id
+        WHERE e.place_id = ? AND e.address_id IS NULL AND e.status <> 'superseded'
+        ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+        LIMIT 300
+      `).all(placeId)) as Array<Record<string, any>>;
     const seenOtherPid = new Set<string>();
     const otherPeopleRows = otherPeopleRaw.filter((r) => {
       const cat = normalizeSensitiveCategory(r.org_sensitive_category);
@@ -2095,9 +2183,10 @@ export function getRecordPage(recordId: string, dbPath?: string) {
     if (isRecordHiddenBySensitiveOrg(db, recordId, cfg)) return null;
 
     const orgsEnabled = organizationsEnabledInDb(db, cfg);
-    const hasSensCol = orgsEnabled && hasOrgSensitiveCategoryColumn(db);
+    const hasOrgsRec = hasOrganizationsTable(db);
+    const hasSensCol = hasOrgsRec && hasOrgSensitiveCategoryColumn(db);
     const hiddenCats = hiddenSensitiveOrgCategories(cfg);
-    const rawEvRows = (orgsEnabled
+    const rawEvRows = (hasOrgsRec
       ? db.prepare(`
         SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
                e.place_id, e.address_id, e.organization_id, e.organization_role, e.occupation, e.detail, ee.confidence,
@@ -2128,6 +2217,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
 
     const rawEvIds = rawEvRows.map((e) => String(e.id));
     const hiddenLivingEventIds = new Set<string>();
+    const sensHiddenEventIds = new Set<string>();
     const hiddenLivingPidsOnRecord = new Set<string>();
     const visiblePidsOnRecord = new Set<string>();
     if (rawEvIds.length > 0 && hiddenCats.size > 0) {
@@ -2150,6 +2240,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         const isSensHidden = Boolean(e.organization_id && cat && hiddenCats.has(cat));
         const pts = epByEv.get(eid) ?? [];
         if (isSensHidden) {
+          sensHiddenEventIds.add(eid);
           const hasLiving = pts.some((p) => p.living);
           const hasDead = pts.some((p) => !p.living);
           for (const p of pts) {
@@ -2179,7 +2270,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       const phEv = evIdsRec.map(() => '?').join(',');
       const epRows = db.prepare(`
         SELECT ep.event_id, ep.person_id, ep.role, ep.occupation, ep.age_text,
-               p.full_name, p.slug, pc.is_direct_ancestor
+               p.full_name, p.slug, pc.is_direct_ancestor, COALESCE(pc.is_living, 1) AS is_living
         FROM event_participants ep
         JOIN persons p ON p.id = ep.person_id
         LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -2201,6 +2292,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       for (const ep of epRows) {
         const eid = String(ep.event_id);
         const epPid = String(ep.person_id);
+        if (sensHiddenEventIds.has(eid) && Boolean(Number(ep.is_living))) continue;
         if (hiddenLivingPidsOnRecord.has(epPid) && !visiblePidsOnRecord.has(epPid)) continue;
         const list = evPartMap.get(eid) ?? [];
         list.push({
@@ -2455,7 +2547,10 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
       for (const rr of rRows) {
         const eid = String(rr.event_id);
         evHasEvidence.add(eid);
-        const isHiddenRec = Boolean(hideLiving && rr.record_id && Number(rr.private));
+        const isHiddenRec = Boolean(
+          rr.record_id
+          && ((hideLiving && Number(rr.private)) || isRecordHiddenBySensitiveOrg(db, String(rr.record_id), cfg))
+        );
         if (isHiddenRec) continue;
         evHasPublicEvidence.add(eid);
         const confs = evConfMap.get(eid) ?? [];
@@ -2593,8 +2688,8 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
         ORDER BY COALESCE(year, 9999), id
       `).all(...srcIds) as Array<Record<string, any>>;
       for (const s of sRows) {
-        if (hideLiving && Number(s.private)) continue;
         const sid = String(s.id);
+        if ((hideLiving && Number(s.private)) || isRecordHiddenBySensitiveOrg(db, sid, cfg)) continue;
         sources.push({
           id: sid,
           title: String(s.title || sid),
@@ -2760,6 +2855,21 @@ export function listRecords(limit = 100, offset = 0, dbPath?: string) {
       archive: String(r.archive || ''),
       href: `${cfg.url_policy.record_prefix}${r.id}/`,
     }));
+  }, dbPath);
+}
+
+export function listVisibleRecordsForPage(dbPath?: string) {
+  return withDb((db) => {
+    const cfg = getProjectConfigFromDb(db);
+    const rows = db.prepare(`
+      SELECT r.id, r.kind, r.date_iso, r.date_text, r.year, r.title, r.summary,
+             r.reading_confidence, r.reading_review, r.reading_note,
+             v.title AS volume_title
+      FROM records r
+      LEFT JOIN volumes v ON v.id = r.volume_id
+      ORDER BY COALESCE(r.year, 9999) DESC, r.id
+    `).all() as Array<Record<string, any>>;
+    return rows.filter((r) => !isRecordHiddenBySensitiveOrg(db, String(r.id), cfg));
   }, dbPath);
 }
 

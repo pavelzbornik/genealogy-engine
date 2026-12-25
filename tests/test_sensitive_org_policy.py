@@ -261,6 +261,12 @@ def test_visitor_fts_gedcom_and_book_guard_respect_sensitive_policy(tmp_path: Pa
     from engine.core.writer import apply_record_bundle
 
     ws = _make_ws(tmp_path, {"health": "hide", "religion": "hide", "union": "hide", "party": "hide"})
+    (ws / "data" / "novinky.md").write_text(
+        "# Novinky\n\n## 2026-12-25\n"
+        "- Nový záznam [Spolek pacientů Květ](/zdroj/rec_liv_h/) a [org](/organizace/liv-health/).\n"
+        "- Historický záznam [Nemocniční spolek Starý](/zdroj/rec_dead_h/).\n",
+        encoding="utf-8",
+    )
     sync_db(str(ws))
     add_organization(str(ws), "org_liv_health", {"name": "Spolek pacientů Květ, z.s.", "kind": "association", "identifiers": {"cz_ico": "44444444"}})
     add_organization(str(ws), "org_dead_health", {"name": "Nemocniční spolek Starý, z.s.", "kind": "association", "identifiers": {"cz_ico": "55555555"}})
@@ -268,12 +274,21 @@ def test_visitor_fts_gedcom_and_book_guard_respect_sensitive_policy(tmp_path: Pa
         str(ws),
         {
             "record": {"id": "rec_liv_h", "volume_id": "vol_reg", "kind": "membership", "title": "Petra Nováková, Spolek pacientů Květ"},
-            "events": [{
-                "id": "ev_liv_h", "kind": "membership",
-                "date": {"iso": "2020-01-01", "year": 2020, "precision": "exact"},
-                "organization_id": "org_liv_health", "organization_role": "členka",
-                "participants": [{"person_id": "I_LIV", "role": "principal"}],
-            }],
+            "events": [
+                {
+                    "id": "ev_liv_h", "kind": "membership",
+                    "date": {"iso": "2020-01-01", "year": 2020, "precision": "exact"},
+                    "organization_id": "org_liv_health", "organization_role": "členka",
+                    "participants": [{"person_id": "I_LIV", "role": "principal"}],
+                },
+                {
+                    "id": "ev_liv_h_res", "kind": "residence",
+                    "date": {"iso": "2020-01-01", "year": 2020, "precision": "exact"},
+                    "place_id": "pl_lipa",
+                    "detail": "podle rejstříku (2020)",
+                    "participants": [{"person_id": "I_LIV", "role": "principal"}],
+                },
+            ],
         },
     )
     apply_record_bundle(
@@ -289,7 +304,7 @@ def test_visitor_fts_gedcom_and_book_guard_respect_sensitive_policy(tmp_path: Pa
         },
     )
 
-    # Under health=hide: visitor_fts omits living health org & record, keeps dead health org & record
+    # Under health=hide: visitor_fts omits living health org, multi-event record, AND its novinky.md bullet; keeps dead ones
     con = connect_db(default_db_path(str(ws)), read_only=True)
     try:
         fts_ids = {(r["entity_type"], r["entity_id"]) for r in con.execute("SELECT entity_type, entity_id FROM visitor_fts")}
@@ -297,7 +312,13 @@ def test_visitor_fts_gedcom_and_book_guard_respect_sensitive_policy(tmp_path: Pa
         assert ("record", "rec_liv_h") not in fts_ids
         assert ("organization", "org_dead_health") in fts_ids
         assert ("record", "rec_dead_h") in fts_ids
-        # GEDCOM: living masked when redact_living=True; when redact_living=False, living hidden org is still omitted, dead kept
+        news_fts = con.execute("SELECT body FROM visitor_fts WHERE entity_type='story' AND entity_id='data/novinky.md'").fetchone()
+        assert news_fts is not None
+        assert "Květ" not in news_fts[0]
+        assert "Starý" in news_fts[0]
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE visitor_fts MATCH 'kvet'").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE visitor_fts MATCH 'stary'").fetchone()[0] >= 1
+        # GEDCOM: living masked when redact_living=True; when redact_living=False, living hidden org & multi-event rec omitted, dead kept
         ged_full = export_gedcom(con, only_main_component=False, redact_living=False)
         assert "Spolek pacientů Květ" not in ged_full
         assert "Nemocniční spolek Starý" in ged_full
@@ -307,7 +328,7 @@ def test_visitor_fts_gedcom_and_book_guard_respect_sensitive_policy(tmp_path: Pa
     finally:
         con.close()
 
-    # Flip health -> show: visitor_fts & GEDCOM now include living org, and existing hide/legacy book guard stays valid!
+    # Flip health -> show: visitor_fts (incl. novinky.md) & GEDCOM now include living org, and existing hide/legacy book guard stays valid!
     proj = json.loads((ws / "project.json").read_text(encoding="utf-8"))
     proj["living_policy"]["sensitive_organizations"]["health"] = "show"
     (ws / "project.json").write_text(json.dumps(proj), encoding="utf-8")
@@ -317,6 +338,9 @@ def test_visitor_fts_gedcom_and_book_guard_respect_sensitive_policy(tmp_path: Pa
         fts_ids = {(r["entity_type"], r["entity_id"]) for r in con.execute("SELECT entity_type, entity_id FROM visitor_fts")}
         assert ("organization", "org_liv_health") in fts_ids
         assert ("record", "rec_liv_h") in fts_ids
+        news_fts_show = con.execute("SELECT body FROM visitor_fts WHERE entity_type='story' AND entity_id='data/novinky.md'").fetchone()
+        assert news_fts_show is not None and "Květ" in news_fts_show[0]
+        assert con.execute("SELECT COUNT(*) FROM visitor_fts WHERE entity_type='story' AND visitor_fts MATCH 'kvet'").fetchone()[0] == 1
         ged_full = export_gedcom(con, only_main_component=False, redact_living=False)
         assert "Spolek pacientů Květ" in ged_full
         ged_web = export_gedcom(con, only_main_component=False, redact_living=True)

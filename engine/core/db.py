@@ -1592,51 +1592,51 @@ def _refresh_visitor_search(con, kinds):
     sens_policy = sensitive_organization_policy(lp)
     hidden_cats = sorted(k for k, v in sens_policy.items() if v != "show")
 
-    for entity, inputs in (("person", {"persons"}), ("story", {"story"})):
-        if kinds & inputs:
-            con.execute("DELETE FROM visitor_fts WHERE entity_type = ?", (entity,))
-            con.execute(
-                "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
-                "FROM search_fts WHERE entity_type = ?", (entity,),
-            )
+    if kinds & {"persons"}:
+        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'person'")
+        con.execute(
+            "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+            "FROM search_fts WHERE entity_type = 'person'",
+        )
 
     if kinds & {"organizations", "events", "persons", "records", "volumes", "project"}:
         hidden_cat_sql = (
             "o.sensitive_category IN (" + ",".join("?" for _ in hidden_cats) + ")"
             if hidden_cats else "0"
         )
-        # Refresh records: omit records whose linked events are exclusively hidden sensitive-org events of living people.
+        # Refresh records: omit records that back any hidden living sensitive-org event
+        # and have no deceased participant on any non-superseded event citing them.
         con.execute("DELETE FROM visitor_fts WHERE entity_type = 'record'")
         con.execute(
             f"""INSERT INTO visitor_fts
                 SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
                 FROM search_fts f
                 WHERE f.entity_type = 'record'
-                  AND (
-                    NOT EXISTS (
+                  AND NOT (
+                    EXISTS (
                       SELECT 1 FROM event_evidence ee
                       JOIN events e ON e.id = ee.event_id
+                      JOIN organizations o ON o.id = e.organization_id
                       WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
-                    )
-                    OR EXISTS (
-                      SELECT 1 FROM event_evidence ee
-                      JOIN events e ON e.id = ee.event_id
-                      LEFT JOIN organizations o ON o.id = e.organization_id
-                      WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
-                        AND NOT (
-                          e.organization_id IS NOT NULL AND e.organization_id <> ''
-                          AND ({hidden_cat_sql})
-                          AND EXISTS (
-                            SELECT 1 FROM event_participants ep
-                            LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
-                            WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 1
-                          )
-                          AND NOT EXISTS (
-                            SELECT 1 FROM event_participants ep
-                            LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
-                            WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 0
-                          )
+                        AND ({hidden_cat_sql})
+                        AND EXISTS (
+                          SELECT 1 FROM event_participants ep
+                          LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                          WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 1
                         )
+                        AND NOT EXISTS (
+                          SELECT 1 FROM event_participants ep
+                          LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                          WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 0
+                        )
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM event_evidence ee
+                      JOIN events e ON e.id = ee.event_id
+                      JOIN event_participants ep ON ep.event_id = e.id
+                      LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                      WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
+                        AND COALESCE(pc.is_living, 1) = 0
                     )
                   )""",
             hidden_cats,
@@ -1707,6 +1707,83 @@ def _refresh_visitor_search(con, kinds):
                        )
                      )"""
             )
+    if kinds & {"story", "organizations", "events", "persons", "records", "volumes", "project"}:
+        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'story'")
+        con.execute(
+            "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+            "FROM search_fts WHERE entity_type = 'story' AND entity_id NOT IN ('data/novinky.md', 'data/news.md')"
+        )
+        news_rows = con.execute(
+            "SELECT path, title, body FROM stories WHERE path IN ('data/novinky.md', 'data/news.md')"
+        ).fetchall()
+        if news_rows:
+            hidden_rids = {
+                r[0] for r in con.execute(
+                    "SELECT id FROM records WHERE id NOT IN "
+                    "(SELECT entity_id FROM visitor_fts WHERE entity_type = 'record')"
+                )
+            }
+            hidden_org_slugs = set()
+            for oid, slug in con.execute(
+                "SELECT id, slug FROM organizations WHERE id NOT IN "
+                "(SELECT entity_id FROM visitor_fts WHERE entity_type = 'organization')"
+            ):
+                if oid:
+                    hidden_org_slugs.add(oid)
+                    if oid.startswith("org_"):
+                        hidden_org_slugs.add(oid[4:])
+                if slug:
+                    hidden_org_slugs.add(slug)
+            url_pol = proj.get("url_policy") if isinstance(proj, dict) and isinstance(proj.get("url_policy"), dict) else {}
+            rec_prefs = sorted({url_pol.get("record_prefix") or "/zdroj/", "/zdroj/", "/acte/", "/source/", "/record/"})
+            org_prefs = sorted({url_pol.get("organization_prefix") or "/organizace/", "/organizace/", "/organisation/", "/organization/"})
+            rec_link_re = re.compile(r"\((?:" + "|".join(re.escape(p) for p in rec_prefs) + r")([^/)]+)/?\)")
+            org_link_re = re.compile(r"\((?:" + "|".join(re.escape(p) for p in org_prefs) + r")([^/)]+)/?\)")
+
+            def _news_block_hidden(block: str) -> bool:
+                if any(m.group(1) in hidden_rids for m in rec_link_re.finditer(block)):
+                    return True
+                if any(m.group(1) in hidden_org_slugs for m in org_link_re.finditer(block)):
+                    return True
+                return False
+
+            for npath, ntitle, nbody in news_rows:
+                raw_text = (nbody or "").lstrip("\ufeff").replace("\r\n", "\n")
+                out_lines: List[str] = []
+                cur_item: List[str] = []
+
+                def _flush_news():
+                    if not cur_item:
+                        return
+                    joined = "\n".join(cur_item)
+                    cur_item.clear()
+                    if not _news_block_hidden(joined):
+                        out_lines.append(joined)
+
+                for line in raw_text.split("\n"):
+                    s = line.strip()
+                    if not s or s.startswith("# ") or s.startswith("## "):
+                        _flush_news()
+                        out_lines.append(line)
+                    elif re.match(r"^[-*]\s+", s):
+                        _flush_news()
+                        cur_item.append(line)
+                    else:
+                        cur_item.append(line)
+                _flush_news()
+                filtered_body = "\n".join(out_lines)
+                folded_body = _fold_search(filtered_body)
+                con.execute(
+                    "INSERT INTO visitor_fts VALUES (?,?,?,?,?,?)",
+                    (
+                        "story",
+                        npath,
+                        ntitle or npath,
+                        folded_body,
+                        filtered_body if folded_body != filtered_body else None,
+                        _fold_search(ntitle or npath),
+                    ),
+                )
     if "research" in kinds:
         con.execute("DELETE FROM visitor_fts WHERE entity_type = 'research'")
         # Read the final rows after legacy duplicate IDs have been resolved.

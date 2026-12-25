@@ -318,22 +318,24 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
         WHERE r.id IN (${phR})
         ORDER BY COALESCE(r.year, 9999), r.id
       `).all(...rids) as Array<Record<string, any>>;
-      records = rRows.map((r) => ({
-        id: String(r.id),
-        title: String(r.title || r.id),
-        kind: String(r.kind || 'other'),
-        date_iso: r.date_iso ? String(r.date_iso) : null,
-        date_text: String(r.date_text || ''),
-        summary: String(r.summary || ''),
-        volume_title: String(r.volume_title || ''),
-        scan: String(r.scan || ''),
-        url: String(r.url || ''),
-        boxes: parseJson<number[][]>(r.boxes_json, []),
-        orig_text: String(r.orig_text || ''),
-        translation_text: String(r.translation_text || ''),
-        ...recordMediaFlags(mediaRoot, String(r.id), r.private),
-        href: `${cfg.url_policy.record_prefix}${r.id}/`,
-      }));
+      records = rRows
+        .filter((r) => !isRecordHiddenBySensitiveOrg(db, String(r.id), cfg))
+        .map((r) => ({
+          id: String(r.id),
+          title: String(r.title || r.id),
+          kind: String(r.kind || 'other'),
+          date_iso: r.date_iso ? String(r.date_iso) : null,
+          date_text: String(r.date_text || ''),
+          summary: String(r.summary || ''),
+          volume_title: String(r.volume_title || ''),
+          scan: String(r.scan || ''),
+          url: sanitizeRecordUrl(r.url),
+          boxes: parseJson<number[][]>(r.boxes_json, []),
+          orig_text: String(r.orig_text || ''),
+          translation_text: String(r.translation_text || ''),
+          ...recordMediaFlags(mediaRoot, String(r.id), r.private),
+          href: `${cfg.url_policy.record_prefix}${r.id}/`,
+        }));
     }
 
     return {
@@ -659,7 +661,7 @@ export function getStructuredNews(dbPath?: string): StructuredNewsResult | null 
     const ancRe = new RegExp(`\\(${escapeRe(ancPref)}([^/)]+)/?\\)`, 'g');
     const relRe = new RegExp(`\\(${escapeRe(relPref)}([^/)]+)/?\\)`, 'g');
     const recRe = new RegExp(`\\(${escapeRe(recPref)}([^/)]+)/?\\)`, 'g');
-    const anyRecRe = new RegExp(`\\((?:${Array.from(new Set([recPref, '/zdroj/', '/acte/', '/record/'])).map(escapeRe).join('|')})([^/)]+)/?\\)`, 'g');
+    const anyRecRe = new RegExp(`\\((?:${Array.from(new Set([recPref, '/zdroj/', '/acte/', '/source/', '/record/'])).map(escapeRe).join('|')})([^/)]+)/?\\)`, 'g');
     const anyOrgRe = new RegExp(`\\((?:${Array.from(new Set([orgPref, '/organizace/', '/organisation/', '/organization/'])).map(escapeRe).join('|')})([^/)]+)/?\\)`, 'g');
     const broadLinkRe = new RegExp(`\\((?:${escapeRe(linePref)}|${escapeRe(housePref)}|${escapeRe(placePref)}|${escapeRe(orgPref)}|/pribehy/|/stories/)`, 'i');
 

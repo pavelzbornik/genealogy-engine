@@ -1,6 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
-import { getProjectConfig, withDb, foldAscii } from '../lib/db.ts';
+import { getProjectConfig, listVisibleRecordsForPage, foldAscii } from '../lib/db.ts';
 import { isUncertainReading, readingBadge } from '../lib/readingBadge.ts';
 import { formatRecordDate } from '../lib/personLabels.ts';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
@@ -15,15 +15,8 @@ const uncertainOnly = isStatic ? false : Astro.url.searchParams.get('cteni') ===
 const page = isStatic ? 1 : Math.max(1, Number(Astro.url.searchParams.get('p') || '1') || 1);
 const perPage = isStatic ? 5000 : 80;
 
-const { total, matched, items, kindCounts, uncertainCount } = withDb((db) => {
-  const rows = db.prepare(`
-    SELECT r.id, r.kind, r.date_iso, r.date_text, r.year, r.title, r.summary,
-           r.reading_confidence, r.reading_review, r.reading_note,
-           v.title AS volume_title
-    FROM records r
-    LEFT JOIN volumes v ON v.id = r.volume_id
-    ORDER BY COALESCE(r.year, 9999) DESC, r.id
-  `).all() as Array<Record<string, any>>;
+const { total, matched, items, kindCounts, uncertainCount } = (() => {
+  const rows = listVisibleRecordsForPage();
 
   const counts: Record<string, number> = {};
   let uncCount = 0;
@@ -58,7 +51,7 @@ const { total, matched, items, kindCounts, uncertainCount } = withDb((db) => {
   }));
 
   return { total: rows.length, matched: filtered.length, items: slice, kindCounts: counts, uncertainCount: uncCount };
-});
+})();
 
 const totalPages = Math.max(1, Math.ceil(matched / perPage));
 const qs = (p: number, d = kind, unc = uncertainOnly) => {

@@ -364,13 +364,19 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             if a_id in all_hidden_pids or b_id in all_hidden_pids:
                 hidden_records.add(rid)
 
-    # Also hide records that back only hidden sensitive-organisation events of living people.
+    # Also hide records that back any hidden sensitive-organisation event of living people
+    # and have no deceased participant anywhere on the record (e.g. a register record backing
+    # both a living person's membership and their birth/residence events).
+    hidden_records_by_person: Dict[str, Set[str]] = defaultdict(set)
     if organizations:
         living_by_pid = {
             r[0]: bool(r[1])
             for r in con.execute("SELECT person_id, is_living FROM person_computed")
         }
-        rec_events_map: Dict[str, List[Tuple[str, bool]]] = defaultdict(list)
+        rec_has_hidden_sens: Set[str] = set()
+        rec_has_dead_part: Set[str] = set()
+        person_rec_hidden: Dict[Tuple[str, str], bool] = {}
+        person_rec_visible: Set[Tuple[str, str]] = set()
         for rid, eid, oid in con.execute("""
             SELECT ee.record_id, e.id, e.organization_id
             FROM event_evidence ee
@@ -378,18 +384,27 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             WHERE ee.record_id IS NOT NULL AND e.status <> 'superseded'
         """):
             org_row = organizations.get(oid) if oid else None
-            is_sens_hidden = False
-            if org_row is not None and _org_hidden_for_living(org_row):
-                ep_pids = [
-                    r[0] for r in con.execute("SELECT person_id FROM event_participants WHERE event_id=?", (eid,))
-                ]
-                has_liv = any(living_by_pid.get(p_id, True) for p_id in ep_pids)
-                has_dead = any(not living_by_pid.get(p_id, True) for p_id in ep_pids)
-                is_sens_hidden = has_liv and not has_dead
-            rec_events_map[rid].append((eid, is_sens_hidden))
-        for rid, flags in rec_events_map.items():
-            if flags and all(is_h for _, is_h in flags):
+            ep_pids = [
+                r[0] for r in con.execute("SELECT person_id FROM event_participants WHERE event_id=?", (eid,))
+            ]
+            has_liv = any(living_by_pid.get(p_id, True) for p_id in ep_pids)
+            has_dead = any(not living_by_pid.get(p_id, True) for p_id in ep_pids)
+            if has_dead:
+                rec_has_dead_part.add(rid)
+            is_sens_org_hidden = org_row is not None and _org_hidden_for_living(org_row)
+            if is_sens_org_hidden and has_liv and not has_dead:
+                rec_has_hidden_sens.add(rid)
+            for p_id in ep_pids:
+                if is_sens_org_hidden and living_by_pid.get(p_id, True):
+                    person_rec_hidden[(p_id, rid)] = True
+                else:
+                    person_rec_visible.add((p_id, rid))
+        for rid in rec_has_hidden_sens:
+            if rid not in rec_has_dead_part:
                 hidden_records.add(rid)
+        for (p_id, rid) in person_rec_hidden:
+            if (p_id, rid) not in person_rec_visible:
+                hidden_records_by_person[p_id].add(rid)
 
     def media_lines(key):
         if (_media_root is None or _media is None or not key or Path(key).name != key
@@ -524,9 +539,11 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             cited = {rid for ev in ev_by_person.get(pid, []) if ev['id'] in emitted_event_ids
                      for rid, _ in ev_evidence.get(ev['id'], []) if rid and rid not in hidden_records}
             for rec in con.execute('SELECT DISTINCT record_id, confidence FROM person_records WHERE person_id=?', (pid,)):
-                if rec['record_id'] and rec['record_id'] not in cited and rec['record_id'] not in hidden_records:
-                    lines.extend(citation(1, rec['record_id'], rec['confidence']))
-                    cited.add(rec['record_id'])
+                rid_pr = rec['record_id']
+                if (rid_pr and rid_pr not in cited and rid_pr not in hidden_records
+                        and rid_pr not in hidden_records_by_person.get(pid, ())):
+                    lines.extend(citation(1, rid_pr, rec['confidence']))
+                    cited.add(rid_pr)
             for rid in sorted(cited):
                 lines.extend(media_lines(rid))
             for doc in con.execute('SELECT document_id FROM document_persons WHERE person_id=?', (pid,)):

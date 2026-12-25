@@ -627,7 +627,7 @@ def merge_organizations(
             kept["from_year"] = min(fy_vals)
         if ty_vals:
             kept["to_year"] = max(ty_vals)
-        for field in ("seat_place_id", "seat_address_id", "url", "summary"):
+        for field in ("seat_place_id", "seat_address_id", "url", "summary", "sensitive_category"):
             if not kept.get(field) and dropped.get(field):
                 kept[field] = dropped[field]
         if kept.get("kind") in (None, "", "other") and dropped.get("kind") not in (None, "", "other"):

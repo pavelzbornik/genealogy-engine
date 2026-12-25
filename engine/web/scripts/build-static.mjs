@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from '../src/i18n/routes.ts';
-import { isUnmigratedWorkspace, privateRecordIds } from '../src/lib/db.ts';
+import { hiddenRecordMediaIds, isUnmigratedWorkspace } from '../src/lib/db.ts';
 import { copyMediaTree } from '../src/lib/media.ts';
 import { gateProblem, writeGate } from './gate.mjs';
 import { indexSearch, pagefindProblem } from './pagefind.mjs';
@@ -46,8 +46,8 @@ if (res.status !== 0) {
   process.exit(res.status ?? 1);
 }
 
-// Private family records keep their pages (title, date) but not their scans or photos.
-const hiddenIds = privateRecordIds();
+// Private family records and hidden sensitive-org records keep their scans and photos off static builds.
+const hiddenIds = hiddenRecordMediaIds();
 // Media folders have an English and an older Czech spelling (engine/core/layout.py). Copy both, the workspace's own
 // spelling last so it wins on a clash. Full scans go to /sources/; the _redirects rule below keeps /zdroje/ links working.
 const unmigrated = isUnmigratedWorkspace(repoRoot);
