@@ -65,7 +65,7 @@ const TEXT = {
     hint: (whom) => `No link, or lost it? Write to ${whom}`,
     invalid: 'This link no longer works.', why: 'It may have been replaced, revoked, or cut short when copied.',
     perBrowser: 'Access is remembered in each browser separately. In a new browser, open your personal link again.',
-    noCookie: 'Your link is valid, but this browser did not keep the access.', noCookieWhy: 'Allow cookies, or open the link directly in Safari or Chrome, not inside another app.',
+    noCookie: 'Your link is valid, but this browser did not save your access.', noCookieWhy: 'Allow cookies, or open the link directly in Safari or Chrome, not inside another app.',
   },
 };
 

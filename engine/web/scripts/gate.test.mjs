@@ -70,7 +70,7 @@ for (const route of ['/?k=wrong', '/?k=', '/?k=a%20b']) {
   });
 }
 
-for (const route of ['//other.site/?k=abc', '/\\other.site/?k=abc', '///other.site/?k=old']) {
+for (const route of ['//other.site/?k=abc', '/\\other.site/?k=abc', '///other.site/?k=old', '//other.site/?_gate=1', '/\\other.site/?_gate=1']) {
   test(`redirect stays on the site: ${route}`, async () => {
     const { res } = await request(route, 'abc');
     const target = new URL(res.headers.get('location'), 'https://fam.netlify.app/');
