@@ -991,7 +991,7 @@ def set_person_sex(root, person_id, sex, db_path=None):
 def set_person_living(root, person_id, living, db_path=None):
     """Set living_override to True or False, or None to go back to the computed rule.
 
-    Use it for a person known from family testimony without dates, whom the date rule would count as dead."""
+    Use it for a person whom the dates of their records and relatives place wrongly, or who has none at all."""
     if living is not None and not isinstance(living, bool):
         raise ValueError("living must be true, false or null")
     store = CanonicalStore(root)

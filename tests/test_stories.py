@@ -172,6 +172,7 @@ def test_ideas_do_not_take_a_wifes_death_as_the_husbands(tmp_path):
 def test_ideas_give_completed_ages(tmp_path):
     store = _workspace(tmp_path, generations=(1, 2, 3))
     _events(store, {
+        "e1d": ("death", "1990-01-01", [("P1", "principal")], {}),
         "e2b": ("birth", "1904-05-20", [("P2", "principal")], {}),
         "e2d": ("death", "2005-04-02", [("P2", "principal")], {}),
         "e3b": ("birth", "1891-10-01", [("P3", "principal")], {}),
