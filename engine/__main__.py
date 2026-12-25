@@ -861,7 +861,8 @@ def build_parser() -> argparse.ArgumentParser:
                                  "2); hourglass: ancestor generations (default 2); bowtie, family-bowtie, pedigree: "
                                  "ancestor generations above the person (default: as many as stay legible; bowtie "
                                  "up to 3, family-bowtie up to 2). With --variant wings, time or tree the default is "
-                                 "up to 6 for bowtie and 5 for couple and family-bowtie")
+                                 "up to 6 for bowtie and 5 for couple and family-bowtie. With --variant canopy "
+                                 "1 to 9 (default: as many as stay legible, up to 7)")
         p_kind.add_argument("--descendants", type=int, default=None,
                             help="couple: draw the union's descendants, 1 to 4 generations (the extended couple); "
                                  "hourglass: descendant generations, 0 to 4 (default 2); family-bowtie: descendant "
@@ -870,7 +871,7 @@ def build_parser() -> argparse.ArgumentParser:
                             help="descendants: couple (default) or person, one person across all their unions; "
                                  "bowtie: rect (default) or curved, the butterfly; couple, family-bowtie: boxed "
                                  "(default); all three also wings, time or tree: dots on coloured branches, placed "
-                                 "by generation or by birth year")
+                                 "by generation or by birth year; couple also canopy, for up to 9 generations")
         p_kind.add_argument("--continue", dest="continue_sheets", action="store_true",
                             help="descendants and lifelines: carry what does not fit onto further sheets")
         p_kind.add_argument("--scope", choices=("ancestors", "descendants"), default=None,
@@ -883,6 +884,12 @@ def build_parser() -> argparse.ArgumentParser:
         p_kind.add_argument("--name-living", action="store_true",
                             help="couple and branch-tree: name living people too, for a sheet that stays in the family "
                                  "(not with --shared)")
+        p_kind.add_argument("--preview", action="store_true",
+                            help="couple with --variant canopy: write one .html that shows the sheet for each number of "
+                                 "generations, to choose from before printing")
+        p_kind.add_argument("--no-link-panel", dest="link_panel", action="store_false",
+                            help="couple with --variant canopy: leave out the panel that shows how the partners are "
+                                 "related")
         p_kind.add_argument("-o", "--out", required=True, help="Output .pdf (rendered with WeasyPrint) or .html")
         p_kind.add_argument("--no-sync", action="store_true", help="Read existing engine.sqlite without running sync_db first")
 
@@ -2549,7 +2556,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                variant=args.variant, continue_sheets=args.continue_sheets, scope=args.scope,
                                theme=args.theme,
                                locale=args.locale, audience="shared" if args.shared else "private",
-                               name_living=args.name_living)
+                               name_living=args.name_living, preview=args.preview, link_panel=args.link_panel)
         except (ChartDoesNotFit, ValueError) as exc:
             print(json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2))
             return 2

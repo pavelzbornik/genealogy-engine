@@ -376,8 +376,8 @@ def test_depths_are_given_up_one_at_a_time_and_the_children_last():
 
 def test_registry_describes_the_variants():
     assert CHART_KINDS["bowtie"]["variants"] == ("rect", "curved") + SHAPES
-    for kind in ("family-bowtie", "couple"):
-        assert CHART_KINDS[kind]["variants"] == ("boxed",) + SHAPES
+    for kind, more in (("family-bowtie", ()), ("couple", ("canopy",))):
+        assert CHART_KINDS[kind]["variants"] == ("boxed",) + SHAPES + more
         assert "variant" in CHART_KINDS[kind]["options"]
     for kind in KINDS:
         assert set(CHART_KINDS[kind]["variant_summaries"]) == set(CHART_KINDS[kind]["variants"])

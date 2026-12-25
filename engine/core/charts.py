@@ -23,6 +23,8 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
   live in wing_charts, wing_layout and pedigree_layout.
 * The organic variants of `couple`, `bowtie` and `family-bowtie` (`variant="wings"`, `"time"` or `"tree"`, poster or
   page, `couple` also A3 to A0) draw people as dots on coloured branches. They live in organic_chart and organic_layout.
+* `couple` with `variant="canopy"` holds up to nine generations of ancestors, with names along the branches. `preview`
+  writes one HTML file with a sheet for each number of generations. It lives in canopy_chart and canopy_layout.
 * `branch-tree`: everyone born with a lineage's surname, one dot each, with the direct line as the trunk (poster,
   page or A3 to A0, larger paper with more detail). It takes a lineage slug instead of a person. "Who is who" sheets
   follow the tree. `name_living` names living people, for the family only. It lives in branch_chart.
@@ -42,13 +44,15 @@ ORGANIC = {
     "tree": "Dots on coloured branches that rise like a crown, placed by birth year",
 }
 
+CANOPY = {"canopy": "Dots on coloured branches for up to nine generations, with names along the branches"}
+
 CHART_KINDS: Dict[str, Dict[str, Any]] = {
     "couple": {
         "summary": "Both partners' ancestors around one union; with descendants, the union's family below",
         "layouts": ("poster", "spread", "page", "a3", "a2", "a1", "a0"),
-        "options": ("partner", "generations", "descendants", "variant", "name-living"),
-        "variants": ("boxed", *ORGANIC),
-        "variant_summaries": {"boxed": "Cards joined by lines", **ORGANIC},
+        "options": ("partner", "generations", "descendants", "variant", "name-living", "preview", "no-link-panel"),
+        "variants": ("boxed", *ORGANIC, *CANOPY),
+        "variant_summaries": {"boxed": "Cards joined by lines", **ORGANIC, **CANOPY},
     },
     "descendants": {
         "summary": "A couple's or one person's descendants, family by family",
@@ -105,7 +109,7 @@ CHART_KINDS: Dict[str, Dict[str, Any]] = {
 
 _OPTION_FLAGS = {"descendants": "--descendants", "variant": "--variant", "continue": "--continue", "scope": "--scope",
                  "partner": "--with", "generations": "--generations",
-                 "name-living": "--name-living"}
+                 "name-living": "--name-living", "preview": "--preview", "no-link-panel": "--no-link-panel"}
 
 
 def _users(option: str) -> str:
@@ -115,33 +119,39 @@ def _users(option: str) -> str:
 def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optional[str],
               continue_sheets: bool, scope: Optional[str] = None, partner: Optional[str] = None,
               generations: Optional[int] = None, name_living: bool = False,
-              audience: str = "private") -> Optional[str]:
+              audience: str = "private", preview: bool = False, link_panel: bool = True) -> Optional[str]:
     if kind not in CHART_KINDS:
         return f"The {kind!r} chart is not available yet. Available kinds: {', '.join(CHART_KINDS)}."
     spec = CHART_KINDS[kind]
     for option, given in (("descendants", descendants is not None), ("variant", variant is not None),
                           ("continue", continue_sheets), ("scope", scope is not None),
                           ("partner", partner is not None), ("generations", generations is not None),
-                          ("name-living", name_living)):
+                          ("name-living", name_living), ("preview", preview), ("no-link-panel", not link_panel)):
         if given and option not in spec["options"]:
             return f"{_OPTION_FLAGS[option]} does not apply to the {kind} chart. It is used by: {_users(option)}."
     if layout not in spec["layouts"]:
         return (f"The {kind} chart has no {layout!r} layout. Its layouts: {', '.join(spec['layouts'])}.")
     organic = [la for la in spec["layouts"] if la != "spread"]
-    if variant in ORGANIC and variant in spec.get("variants", ()) and layout not in organic:
+    dots = (*ORGANIC, *CANOPY)
+    if variant in dots and variant in spec.get("variants", ()) and layout not in organic:
         return f"The {variant} variant of the {kind} chart has no {layout!r} layout. Its layouts: {', '.join(organic)}."
     if name_living and audience == "shared":
         return "--name-living does not go with --shared: a sheet for others never names living people."
     if kind == "couple":
-        if descendants is None and layout == "page" and variant not in ORGANIC:
+        for flag, given in (("--preview", preview), ("--no-link-panel", not link_panel)):
+            if given and variant not in CANOPY:
+                return f"{flag} belongs to the canopy: add --variant canopy."
+        if variant in CANOPY and generations is not None and not 1 <= generations <= 9:
+            return "--generations takes 1 to 9 generations of ancestors with --variant canopy."
+        if descendants is None and layout == "page" and variant not in dots:
             return ("The couple chart prints as a poster or a book spread. The page layout is for the extended "
                     "couple: add --descendants N.")
         if descendants is not None:
             if not 1 <= descendants <= 4:
                 return "--descendants takes 1 to 4 generations below the couple."
-            if layout not in ("poster", "page") and variant not in ORGANIC:
+            if layout not in ("poster", "page") and variant not in dots:
                 return ("The extended couple (--descendants) prints as a poster or one page. The variants "
-                        f"{', '.join(ORGANIC)} also print as a3 to a0.")
+                        f"{', '.join(dots)} also print as a3 to a0.")
     if kind == "lifelines" and scope is not None and scope not in spec["scopes"]:
         return f"The lifelines chart has no {scope!r} scope. Its scopes: {', '.join(spec['scopes'])}."
     if kind == "lifelines" and generations is not None and scope is None:
@@ -180,13 +190,16 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
                  person: Optional[str] = None, partner: Optional[str] = None, layout: str = "poster",
                  generations: Optional[int] = None, descendants: Optional[int] = None, variant: Optional[str] = None,
                  audience: str = "private", theme: Optional[str] = None, locale: Optional[str] = None,
-                 continue_sheets: bool = False, scope: Optional[str] = None, name_living: bool = False) -> Dict[str, Any]:
+                 continue_sheets: bool = False, scope: Optional[str] = None, name_living: bool = False,
+                 preview: bool = False, link_panel: bool = True) -> Dict[str, Any]:
     """Build, lay out and write one chart. `out_path` ending in .pdf renders through WeasyPrint; anything else
     writes the HTML only. Returns the author's report."""
     report: Dict[str, Any] = {"report_version": REPORT_VERSION, "kind": kind, "layout": layout, "unsupported": None,
                               "path": None, "warnings": []}
     problem = _validate(kind, layout, descendants, variant, continue_sheets, scope, partner, generations,
-                        name_living, audience)
+                        name_living, audience, preview, link_panel)
+    if problem is None and preview and str(out_path).lower().endswith(".pdf"):
+        problem = "--preview writes a web page: give -o a name that ends in .html."
     if problem:
         report["unsupported"] = problem
         return report
@@ -197,6 +210,11 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
 
         return render_branch_tree(con, out_path, person, layout, audience, theme, locale, report,
                                   name_living=name_living)
+    if variant in CANOPY:
+        from .canopy_chart import render_canopy
+
+        return render_canopy(con, out_path, person, partner, layout, generations, descendants, audience, theme, locale,
+                             report, name_living=name_living, link_panel=link_panel, preview=preview)
     if variant in ORGANIC:
         from .organic_chart import render_organic
 

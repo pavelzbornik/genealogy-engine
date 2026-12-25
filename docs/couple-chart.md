@@ -229,6 +229,32 @@ A private draft draws a withheld person as a grey dot without a name. In a share
 
 `CHART_KINDS[kind]["variant_summaries"]` has a sentence for each variant, for a program that offers the choice.
 
+### Canopy
+
+`--variant canopy` draws the couple chart for up to nine generations of ancestors. Names and years run along the branches, one step outwards per generation. The couple moves down as generations are added, so the ancestors get the room, and the descendants stand below in level rows. It prints as a poster, one A4 page or A3 to A0.
+
+```sh
+python -I -X utf8 -m engine --root ./tree export chart couple I12 --variant canopy --descendants 3 --layout a0 --preview -o preview.html
+python -I -X utf8 -m engine --root ./tree export chart couple I12 --variant canopy --generations 9 --descendants 3 --layout a0 -o wall.pdf
+```
+
+`--preview` writes one web page that works offline. It has a button for each number of generations, from three to the deepest that fits the paper, with the number of people and the size of the names. Pick one and print it with `--generations`. The page follows the same privacy rules as the chart, `--shared` and `--name-living` included.
+
+Without `--generations` the chart draws the deepest tree that fits, up to seven. The type floor is 7 pt on A4, 8 pt on A3 and 8.5 pt on the poster and the larger sheets. Everyone who may be named has a name. Where there is no room for the years they are left out, and the report counts them in `years_left_out`. The canopy prints recorded years only and never the "~" of an earliest possible year.
+
+An ancestor couple that the sheet reaches on several lines has the same circled number at every place. It is drawn in full once, and a list in the corner names it with its generations. When both partners descend from such a couple, a panel shows how, person by person, for up to three couples. `--no-link-panel` leaves the panel out. A repetition further back than the last generation drawn is not mentioned. The report lists all of them in `repeated_ancestors`, and `link_panel` says whether the panel is on the sheet.
+
+Two invented families reach these depths, ancestors and descendants, when as many ancestors as possible are asked for. One has no missing ancestor, the other about 660 in nine generations.
+
+| Paper | No gaps | With gaps |
+| --- | --- | --- |
+| A0 | 7 and 3 | 9 and 2 (all it has) |
+| A1 | 7 and 3 | 8 and none |
+| Poster | 7 and 3 | 7 and none |
+| A2 | 7 and none | 6 and 2 |
+| A3 | 6 and none | 5 and 2 |
+| A4 | 5 and 2 | 5 and 2 |
+
 ### Pedigree
 
 The pedigree is the print counterpart of the book's four-generation plates. The person stands at the left and each generation takes the next column to the right. Every card shows the person's number (K, Sosa or Ahnentafel when the person has one in the workspace's ancestor numbering, chart numbers counted from the person otherwise), the name in bold serif, and the years and place in sans. The bar on the left edge takes the lineage's colour from the workspace's lineages, as in the book, or terracotta for the father's line and gold for the mother's. The pedigree keeps as many generations as fit at the minimum type size. It first tries full cards, then compact cards with the years beside the number and no place, and only then fewer generations. A person at the edge whose ancestors go further carries a "+N" mark, and the footer lists them. An explicit `--generations` that does not fit is refused, and the message names the depth that does.
@@ -297,6 +323,7 @@ The earlier standalone chart tool had ten styles. Each one maps to an engine kin
 | Bowtie | `bowtie` (`--variant rect`, the default) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/bowtie.png) |
 | Family bowtie | `family-bowtie` (`--with`, `--descendants N`) | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/family-bowtie.png) |
 | Organic bowtie, family bowtie and couple chart | `--variant wings`, `time` or `tree` | poster, page; couple also a3 to a0 | [proofs](superpowers/specs/2026-12-24-organic-butterfly/built.png) |
+| Canopy | `couple --variant canopy` | poster, page, a3 to a0 | [proof](superpowers/specs/2026-12-25-couple-canopy/built.png) |
 | Pedigree | `pedigree` | poster, page | [proof](superpowers/specs/2026-12-20-chart-catalogue/pedigree.png) |
 
 ## Report depths
