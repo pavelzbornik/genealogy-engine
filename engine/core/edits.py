@@ -1145,28 +1145,6 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
                 )
                 if cat == "political_party":
                     raise ValueError(f"Organization {org_id} is a political party and cannot be linked")
-                if cat:
-                    pids = [p.get("person_id") for p in ev.get("participants") or [] if p.get("person_id")]
-                    target_db = db_path or default_db_path(root)
-                    if not os.path.isfile(target_db):
-                        sync_db(root, db_path=target_db)
-                    con = connect_db(target_db, read_only=True)
-                    try:
-                        for pid in pids:
-                            p_data = read_json(store.person_shard_path(pid), {}).get(pid) or {}
-                            if p_data.get("living_override") is True:
-                                raise ValueError(
-                                    f"Cannot link living person {pid} to sensitive organization {org_id} ({cat})"
-                                )
-                            if p_data.get("living_override") is False:
-                                continue
-                            r = con.execute("SELECT is_living FROM person_computed WHERE person_id=?", (pid,)).fetchone()
-                            if r and r["is_living"]:
-                                raise ValueError(
-                                    f"Cannot link living person {pid} to sensitive organization {org_id} ({cat})"
-                                )
-                    finally:
-                        con.close()
         events[event_id] = ev
         changed = sorted(k for k in changes if (k in old) != (k in ev) or old.get(k) != ev.get(k))
         result = {"id": event_id, "file": os.path.relpath(path, root).replace(os.sep, "/"),

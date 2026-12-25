@@ -36,6 +36,7 @@ export const cs: Dictionary = {
     matchingRecords: 'odpovídajících zápisů',
     archiveShort: 'archiv',
     openAtPortal: 'otevřít na portálu',
+    openNationalList: 'otevřít celostátní seznam (INSEE)',
     portalDefault: 'archivu',
     unknown: 'neznámý',
     unknownF: 'neznámá',

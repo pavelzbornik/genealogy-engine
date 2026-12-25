@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds } from './db.ts';
+import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl } from './db.ts';
 import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
@@ -651,6 +651,7 @@ export function getStructuredNews(dbPath?: string): StructuredNewsResult | null 
     const ancPref = cfg.url_policy?.ancestor_prefix || '/osoba/';
     const relPref = cfg.url_policy?.relative_prefix || '/pribuzny/';
     const recPref = cfg.url_policy?.record_prefix || '/zdroj/';
+    const orgPref = organizationPrefix(cfg);
     const linePref = cfg.url_policy?.line_prefix || '/rod/';
     const housePref = cfg.url_policy?.house_prefix || '/dum/';
     const placePref = cfg.url_policy?.place_prefix || '/obec/';
@@ -658,7 +659,22 @@ export function getStructuredNews(dbPath?: string): StructuredNewsResult | null 
     const ancRe = new RegExp(`\\(${escapeRe(ancPref)}([^/)]+)/?\\)`, 'g');
     const relRe = new RegExp(`\\(${escapeRe(relPref)}([^/)]+)/?\\)`, 'g');
     const recRe = new RegExp(`\\(${escapeRe(recPref)}([^/)]+)/?\\)`, 'g');
-    const broadLinkRe = new RegExp(`\\((?:${escapeRe(linePref)}|${escapeRe(housePref)}|${escapeRe(placePref)}|/pribehy/|/stories/)`, 'i');
+    const anyRecRe = new RegExp(`\\((?:${Array.from(new Set([recPref, '/zdroj/', '/acte/', '/record/'])).map(escapeRe).join('|')})([^/)]+)/?\\)`, 'g');
+    const anyOrgRe = new RegExp(`\\((?:${Array.from(new Set([orgPref, '/organizace/', '/organisation/', '/organization/'])).map(escapeRe).join('|')})([^/)]+)/?\\)`, 'g');
+    const broadLinkRe = new RegExp(`\\((?:${escapeRe(linePref)}|${escapeRe(housePref)}|${escapeRe(placePref)}|${escapeRe(orgPref)}|/pribehy/|/stories/)`, 'i');
+
+    const linksHiddenSensitiveEntity = (md: string): boolean => {
+      anyRecRe.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = anyRecRe.exec(md)) !== null) {
+        if (isRecordHiddenBySensitiveOrg(db, m[1], cfg)) return true;
+      }
+      anyOrgRe.lastIndex = 0;
+      while ((m = anyOrgRe.exec(md)) !== null) {
+        if (isOrganizationSlugHidden(db, m[1], cfg)) return true;
+      }
+      return false;
+    };
 
     const classify = (rawMd: string): { scope: NewsScope; cleanMd: string } => {
       // Optional explicit override comment: <!-- scope:close|broad|general -->
@@ -717,6 +733,7 @@ export function getStructuredNews(dbPath?: string): StructuredNewsResult | null 
       }
       const { scope, cleanMd } = classify(joined);
       if (!cleanMd) return;
+      if (linksHiddenSensitiveEntity(cleanMd)) return;
       itemSeq += 1;
       const plain = cleanMd
         .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -1048,6 +1065,7 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
     const out: Record<string, any> = {};
     for (const r of rows) {
       const rid = String(r.id);
+      if (isRecordHiddenBySensitiveOrg(db, rid, cfg)) continue;
       out[rid] = {
         id: rid,
         title: String(r.title || rid),
@@ -1058,7 +1076,7 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
         volume_title: String(r.volume_title || ''),
         volume_kind: String(parseJson<Record<string, any>>(r.volume_extra_json, {}).kind || ''),
         scan: String(r.scan || ''),
-        url: String(r.url || ''),
+        url: sanitizeRecordUrl(r.url),
         boxes: parseJson<number[][]>(r.boxes_json, []),
         orig_text: String(r.orig_text || ''),
         translation_text: String(r.translation_text || ''),

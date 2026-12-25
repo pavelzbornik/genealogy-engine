@@ -291,11 +291,11 @@ def run_reasoner(
             sens_cat = sensitive_organization_category(
                 org.get("name", ""), org.get("summary", ""), org.get("kind", ""), org.get("former_names") or ()
             )
-            if sens_cat:
+            if sens_cat == "political_party":
                 add_finding(
                     "living_person_sensitive_organization",
                     [pid, srow["event_id"], org_id],
-                    f"Living person {pid} linked on event {srow['event_id']} to sensitive organization {org_id} ({sens_cat})",
+                    f"Living person {pid} linked on event {srow['event_id']} to political party organization {org_id}",
                 )
 
     # Load accepted events & participants

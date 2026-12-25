@@ -241,7 +241,7 @@ After a sync the previous set stays online until the next one is ready, so a dow
 - a record becomes private, or a printed scan or map is removed;
 - a living or restricted person is added to a printed scan, or a restricted one to a cited record;
 - a living person becomes restricted, even one the books do not name;
-- `living_policy` changes, which includes switching the personal edition off;
+- `living_policy` changes, which includes switching the personal edition off or tightening any `living_policy.sensitive_organizations` category to `"hide"` (relaxing a category from missing or `"hide"` to `"show"` keeps existing PDFs online because books omit living people);
 - the guard is missing, damaged or from another engine version.
 
 Run one publication per workspace at a time. The guard sees these markers only. A detail deleted from a story, note or record text stays in the old PDF until the next successful build. To withdraw the library at once, remove `books/catalog.json` and disable any timer. Already downloaded PDFs remain with their readers.

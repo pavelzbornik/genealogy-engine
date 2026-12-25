@@ -99,10 +99,54 @@ _TRADE_UNION_RE = re.compile(
 _HEALTH_RE = re.compile(
     r"\b(?:nemocnic\w*|sanatori\w*|léčebn\w*|lecebn\w*|poliklinik\w*|klinik\w*|psychiatr\w*|"
     r"psychosoci\w*|pacient\w*|syndrom\w*|hormon\w*|genetick\w*|onemocn\w*|postižen\w*|postizen\w*|"
+    r"invalid[ůuí]\w*|invalidn[ií]\w*|"
     r"zdravotn\w*|lékárn\w*|lekarn\w*|hôpital\w*|hopital\w*|clinique\w*|santé|sante|"
     r"mutuelle\w*|hospital\w*|clinic\w*|medical\s+cent(?:er|re)|health\s+cent(?:er|re)|krankenhaus\w*)\b",
     re.I,
 )
+
+SENSITIVE_ORG_CATEGORIES = ("health", "religion", "union", "party")
+_SENSITIVE_CATEGORY_ALIASES = {
+    "health": "health",
+    "religion": "religion",
+    "union": "union",
+    "trade_union": "union",
+    "party": "party",
+    "political_party": "party",
+}
+
+
+def normalize_sensitive_category(cat: Optional[str]) -> str:
+    """Map raw sensitive category strings to canonical setting keys ('health'|'religion'|'union'|'party') or ''."""
+    if not isinstance(cat, str):
+        return ""
+    return _SENSITIVE_CATEGORY_ALIASES.get(cat.strip().lower(), "")
+
+
+def sensitive_organization_policy(living_policy: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """Resolve `living_policy.sensitive_organizations` with fail-closed 'hide' default for every category."""
+    raw = living_policy.get("sensitive_organizations") if isinstance(living_policy, dict) else None
+    raw_map = raw if isinstance(raw, dict) else {}
+    out: Dict[str, str] = {}
+    for cat in SENSITIVE_ORG_CATEGORIES:
+        val = raw_map.get(cat)
+        if val is None and cat == "union":
+            val = raw_map.get("trade_union")
+        elif val is None and cat == "party":
+            val = raw_map.get("political_party")
+        out[cat] = "show" if isinstance(val, str) and val.strip().lower() == "show" else "hide"
+    return out
+
+
+def is_sensitive_category_hidden_for_living(
+    cat: Optional[str],
+    living_policy: Optional[Dict[str, Any]],
+) -> bool:
+    """Return True when `cat` is a sensitive category configured to 'hide' for living people."""
+    norm = normalize_sensitive_category(cat)
+    if not norm:
+        return False
+    return sensitive_organization_policy(living_policy).get(norm, "hide") != "show"
 
 _ORG_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{1,120}$")
 _SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,120}$")
@@ -262,6 +306,14 @@ def validate_organization_entry(
     url_val = entry.get("url")
     if url_val is not None:
         _validate_http_url(url_val, f"Organization {org_id}.url")
+
+    sens_val = entry.get("sensitive_category")
+    if sens_val is not None and sens_val != "":
+        if not isinstance(sens_val, str) or not normalize_sensitive_category(sens_val):
+            raise ValueError(
+                f"Invalid sensitive_category for {org_id}: {sens_val!r} "
+                f"(expected one of {', '.join(SENSITIVE_ORG_CATEGORIES)})"
+            )
 
     from_y = _validate_year(entry.get("from_year"), f"{org_id}.from_year")
     to_y = _validate_year(entry.get("to_year"), f"{org_id}.to_year")

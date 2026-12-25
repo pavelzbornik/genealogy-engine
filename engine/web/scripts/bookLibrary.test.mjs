@@ -69,6 +69,7 @@ test('an older set stays up after ordinary edits and hides when something it sho
     'living person on a printed scan': [false, "INSERT INTO persons VALUES('I9','default','{}',''); INSERT INTO person_computed VALUES('I9',1); INSERT INTO person_records VALUES('I9','r1')"],
     'personal edition switched off': [false, `UPDATE _meta SET value='{"living_policy":{"show_on_web":false}}'`],
     'living policy removed': [false, `UPDATE _meta SET value='{}'`],
+    'sensitive orgs relaxed from default hide to show': [true, `UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"hide"}}}'`],
   };
   for (const [name, [shown, sql]] of Object.entries(cases)) {
     const path = join(root, 'test.sqlite');
@@ -151,4 +152,29 @@ test('only an invite-only deployment can replace the static print view', async (
   assert.equal(printOnly(true, undefined, '1'), true);
   assert.equal(printOnly(true, 'netlify-invites', undefined), true);
   assert.equal(printOnly(true, 'netlify-invites', '1'), false);
+});
+
+test('tightening sensitive_organizations from show to hide invalidates an existing book guard', t => {
+  const root = mkdtempSync(join(tmpdir(), 'book-sens-tighten-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const id = 'e'.repeat(32);
+  mkdirSync(join(root, 'books', id), {recursive:true});
+  writeFileSync(join(root, 'books', id, '0.pdf'), 'PDF');
+  const path = join(root, 'test.sqlite');
+  const db = new DatabaseSync(path);
+  db.exec(SCHEMA);
+  db.exec(`UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"hide"}}}'`);
+  writeFileSync(join(root, 'books', 'catalog.json'), JSON.stringify({
+    id,
+    volumes: [{slug: null, edition: 'general', file: '0.pdf', images: []}],
+    guard: {
+      version: 1,
+      living_policy: {show_on_web: true, sensitive_organizations: {health: 'show', religion: 'show', union: 'show', party: 'hide'}},
+      people: [], living: [], restricted_events: {}, records: [], images: [],
+    },
+  }));
+  assert.equal(catalog(path, root).length, 1);
+  db.exec(`UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"hide","religion":"show","union":"show","party":"hide"}}}'`);
+  assert.equal(catalog(path, root).length, 0);
+  db.close();
 });

@@ -244,10 +244,37 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     try:
         organizations = {
             r["id"]: dict(r)
-            for r in con.execute("SELECT id, name, kind, url, identifiers_json FROM organizations")
+            for r in con.execute(
+                "SELECT id, name, kind, url, identifiers_json, summary, former_names_json, sensitive_category FROM organizations"
+            )
         }
     except sqlite3.OperationalError:
-        organizations = {}
+        try:
+            organizations = {
+                r["id"]: dict(r)
+                for r in con.execute("SELECT id, name, kind, url, identifiers_json, summary, former_names_json FROM organizations")
+            }
+        except sqlite3.OperationalError:
+            organizations = {}
+    from .organizations import (
+        is_sensitive_category_hidden_for_living,
+        sensitive_organization_category,
+    )
+    living_policy = proj.get("living_policy") if isinstance(proj.get("living_policy"), dict) else {}
+
+    def _org_hidden_for_living(org_row: Optional[Dict[str, Any]]) -> bool:
+        if not org_row:
+            return False
+        cat = org_row.get("sensitive_category") or ""
+        if not cat:
+            try:
+                fn = json.loads(org_row.get("former_names_json") or "[]")
+            except (TypeError, ValueError):
+                fn = []
+            cat = sensitive_organization_category(
+                org_row.get("name", ""), org_row.get("summary", ""), org_row.get("kind", ""), fn
+            ) or ""
+        return is_sensitive_category_hidden_for_living(cat, living_policy)
     records = {
         r["id"]: dict(r)
         for r in con.execute("""
@@ -337,6 +364,33 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             if a_id in all_hidden_pids or b_id in all_hidden_pids:
                 hidden_records.add(rid)
 
+    # Also hide records that back only hidden sensitive-organisation events of living people.
+    if organizations:
+        living_by_pid = {
+            r[0]: bool(r[1])
+            for r in con.execute("SELECT person_id, is_living FROM person_computed")
+        }
+        rec_events_map: Dict[str, List[Tuple[str, bool]]] = defaultdict(list)
+        for rid, eid, oid in con.execute("""
+            SELECT ee.record_id, e.id, e.organization_id
+            FROM event_evidence ee
+            JOIN events e ON e.id = ee.event_id
+            WHERE ee.record_id IS NOT NULL AND e.status <> 'superseded'
+        """):
+            org_row = organizations.get(oid) if oid else None
+            is_sens_hidden = False
+            if org_row is not None and _org_hidden_for_living(org_row):
+                ep_pids = [
+                    r[0] for r in con.execute("SELECT person_id FROM event_participants WHERE event_id=?", (eid,))
+                ]
+                has_liv = any(living_by_pid.get(p_id, True) for p_id in ep_pids)
+                has_dead = any(not living_by_pid.get(p_id, True) for p_id in ep_pids)
+                is_sens_hidden = has_liv and not has_dead
+            rec_events_map[rid].append((eid, is_sens_hidden))
+        for rid, flags in rec_events_map.items():
+            if flags and all(is_h for _, is_h in flags):
+                hidden_records.add(rid)
+
     def media_lines(key):
         if (_media_root is None or _media is None or not key or Path(key).name != key
                 or key in private_records or key in hidden_records):
@@ -415,6 +469,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                 org_id = ev.get("organization_id")
                 org = organizations.get(org_id) if org_id else None
                 if org is not None:
+                    if is_living and _org_hidden_for_living(org):
+                        continue
                     reg_parts = []
                     try:
                         org_ids = json.loads(org.get("identifiers_json") or "{}")

@@ -36,6 +36,7 @@ export interface Dictionary {
     matchingRecords: string;
     archiveShort: string;
     openAtPortal: string;
+    openNationalList: string;
     portalDefault: string;
     unknown: string;
     unknownF: string;

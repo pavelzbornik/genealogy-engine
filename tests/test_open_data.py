@@ -180,12 +180,11 @@ def test_validator_enforces_allowlist_privacy_opt_outs_age_and_bulk_guard():
     assert vres.ok
     assert any(w.code == "possible_filler_birth_date" for w in vres.warnings)
 
-    # 8. Sensitive living organisation blocked, deceased allowed
-    ok_sliv, errs_sliv, _ = validate_open_data_entry(
-        {"dataset": "justice", "source_id": "s9", "organization_name": "Nemocnice Lípa a.s.", "organization_kind": "company"},
-        is_living=True,
-    )
-    assert not ok_sliv and any(e.code == "sensitive_living_organization" for e in errs_sliv)
+    # 8. Sensitive living organisation (health/religion/union) is tagged rather than blocked; deceased also allowed
+    ent_sliv = {"dataset": "justice", "source_id": "s9", "organization_name": "Nemocnice Lípa a.s.", "organization_kind": "company"}
+    ok_sliv, errs_sliv, _ = validate_open_data_entry(ent_sliv, is_living=True)
+    assert ok_sliv and not errs_sliv
+    assert ent_sliv.get("sensitive_category") == "health"
     ok_sdec, _, _ = validate_open_data_entry(
         {"dataset": "justice", "source_id": "s9", "organization_name": "Nemocnice Lípa a.s.", "organization_kind": "company"},
         is_living=False,
@@ -348,11 +347,12 @@ def test_open_data_search_cz_dedup_clustering_shared_orgs_and_bulk_guard(tmp_pat
     assert len(rep["shared_organization_hints"]) == 1
     assert rep["shared_organization_hints"][0]["org_key"] == "12345678"
     assert rep["shared_organization_hints"][0]["people_count"] == 2
-    # Sensitive living entry neutralized (private=True, no org name or URL)
+    # Sensitive living health entry is tagged (not neutralized at import; governed by living_policy.sensitive_organizations)
     lucie = next(c for c in rep["new_candidates"] if c["given_name"] == "Lucie")
-    assert lucie["sources"][0]["private"] is True
-    assert lucie["sources"][0]["url"] == ""
-    assert "Nemocnice" not in lucie["sources"][0]["title"]
+    assert lucie["sources"][0]["private"] is False
+    assert lucie["sources"][0].get("sensitive_category") == "health"
+    assert "Nemocnice" in lucie["sources"][0]["title"]
+    assert "&jenPlatne=VSECHNY" in lucie["sources"][0]["url"]
     # Plain title has no dataset codes
     eva = next(c for c in rep["new_candidates"] if c["given_name"] == "Eva")
     assert "justice" not in eva["sources"][0]["title"].lower()
@@ -377,7 +377,7 @@ def test_open_data_search_cz_dedup_clustering_shared_orgs_and_bulk_guard(tmp_pat
     assert rehearsal["ok"] is True
     org_refs = json.loads((out_dir / "org_refs.json").read_text("utf-8"))
     assert any(r["ico"] == "12345678" for r in org_refs.values())
-    assert not any(r.get("ico") == "42345678" for r in org_refs.values())
+    assert any(r.get("ico") == "42345678" for r in org_refs.values())
 
 
 def test_open_data_cli_status_and_search_dry_run(tmp_path: Path):

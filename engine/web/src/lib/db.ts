@@ -35,6 +35,7 @@ export interface ProjectConfig {
     show_on_web?: boolean;
     gedcom_redact_living?: boolean;
     presumed_dead_after_years?: number;
+    sensitive_organizations?: Partial<Record<'health' | 'religion' | 'union' | 'party', 'show' | 'hide'>>;
   };
   lineages?: Array<{
     slug: string;
@@ -199,7 +200,12 @@ export function privateRecordIds(dbPath?: string): Set<string> {
 export function isPrivateRecordMedia(relPath: string, dbPath?: string): boolean {
   const id = mediaRecordId(relPath);
   // NOCASE: on a case-insensitive file system `<ID>.jpg` opens the same file.
-  return withDb((db) => Boolean(db.prepare('SELECT 1 FROM records WHERE id = ? COLLATE NOCASE AND private <> 0').get(id)), dbPath);
+  return withDb((db) => {
+    const row = db.prepare('SELECT id, private FROM records WHERE id = ? COLLATE NOCASE').get(id) as { id: string; private: number } | undefined;
+    if (!row) return false;
+    if (Number(row.private)) return true;
+    return isRecordHiddenBySensitiveOrg(db, String(row.id), getProjectConfigFromDb(db));
+  }, dbPath);
 }
 
 /** Which of a record's crop (crops/) and full scan (sources/) the web may link; none for a private record. */
@@ -336,7 +342,7 @@ function personUrl(p: { id: string; slug: string | null; is_direct_ancestor?: nu
   return p.is_direct_ancestor ? `${anc}${token}/` : `${rel}${token}/`;
 }
 
-function organizationPrefix(cfg: ProjectConfig): string {
+export function organizationPrefix(cfg: ProjectConfig): string {
   if (cfg.url_policy?.organization_prefix) return cfg.url_policy.organization_prefix;
   const loc = String(cfg.locale || 'cs').toLowerCase().slice(0, 2);
   if (loc === 'fr') return '/organisation/';
@@ -367,6 +373,117 @@ function organizationsEnabledInDb(db: DatabaseSync, cfg: ProjectConfig): boolean
 
 function hideLivingOnWeb(cfg: ProjectConfig): boolean {
   return process.env.GENEALOGY_MODE === 'static' || cfg.living_policy?.show_on_web === false;
+}
+
+const SENSITIVE_ORG_CATS = ['health', 'religion', 'union', 'party'] as const;
+const SENSITIVE_CAT_ALIASES: Record<string, string> = {
+  health: 'health',
+  religion: 'religion',
+  union: 'union',
+  trade_union: 'union',
+  party: 'party',
+  political_party: 'party',
+};
+
+export function normalizeSensitiveCategory(cat: unknown): string {
+  if (typeof cat !== 'string') return '';
+  return SENSITIVE_CAT_ALIASES[cat.trim().toLowerCase()] ?? '';
+}
+
+export function hiddenSensitiveOrgCategories(cfg: ProjectConfig): Set<string> {
+  const raw = (cfg.living_policy?.sensitive_organizations ?? {}) as Record<string, unknown>;
+  const hidden = new Set<string>();
+  for (const cat of SENSITIVE_ORG_CATS) {
+    let val = raw[cat];
+    if (val === undefined && cat === 'union') val = raw.trade_union;
+    if (val === undefined && cat === 'party') val = raw.political_party;
+    if (!(typeof val === 'string' && val.trim().toLowerCase() === 'show')) {
+      hidden.add(cat);
+    }
+  }
+  return hidden;
+}
+
+export function isBarePortalHomeUrl(rawUrl: unknown): boolean {
+  const s = String(rawUrl || '').trim();
+  if (!s) return true;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
+    const strippedPath = u.pathname.replace(/\/+$/, '');
+    return strippedPath === '' && !u.search && !u.hash;
+  } catch {
+    return true;
+  }
+}
+
+export function sanitizeRecordUrl(rawUrl: unknown): string {
+  const s = String(rawUrl || '').trim();
+  if (!s || isBarePortalHomeUrl(s)) return '';
+  return s;
+}
+
+export function recordUrlKind(rawUrl: unknown): 'none' | 'direct' | 'national_list' {
+  const clean = sanitizeRecordUrl(rawUrl);
+  if (!clean) return 'none';
+  try {
+    const u = new URL(clean);
+    const host = u.hostname.toLowerCase();
+    const pathLow = u.pathname.toLowerCase();
+    if (
+      (host === 'www.data.gouv.fr' || host === 'data.gouv.fr' || host === 'static.data.gouv.fr')
+      && pathLow.includes('fichier-des-personnes-decedees')
+    ) {
+      return 'national_list';
+    }
+  } catch {
+    return 'none';
+  }
+  return 'direct';
+}
+
+function hasOrgSensitiveCategoryColumn(db: DatabaseSync): boolean {
+  const cols = db.prepare("PRAGMA table_info('organizations')").all() as Array<{ name: string }>;
+  return cols.some((c) => c.name === 'sensitive_category');
+}
+
+function getOrgSensitiveCategory(db: DatabaseSync, orgId: string): string {
+  if (!hasOrganizationsTable(db) || !hasOrgSensitiveCategoryColumn(db)) return '';
+  const row = db.prepare('SELECT sensitive_category FROM organizations WHERE id = ?').get(orgId) as { sensitive_category?: string } | undefined;
+  return normalizeSensitiveCategory(row?.sensitive_category);
+}
+
+export function isRecordHiddenBySensitiveOrg(db: DatabaseSync, recordId: string, cfg: ProjectConfig): boolean {
+  if (!hasOrganizationsTable(db) || !hasOrgSensitiveCategoryColumn(db)) return false;
+  const hiddenCats = hiddenSensitiveOrgCategories(cfg);
+  if (hiddenCats.size === 0) return false;
+  const evRows = db.prepare(`
+    SELECT DISTINCT e.id, e.organization_id, o.sensitive_category
+    FROM event_evidence ee
+    JOIN events e ON e.id = ee.event_id
+    LEFT JOIN organizations o ON o.id = e.organization_id
+    WHERE ee.record_id = ? AND e.status <> 'superseded'
+  `).all(recordId) as Array<{ id: string; organization_id?: string | null; sensitive_category?: string | null }>;
+  if (evRows.length === 0) return false;
+  for (const ev of evRows) {
+    const cat = normalizeSensitiveCategory(ev.sensitive_category);
+    if (!ev.organization_id || !cat || !hiddenCats.has(cat)) {
+      return false;
+    }
+    // Sensitive hidden org: hidden only if every participant is living (no dead participant).
+    const parts = db.prepare(`
+      SELECT COALESCE(pc.is_living, 1) AS is_living
+      FROM event_participants ep
+      LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+      WHERE ep.event_id = ?
+    `).all(String(ev.id)) as Array<{ is_living: number }>;
+    const hasLiving = parts.some((p) => Boolean(Number(p.is_living)));
+    const hasDead = parts.some((p) => !Boolean(Number(p.is_living)));
+    if (!hasLiving || hasDead) {
+      return false;
+    }
+  }
+  return true;
 }
 
 const CONF_RANK: Record<string, number> = { doc: 4, fam: 3, prob: 2, mh: 1, unk: 0 };
@@ -427,8 +544,19 @@ const EVENT_PUBLIC_SQL = `(
   )
 )`;
 
-function isOrganizationVisible(db: DatabaseSync, orgId: string, sourcesJson: string | null | undefined, cfg: ProjectConfig): boolean {
-  if (!hideLivingOnWeb(cfg)) return true;
+function isOrganizationVisible(
+  db: DatabaseSync,
+  orgId: string,
+  sourcesJson: string | null | undefined,
+  cfg: ProjectConfig,
+  sensitiveCategory?: string | null,
+): boolean {
+  const sensCat = sensitiveCategory !== undefined
+    ? normalizeSensitiveCategory(sensitiveCategory)
+    : getOrgSensitiveCategory(db, orgId);
+  const hiddenCats = hiddenSensitiveOrgCategories(cfg);
+  const sensHiddenForLiving = Boolean(sensCat && hiddenCats.has(sensCat));
+  if (!hideLivingOnWeb(cfg) && !sensHiddenForLiving) return true;
   const hasVisibleOwnMember = Boolean(db.prepare(`
     SELECT 1
     FROM events e
@@ -455,14 +583,27 @@ function isOrganizationVisible(db: DatabaseSync, orgId: string, sourcesJson: str
   const srcIds = parseJson<string[]>(sourcesJson, []).filter((s) => typeof s === 'string' && s);
   if (srcIds.length > 0) {
     const ph = srcIds.map(() => '?').join(',');
-    const pubSrc = db.prepare(`SELECT 1 FROM records WHERE id IN (${ph}) AND COALESCE(private, 0) = 0 LIMIT 1`).get(...srcIds);
-    if (pubSrc) return true;
+    const pubSrcs = db.prepare(`SELECT id FROM records WHERE id IN (${ph}) AND COALESCE(private, 0) = 0`).all(...srcIds) as Array<{ id: string }>;
+    if (pubSrcs.some((s) => !isRecordHiddenBySensitiveOrg(db, String(s.id), cfg))) return true;
   }
   const hasAnyLink = Boolean(db.prepare(`
     SELECT 1 FROM events e WHERE e.organization_id = ? AND e.status <> 'superseded' LIMIT 1
   `).get(orgId)) || srcIds.length > 0;
   // An organisation with zero events and zero sources has no private link to leak; otherwise it was exclusively hidden/private.
   return !hasAnyLink;
+}
+
+export function isOrganizationSlugHidden(db: DatabaseSync, slugOrId: string, cfg: ProjectConfig): boolean {
+  if (!hasOrganizationsTable(db)) return false;
+  const hasSens = hasOrgSensitiveCategoryColumn(db);
+  const org = db.prepare(`
+    SELECT id, sources_json${hasSens ? ', sensitive_category' : ''}
+    FROM organizations
+    WHERE slug = ? OR id = ? OR id = 'org_' || ?
+    LIMIT 1
+  `).get(slugOrId, slugOrId, slugOrId) as Record<string, any> | undefined;
+  if (!org) return false;
+  return !isOrganizationVisible(db, String(org.id), org.sources_json ? String(org.sources_json) : null, cfg, hasSens ? String(org.sensitive_category || '') : undefined);
 }
 
 function hasUnrelatedPair(db: DatabaseSync, personIds: string[]): boolean {
@@ -773,8 +914,11 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     const pid = String(pRow.id);
 
     const orgsEnabled = organizationsEnabledInDb(db, cfg);
+    const hasSensCol = orgsEnabled && hasOrgSensitiveCategoryColumn(db);
+    const hiddenSensCats = hiddenSensitiveOrgCategories(cfg);
+    const personIsLiving = pRow.is_living == null ? true : Boolean(Number(pRow.is_living));
     // Events with place, address, organisation, and evidence
-    const evRows = (orgsEnabled
+    const rawEvRows = (orgsEnabled
       ? db.prepare(`
         SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
                e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.occupation, e.detail, e.conflict_note,
@@ -782,7 +926,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
                ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
                pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json,
-               o.slug AS org_slug, o.name AS org_name, o.kind AS org_kind, o.to_year AS org_to_year, o.sources_json AS org_sources_json
+               o.slug AS org_slug, o.name AS org_name, o.kind AS org_kind, o.to_year AS org_to_year, o.sources_json AS org_sources_json,
+               ${hasSensCol ? 'o.sensitive_category' : "''"} AS org_sensitive_category
         FROM event_participants ep
         JOIN events e ON e.id = ep.event_id
         LEFT JOIN places pl ON pl.id = e.place_id
@@ -798,7 +943,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
                ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
                pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json,
-               NULL AS org_slug, NULL AS org_name, NULL AS org_kind, NULL AS org_to_year, NULL AS org_sources_json
+               NULL AS org_slug, NULL AS org_name, NULL AS org_kind, NULL AS org_to_year, NULL AS org_sources_json,
+               '' AS org_sensitive_category
         FROM event_participants ep
         JOIN events e ON e.id = ep.event_id
         LEFT JOIN places pl ON pl.id = e.place_id
@@ -806,6 +952,11 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         WHERE ep.person_id = ?
         ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
       `).all(pid)) as Array<Record<string, any>>;
+    const evRows = rawEvRows.filter((e) => {
+      if (!personIsLiving || !e.organization_id) return true;
+      const cat = normalizeSensitiveCategory(e.org_sensitive_category);
+      return !(cat && hiddenSensCats.has(cat));
+    });
 
     const evIds = evRows.map((r) => String(r.id));
     const evEvidenceMap = new Map<string, Array<{ record_id: string | null; confidence: string; title: string | null }>>();
@@ -851,11 +1002,11 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     }
 
     const orgVisCache = new Map<string, boolean>();
-    const orgVisible = (oid: string | null, sourcesJson: string | null) => {
+    const orgVisible = (oid: string | null, sourcesJson: string | null, sensCat?: string | null) => {
       if (!orgsEnabled || !oid) return false;
       let v = orgVisCache.get(oid);
       if (v === undefined) {
-        v = isOrganizationVisible(db, oid, sourcesJson, cfg);
+        v = isOrganizationVisible(db, oid, sourcesJson, cfg, sensCat);
         orgVisCache.set(oid, v);
       }
       return v;
@@ -863,7 +1014,10 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     const allEvents = evRows.map((e) => {
       const oid = e.organization_id ? String(e.organization_id) : null;
-      const showOrg = Boolean(oid && e.org_name && orgVisible(oid, e.org_sources_json ? String(e.org_sources_json) : null));
+      const showOrg = Boolean(
+        oid && e.org_name
+        && orgVisible(oid, e.org_sources_json ? String(e.org_sources_json) : null, e.org_sensitive_category ? String(e.org_sensitive_category) : '')
+      );
       return {
       id: String(e.id),
       kind: String(e.kind),
@@ -922,7 +1076,6 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     }
 
     // Deduplicated organisations across own accepted/disputed events (strip shown on PersonProfile when >= 2)
-    const personIsLiving = Boolean(pRow.is_living);
     const orgMap = new Map<string, {
       id: string; name: string; kind: string; url: string; toYear: number | null; roles: string[];
       minYear: number | null; maxYear: number | null; hasOpenMembership: boolean;
@@ -1110,6 +1263,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     for (const r of recRows) {
       const rid = String(r.id);
       if (seenRecIds.has(rid)) continue;
+      if (isRecordHiddenBySensitiveOrg(db, rid, cfg)) continue;
       if (String(r.role) === 'relationship_proof' && directRecIds.size > 0 && !directRecIds.has(rid)) continue;
       seenRecIds.add(rid);
       records.push({
@@ -1562,18 +1716,30 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
     const plSlug = placeSlug(String(addr.place_id), pExtra);
     const villageMaps = parseJson<Array<{ img: string; popis?: string; dum?: string }>>(addr.place_maps_json, []);
 
-    const evRows = db.prepare(`
+    const hiddenCatsAddr = hiddenSensitiveOrgCategories(cfg);
+    const hasSensAddr = organizationsEnabledInDb(db, cfg) && hasOrgSensitiveCategoryColumn(db);
+    const evRowsRaw = db.prepare(`
       SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date, e.detail,
+             e.organization_id,
+             ${hasSensAddr ? 'o.sensitive_category' : "''"} AS org_sensitive_category,
              ep.person_id, ep.role,
-             p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year
+             p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living
       FROM address_events ae
       JOIN events e ON e.id = ae.event_id
+      LEFT JOIN organizations o ON o.id = e.organization_id
       LEFT JOIN event_participants ep ON ep.event_id = e.id
       LEFT JOIN persons p ON p.id = ep.person_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
       WHERE ae.address_id = ?
       ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
     `).all(addressId) as Array<Record<string, any>>;
+    const evRows = evRowsRaw.filter((r) => {
+      const cat = normalizeSensitiveCategory(r.org_sensitive_category);
+      if (r.organization_id && cat && hiddenCatsAddr.has(cat)) {
+        if (!r.person_id || Boolean(r.is_living ?? 1)) return false;
+      }
+      return true;
+    });
 
     const evIdsAddr = Array.from(new Set(evRows.map((r) => String(r.id))));
     const evRecMap = new Map<string, Array<{ id: string; title: string; summary: string; date_text: string; href: string }>>();
@@ -1774,9 +1940,13 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
       WHERE e.place_id = ? AND e.status <> 'superseded' AND e.year IS NOT NULL
     `).get(placeId) as { min_y: number | null; max_y: number | null } | undefined;
 
-    const otherPeopleRows = db.prepare(`
-      SELECT DISTINCT p.id, p.slug, p.full_name, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living
+    const hiddenCatsPlace = hiddenSensitiveOrgCategories(cfg);
+    const hasSensPlace = organizationsEnabledInDb(db, cfg) && hasOrgSensitiveCategoryColumn(db);
+    const otherPeopleRaw = db.prepare(`
+      SELECT DISTINCT p.id, p.slug, p.full_name, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living,
+             e.organization_id, ${hasSensPlace ? 'o.sensitive_category' : "''"} AS org_sensitive_category
       FROM events e
+      LEFT JOIN organizations o ON o.id = e.organization_id
       JOIN event_participants ep ON ep.event_id = e.id
       JOIN persons p ON p.id = ep.person_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -1784,6 +1954,15 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
       ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
       LIMIT 300
     `).all(placeId) as Array<Record<string, any>>;
+    const seenOtherPid = new Set<string>();
+    const otherPeopleRows = otherPeopleRaw.filter((r) => {
+      const cat = normalizeSensitiveCategory(r.org_sensitive_category);
+      if (r.organization_id && cat && hiddenCatsPlace.has(cat) && Boolean(r.is_living ?? 1)) return false;
+      const pid = String(r.id);
+      if (seenOtherPid.has(pid)) return false;
+      seenOtherPid.add(pid);
+      return true;
+    });
 
     const evCount = Number((db.prepare("SELECT COUNT(*) AS c FROM events WHERE place_id = ? AND status <> 'superseded'").get(placeId) as { c: number }).c);
     const mediaRoot = resolveMediaRoot();
@@ -1849,8 +2028,11 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
       organizations: (() => {
         if (!organizationsEnabledInDb(db, cfg)) return [];
         const hideLiving = hideLivingOnWeb(cfg);
+        const hiddenCats = hiddenSensitiveOrgCategories(cfg);
+        const hasSensCol = hasOrgSensitiveCategoryColumn(db);
         const oRows = db.prepare(`
-          SELECT o.id, o.slug, o.name, o.kind, o.from_year, o.to_year, o.summary, o.sources_json
+          SELECT o.id, o.slug, o.name, o.kind, o.from_year, o.to_year, o.summary, o.sources_json,
+                 ${hasSensCol ? 'o.sensitive_category' : "''"} AS sensitive_category
           FROM organizations o
           WHERE o.seat_place_id = ?
           ORDER BY COALESCE(o.from_year, 9999), o.name
@@ -1858,7 +2040,9 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
         const out: Array<any> = [];
         for (const o of oRows) {
           const oid = String(o.id);
-          if (!isOrganizationVisible(db, oid, o.sources_json ? String(o.sources_json) : null, cfg)) continue;
+          const sensCat = normalizeSensitiveCategory(o.sensitive_category);
+          if (!isOrganizationVisible(db, oid, o.sources_json ? String(o.sources_json) : null, cfg, sensCat)) continue;
+          const effHide = hideLiving || (Boolean(sensCat) && hiddenCats.has(sensCat));
           const cntRow = db.prepare(`
             SELECT COUNT(DISTINCT ep.person_id) AS c
             FROM events e
@@ -1867,7 +2051,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
             LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
             WHERE e.organization_id = ? AND e.status <> 'superseded'
               AND ep.role IN (${sqlRoleList(OWN_ROLES)})
-              ${hideLiving ? `AND COALESCE(pc.is_living, 1) = 0 AND COALESCE(NULLIF(LOWER(TRIM(p.privacy)), ''), 'default') = 'default' AND ${EVENT_PUBLIC_SQL}` : ''}
+              ${effHide ? `AND COALESCE(pc.is_living, 1) = 0 AND COALESCE(NULLIF(LOWER(TRIM(p.privacy)), ''), 'default') = 'default' AND ${EVENT_PUBLIC_SQL}` : ''}
           `).get(oid) as { c: number };
           out.push({
             id: oid,
@@ -1908,18 +2092,23 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       WHERE r.id = ?
     `).get(recordId) as Record<string, any> | undefined;
     if (!rec) return null;
+    if (isRecordHiddenBySensitiveOrg(db, recordId, cfg)) return null;
 
     const orgsEnabled = organizationsEnabledInDb(db, cfg);
-    const evRows = (orgsEnabled
+    const hasSensCol = orgsEnabled && hasOrgSensitiveCategoryColumn(db);
+    const hiddenCats = hiddenSensitiveOrgCategories(cfg);
+    const rawEvRows = (orgsEnabled
       ? db.prepare(`
         SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
                e.place_id, e.address_id, e.organization_id, e.organization_role, e.occupation, e.detail, ee.confidence,
                pl.name AS place_name, pl.extra_json AS place_extra_json,
-               ad.label AS address_label, ad.extra_json AS address_extra_json
+               ad.label AS address_label, ad.extra_json AS address_extra_json,
+               ${hasSensCol ? 'o.sensitive_category' : "''"} AS org_sensitive_category
         FROM event_evidence ee
         JOIN events e ON e.id = ee.event_id
         LEFT JOIN places pl ON pl.id = e.place_id
         LEFT JOIN addresses ad ON ad.id = e.address_id
+        LEFT JOIN organizations o ON o.id = e.organization_id
         WHERE ee.record_id = ?
         ORDER BY COALESCE(e.year, 9999), e.id
       `).all(recordId)
@@ -1927,7 +2116,8 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
                e.place_id, e.address_id, NULL AS organization_id, NULL AS organization_role, e.occupation, e.detail, ee.confidence,
                pl.name AS place_name, pl.extra_json AS place_extra_json,
-               ad.label AS address_label, ad.extra_json AS address_extra_json
+               ad.label AS address_label, ad.extra_json AS address_extra_json,
+               '' AS org_sensitive_category
         FROM event_evidence ee
         JOIN events e ON e.id = ee.event_id
         LEFT JOIN places pl ON pl.id = e.place_id
@@ -1935,6 +2125,46 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         WHERE ee.record_id = ?
         ORDER BY COALESCE(e.year, 9999), e.id
       `).all(recordId)) as Array<Record<string, any>>;
+
+    const rawEvIds = rawEvRows.map((e) => String(e.id));
+    const hiddenLivingEventIds = new Set<string>();
+    const hiddenLivingPidsOnRecord = new Set<string>();
+    const visiblePidsOnRecord = new Set<string>();
+    if (rawEvIds.length > 0 && hiddenCats.size > 0) {
+      const phAll = rawEvIds.map(() => '?').join(',');
+      const epLivingRows = db.prepare(`
+        SELECT ep.event_id, ep.person_id, COALESCE(pc.is_living, 1) AS is_living
+        FROM event_participants ep
+        LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+        WHERE ep.event_id IN (${phAll})
+      `).all(...rawEvIds) as Array<{ event_id: string; person_id: string; is_living: number }>;
+      const epByEv = new Map<string, Array<{ pid: string; living: boolean }>>();
+      for (const r of epLivingRows) {
+        const list = epByEv.get(String(r.event_id)) ?? [];
+        list.push({ pid: String(r.person_id), living: Boolean(Number(r.is_living)) });
+        epByEv.set(String(r.event_id), list);
+      }
+      for (const e of rawEvRows) {
+        const eid = String(e.id);
+        const cat = normalizeSensitiveCategory(e.org_sensitive_category);
+        const isSensHidden = Boolean(e.organization_id && cat && hiddenCats.has(cat));
+        const pts = epByEv.get(eid) ?? [];
+        if (isSensHidden) {
+          const hasLiving = pts.some((p) => p.living);
+          const hasDead = pts.some((p) => !p.living);
+          for (const p of pts) {
+            if (p.living) hiddenLivingPidsOnRecord.add(p.pid);
+            else visiblePidsOnRecord.add(p.pid);
+          }
+          if (hasLiving && !hasDead) {
+            hiddenLivingEventIds.add(eid);
+          }
+        } else {
+          for (const p of pts) visiblePidsOnRecord.add(p.pid);
+        }
+      }
+    }
+    const evRows = rawEvRows.filter((e) => !hiddenLivingEventIds.has(String(e.id)));
 
     const evIdsRec = evRows.map((e) => String(e.id));
     const evPartMap = new Map<string, Array<{
@@ -1970,20 +2200,22 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       `).all(...evIdsRec) as Array<Record<string, any>>;
       for (const ep of epRows) {
         const eid = String(ep.event_id);
+        const epPid = String(ep.person_id);
+        if (hiddenLivingPidsOnRecord.has(epPid) && !visiblePidsOnRecord.has(epPid)) continue;
         const list = evPartMap.get(eid) ?? [];
         list.push({
-          id: String(ep.person_id),
+          id: epPid,
           full_name: String(ep.full_name || ep.person_id),
           role: String(ep.role || ''),
           occupation: ep.occupation ? String(ep.occupation) : null,
           age_text: ep.age_text ? String(ep.age_text) : null,
-          profile_url: personUrl({ id: String(ep.person_id), slug: ep.slug ? String(ep.slug) : null, is_direct_ancestor: ep.is_direct_ancestor }, cfg),
+          profile_url: personUrl({ id: epPid, slug: ep.slug ? String(ep.slug) : null, is_direct_ancestor: ep.is_direct_ancestor }, cfg),
         });
         evPartMap.set(eid, list);
       }
     }
 
-    const partRows = db.prepare(`
+    const partRows = (db.prepare(`
       SELECT DISTINCT pr.person_id,
              p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year
       FROM person_records pr
@@ -1991,7 +2223,10 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       LEFT JOIN person_computed pc ON pc.person_id = p.id
       WHERE pr.record_id = ?
       ORDER BY p.full_name
-    `).all(recordId) as Array<Record<string, any>>;
+    `).all(recordId) as Array<Record<string, any>>).filter((pr) => {
+      const ppid = String(pr.person_id);
+      return !(hiddenLivingPidsOnRecord.has(ppid) && !visiblePidsOnRecord.has(ppid));
+    });
 
     const mediaRoot = resolveMediaRoot();
     const { has_img: hasImg, has_full: hasFull } = recordMediaFlags(mediaRoot, String(rec.id), rec.private);
@@ -2002,12 +2237,14 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       for (const e of evRows) {
         if (e.organization_id) orgIdSet.add(String(e.organization_id));
       }
-      const allOrgs = db.prepare('SELECT id, slug, name, kind, sources_json FROM organizations ORDER BY name').all() as Array<Record<string, any>>;
+      const allOrgs = db.prepare(
+        `SELECT id, slug, name, kind, sources_json, ${hasSensCol ? 'sensitive_category' : "''"} AS sensitive_category FROM organizations ORDER BY name`
+      ).all() as Array<Record<string, any>>;
       for (const o of allOrgs) {
         const oid = String(o.id);
         const srcs = parseJson<string[]>(o.sources_json, []);
         if (!orgIdSet.has(oid) && !srcs.includes(recordId)) continue;
-        if (!isOrganizationVisible(db, oid, o.sources_json ? String(o.sources_json) : null, cfg)) continue;
+        if (!isOrganizationVisible(db, oid, o.sources_json ? String(o.sources_json) : null, cfg, String(o.sensitive_category || ''))) continue;
         recordOrganizations.push({
           id: oid,
           name: String(o.name || oid),
@@ -2016,6 +2253,9 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         });
       }
     }
+
+    const cleanUrl = sanitizeRecordUrl(rec.url);
+    const urlKind = recordUrlKind(cleanUrl);
 
     return {
       record: {
@@ -2031,7 +2271,8 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         date_text: String(rec.date_text || ''),
         title: String(rec.title || rec.id),
         summary: String(rec.summary || ''),
-        url: String(rec.url || rec.volume_url || ''),
+        url: cleanUrl,
+        url_kind: urlKind,
         orig_lang: String(rec.orig_lang || ''),
         orig_text: String(rec.orig_text || ''),
         translation_text: String(rec.translation_text || ''),
@@ -2079,8 +2320,11 @@ export function listOrganizations(dbPath?: string) {
     const cfg = getProjectConfigFromDb(db);
     if (!organizationsEnabledInDb(db, cfg)) return [];
     const hideLiving = hideLivingOnWeb(cfg);
+    const hiddenCats = hiddenSensitiveOrgCategories(cfg);
+    const hasSensCol = hasOrgSensitiveCategoryColumn(db);
     const rows = db.prepare(`
       SELECT o.id, o.slug, o.name, o.kind, o.seat_place_id, o.from_year, o.to_year, o.summary, o.sources_json,
+             ${hasSensCol ? 'o.sensitive_category' : "''"} AS sensitive_category,
              pl.name AS seat_place_name, pl.extra_json AS seat_place_extra_json
       FROM organizations o
       LEFT JOIN places pl ON pl.id = o.seat_place_id
@@ -2089,7 +2333,9 @@ export function listOrganizations(dbPath?: string) {
     const out: Array<any> = [];
     for (const r of rows) {
       const oid = String(r.id);
-      if (!isOrganizationVisible(db, oid, r.sources_json ? String(r.sources_json) : null, cfg)) continue;
+      const sensCat = normalizeSensitiveCategory(r.sensitive_category);
+      if (!isOrganizationVisible(db, oid, r.sources_json ? String(r.sources_json) : null, cfg, sensCat)) continue;
+      const effHide = hideLiving || (Boolean(sensCat) && hiddenCats.has(sensCat));
       const cntRow = db.prepare(`
         SELECT COUNT(DISTINCT ep.person_id) AS c
         FROM events e
@@ -2098,7 +2344,7 @@ export function listOrganizations(dbPath?: string) {
         LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
         WHERE e.organization_id = ? AND e.status <> 'superseded'
           AND ep.role IN (${sqlRoleList(OWN_ROLES)})
-          ${hideLiving ? `AND COALESCE(pc.is_living, 1) = 0 AND COALESCE(NULLIF(LOWER(TRIM(p.privacy)), ''), 'default') = 'default' AND ${EVENT_PUBLIC_SQL}` : ''}
+          ${effHide ? `AND COALESCE(pc.is_living, 1) = 0 AND COALESCE(NULLIF(LOWER(TRIM(p.privacy)), ''), 'default') = 'default' AND ${EVENT_PUBLIC_SQL}` : ''}
       `).get(oid) as { c: number };
       out.push({
         id: oid,
@@ -2139,9 +2385,11 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
     `).get(slugOrId, slugOrId, slugOrId) as Record<string, any> | undefined;
     if (!org) return null;
     const oid = String(org.id);
-    if (!isOrganizationVisible(db, oid, org.sources_json ? String(org.sources_json) : null, cfg)) return null;
+    const orgSensCat = normalizeSensitiveCategory(org.sensitive_category);
+    if (!isOrganizationVisible(db, oid, org.sources_json ? String(org.sources_json) : null, cfg, orgSensCat)) return null;
 
-    const hideLiving = hideLivingOnWeb(cfg);
+    const hiddenCats = hiddenSensitiveOrgCategories(cfg);
+    const hideLiving = hideLivingOnWeb(cfg) || (Boolean(orgSensCat) && hiddenCats.has(orgSensCat));
     const idRows = db.prepare(`
       SELECT scheme, code FROM organization_identifiers WHERE organization_id = ? ORDER BY scheme, code
     `).all(oid) as Array<{ scheme: string; code: string }>;
@@ -2498,9 +2746,9 @@ export function listRecords(limit = 100, offset = 0, dbPath?: string) {
       FROM records r
       LEFT JOIN volumes v ON v.id = r.volume_id
       ORDER BY COALESCE(r.year, 9999), r.id
-      LIMIT ? OFFSET ?
-    `).all(limit, offset) as Array<Record<string, any>>;
-    return rows.map((r) => ({
+    `).all() as Array<Record<string, any>>;
+    const visible = rows.filter((r) => !isRecordHiddenBySensitiveOrg(db, String(r.id), cfg));
+    return visible.slice(offset, offset + limit).map((r) => ({
       id: String(r.id),
       title: String(r.title || r.id),
       kind: String(r.kind || 'other'),
@@ -2586,13 +2834,17 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
           }
         }
       } else if (et === 'record') {
+        if (isRecordHiddenBySensitiveOrg(db, eid, cfg)) continue;
         const rec = db.prepare('SELECT title FROM records WHERE id = ?').get(eid) as { title?: string } | undefined;
         if (rec?.title) displayTitle = rec.title;
         url = `${cfg.url_policy.record_prefix}${eid}/`;
       } else if (et === 'organization') {
         if (!orgsEnabled) continue;
-        const org = db.prepare('SELECT id, slug, name, kind, sources_json FROM organizations WHERE id = ?').get(eid) as Record<string, any> | undefined;
-        if (!org || !isOrganizationVisible(db, eid, org.sources_json ? String(org.sources_json) : null, cfg)) continue;
+        const hasSensCol = hasOrgSensitiveCategoryColumn(db);
+        const org = db.prepare(
+          `SELECT id, slug, name, kind, sources_json, ${hasSensCol ? 'sensitive_category' : "''"} AS sensitive_category FROM organizations WHERE id = ?`
+        ).get(eid) as Record<string, any> | undefined;
+        if (!org || !isOrganizationVisible(db, eid, org.sources_json ? String(org.sources_json) : null, cfg, String(org.sensitive_category || ''))) continue;
         displayTitle = String(org.name || eid);
         url = organizationUrl(eid, org.slug ? String(org.slug) : null, cfg);
         badge = tDict.organizationKinds[String(org.kind || 'other')] ?? null;
@@ -2631,10 +2883,13 @@ export function listStaticSlugs(dbPath?: string) {
       .map((r) => addressSlug(r.id, parseJson<Record<string, any>>(r.extra_json, {})));
     const places = (db.prepare('SELECT id, extra_json FROM places').all() as Array<{ id: string; extra_json?: string }>)
       .map((r) => placeSlug(r.id, parseJson<Record<string, any>>(r.extra_json, {})));
-    const records = (db.prepare('SELECT id FROM records').all() as Array<{ id: string }>).map((r) => r.id);
+    const records = (db.prepare('SELECT id FROM records').all() as Array<{ id: string }>)
+      .filter((r) => !isRecordHiddenBySensitiveOrg(db, r.id, cfg))
+      .map((r) => r.id);
+    const hasSensCol = organizationsEnabledInDb(db, cfg) && hasOrgSensitiveCategoryColumn(db);
     const organizations = organizationsEnabledInDb(db, cfg)
-      ? (db.prepare('SELECT id, slug, sources_json FROM organizations ORDER BY id').all() as Array<{ id: string; slug?: string | null; sources_json?: string | null }>)
-          .filter((r) => isOrganizationVisible(db, r.id, r.sources_json, cfg))
+      ? (db.prepare(`SELECT id, slug, sources_json, ${hasSensCol ? 'sensitive_category' : "''"} AS sensitive_category FROM organizations ORDER BY id`).all() as Array<{ id: string; slug?: string | null; sources_json?: string | null; sensitive_category?: string | null }>)
+          .filter((r) => isOrganizationVisible(db, r.id, r.sources_json, cfg, r.sensitive_category))
           .map((r) => organizationSlug(r.id, r.slug))
       : [];
     return { ancestors, relatives, addresses, places, records, organizations };

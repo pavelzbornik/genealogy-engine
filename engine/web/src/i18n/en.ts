@@ -36,6 +36,7 @@ export const en: Dictionary = {
     matchingRecords: 'matching records',
     archiveShort: 'archive',
     openAtPortal: 'open on portal',
+    openNationalList: 'open national death list (INSEE)',
     portalDefault: 'archive',
     unknown: 'unknown',
     unknownF: 'unknown',

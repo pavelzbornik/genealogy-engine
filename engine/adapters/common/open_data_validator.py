@@ -11,7 +11,11 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from ...core.organizations import is_modern_official_role, sensitive_organization_category
+from ...core.organizations import (
+    is_modern_official_role,
+    normalize_sensitive_category,
+    sensitive_organization_category,
+)
 
 ALLOWED_OPEN_DATA_CONFIDENCES = frozenset({"prob", "fam", "mh", "unk"})
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -69,6 +73,7 @@ ALLOWED_ENTRY_FIELDS = frozenset({
     "statut_diffusion",
     "insee_opposition",
     "private",
+    "sensitive_category",
     "confidence",
     "birth_date",
     "birth_year",
@@ -478,7 +483,7 @@ def validate_open_data_entry(
             source_id=sid,
         ))
 
-    # Sensitive organisation guard for living persons (and political parties for everyone)
+    # Political parties remain rejected; health/religion/union are tagged and governed by living_policy at display time.
     org_name = str(entry.get("organization_name") or "").strip()
     org_kind = str(entry.get("organization_kind") or "").strip()
     if org_name or org_kind:
@@ -490,13 +495,8 @@ def validate_open_data_entry(
                 message="Political party entries are not permitted.",
                 source_id=sid,
             ))
-        elif cat is not None and is_living and not entry.get("private"):
-            errors.append(ValidationIssue(
-                code="sensitive_living_organization",
-                severity="error",
-                message=f"Living person cannot link to sensitive ({cat}) organisation.",
-                source_id=sid,
-            ))
+        elif cat is not None:
+            entry["sensitive_category"] = normalize_sensitive_category(cat)
 
     # Age & date checks
     b_date = birth_date if birth_date is not None else entry.get("birth_date")

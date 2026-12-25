@@ -854,23 +854,6 @@ def validate_record_bundle(
                 if cat == "political_party":
                     errors.append({"severity": "hard", "code": "sensitive_organization",
                                    "message": f"Organization '{org_id}' is a political party and cannot be linked"})
-                elif cat:
-                    living_pids = set()
-                    for part in ev.get("participants") or []:
-                        pid = part.get("person_id")
-                        if not pid:
-                            continue
-                        if pid in new_persons:
-                            if new_persons[pid].get("living_override") is True:
-                                living_pids.add(pid)
-                        elif existing_living.get(pid):
-                            living_pids.add(pid)
-                    if living_pids:
-                        errors.append({
-                            "severity": "hard",
-                            "code": "living_person_sensitive_organization",
-                            "message": f"Event '{eid}' cannot link living person(s) {sorted(living_pids)} to sensitive organization '{org_id}' ({cat})",
-                        })
 
         allowed_structured = set(ev_spec.get("structured_fields") or [])
         if "cadastral" in ev and ev["cadastral"] is not None:

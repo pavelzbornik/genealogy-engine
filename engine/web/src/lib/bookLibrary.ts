@@ -50,12 +50,39 @@ function restrictedKinds(extra: unknown): string[] {
 const RESTRICTED = "coalesce(nullif(p.privacy, ''), 'default') <> 'default'";
 const WITHHELD = `(p.id IS NULL OR coalesce(c.is_living, 1) OR ${RESTRICTED})`;
 
+const SENSITIVE_ORG_CATS = ['health', 'religion', 'union', 'party'] as const;
+
+function normalizeSensitivePolicy(lp: any): Record<string, 'show' | 'hide'> {
+  const raw = lp && typeof lp === 'object' && lp.sensitive_organizations && typeof lp.sensitive_organizations === 'object'
+    ? lp.sensitive_organizations : {};
+  const out: Record<string, 'show' | 'hide'> = {};
+  for (const cat of SENSITIVE_ORG_CATS) {
+    let v = raw[cat];
+    if (v === undefined && cat === 'union') v = raw.trade_union;
+    if (v === undefined && cat === 'party') v = raw.political_party;
+    out[cat] = typeof v === 'string' && v.trim().toLowerCase() === 'show' ? 'show' : 'hide';
+  }
+  return out;
+}
+
+function livingPolicyAllowsGuard(current: unknown, guardPolicy: unknown): boolean {
+  if (isDeepStrictEqual(current, guardPolicy)) return true;
+  if (!current || typeof current !== 'object' || Array.isArray(current)) return false;
+  if (!guardPolicy || typeof guardPolicy !== 'object' || Array.isArray(guardPolicy)) return false;
+  const curRest = Object.fromEntries(Object.entries(current as Record<string, unknown>).filter(([k]) => k !== 'sensitive_organizations'));
+  const grdRest = Object.fromEntries(Object.entries(guardPolicy as Record<string, unknown>).filter(([k]) => k !== 'sensitive_organizations'));
+  if (!isDeepStrictEqual(curRest, grdRest)) return false;
+  const curSens = normalizeSensitivePolicy(current);
+  const grdSens = normalizeSensitivePolicy(guardPolicy);
+  return SENSITIVE_ORG_CATS.every((cat) => grdSens[cat] !== 'show' || curSens[cat] === 'show');
+}
+
 /** True while the current database still allows all that the set shows. Same rules as guard_problem in
  *  core/book_library.py; a guard that is missing, damaged or from another version hides the set. */
 function allowed(db: DatabaseSync, guard: unknown, root: string) {
   if (!wellFormed(guard)) return false;
   const project = JSON.parse(String(db.prepare("SELECT value FROM _meta WHERE key='project_json'").get()!.value));
-  if (!isDeepStrictEqual(project.living_policy ?? null, guard.living_policy)) return false;
+  if (!livingPolicyAllowsGuard(project.living_policy ?? null, guard.living_policy)) return false;
 
   // SQLite looks up only the listed ids: this runs on every request.
   const any = (sql: string, ids: string[]) => db.prepare(sql + ' LIMIT 1').get(JSON.stringify(ids)) !== undefined;

@@ -16,7 +16,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from ...core.organizations import sensitive_organization_category
+from ...core.organizations import normalize_sensitive_category, sensitive_organization_category
 
 CZ_BIG_CITIES = frozenset({"praha", "brno", "ostrava", "plzen"})
 
@@ -356,32 +356,21 @@ def _build_cz_entry(
     years_lbl = _format_cz_years(date_from or record_date, date_to)
     org_clean = str(organization_name or "").strip()
 
-    # Neutralize sensitive non-party living orgs and UDHPSH entries (no org name, no direct URL, marked private).
-    # Political parties stay un-neutralized so the validator hard-rejects them with 'forbidden_political_party'.
-    is_sensitive = False
-    if dataset == "udhpsh":
+    # Keep UDHPSH neutralized/private (party stays hidden). For health/religion/union, tag rather than neutralize:
+    # site-level `living_policy.sensitive_organizations` decides display. Political parties stay un-neutralized
+    # so the validator rejects them with 'forbidden_political_party'.
+    is_sensitive_udhpsh = dataset == "udhpsh"
+    if is_sensitive_udhpsh:
         private = True
-        is_sensitive = True
-    elif org_clean and not death_date and not death_year:
-        cat = sensitive_organization_category(org_clean, activity, str(organization_kind or ""))
-        if cat is not None and cat != "political_party":
-            private = True
-            is_sensitive = True
+    sens_cat = ""
+    if org_clean:
+        sens_cat = normalize_sensitive_category(
+            sensitive_organization_category(org_clean, activity, str(organization_kind or ""))
+        )
 
-    if is_sensitive:
-        if dataset == "udhpsh":
-            title = f"Údaj z veřejné evidence ({years_lbl})" if years_lbl else "Údaj z veřejné evidence"
-            summary = f"Veřejná evidence uvádí osobu {full_name}" + (f" (obec {municipality})" if municipality else "") + "."
-        else:
-            role_txt = role or "člen orgánu"
-            title_parts = [full_name, f"{role_txt} místního spolku", municipality, years_lbl]
-            title = ", ".join(p for p in title_parts if p)
-            summary = (
-                f"Veřejný rejstřík uvádí osobu {full_name} ve funkci: {role_txt}"
-                + (f" ({years_lbl})" if years_lbl else "")
-                + (f" (obec {municipality})" if municipality else "")
-                + ". Název organizace se u žijící osoby v rodokmenu neuvádí."
-            )
+    if is_sensitive_udhpsh:
+        title = f"Údaj z veřejné evidence ({years_lbl})" if years_lbl else "Údaj z veřejné evidence"
+        summary = f"Veřejná evidence uvádí osobu {full_name}" + (f" (obec {municipality})" if municipality else "") + "."
         url = ""
         org_clean = ""
         ico = None
@@ -452,6 +441,8 @@ def _build_cz_entry(
         "death_date": death_date,
         "death_year": death_year,
     }
+    if sens_cat:
+        entry["sensitive_category"] = sens_cat
     return entry
 
 
