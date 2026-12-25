@@ -1598,7 +1598,7 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
       INSERT INTO organizations (id, slug, name, kind, seat_place_id, seat_address_id, from_year, to_year, former_names_json, identifiers_json, url, summary, sources_json, extra_json, source_file) VALUES
         ('org_lindenfeld_mill', 'lindenfeld-mill', 'Lindenfeld Mechanical Mill & Foundry', 'factory', 'pl_lindenfeld', 'addr_mill_14', 1874, 1952,
          '[{"name":"Lindenfeld Steam Mill","from_year":1874,"to_year":1908}]', '{"cz_ico":"00123456"}',
-         'https://or.justice.cz/ias/ui/rejstrik-$firma?ico=00123456',
+         'https://or.justice.cz/ias/ui/rejstrik-$firma?ico=00123456&jenPlatne=VSECHNY',
          'Steam-powered flour mill and iron foundry.', '["rec_reg_org"]', '{}', 'data/organizations.json'),
         ('org_28_regiment', '28th-infantry-regiment', '28th Infantry Regiment', 'military_unit', 'pl_lindenfeld', NULL, 1850, 1918,
          '[]', '{}', '', 'Infantry garrison unit.', '[]', '{}', 'data/organizations.json'),
@@ -1772,4 +1772,151 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
   assert.deepEqual(getRecordPage('rec_mill_1', dbPath).organizations, []);
   assert.deepEqual(getPlacePage('lindenfeld', dbPath).organizations, []);
   assert.deepEqual(searchFts('00123456', 'organization', 10, dbPath), []);
+});
+
+test('organization people cards and person timelines show from-to, open-ended since-year, and liquidation/closed status', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-org-years-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, 'engine.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(engineSchemaSql());
+    const proj = {
+      schema_version: 1,
+      id: 'cztest',
+      locale: 'cs',
+      name: 'Test CZ',
+      root_person_id: 'I1',
+      adapters: ['cz'],
+      url_policy: {
+        ancestor_prefix: '/osoba/',
+        relative_prefix: '/pribuzny/',
+        house_prefix: '/dum/',
+        place_prefix: '/misto/',
+        record_prefix: '/zaznam/',
+        line_prefix: '/vetev/',
+      },
+      living_policy: { show_on_web: true },
+    };
+    db.prepare("INSERT INTO _meta (key, value) VALUES ('project_json', ?)").run(JSON.stringify(proj));
+    db.exec(`
+      INSERT INTO places (id, name, lat, lon, extra_json, source_file) VALUES
+        ('pl_lipa', 'Lípa', 50.0, 14.0, '{}', 'x');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
+        ('I1', 'jan-novak', 'Jan', 'Novák', 'Jan Novák', 'M', 'x'),
+        ('I2', 'eva-novakova', 'Eva', 'Nováková', 'Eva Nováková', 'F', 'x'),
+        ('I3', 'karel-stary', 'Karel', 'Starý', 'Karel Starý', 'M', 'x');
+      INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, primary_kekule, is_living, derived_status, birth_year, death_year) VALUES
+        ('I1', 0, 0, NULL, 1, 'prob', 1960, NULL),
+        ('I2', 0, 0, NULL, 1, 'prob', 1985, NULL),
+        ('I3', 0, 0, NULL, 0, 'doc', 1890, 1965);
+      INSERT INTO volumes (id, archive, portal, title, extra_json, source_file) VALUES
+        ('vol_od', 'OR', 'dataor.justice.cz', 'Veřejný rejstřík', '{"kind":"database"}', 'x');
+      INSERT INTO records (id, volume_id, kind, date_iso, title, private, source_file) VALUES
+        ('rec_1', 'vol_od', 'membership', '1996-05-01', 'Jan Novák, člen, 1996–2021', 0, 'x'),
+        ('rec_2', 'vol_od', 'membership', '2013-04-01', 'Eva Nováková, členka, od roku 2013', 0, 'x'),
+        ('rec_3', 'vol_od', 'membership', '2010-01-01', 'Jan Novák, jednatel, v likvidaci', 0, 'x'),
+        ('rec_4', 'vol_od', 'military', '1915-05-01', 'Karel Starý, voják, 1915', 0, 'x');
+      INSERT INTO organizations (id, slug, name, kind, seat_place_id, from_year, to_year, former_names_json, identifiers_json, url, summary, sources_json, extra_json, source_file) VALUES
+        ('org_active', 'stavba-a-s', 'Stavba a.s.', 'company', 'pl_lipa', 1994, NULL, '[]', '{"cz_ico":"12345678"}',
+         'https://or.justice.cz/ias/ui/rejstrik-$firma?ico=12345678&jenPlatne=VSECHNY', 'Stavební firma.', '[]', '{}', 'data/organizations.json'),
+        ('org_liq', 'alfa-v-likvidaci', 'Alfa s.r.o. v likvidaci', 'company', 'pl_lipa', 2001, NULL, '[]', '{"cz_ico":"22345678"}',
+         'https://or.justice.cz/ias/ui/rejstrik-$firma?ico=22345678&jenPlatne=VSECHNY', '', '[]', '{}', 'data/organizations.json'),
+        ('org_closed', 'beta-zanikla', 'Beta s.r.o.', 'company', 'pl_lipa', 1998, 2020, '[]', '{"cz_ico":"32345678"}',
+         'https://or.justice.cz/ias/ui/rejstrik-$firma?ico=32345678&jenPlatne=VSECHNY', '', '[]', '{}', 'data/organizations.json'),
+        ('org_regiment', 'pluk-28', '28. pěší pluk', 'military_unit', 'pl_lipa', NULL, NULL, '[]', '{}', '', '', '[]', '{}', 'data/organizations.json');
+      INSERT INTO events (id, kind, status, date_iso, year, year_end, precision, place_id, organization_id, organization_role, detail, source_file) VALUES
+        ('ev_1', 'membership', 'accepted', '1996-05-01', 1996, 2021, 'exact', 'pl_lipa', 'org_active', 'člen představenstva', '', 'x'),
+        ('ev_2', 'membership', 'accepted', '2013-04-01', 2013, NULL, 'exact', 'pl_lipa', 'org_active', 'členka správní rady', '', 'x'),
+        ('ev_3', 'membership', 'accepted', '2010-01-01', 2010, NULL, 'exact', 'pl_lipa', 'org_liq', 'jednatel', '', 'x'),
+        ('ev_4', 'membership', 'accepted', '2005-01-01', 2005, NULL, 'exact', 'pl_lipa', 'org_closed', 'jednatel', '', 'x'),
+        ('ev_5', 'military', 'accepted', '1915-05-01', 1915, NULL, 'exact', 'pl_lipa', 'org_regiment', 'vojín', '', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('ev_1', 'I1', 'principal', 'x'),
+        ('ev_2', 'I2', 'principal', 'x'),
+        ('ev_3', 'I1', 'principal', 'x'),
+        ('ev_4', 'I1', 'principal', 'x'),
+        ('ev_5', 'I3', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('ev_1', 'rec_1', 'prob', 'x'),
+        ('ev_2', 'rec_2', 'prob', 'x'),
+        ('ev_3', 'rec_3', 'prob', 'x'),
+        ('ev_4', 'rec_3', 'prob', 'x'),
+        ('ev_5', 'rec_4', 'doc', 'x');
+    `);
+  } finally {
+    db.close();
+  }
+
+  // Active org: closed membership shows 1996–2021, open living membership shows 'od roku 2013'
+  const active = getOrganizationPage('stavba-a-s', dbPath);
+  assert.ok(active);
+  assert.equal(active.organization.is_in_liquidation, false);
+  assert.equal(active.people.find((p) => p.id === 'I1').years, '1996–2021');
+  assert.equal(active.people.find((p) => p.id === 'I2').years, 'od roku 2013');
+
+  // Liquidated org: flagged is_in_liquidation=true
+  const liq = getOrganizationPage('alfa-v-likvidaci', dbPath);
+  assert.ok(liq);
+  assert.equal(liq.organization.is_in_liquidation, true);
+
+  // Closed org (to_year=2020): living member without year_end does NOT say 'od roku 2005'
+  const closed = getOrganizationPage('beta-zanikla', dbPath);
+  assert.ok(closed);
+  assert.equal(closed.people.find((p) => p.id === 'I1').years, '2005');
+
+  // Historical military unit with deceased soldier: NOT 'od roku 1915'
+  const reg = getOrganizationPage('pluk-28', dbPath);
+  assert.ok(reg);
+  assert.equal(reg.people.find((p) => p.id === 'I3').years, '1915');
+
+  // Person profile organisations strip: same open/closed formatting + organization_to_year on events
+  const jan = getPersonProfile('jan-novak', dbPath);
+  assert.equal(jan.organizations.find((o) => o.id === 'org_active').years, '1996–2021');
+  assert.equal(jan.organizations.find((o) => o.id === 'org_liq').years, 'od roku 2010');
+  assert.equal(jan.organizations.find((o) => o.id === 'org_closed').years, '2005');
+  assert.equal(jan.events.find((e) => e.id === 'ev_4').organization_to_year, 2020);
+
+  // Concurrent open + ended roles on the same org (including same start date) stay open-ended and do not collapse in mergeSameDayEvents
+  const dbConc = new DatabaseSync(dbPath);
+  try {
+    dbConc.exec(`
+      UPDATE organizations SET name = 'Beta s.r.o. v likvidaci' WHERE id = 'org_closed';
+      INSERT INTO events (id, kind, status, date_iso, year, year_end, precision, place_id, organization_id, organization_role, detail, source_file) VALUES
+        ('ev_1_open', 'membership', 'accepted', '1996-05-01', 1996, NULL, 'exact', 'pl_lipa', 'org_active', 'společník', '', 'x'),
+        ('ev_4_dup', 'membership', 'accepted', '2005-01-01', 2005, NULL, 'exact', 'pl_lipa', NULL, NULL, 'Note', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
+        ('ev_1_open', 'I1', 'principal', 'x'),
+        ('ev_4_dup', 'I1', 'principal', 'x');
+      INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
+        ('ev_1_open', 'rec_1', 'prob', 'x'),
+        ('ev_4_dup', 'rec_3', 'prob', 'x');
+    `);
+  } finally {
+    dbConc.close();
+  }
+  const activeConc = getOrganizationPage('stavba-a-s', dbPath);
+  assert.equal(activeConc.people.find((p) => p.id === 'I1').years, 'od roku 1996');
+  const closedLiqName = getOrganizationPage('beta-zanikla', dbPath);
+  assert.equal(closedLiqName.organization.is_in_liquidation, false);
+  const janConc = getPersonProfile('jan-novak', dbPath);
+  assert.equal(janConc.organizations.find((o) => o.id === 'org_active').years, 'od roku 1996');
+  const may1996 = janConc.events.filter((e) => e.date_iso === '1996-05-01' && e.kind === 'membership');
+  assert.equal(may1996.length, 2);
+  assert.ok(may1996.some((e) => e.year_end === 2021));
+  assert.ok(may1996.some((e) => e.year_end === null));
+  const mergedClosed = janConc.events.find((e) => e.date_iso === '2005-01-01' && e.kind === 'membership');
+  assert.equal(mergedClosed.organization_to_year, 2020);
+  assert.equal(mergedClosed.accounts.length, 2);
+
+  // French locale uses 'depuis {year}' for open living membership
+  const dbFr = new DatabaseSync(dbPath);
+  try {
+    const curProj = JSON.parse(dbFr.prepare("SELECT value FROM _meta WHERE key = 'project_json'").get().value);
+    dbFr.prepare("UPDATE _meta SET value = ? WHERE key = 'project_json'").run(JSON.stringify({ ...curProj, locale: 'fr' }));
+  } finally {
+    dbFr.close();
+  }
+  const activeFr = getOrganizationPage('stavba-a-s', dbPath);
+  assert.equal(activeFr.people.find((p) => p.id === 'I2').years, 'depuis 2013');
 });

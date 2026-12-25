@@ -201,6 +201,10 @@ export const en: Dictionary = {
     personHeading: 'Organisations',
     mapCaptionPlace: 'Seat coordinates from place',
     emptyList: 'No organisations recorded yet.',
+    sinceYear: 'since {year}',
+    closedYear: 'closed {year}',
+    closedBadge: 'closed',
+    inLiquidationBadge: 'in liquidation',
   },
   record: {
     headingAll: 'Archival Records',

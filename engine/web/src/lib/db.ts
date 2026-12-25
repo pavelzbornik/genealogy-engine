@@ -251,12 +251,17 @@ interface ProfileEventAccount {
  * Superseded events stay apart, and a disputed event never merges with an accepted one.
  */
 function mergeSameDayEvents<E extends {
-  id: string; kind: string; status: string; precision: string; date_iso: string | null; place_id: string | null; address_id: string | null;
+  id: string; kind: string; status: string; precision: string; date_iso: string | null;
+  year_end?: number | null; place_id: string | null; address_id: string | null;
   organization_id?: string | null; organization_role?: string | null;
   occupation: string | null; age_text: string | null; detail: string;
   evidence: ProfileEventAccount['evidence'];
 }>(events: E[]): Array<E & { accounts: ProfileEventAccount[] }> {
   const fits = (a: string | null | undefined, b: string | null | undefined) => !a || !b || a === b;
+  const fitsEnd = (a: E, b: E) => {
+    if (a.kind !== 'membership') return true;
+    return (a.year_end ?? null) === (b.year_end ?? null);
+  };
   const groups: Array<{ head: E; members: E[] }> = [];
   for (const ev of events) {
     const exactDay = ev.status !== 'superseded' && ev.precision === 'exact' && /^\d{4}-\d{2}-\d{2}$/.test(ev.date_iso || '');
@@ -266,7 +271,8 @@ function mergeSameDayEvents<E extends {
           && members.every((m) =>
             fits(m.place_id, ev.place_id)
             && fits(m.address_id, ev.address_id)
-            && fits(m.organization_id, ev.organization_id)))
+            && fits(m.organization_id, ev.organization_id)
+            && fitsEnd(m, ev)))
       : undefined;
     if (group) group.members.push(ev);
     else groups.push({ head: ev, members: [ev] });
@@ -292,7 +298,11 @@ function mergeSameDayEvents<E extends {
       ...head,
       ...pick(withPlace, ['place_id', 'place_name', 'place_url', 'place_lat', 'place_lon']),
       ...(withAddress ? pick(withAddress, ['address_id', 'address_label', 'address_url']) : {}),
-      ...(withOrg ? pick(withOrg, ['organization_id', 'organization_name', 'organization_kind', 'organization_url']) : {}),
+      ...(withOrg ? pick(withOrg, ['organization_id', 'organization_name', 'organization_kind', 'organization_url', 'organization_to_year']) : {}),
+      year_end: members.reduce<number | null>(
+        (acc, m: any) => (m.year_end != null && (acc == null || m.year_end > acc) ? m.year_end : acc),
+        (head as any).year_end ?? null,
+      ),
       occupation: accounts.find((a) => a.occupation)?.occupation ?? null,
       organization_role: accounts.find((a) => a.organization_role)?.organization_role ?? null,
       age_text: accounts.find((a) => a.age_text)?.age_text ?? null,
@@ -379,6 +389,26 @@ function formatYearRange(fromY: number | null, toY: number | null): string {
   if (fromY != null) return `${fromY}–`;
   if (toY != null) return `–${toY}`;
   return '';
+}
+
+const LIQUIDATION_NAME_RE = /\b(?:v\s+likvidaci|en\s+liquidation|in\s+liquidation)\b/i;
+
+function isOrganizationInLiquidation(name: string): boolean {
+  return LIQUIDATION_NAME_RE.test(String(name || ''));
+}
+
+function formatPersonOrgYears(
+  minYear: number | null,
+  maxYear: number | null,
+  openEnded: boolean,
+  locale: string,
+): string {
+  if (minYear == null) return '';
+  if (openEnded) {
+    const t = getDictionary(locale);
+    return t.organization.sinceYear.replace('{year}', String(minYear));
+  }
+  return formatYearRange(minYear, maxYear ?? minYear);
 }
 
 function isPersonHiddenRow(row: { is_living?: unknown; privacy?: unknown }): boolean {
@@ -752,7 +782,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
                ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
                pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json,
-               o.slug AS org_slug, o.name AS org_name, o.kind AS org_kind, o.sources_json AS org_sources_json
+               o.slug AS org_slug, o.name AS org_name, o.kind AS org_kind, o.to_year AS org_to_year, o.sources_json AS org_sources_json
         FROM event_participants ep
         JOIN events e ON e.id = ep.event_id
         LEFT JOIN places pl ON pl.id = e.place_id
@@ -768,7 +798,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
                ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
                pl.name AS place_name, pl.lat AS place_lat, pl.lon AS place_lon, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.house_number AS address_number, ad.extra_json AS address_extra_json,
-               NULL AS org_slug, NULL AS org_name, NULL AS org_kind, NULL AS org_sources_json
+               NULL AS org_slug, NULL AS org_name, NULL AS org_kind, NULL AS org_to_year, NULL AS org_sources_json
         FROM event_participants ep
         JOIN events e ON e.id = ep.event_id
         LEFT JOIN places pl ON pl.id = e.place_id
@@ -860,6 +890,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         ? organizationUrl(oid, e.org_slug ? String(e.org_slug) : null, cfg)
         : null,
       organization_role: showOrg && e.organization_role ? String(e.organization_role) : null,
+      organization_to_year: showOrg && e.org_to_year != null ? Number(e.org_to_year) : null,
       // The event's own trade belongs to its principal, not to a linked father or witness
       occupation: e.role_occupation || (isOwnRole(e.role) ? e.occupation : null) || null,
       age_text: e.role_age ? String(e.role_age) : null,
@@ -891,8 +922,10 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     }
 
     // Deduplicated organisations across own accepted/disputed events (strip shown on PersonProfile when >= 2)
+    const personIsLiving = Boolean(pRow.is_living);
     const orgMap = new Map<string, {
-      id: string; name: string; kind: string; url: string; roles: string[]; minYear: number | null; maxYear: number | null;
+      id: string; name: string; kind: string; url: string; toYear: number | null; roles: string[];
+      minYear: number | null; maxYear: number | null; hasOpenMembership: boolean;
     }>();
     if (orgsEnabled) {
       for (const ev of allEvents) {
@@ -904,9 +937,11 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
             name: ev.organization_name,
             kind: ev.organization_kind || 'other',
             url: ev.organization_url,
+            toYear: ev.organization_to_year ?? null,
             roles: [],
             minYear: null,
             maxYear: null,
+            hasOpenMembership: false,
           };
           orgMap.set(ev.organization_id, entry);
         }
@@ -920,6 +955,9 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
             entry.maxYear = entry.maxYear == null ? y : Math.max(entry.maxYear, y);
           }
         }
+        if (ev.kind === 'membership' && ev.year != null && ev.year_end == null && personIsLiving && entry.toYear == null) {
+          entry.hasOpenMembership = true;
+        }
       }
     }
     const organizations = Array.from(orgMap.values())
@@ -930,7 +968,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         kind: o.kind,
         url: o.url,
         roles: o.roles,
-        years: o.minYear != null ? formatYearRange(o.minYear, o.maxYear ?? o.minYear) : '',
+        years: formatPersonOrgYears(o.minYear, o.maxYear, o.hasOpenMembership, cfg.locale),
       }));
 
     // Houses / addresses derived strictly from events (100% consistent with house pages!)
@@ -2193,6 +2231,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
       }
     }
 
+    const orgToYear = org.to_year != null ? Number(org.to_year) : null;
     const peopleMap = new Map<string, {
       id: string;
       full_name: string;
@@ -2204,6 +2243,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
       roles: string[];
       minYear: number | null;
       maxYear: number | null;
+      hasOpenMembership: boolean;
       confs: string[];
       records: Array<{ id: string; title: string; date_iso: string | null; date_text: string; confidence: string; href: string }>;
     }>();
@@ -2235,6 +2275,8 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
         continue;
       }
 
+      const evStartY = ev.year != null ? Number(ev.year) : null;
+      const evEndY = ev.year_end != null ? Number(ev.year_end) : null;
       for (const pr of visibleParts) {
         const pid = String(pr.person_id);
         let card = peopleMap.get(pid);
@@ -2250,6 +2292,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
             roles: [],
             minYear: null,
             maxYear: null,
+            hasOpenMembership: false,
             confs: [],
             records: [],
           };
@@ -2259,11 +2302,14 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
         if (roleTxt && !card.roles.some((r) => r.toLowerCase() === roleTxt.toLowerCase())) {
           card.roles.push(roleTxt);
         }
-        for (const y of [ev.year != null ? Number(ev.year) : null, ev.year_end != null ? Number(ev.year_end) : null]) {
+        for (const y of [evStartY, evEndY]) {
           if (y != null) {
             card.minYear = card.minYear == null ? y : Math.min(card.minYear, y);
             card.maxYear = card.maxYear == null ? y : Math.max(card.maxYear, y);
           }
+        }
+        if (String(ev.kind) === 'membership' && evStartY != null && evEndY == null && card.is_living && orgToYear == null) {
+          card.hasOpenMembership = true;
         }
         card.confs.push(...evConfs);
         for (const r of evRecs) {
@@ -2283,7 +2329,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
         in_main_component: p.in_main_component,
         profile_url: p.profile_url,
         roles: p.roles,
-        years: p.minYear != null ? formatYearRange(p.minYear, p.maxYear ?? p.minYear) : '',
+        years: formatPersonOrgYears(p.minYear, p.maxYear, p.hasOpenMembership, cfg.locale),
         confidence: bestConf(p.confs),
         records: p.records,
       }));
@@ -2336,8 +2382,9 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
         name: String(org.name || oid),
         kind: String(org.kind || 'other'),
         from_year: org.from_year != null ? Number(org.from_year) : null,
-        to_year: org.to_year != null ? Number(org.to_year) : null,
-        years: formatYearRange(org.from_year != null ? Number(org.from_year) : null, org.to_year != null ? Number(org.to_year) : null),
+        to_year: orgToYear,
+        years: formatYearRange(org.from_year != null ? Number(org.from_year) : null, orgToYear),
+        is_in_liquidation: orgToYear == null && isOrganizationInLiquidation(String(org.name || '')),
         summary: String(org.summary || ''),
         url: String(org.url || ''),
         page_url: organizationUrl(oid, org.slug ? String(org.slug) : null, cfg),

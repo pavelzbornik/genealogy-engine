@@ -278,31 +278,32 @@ def _match_seat_place(ref: Dict[str, Any], places: Dict[str, Any]) -> Optional[s
     return None
 
 
-def _parse_date_obj(from_val: Any, to_val: Any, fallback_date: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    def _parts(val: Any) -> Optional[Tuple[str, int, Optional[int], Optional[int], str]]:
-        if not isinstance(val, str) or not val.strip():
+def _parse_iso_parts(val: Any) -> Optional[Tuple[str, int, Optional[int], Optional[int], str]]:
+    if not isinstance(val, str) or not val.strip():
+        return None
+    s = val.strip()
+    m = _ISO_DATE_RE.fullmatch(s)
+    if not m:
+        return None
+    y = int(m.group(1))
+    if not (1000 <= y <= 2100):
+        return None
+    mo = int(m.group(2)) if m.group(2) else None
+    dy = int(m.group(3)) if m.group(3) else None
+    if mo is not None and not (1 <= mo <= 12):
+        return None
+    if dy is not None:
+        try:
+            datetime.date(y, mo or 1, dy)
+        except ValueError:
             return None
-        s = val.strip()
-        m = _ISO_DATE_RE.fullmatch(s)
-        if not m:
-            return None
-        y = int(m.group(1))
-        if not (1000 <= y <= 2100):
-            return None
-        mo = int(m.group(2)) if m.group(2) else None
-        dy = int(m.group(3)) if m.group(3) else None
-        if mo is not None and not (1 <= mo <= 12):
-            return None
-        if dy is not None:
-            try:
-                datetime.date(y, mo or 1, dy)
-            except ValueError:
-                return None
-        prec = "exact" if dy is not None else ("month" if mo is not None else "year")
-        return s, y, mo, dy, prec
+    prec = "exact" if dy is not None else ("month" if mo is not None else "year")
+    return s, y, mo, dy, prec
 
-    p_from = _parts(from_val)
-    p_to = _parts(to_val)
+
+def _parse_date_obj(from_val: Any, to_val: Any, fallback_date: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    p_from = _parse_iso_parts(from_val)
+    p_to = _parse_iso_parts(to_val)
     if p_from:
         iso, y, mo, dy, prec = p_from
         d: Dict[str, Any] = {"iso": iso, "year": y, "precision": prec}
@@ -310,9 +311,9 @@ def _parse_date_obj(from_val: Any, to_val: Any, fallback_date: Optional[Dict[str
             d["month"] = mo
         if dy is not None:
             d["day"] = dy
-        if p_to and p_to[1] > y:
+        if p_to and p_to[1] >= y:
             d["year_end"] = p_to[1]
-            if prec == "year":
+            if p_to[1] > y and prec == "year":
                 d["precision"] = "range"
         return d
     if p_to:
@@ -737,7 +738,7 @@ def link_open_data_organizations(
             return False
 
         # Pass 1: patch existing occupation / military / membership events
-        for rid, spec, role, _from_val, _to_val, locs in pass1:
+        for rid, spec, role, _from_val, to_val, locs in pass1:
             pids_all = [
                 str(p["person_id"])
                 for (ep, eid) in locs
@@ -746,6 +747,9 @@ def link_open_data_organizations(
             ]
             if _is_blocked_for_participants(spec, pids_all, rid):
                 continue
+
+            p_to = _parse_iso_parts(to_val)
+            ref_end_year = p_to[1] if p_to is not None else None
 
             oid, is_new = _get_or_plan_org(spec)
             any_linked = False
@@ -762,6 +766,17 @@ def link_open_data_organizations(
                 if role and not ev.get("organization_role"):
                     ev["organization_role"] = role
                     changed = True
+                if ref_end_year is not None and isinstance(ev.get("date"), dict):
+                    ev_date = ev["date"]
+                    ev_year = ev_date.get("year")
+                    if (
+                        isinstance(ev_year, int)
+                        and not isinstance(ev_year, bool)
+                        and ev_date.get("year_end") is None
+                        and ref_end_year >= ev_year
+                    ):
+                        ev_date["year_end"] = ref_end_year
+                        changed = True
                 if changed:
                     modified_shards.add(ep)
                     events_updated += 1

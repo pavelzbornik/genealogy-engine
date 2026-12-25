@@ -201,6 +201,10 @@ export const cs: Dictionary = {
     personHeading: 'Organizace',
     mapCaptionPlace: 'Souřadnice sídla podle obce',
     emptyList: 'Zatím bez evidovaných organizací.',
+    sinceYear: 'od roku {year}',
+    closedYear: 'zanikla {year}',
+    closedBadge: 'zanikla',
+    inLiquidationBadge: 'v likvidaci',
   },
   record: {
     headingAll: 'Zápisy z matrik',
