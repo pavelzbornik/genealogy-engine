@@ -21,7 +21,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.30"
+SCHEMA_VERSION = "1.3.31"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -1336,6 +1336,60 @@ def _best_confidence(confs: Iterable[str], ont: Ontology) -> str:
     return best
 
 
+def _possibly_living(
+    con: sqlite3.Connection,
+    ont: Ontology,
+    persons: Dict[str, Dict[str, Any]],
+    parents_by_child: Dict[str, List[Tuple[str, str]]],
+    spouses: Dict[str, Set[str]],
+    cutoff: int,
+    today_year: int,
+) -> Set[str]:
+    """People whose family and records allow a birth after `cutoff`, for those without a birth year of their own.
+
+    Someone whose latest possible birth is unknown follows a record that names them after the cutoff, a parent or a
+    partner.
+    Without any such evidence nobody is included."""
+    from .reasoner import INF, life_bounds
+
+    events: Dict[str, List[Tuple[Dict[str, Any], str]]] = defaultdict(list)
+    for row in con.execute("""
+        SELECT e.id, e.kind, e.year, e.year_end, e.precision, ep.person_id, ep.role
+        FROM events e JOIN event_participants ep ON ep.event_id = e.id
+        WHERE e.status = 'accepted'
+    """):
+        if row["person_id"] in persons:
+            events[row["person_id"]].append((dict(row), row["role"]))
+    parents: Dict[str, Dict[str, List[str]]] = {"father": defaultdict(list), "mother": defaultdict(list)}
+    for child, links in parents_by_child.items():
+        for parent, role in links:
+            if role in parents:
+                parents[role][child].append(parent)
+    bounds = life_bounds(persons, events, parents["father"], parents["mother"], ont)
+
+    def unlimited(pid: str) -> bool:
+        return bounds.b_max[pid] >= INF
+
+    found = {
+        pid for pid in persons
+        if bounds.b_min[pid] > cutoff or cutoff < bounds.b_max[pid] < INF
+        or unlimited(pid) and any((ev["year_end"] or ev["year"] or 0) > cutoff for ev, _ in events.get(pid, ()))
+    }
+    # On to children and partners who have no limit of their own. Never up: parents could then follow without end.
+    children: Dict[str, List[str]] = defaultdict(list)
+    for child, links in parents_by_child.items():
+        for parent, _ in links:
+            children[parent].append(child)
+    queue = deque(found)
+    while queue:
+        pid = queue.popleft()
+        for other in (*children.get(pid, ()), *spouses.get(pid, ())):
+            if other not in found and unlimited(other):
+                found.add(other)
+                queue.append(other)
+    return {pid for pid in found if bounds.d_max[pid] >= today_year}
+
+
 def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
     """Recompute person_computed, person_records, and address_events in one fast pass."""
     proj_row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
@@ -1536,6 +1590,9 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         # A disputed birth year can still trigger living-person redaction.
         return year, top["date_iso"] if top else None, place, conflict, ranked[0]["year"], derived
 
+    cutoff = today_year - presumed_dead_years
+    maybe_living = _possibly_living(con, ont, persons, parents_by_child, spouses, cutoff, today_year)
+
     con.execute("DELETE FROM person_computed")
     rows_to_insert = []
     for pid, p in persons.items():
@@ -1551,8 +1608,8 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         elif pid in has_death_event:
             living = False
         else:
-            living = any(year is not None and year > today_year - presumed_dead_years
-                         for year in (b_yr, previous_birth_year))
+            born = [year for year in (b_yr, previous_birth_year) if year is not None]
+            living = any(year > cutoff for year in born) if born else pid in maybe_living
 
         all_confs = all_ev_confs_by_person.get(pid, []) + rel_confs_by_person.get(pid, [])
         d_status = _best_confidence(all_confs, ont) if all_confs else "unk"
@@ -1694,7 +1751,8 @@ def _refresh_visitor_search(con, kinds):
             "FROM search_fts WHERE entity_type = 'person'",
         )
 
-    if kinds & {"organizations", "events", "persons", "records", "volumes", "project"}:
+    # A relationship can change who counts as living.
+    if kinds & {"organizations", "events", "persons", "relationships", "records", "volumes", "project"}:
         hidden_cat_sql = (
             "o.sensitive_category IN (" + ",".join("?" for _ in hidden_cats) + ")"
             if hidden_cats else "0"
@@ -1851,7 +1909,7 @@ def _refresh_visitor_search(con, kinds):
                        )
                      )"""
             )
-    if kinds & {"story", "organizations", "events", "persons", "records", "volumes", "project"}:
+    if kinds & {"story", "organizations", "events", "persons", "relationships", "records", "volumes", "project"}:
         con.execute("DELETE FROM visitor_fts WHERE entity_type = 'story'")
         con.execute(
             "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "

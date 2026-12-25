@@ -19,7 +19,7 @@ from engine.core.export_book import export_book
 from engine.core.import_gedcom import import_gedcom_to_workspace
 from engine.core.scaffold import init_workspace
 
-# I2 comes masked and undated, the way exporters hand over a protected person. The reasoner can still estimate
+# I2 comes masked, undated and marked dead, the way exporters hand over a protected person. The reasoner can still estimate
 # a birth window for him from his dated parents and son. I7 is protected but dated and long dead, so the
 # restriction must hold whatever the living rule says. Hedda's birth carries its own event-level restriction.
 FIXTURE = """0 HEAD
@@ -39,6 +39,7 @@ FIXTURE = """0 HEAD
 0 @I2@ INDI
 1 NAME Private /Lindqvar/
 1 SEX M
+1 DEAT Y
 1 RESN privacy
 1 FAMC @F2@
 1 FAMS @F1@

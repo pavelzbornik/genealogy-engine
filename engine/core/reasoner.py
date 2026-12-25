@@ -14,7 +14,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Collection, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from .calendars import fold_ascii
 from .consistency import PRIMARY_RECORD_SQL, person_conflicts
@@ -111,6 +111,168 @@ def _load_exceptions(con: sqlite3.Connection) -> Dict[Tuple[str, Tuple[str, ...]
         eids = tuple(sorted(json.loads(row["entity_ids_json"] or "[]")))
         exc[(row["rule_id"], eids)] = row["id"]
     return exc
+
+
+class LifeBounds(NamedTuple):
+    """Bounds per person id, -INF or INF where nothing is known, each with the reason for it."""
+    b_min: Dict[str, int]
+    b_max: Dict[str, int]
+    d_min: Dict[str, int]
+    d_max: Dict[str, int]
+    b_min_why: Dict[str, str]
+    b_max_why: Dict[str, str]
+    d_min_why: Dict[str, str]
+    d_max_why: Dict[str, str]
+
+
+def life_bounds(
+    persons: Collection[str],
+    parts_by_person: Dict[str, List[Tuple[Dict[str, Any], str]]],
+    bio_fathers: Dict[str, List[str]],
+    bio_mothers: Dict[str, List[str]],
+    ont: Ontology,
+) -> LifeBounds:
+    """Earliest and latest possible birth and death years from accepted events and family links."""
+    lc = ont.constraints.get("lifespan", {})
+    max_age_hard = int(lc.get("max_age_hard", 115))
+    m_min_h, m_max_h = int(lc.get("mother_age_min_hard", 12)), int(lc.get("mother_age_max_hard", 55))
+    f_min_h, f_max_h = int(lc.get("father_age_min_hard", 13)), int(lc.get("father_age_max_hard", 85))
+    f_post_yr = int(lc.get("father_posthumous_max_years", 1))
+    b_min: Dict[str, int] = {pid: -INF for pid in persons}
+    b_max: Dict[str, int] = {pid: INF for pid in persons}
+    d_min: Dict[str, int] = {pid: -INF for pid in persons}
+    d_max: Dict[str, int] = {pid: INF for pid in persons}
+    b_min_why: Dict[str, str] = {}
+    b_max_why: Dict[str, str] = {}
+    d_min_why: Dict[str, str] = {}
+    d_max_why: Dict[str, str] = {}
+
+    def tighten_min(arr: Dict[str, int], why_map: Dict[str, str], pid: str, val: int, why: str) -> bool:
+        if val > arr[pid]:
+            arr[pid] = val
+            why_map[pid] = why
+            return True
+        return False
+
+    def tighten_max(arr: Dict[str, int], why_map: Dict[str, str], pid: str, val: int, why: str) -> bool:
+        if val < arr[pid]:
+            arr[pid] = val
+            why_map[pid] = why
+            return True
+        return False
+
+    # Seed from accepted events
+    for pid, ev_list in parts_by_person.items():
+        for ev, role in ev_list:
+            y = ev["year"]
+            if y is None:
+                continue
+            prec = ev["precision"]
+            k = ev["kind"]
+            if role == "principal" and k == "birth":
+                if prec in ("exact", "month", "year"):
+                    tighten_min(b_min, b_min_why, pid, y, f"birth={y} ({ev['id']})")
+                    tighten_max(b_max, b_max_why, pid, y, f"birth={y} ({ev['id']})")
+                elif prec == "before":
+                    tighten_max(b_max, b_max_why, pid, y, f"birth before {y} ({ev['id']})")
+                elif prec == "after":
+                    tighten_min(b_min, b_min_why, pid, y, f"birth after {y} ({ev['id']})")
+                elif prec == "range" and ev.get("year_end"):
+                    tighten_min(b_min, b_min_why, pid, y, f"birth>={y} ({ev['id']})")
+                    tighten_max(b_max, b_max_why, pid, int(ev["year_end"]), f"birth<={ev['year_end']} ({ev['id']})")
+                elif prec == "approx":
+                    tighten_min(b_min, b_min_why, pid, y - 10, f"birth~{y} ({ev['id']})")
+                    tighten_max(b_max, b_max_why, pid, y + 10, f"birth~{y} ({ev['id']})")
+            elif role == "principal" and k == "baptism" and prec in ("exact", "month", "year"):
+                tighten_max(b_max, b_max_why, pid, y, f"baptism={y} ({ev['id']})")
+                tighten_min(d_min, d_min_why, pid, y, f"alive at baptism={y} ({ev['id']})")
+            elif role == "principal" and k == "baptism" and prec in ("before", "range"):
+                y_hi = int(ev["year_end"]) if prec == "range" and ev.get("year_end") else y
+                tighten_max(b_max, b_max_why, pid, y_hi, f"baptism<={y_hi} ({ev['id']})")
+            elif role == "principal" and k == "death":
+                if prec in ("exact", "month", "year"):
+                    tighten_min(d_min, d_min_why, pid, y, f"death={y} ({ev['id']})")
+                    tighten_max(d_max, d_max_why, pid, y, f"death={y} ({ev['id']})")
+                elif prec == "before":
+                    tighten_max(d_max, d_max_why, pid, y, f"death before {y} ({ev['id']})")
+                elif prec == "after":
+                    tighten_min(d_min, d_min_why, pid, y, f"death after {y} ({ev['id']})")
+                elif prec == "range" and ev.get("year_end"):
+                    tighten_min(d_min, d_min_why, pid, y, f"death>={y} ({ev['id']})")
+                    tighten_max(d_max, d_max_why, pid, int(ev["year_end"]), f"death<={ev['year_end']} ({ev['id']})")
+                elif prec == "approx":
+                    tighten_min(d_min, d_min_why, pid, y - 10, f"death~{y} ({ev['id']})")
+                    tighten_max(d_max, d_max_why, pid, y + 10, f"death~{y} ({ev['id']})")
+            elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("exact", "month", "year"):
+                tighten_max(d_max, d_max_why, pid, y, f"{k}={y} ({ev['id']})")
+            elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("before", "range", "approx"):
+                y_hi = (int(ev["year_end"]) if prec == "range" and ev.get("year_end")
+                        else y + 10 if prec == "approx" else y)
+                tighten_max(d_max, d_max_why, pid, y_hi, f"{k}<={y_hi} ({ev['id']})")
+            elif prec in ("exact", "month", "year"):
+                r_spec = ont.participant_roles.get(role, {})
+                if r_spec.get("must_be_alive"):
+                    min_h = int(r_spec.get("min_age_hard", 0))
+                    tighten_max(b_max, b_max_why, pid, y - min_h, f"{role} in {k} ({y})")
+                    tighten_min(d_min, d_min_why, pid, y, f"alive as {role} in {k} ({y})")
+
+    # Propagate inequalities to fixpoint (bounded iterations so cycles can't loop forever)
+    for _ in range(20):
+        changed = False
+        for pid in persons:
+            if b_min[pid] > -INF:
+                changed |= tighten_min(d_min, d_min_why, pid, b_min[pid], f"death >= {b_min_why.get(pid, 'birth')}")
+            if d_max[pid] < INF:
+                changed |= tighten_max(b_max, b_max_why, pid, d_max[pid], f"birth <= {d_max_why.get(pid, 'death')}")
+            if b_max[pid] < INF:
+                changed |= tighten_max(d_max, d_max_why, pid, b_max[pid] + max_age_hard,
+                                       f"max_age({max_age_hard}) + {b_max_why.get(pid, 'birth')}")
+            if d_min[pid] > -INF:
+                changed |= tighten_min(b_min, b_min_why, pid, d_min[pid] - max_age_hard,
+                                       f"{d_min_why.get(pid, 'death')} - max_age({max_age_hard})")
+
+        for child_id, moms in bio_mothers.items():
+            for m in moms:
+                if b_min[m] > -INF:
+                    changed |= tighten_min(b_min, b_min_why, child_id, b_min[m] + m_min_h,
+                                           f"mother {m} birth>={b_min[m]} + {m_min_h}")
+                if b_max[m] < INF:
+                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[m] + m_max_h,
+                                           f"mother {m} birth<={b_max[m]} + {m_max_h}")
+                if d_max[m] < INF:
+                    changed |= tighten_max(b_max, b_max_why, child_id, d_max[m],
+                                           f"mother {m} death<={d_max[m]}")
+                if b_max[child_id] < INF:
+                    changed |= tighten_max(b_max, b_max_why, m, b_max[child_id] - m_min_h,
+                                           f"child {child_id} birth<={b_max[child_id]} - {m_min_h}")
+                if b_min[child_id] > -INF:
+                    changed |= tighten_min(b_min, b_min_why, m, b_min[child_id] - m_max_h,
+                                           f"child {child_id} birth>={b_min[child_id]} - {m_max_h}")
+                    changed |= tighten_min(d_min, d_min_why, m, b_min[child_id],
+                                           f"alive at child {child_id} birth>={b_min[child_id]}")
+
+        for child_id, dads in bio_fathers.items():
+            for f in dads:
+                if b_min[f] > -INF:
+                    changed |= tighten_min(b_min, b_min_why, child_id, b_min[f] + f_min_h,
+                                           f"father {f} birth>={b_min[f]} + {f_min_h}")
+                if b_max[f] < INF:
+                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[f] + f_max_h,
+                                           f"father {f} birth<={b_max[f]} + {f_max_h}")
+                if d_max[f] < INF:
+                    changed |= tighten_max(b_max, b_max_why, child_id, d_max[f] + f_post_yr,
+                                           f"father {f} death<={d_max[f]} + {f_post_yr}")
+                if b_max[child_id] < INF:
+                    changed |= tighten_max(b_max, b_max_why, f, b_max[child_id] - f_min_h,
+                                           f"child {child_id} birth<={b_max[child_id]} - {f_min_h}")
+                if b_min[child_id] > -INF:
+                    changed |= tighten_min(b_min, b_min_why, f, b_min[child_id] - f_max_h,
+                                           f"child {child_id} birth>={b_min[child_id]} - {f_max_h}")
+                    changed |= tighten_min(d_min, d_min_why, f, b_min[child_id] - f_post_yr,
+                                           f"father alive by child {child_id} birth>={b_min[child_id]} - {f_post_yr}")
+        if not changed:
+            break
+    return LifeBounds(b_min, b_max, d_min, d_max, b_min_why, b_max_why, d_min_why, d_max_why)
 
 
 def run_reasoner(
@@ -491,140 +653,8 @@ def run_reasoner(
                             f"{ch['full_name']} ({child_id}) born {cy} > {f_post_yr}y after father's death {fdy}")
 
     # ---- Layer 1: Temporal Interval Propagation (CSP fixpoint) ----
-    b_min: Dict[str, int] = {pid: -INF for pid in persons}
-    b_max: Dict[str, int] = {pid: INF for pid in persons}
-    d_min: Dict[str, int] = {pid: -INF for pid in persons}
-    d_max: Dict[str, int] = {pid: INF for pid in persons}
-    b_min_why: Dict[str, str] = {}
-    b_max_why: Dict[str, str] = {}
-    d_min_why: Dict[str, str] = {}
-    d_max_why: Dict[str, str] = {}
-
-    def tighten_min(arr: Dict[str, int], why_map: Dict[str, str], pid: str, val: int, why: str) -> bool:
-        if val > arr[pid]:
-            arr[pid] = val
-            why_map[pid] = why
-            return True
-        return False
-
-    def tighten_max(arr: Dict[str, int], why_map: Dict[str, str], pid: str, val: int, why: str) -> bool:
-        if val < arr[pid]:
-            arr[pid] = val
-            why_map[pid] = why
-            return True
-        return False
-
-    # Seed from accepted events
-    for pid, ev_list in parts_by_person.items():
-        for ev, role in ev_list:
-            y = ev["year"]
-            if y is None:
-                continue
-            prec = ev["precision"]
-            k = ev["kind"]
-            if role == "principal" and k == "birth":
-                if prec in ("exact", "month", "year"):
-                    tighten_min(b_min, b_min_why, pid, y, f"birth={y} ({ev['id']})")
-                    tighten_max(b_max, b_max_why, pid, y, f"birth={y} ({ev['id']})")
-                elif prec == "before":
-                    tighten_max(b_max, b_max_why, pid, y, f"birth before {y} ({ev['id']})")
-                elif prec == "after":
-                    tighten_min(b_min, b_min_why, pid, y, f"birth after {y} ({ev['id']})")
-                elif prec == "range" and ev.get("year_end"):
-                    tighten_min(b_min, b_min_why, pid, y, f"birth>={y} ({ev['id']})")
-                    tighten_max(b_max, b_max_why, pid, int(ev["year_end"]), f"birth<={ev['year_end']} ({ev['id']})")
-                elif prec == "approx":
-                    tighten_min(b_min, b_min_why, pid, y - 10, f"birth~{y} ({ev['id']})")
-                    tighten_max(b_max, b_max_why, pid, y + 10, f"birth~{y} ({ev['id']})")
-            elif role == "principal" and k == "baptism" and prec in ("exact", "month", "year"):
-                tighten_max(b_max, b_max_why, pid, y, f"baptism={y} ({ev['id']})")
-                tighten_min(d_min, d_min_why, pid, y, f"alive at baptism={y} ({ev['id']})")
-            elif role == "principal" and k == "baptism" and prec in ("before", "range"):
-                y_hi = int(ev["year_end"]) if prec == "range" and ev.get("year_end") else y
-                tighten_max(b_max, b_max_why, pid, y_hi, f"baptism<={y_hi} ({ev['id']})")
-            elif role == "principal" and k == "death":
-                if prec in ("exact", "month", "year"):
-                    tighten_min(d_min, d_min_why, pid, y, f"death={y} ({ev['id']})")
-                    tighten_max(d_max, d_max_why, pid, y, f"death={y} ({ev['id']})")
-                elif prec == "before":
-                    tighten_max(d_max, d_max_why, pid, y, f"death before {y} ({ev['id']})")
-                elif prec == "after":
-                    tighten_min(d_min, d_min_why, pid, y, f"death after {y} ({ev['id']})")
-                elif prec == "range" and ev.get("year_end"):
-                    tighten_min(d_min, d_min_why, pid, y, f"death>={y} ({ev['id']})")
-                    tighten_max(d_max, d_max_why, pid, int(ev["year_end"]), f"death<={ev['year_end']} ({ev['id']})")
-                elif prec == "approx":
-                    tighten_min(d_min, d_min_why, pid, y - 10, f"death~{y} ({ev['id']})")
-                    tighten_max(d_max, d_max_why, pid, y + 10, f"death~{y} ({ev['id']})")
-            elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("exact", "month", "year"):
-                tighten_max(d_max, d_max_why, pid, y, f"{k}={y} ({ev['id']})")
-            elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("before", "range", "approx"):
-                y_hi = (int(ev["year_end"]) if prec == "range" and ev.get("year_end")
-                        else y + 10 if prec == "approx" else y)
-                tighten_max(d_max, d_max_why, pid, y_hi, f"{k}<={y_hi} ({ev['id']})")
-            elif prec in ("exact", "month", "year"):
-                r_spec = ont.participant_roles.get(role, {})
-                if r_spec.get("must_be_alive"):
-                    min_h = int(r_spec.get("min_age_hard", 0))
-                    tighten_max(b_max, b_max_why, pid, y - min_h, f"{role} in {k} ({y})")
-                    tighten_min(d_min, d_min_why, pid, y, f"alive as {role} in {k} ({y})")
-
-    # Propagate inequalities to fixpoint (bounded iterations so cycles can't loop forever)
-    for _ in range(20):
-        changed = False
-        for pid in persons:
-            if b_min[pid] > -INF:
-                changed |= tighten_min(d_min, d_min_why, pid, b_min[pid], f"death >= {b_min_why.get(pid, 'birth')}")
-            if d_max[pid] < INF:
-                changed |= tighten_max(b_max, b_max_why, pid, d_max[pid], f"birth <= {d_max_why.get(pid, 'death')}")
-            if b_max[pid] < INF:
-                changed |= tighten_max(d_max, d_max_why, pid, b_max[pid] + max_age_hard,
-                                       f"max_age({max_age_hard}) + {b_max_why.get(pid, 'birth')}")
-            if d_min[pid] > -INF:
-                changed |= tighten_min(b_min, b_min_why, pid, d_min[pid] - max_age_hard,
-                                       f"{d_min_why.get(pid, 'death')} - max_age({max_age_hard})")
-
-        for child_id, moms in bio_mothers.items():
-            for m in moms:
-                if b_min[m] > -INF:
-                    changed |= tighten_min(b_min, b_min_why, child_id, b_min[m] + m_min_h,
-                                           f"mother {m} birth>={b_min[m]} + {m_min_h}")
-                if b_max[m] < INF:
-                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[m] + m_max_h,
-                                           f"mother {m} birth<={b_max[m]} + {m_max_h}")
-                if d_max[m] < INF:
-                    changed |= tighten_max(b_max, b_max_why, child_id, d_max[m],
-                                           f"mother {m} death<={d_max[m]}")
-                if b_max[child_id] < INF:
-                    changed |= tighten_max(b_max, b_max_why, m, b_max[child_id] - m_min_h,
-                                           f"child {child_id} birth<={b_max[child_id]} - {m_min_h}")
-                if b_min[child_id] > -INF:
-                    changed |= tighten_min(b_min, b_min_why, m, b_min[child_id] - m_max_h,
-                                           f"child {child_id} birth>={b_min[child_id]} - {m_max_h}")
-                    changed |= tighten_min(d_min, d_min_why, m, b_min[child_id],
-                                           f"alive at child {child_id} birth>={b_min[child_id]}")
-
-        for child_id, dads in bio_fathers.items():
-            for f in dads:
-                if b_min[f] > -INF:
-                    changed |= tighten_min(b_min, b_min_why, child_id, b_min[f] + f_min_h,
-                                           f"father {f} birth>={b_min[f]} + {f_min_h}")
-                if b_max[f] < INF:
-                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[f] + f_max_h,
-                                           f"father {f} birth<={b_max[f]} + {f_max_h}")
-                if d_max[f] < INF:
-                    changed |= tighten_max(b_max, b_max_why, child_id, d_max[f] + f_post_yr,
-                                           f"father {f} death<={d_max[f]} + {f_post_yr}")
-                if b_max[child_id] < INF:
-                    changed |= tighten_max(b_max, b_max_why, f, b_max[child_id] - f_min_h,
-                                           f"child {child_id} birth<={b_max[child_id]} - {f_min_h}")
-                if b_min[child_id] > -INF:
-                    changed |= tighten_min(b_min, b_min_why, f, b_min[child_id] - f_max_h,
-                                           f"child {child_id} birth>={b_min[child_id]} - {f_max_h}")
-                    changed |= tighten_min(d_min, d_min_why, f, b_min[child_id] - f_post_yr,
-                                           f"father alive by child {child_id} birth>={b_min[child_id]} - {f_post_yr}")
-        if not changed:
-            break
+    b_min, b_max, d_min, d_max, b_min_why, b_max_why, d_min_why, d_max_why = life_bounds(
+        persons, parts_by_person, bio_fathers, bio_mothers, ont)
 
     inferred_windows: Dict[str, Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = {}
     for pid in sorted(scope_ids):
