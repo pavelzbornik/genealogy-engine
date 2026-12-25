@@ -13,7 +13,7 @@ import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
 import { foldSearchLetters } from './searchLetters.js';
-import { isoDateYear, isSingleElectionEvent, personRelationLabel } from './personLabels.ts';
+import { eventTimelineYear, extractSoleTraderInfo, isoDateYear, isSingleElectionEvent, personRelationLabel } from './personLabels.ts';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -461,6 +461,11 @@ export function recordUrlKind(rawUrl: unknown): 'none' | 'direct' | 'national_li
 function hasOrgSensitiveCategoryColumn(db: DatabaseSync): boolean {
   const cols = db.prepare("PRAGMA table_info('organizations')").all() as Array<{ name: string }>;
   return cols.some((c) => c.name === 'sensitive_category');
+}
+
+function hasEventYearEndColumn(db: DatabaseSync): boolean {
+  const cols = db.prepare("PRAGMA table_info('events')").all() as Array<{ name: string }>;
+  return cols.some((c) => c.name === 'year_end');
 }
 
 function getOrgSensitiveCategory(db: DatabaseSync, orgId: string): string {
@@ -930,12 +935,15 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     const orgsEnabled = organizationsEnabledInDb(db, cfg);
     const hasOrgsTbl = hasOrganizationsTable(db);
     const hasSensCol = hasOrgsTbl && hasOrgSensitiveCategoryColumn(db);
+    const hasYearEndCol = hasEventYearEndColumn(db);
+    const evYearEndSel = hasYearEndCol ? 'e.year_end' : 'NULL AS year_end';
+    const evYearOrder = hasYearEndCol ? 'COALESCE(e.year, e.year_end, 9999)' : 'COALESCE(e.year, 9999)';
     const hiddenSensCats = hiddenSensitiveOrgCategories(cfg);
     const personIsLiving = pRow.is_living == null ? true : Boolean(Number(pRow.is_living));
     // Events with place, address, organisation, and evidence
     const rawEvRows = (hasOrgsTbl
       ? db.prepare(`
-        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, ${evYearEndSel}, e.precision,
                e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.occupation, e.detail, e.conflict_note,
                e.organization_id, e.organization_role,
                ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
@@ -949,10 +957,10 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         LEFT JOIN addresses ad ON ad.id = e.address_id
         LEFT JOIN organizations o ON o.id = e.organization_id
         WHERE ep.person_id = ?
-        ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
+        ORDER BY ${evYearOrder}, COALESCE(e.date_iso, '9999'), e.id
       `).all(pid)
       : db.prepare(`
-        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, ${evYearEndSel}, e.precision,
                e.orig_calendar, e.orig_date, e.place_id, e.address_id, e.occupation, e.detail, e.conflict_note,
                NULL AS organization_id, NULL AS organization_role,
                ep.role, ep.occupation AS role_occupation, ep.age_text AS role_age,
@@ -965,7 +973,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         LEFT JOIN places pl ON pl.id = e.place_id
         LEFT JOIN addresses ad ON ad.id = e.address_id
         WHERE ep.person_id = ?
-        ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
+        ORDER BY ${evYearOrder}, COALESCE(e.date_iso, '9999'), e.id
       `).all(pid)) as Array<Record<string, any>>;
     const hiddenEvIdsForPerson = new Set<string>();
     const evRows = rawEvRows.filter((e) => {
@@ -1431,8 +1439,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
           };
           mapPointMap.set(ev.place_id, pt);
         }
-        // Same year fallback as the life line
-        const y = ev.year ?? (ev.date_iso ? Number(ev.date_iso.slice(0, 4)) || null : null);
+        // Same year fallback as the life line (includes end-year-only events)
+        const y = eventTimelineYear(ev);
         if (y != null && !pt.years.includes(y)) pt.years.push(y);
       }
     }
@@ -2193,10 +2201,13 @@ export function getRecordPage(recordId: string, dbPath?: string) {
     const orgsEnabled = organizationsEnabledInDb(db, cfg);
     const hasOrgsRec = hasOrganizationsTable(db);
     const hasSensCol = hasOrgsRec && hasOrgSensitiveCategoryColumn(db);
+    const hasYearEndRec = hasEventYearEndColumn(db);
+    const recYearEndSel = hasYearEndRec ? 'e.year_end' : 'NULL AS year_end';
+    const recYearOrder = hasYearEndRec ? 'COALESCE(e.year, e.year_end, 9999)' : 'COALESCE(e.year, 9999)';
     const hiddenCats = hiddenSensitiveOrgCategories(cfg);
     const rawEvRows = (hasOrgsRec
       ? db.prepare(`
-        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
+        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, ${recYearEndSel}, e.orig_calendar, e.orig_date,
                e.place_id, e.address_id, e.organization_id, e.organization_role, e.occupation, e.detail, ee.confidence,
                pl.name AS place_name, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.extra_json AS address_extra_json,
@@ -2207,10 +2218,10 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         LEFT JOIN addresses ad ON ad.id = e.address_id
         LEFT JOIN organizations o ON o.id = e.organization_id
         WHERE ee.record_id = ?
-        ORDER BY COALESCE(e.year, 9999), e.id
+        ORDER BY ${recYearOrder}, e.id
       `).all(recordId)
       : db.prepare(`
-        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date,
+        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, ${recYearEndSel}, e.orig_calendar, e.orig_date,
                e.place_id, e.address_id, NULL AS organization_id, NULL AS organization_role, e.occupation, e.detail, ee.confidence,
                pl.name AS place_name, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.extra_json AS address_extra_json,
@@ -2220,7 +2231,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         LEFT JOIN places pl ON pl.id = e.place_id
         LEFT JOIN addresses ad ON ad.id = e.address_id
         WHERE ee.record_id = ?
-        ORDER BY COALESCE(e.year, 9999), e.id
+        ORDER BY ${recYearOrder}, e.id
       `).all(recordId)) as Array<Record<string, any>>;
 
     const rawEvIds = rawEvRows.map((e) => String(e.id));
@@ -2356,6 +2367,29 @@ export function getRecordPage(recordId: string, dbPath?: string) {
 
     const cleanUrl = sanitizeRecordUrl(rec.url);
     const urlKind = recordUrlKind(cleanUrl);
+    const formattedEvents = evRows.map((e) => ({
+      id: String(e.id),
+      kind: String(e.kind),
+      status: String(e.status),
+      date_iso: e.date_iso ? String(e.date_iso) : null,
+      year: e.year != null ? Number(e.year) : null,
+      year_end: e.year_end != null ? Number(e.year_end) : null,
+      orig_calendar: String(e.orig_calendar || 'gregorian'),
+      orig_date: String(e.orig_date || ''),
+      place_id: e.place_id ? String(e.place_id) : null,
+      place_name: e.place_name ? String(e.place_name) : null,
+      address_id: e.address_id ? String(e.address_id) : null,
+      address_label: e.address_label ? String(e.address_label) : null,
+      address_url: e.address_id ? `${cfg.url_policy.house_prefix}${addressSlug(String(e.address_id), parseJson(e.address_extra_json, {}))}/` : null,
+      occupation: e.occupation ? String(e.occupation) : null,
+      detail: String(e.detail || ''),
+      confidence: String(e.confidence || 'unk'),
+      participants: evPartMap.get(String(e.id)) ?? [],
+    }));
+    const recExtra = parseJson<Record<string, any>>(rec.extra_json, {});
+    const soleTrader = !rec.private && recordOrganizations.length === 0
+      ? extractSoleTraderInfo(recExtra, formattedEvents)
+      : null;
 
     return {
       record: {
@@ -2386,23 +2420,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         has_img: hasImg,
         has_full: hasFull,
       },
-      events: evRows.map((e) => ({
-        id: String(e.id),
-        kind: String(e.kind),
-        status: String(e.status),
-        date_iso: e.date_iso ? String(e.date_iso) : null,
-        orig_calendar: String(e.orig_calendar || 'gregorian'),
-        orig_date: String(e.orig_date || ''),
-        place_id: e.place_id ? String(e.place_id) : null,
-        place_name: e.place_name ? String(e.place_name) : null,
-        address_id: e.address_id ? String(e.address_id) : null,
-        address_label: e.address_label ? String(e.address_label) : null,
-        address_url: e.address_id ? `${cfg.url_policy.house_prefix}${addressSlug(String(e.address_id), parseJson(e.address_extra_json, {}))}/` : null,
-        occupation: e.occupation ? String(e.occupation) : null,
-        detail: String(e.detail || ''),
-        confidence: String(e.confidence || 'unk'),
-        participants: evPartMap.get(String(e.id)) ?? [],
-      })),
+      events: formattedEvents,
       participants: partRows.map((p) => ({
         id: String(p.person_id),
         full_name: String(p.full_name || p.person_id),
@@ -2411,6 +2429,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         profile_url: personUrl({ id: String(p.person_id), slug: p.slug ? String(p.slug) : null, is_direct_ancestor: p.is_direct_ancestor }, cfg),
       })),
       organizations: recordOrganizations,
+      soleTrader,
     };
   }, dbPath);
 }
@@ -2509,14 +2528,17 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
       }));
 
     // Events linked to this organisation
+    const hasYearEndOrg = hasEventYearEndColumn(db);
+    const orgYearEndSel = hasYearEndOrg ? 'e.year_end' : 'NULL AS year_end';
+    const orgYearOrder = hasYearEndOrg ? 'COALESCE(e.year, e.year_end, 9999)' : 'COALESCE(e.year, 9999)';
     const evRows = db.prepare(`
-      SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision,
+      SELECT e.id, e.kind, e.status, e.date_iso, e.year, ${orgYearEndSel}, e.precision,
              e.orig_calendar, e.orig_date, e.organization_role, e.occupation, e.detail,
              e.place_id, pl.name AS place_name
       FROM events e
       LEFT JOIN places pl ON pl.id = e.place_id
       WHERE e.organization_id = ? AND e.status <> 'superseded'
-      ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
+      ORDER BY ${orgYearOrder}, COALESCE(e.date_iso, '9999'), e.id
     `).all(oid) as Array<Record<string, any>>;
 
     const evIds = evRows.map((e) => String(e.id));
