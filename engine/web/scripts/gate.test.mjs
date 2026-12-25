@@ -31,7 +31,7 @@ test('valid key in the address: cookie and redirect without the key', async () =
   const { res, passed } = await request('/?k=abc');
   assert.equal(res.status, 302);
   assert.equal(passed, false);
-  assert.equal(res.headers.get('location'), '/');
+  assert.equal(res.headers.get('location'), '/?_gate=1');
   const c = res.headers.get('set-cookie');
   assert.match(c, /^family=abc;/);
   for (const p of ['HttpOnly', 'Secure', 'SameSite=Lax', 'Path=/', 'Max-Age=31536000']) assert.ok(c.includes(p), p);
@@ -41,7 +41,22 @@ test('valid key in the address: cookie and redirect without the key', async () =
 
 test('redirect keeps the path and other parameters', async () => {
   const { res } = await request('/person/jan/?k=abc&x=1');
+  assert.equal(res.headers.get('location'), '/person/jan/?x=1&_gate=1');
+});
+
+test('cookie kept after a valid link: the marker leaves the address', async () => {
+  const { res, passed } = await request('/person/jan/?x=1&_gate=1', 'abc');
+  assert.equal(res.status, 302);
+  assert.equal(passed, false);
   assert.equal(res.headers.get('location'), '/person/jan/?x=1');
+  assert.equal(res.headers.get('set-cookie'), null);
+});
+
+test('cookie lost after a valid link: login page, never the site', async () => {
+  const { res, passed, body } = await request('/person/jan/?_gate=1');
+  assert.equal(res.status, 401);
+  assert.equal(passed, false);
+  assert.equal(body, LOGIN);
 });
 
 for (const route of ['/?k=wrong', '/?k=', '/?k=a%20b']) {
@@ -55,7 +70,7 @@ for (const route of ['/?k=wrong', '/?k=', '/?k=a%20b']) {
   });
 }
 
-for (const route of ['//other.site/?k=abc', '/\\other.site/?k=abc', '///other.site/?k=old']) {
+for (const route of ['//other.site/?k=abc', '/\\other.site/?k=abc', '///other.site/?k=old', '//other.site/?_gate=1', '/\\other.site/?_gate=1']) {
   test(`redirect stays on the site: ${route}`, async () => {
     const { res } = await request(route, 'abc');
     const target = new URL(res.headers.get('location'), 'https://fam.netlify.app/');
@@ -193,4 +208,35 @@ test('writeGate stamps the workspace and the invite list for the deploy', () => 
 
 test('replacement patterns in the cookie name stay literal', () => {
   assert.ok(renderGate([], "a$&b$'c").includes('const COOKIE = "a$&b$\'c";'));
+});
+
+for (const [locale, perBrowser, noCookie] of [
+  ['fr', /L’accès est mémorisé dans chaque navigateur/, /Votre lien est valable/],
+  ['cs', /Přístup si pamatuje každý prohlížeč zvlášť/, /Váš odkaz platí/],
+  ['en', /Access is remembered in each browser separately/, /Your link is valid/],
+]) {
+  test(`login page (${locale}): access is per browser, and a lost cookie has its own message`, () => {
+    const html = renderLogin({ name: 'Test', locale });
+    assert.match(html, perBrowser);
+    assert.match(html, noCookie);
+    assert.doesNotMatch(html, /\{\{/);
+  });
+}
+
+test('login page script picks the message from the address and cleans it', () => {
+  const script = renderLogin({ name: 'Test', locale: 'en' }).match(/<script>([\s\S]*)<\/script>/)[1];
+  const open = (search) => {
+    const classes = [];
+    let address = '/a/' + search;
+    new Function('location', 'document', 'history', script)(
+      { search, pathname: '/a/' },
+      { querySelector: () => ({ classList: { add: (c) => classes.push(c) } }) },
+      { replaceState: (_s, _t, to) => { address = to; } },
+    );
+    return { classes, address };
+  };
+  assert.deepEqual(open('?x=1'), { classes: [], address: '/a/?x=1' });
+  assert.deepEqual(open('?k=bad&x=1'), { classes: ['is-invalid'], address: '/a/?x=1' });
+  assert.deepEqual(open('?_gate=1'), { classes: ['is-nocookie'], address: '/a/' });
+  assert.deepEqual(open('?k=bad&_gate=1'), { classes: ['is-invalid'], address: '/a/' });
 });

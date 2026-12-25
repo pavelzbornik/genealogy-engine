@@ -48,18 +48,24 @@ const TEXT = {
     how: (who) => `Vstupuje se přes osobní odkaz, který vám poslal ${who}. Otevřete ho ze zprávy nebo e‑mailu a web si vás na tomto zařízení zapamatuje.`,
     hint: (whom) => `Odkaz nemáte nebo se ztratil? Napište ${whom}`,
     invalid: 'Tenhle odkaz už neplatí.', why: 'Mohl být nahrazený novým, zrušený, nebo se při kopírování zkrátil.',
+    perBrowser: 'Přístup si pamatuje každý prohlížeč zvlášť. V novém prohlížeči otevřete svůj osobní odkaz znovu.',
+    noCookie: 'Váš odkaz platí, ale prohlížeč si přístup neuložil.', noCookieWhy: 'Povolte v něm cookies, nebo otevřete odkaz přímo v Safari či Chromu, ne uvnitř jiné aplikace.',
   },
   fr: {
     login: 'Connexion', intro: 'Ce site est réservé à la famille.', who: 'l’administrateur du site',
     how: (who) => `On y entre par un lien personnel envoyé par ${who}. Ouvrez-le depuis le message ou l’e‑mail : le site vous reconnaîtra ensuite sur cet appareil.`,
     hint: (whom) => `Pas de lien, ou vous l’avez perdu ? Écrivez à ${whom}`,
     invalid: 'Ce lien n’est plus valable.', why: 'Il a peut-être été remplacé, révoqué, ou tronqué au copier-coller.',
+    perBrowser: 'L’accès est mémorisé dans chaque navigateur séparément. Dans un nouveau navigateur, rouvrez votre lien personnel.',
+    noCookie: 'Votre lien est valable, mais ce navigateur n’a pas gardé l’accès.', noCookieWhy: 'Autorisez les cookies, ou ouvrez le lien directement dans Safari ou Chrome, et non dans une autre application.',
   },
   en: {
     login: 'Sign in', intro: 'This site is for family only.', who: 'the keeper of the family tree',
     how: (who) => `You get in through a personal link sent to you by ${who}. Open it from the message or email and the site will remember you on this device.`,
     hint: (whom) => `No link, or lost it? Write to ${whom}`,
     invalid: 'This link no longer works.', why: 'It may have been replaced, revoked, or cut short when copied.',
+    perBrowser: 'Access is remembered in each browser separately. In a new browser, open your personal link again.',
+    noCookie: 'Your link is valid, but this browser did not save your access.', noCookieWhy: 'Allow cookies, or open the link directly in Safari or Chrome, not inside another app.',
   },
 };
 
@@ -82,6 +88,9 @@ export function renderLogin(project) {
     HINT: `${esc(t.hint(whom))}${email}.`,
     INVALID: esc(t.invalid),
     INVALID_WHY: esc(t.why),
+    PER_BROWSER: esc(t.perBrowser),
+    NO_COOKIE: esc(t.noCookie),
+    NO_COOKIE_WHY: esc(t.noCookieWhy),
   };
   return fs.readFileSync(path.join(gateDir, 'login.template.html'), 'utf8')
     .replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => (k in values ? values[k] : m));
