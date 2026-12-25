@@ -2276,7 +2276,7 @@ test('sensitive-org hiding covers multi-event records, /records page, static med
       CREATE TABLE branches (id TEXT PRIMARY KEY, line_slug TEXT, slug TEXT, name TEXT, founder_ids_json TEXT DEFAULT '[]', relation_type TEXT DEFAULT '', description TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
       INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"hide","religion":"hide","union":"hide","party":"hide"}},"url_policy":{"ancestor_prefix":"/osoba/","relative_prefix":"/pribuzny/","record_prefix":"/zdroj/","place_prefix":"/obec/","house_prefix":"/dum/","line_prefix":"/rod/","organization_prefix":"/organizace/"}}');
       INSERT INTO places (id, name) VALUES ('pl_lipa', 'Lípa');
-      INSERT INTO addresses (id, place_id, label, house_number) VALUES ('addr_1', 'pl_lipa', 'čp. 1', '1');
+      INSERT INTO addresses (id, place_id, label, house_number) VALUES ('addr_1', 'pl_lipa', 'čp. 1', '1'), ('addr_2', 'pl_lipa', 'čp. 2', '2');
       INSERT INTO volumes (id, archive, portal, title, url) VALUES ('v1', 'Justice', 'or.justice.cz', 'Rejstřík', 'https://or.justice.cz/');
       INSERT INTO persons (id, slug, full_name, given_name, surname, sex) VALUES
         ('I_DEAD', 'jan-novak', 'Jan Novák', 'Jan', 'Novák', 'M'),
@@ -2298,7 +2298,7 @@ test('sensitive-org hiding covers multi-event records, /records page, static med
         ('ev_org_only', 'other', '1925-01-01', 1925, 'pl_lipa', 'addr_1', 'org_mixed_health', NULL, 'Založení spolku'),
         ('ev_mixed_sens', 'membership', '2021-01-01', 2021, 'pl_lipa', NULL, 'org_mixed_health', 'členové', 'Společné členství'),
         ('ev_mixed_nonsens', 'residence', '2021-01-01', 2021, 'pl_lipa', NULL, NULL, NULL, 'Bydliště');
-      INSERT INTO address_events VALUES ('addr_1', 'ev_liv_mem'), ('addr_1', 'ev_org_only');
+      INSERT INTO address_events VALUES ('addr_1', 'ev_liv_mem'), ('addr_1', 'ev_org_only'), ('addr_2', 'ev_liv_birth');
       INSERT INTO event_participants (event_id, person_id, role) VALUES
         ('ev_liv_mem', 'I_LIV', 'principal'),
         ('ev_liv_birth', 'I_LIV', 'principal'),
@@ -2343,6 +2343,10 @@ test('sensitive-org hiding covers multi-event records, /records page, static med
   const addrPage = getAddressPage('addr_1', dbPath);
   assert.equal(addrPage.events.some((e) => e.id === 'ev_liv_mem'), false);
   assert.equal(addrPage.events.some((e) => e.id === 'ev_org_only'), true);
+  const addrBirthPage = getAddressPage('addr_2', dbPath);
+  const addrBirth = addrBirthPage.events.find((e) => e.id === 'ev_liv_birth');
+  assert.ok(addrBirth);
+  assert.equal(addrBirth.records.some((r) => r.id === 'rec_liv_multi'), false, 'hidden multi-event record stripped from house page event pills');
   // Mixed record omits living participant from the hidden sensitive-org event while keeping them on the non-sensitive event
   const mixedRec = getRecordPage('rec_mixed_ev', dbPath);
   assert.ok(mixedRec);

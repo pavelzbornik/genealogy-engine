@@ -1808,8 +1808,9 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
       `).all(...evIdsAddr) as Array<Record<string, any>>;
       for (const er of erows) {
         const eid = String(er.event_id);
-        const list = evRecMap.get(eid) ?? [];
         const rid = String(er.id);
+        if (isRecordHiddenBySensitiveOrg(db, rid, cfg)) continue;
+        const list = evRecMap.get(eid) ?? [];
         if (!list.some((x) => x.id === rid)) {
           list.push({
             id: rid,

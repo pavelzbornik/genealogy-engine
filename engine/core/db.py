@@ -1719,7 +1719,7 @@ def _refresh_visitor_search(con, kinds):
         if news_rows:
             hidden_rids = {
                 r[0] for r in con.execute(
-                    "SELECT id FROM records WHERE id NOT IN "
+                    "SELECT id FROM records WHERE COALESCE(private, 0) = 0 AND id NOT IN "
                     "(SELECT entity_id FROM visitor_fts WHERE entity_type = 'record')"
                 )
             }
