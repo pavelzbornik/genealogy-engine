@@ -71,16 +71,17 @@ LINE = [("Henri /La Vergne/", 1897, 1967, "Marguerite /Faucher/", 1899, 1965),
         ("Pierre /Lavergne/", 1702, 1768, "Yvonne /Teyssier/", 1707, 1773)]
 
 
-def line_workspace(base, children=(("Lucien /La Vergne/", 1924, 2004), ("Marie /La Vergne/", 1927, 1989)), rename=None):
+def line_workspace(base, children=(("Lucien /La Vergne/", 1924, 2004), ("Marie /La Vergne/", 1927, 1989)), rename=None,
+                   more="", links=None):
     """Eight generations of one line with few people beside it, imported; returns (root, connection, Henri's id)."""
     from engine.core.db import connect_db, default_db_path
     from engine.core.import_gedcom import import_gedcom_to_workspace
     from engine.core.scaffold import init_workspace
 
-    def person(key, sex, name, born, died, links):
+    def person(key, sex, name, born, died, own):
         name = (rename or {}).get(key, name)
         return (f"0 @{key}@ INDI\n1 NAME {name}\n1 SEX {sex}\n1 BIRT\n2 DATE {born}\n1 DEAT\n2 DATE {died}\n"
-                + "".join(f"1 {link}\n" for link in links))
+                + "".join(f"1 {link}\n" for link in own) + (links or {}).get(key, ""))
 
     out = ["0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n"]
     for n, (man, born, died, wife, wife_born, wife_died) in enumerate(LINE):
@@ -89,7 +90,7 @@ def line_workspace(base, children=(("Lucien /La Vergne/", 1924, 2004), ("Marie /
         out += [person(f"H{n}", "M", man, born, died, [f"FAMS @F{n}@", *parents]),
                 person(f"W{n}", "F", wife, wife_born, wife_died, [f"FAMS @F{n}@"]),
                 f"0 @F{n}@ FAM\n1 HUSB @H{n}@\n1 WIFE @W{n}@\n" + "".join(f"1 CHIL @{k}@\n" for k in kids)]
-    out += [person(f"C{k}", "M", *child, ["FAMC @F0@"]) for k, child in enumerate(children)] + ["0 TRLR\n"]
+    out += [person(f"C{k}", "M", *child, ["FAMC @F0@"]) for k, child in enumerate(children)] + [more, "0 TRLR\n"]
     (base / "t.ged").write_text("".join(out), encoding="utf-8")
     init_workspace(str(base / "w"), project_id="line", name="La Vergne", locale="en")
     import_gedcom_to_workspace(str(base / "t.ged"), str(base / "w"), root_person="Henri La Vergne")
@@ -160,29 +161,54 @@ def test_a_line_with_one_known_ancestor_has_no_count(tmp_path):
     assert "Paul" in text and "1 known ancestor" not in text and "1 ancêtre connu" not in text
 
 
-def test_more_children_than_any_sheet_holds_are_not_tried(tmp_path, monkeypatch):
-    """A crafted file could otherwise keep the renderer busy for half an hour."""
-    children = [(f"Kid{'abcdefghij'[n // 10]}{'abcdefghij'[n % 10]} /La Vergne/", 1920, 1990) for n in range(61)]
+def refused_at_once(con, person, monkeypatch, shape="wings"):
+    """The chart is refused before anybody is selected or laid out: the file may come from a stranger."""
+    for name in ("build_couple_chart", "build_descendants", "_Attempt"):
+        monkeypatch.setattr(organic_chart, name, lambda *a, **k: pytest.fail(f"{name} was called"))
+    with pytest.raises(ChartDoesNotFit, match="more than any sheet holds"):
+        couple(con, person, shape, "a0")
+    con.close()
+
+
+ENDLESS = "Anna " * 4000
+
+
+@pytest.mark.parametrize("key,name", [("C0", ENDLESS + "/Long/"), ("W3", ENDLESS + "/Long/"),
+                                      ("W7", "Eve /" + "Long" * 80 + "/"), ("C1", "?-?" * 200)])
+def test_an_endless_name_is_refused_at_once(tmp_path, monkeypatch, key, name):
+    _, con, person = line_workspace(tmp_path, rename={key: name})
+    refused_at_once(con, person, monkeypatch)
+
+
+def test_more_children_than_any_sheet_holds_are_refused_at_once(tmp_path, monkeypatch):
+    children = [(f"Kid{n} /La Vergne/", 1920, 1990) for n in range(61)]
     _, con, person = line_workspace(tmp_path, children)
-    tried, attempt = [], organic_chart._Attempt
-    monkeypatch.setattr(organic_chart, "_Attempt", lambda family, *a, **k: tried.append(family) or attempt(family, *a, **k))
+    refused_at_once(con, person, monkeypatch)
+
+
+@pytest.mark.parametrize("who", ["H0", "C0"])
+def test_more_marriages_than_any_sheet_holds_are_refused_at_once(tmp_path, monkeypatch, who):
+    more = "".join(f"0 @X{n}@ INDI\n1 NAME Eve{n} /Other/\n1 SEX F\n1 DEAT\n2 DATE 1950\n1 FAMS @Y{n}@\n"
+                   f"0 @Y{n}@ FAM\n1 HUSB @{who}@\n1 WIFE @X{n}@\n" for n in range(61))
+    links = "".join(f"1 FAMS @Y{n}@\n" for n in range(61))
+    _, con, person = line_workspace(tmp_path, more=more, links={who: links})
+    refused_at_once(con, person, monkeypatch)
+
+
+def test_sixty_children_are_no_reason_to_refuse(tmp_path):
+    children = [(f"Kid{n} /La Vergne/", 1920, 1990) for n in range(60)]
+    _, con, person = line_workspace(tmp_path, children)
     sheet = couple(con, person, "wings", "a0")
     con.close()
-    assert tried and all(family.down is None for family in tried)
-    assert sheet.descendant_generations == 0 and "61 more recorded relatives are not on this sheet" in words(sheet)
+    assert sheet.generations == 7 and "60 more recorded relatives are not on this sheet" in words(sheet)
 
 
-@pytest.mark.parametrize("key", ["C0", "W3"])
-def test_an_endless_name_takes_no_memory_and_is_not_laid_out(tmp_path, key):
-    import tracemalloc
-
-    _, con, person = line_workspace(tmp_path, rename={key: "Anna " * 4000 + "/Long/"})
-    tracemalloc.start()
-    sheet = couple(con, person, "tree", "poster")
-    peak = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
-    con.close()
-    assert peak < 20_000_000 and max(len(name) for name in sheet.names) <= 300
+def test_shared_descendants_are_counted_once(line, monkeypatch):
+    _, con, person = line
+    counted, count = [], organic_chart._descendants
+    monkeypatch.setattr(organic_chart, "_descendants", lambda *a: counted.append(a[1]) or count(*a))
+    couple(con, person, "wings", "poster")
+    assert len(counted) == 2                                    # once for each child, not once for each depth
 
 
 def test_a_depth_that_does_not_fit_names_the_real_type_size(full, monkeypatch):

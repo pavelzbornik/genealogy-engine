@@ -37,7 +37,7 @@ _COLORS = {"line": COLORS["line"], "desc": BRANCH_COLORS[4],
 _WITHHELD, _UNKNOWN = "#B9AB97", "#9E958A"
 _TINT = .62                     # how strong a branch is against the paper
 # More than any sheet can hold. The file may come from a stranger, and trying such a tree takes very long.
-_MAX_NAME, _MAX_KIDS = 300, 60
+_MAX_NAME, _MAX_RELATIVES = 300, 60
 # How much larger than usual a small family is drawn, tried one after the other while everyone keeps a name.
 _GROWTH = (1.0, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0)
 # Ancestor generations tried first. The couple goes back as far as on its boxed poster when the line is thin enough.
@@ -161,7 +161,7 @@ def _short(years: str) -> str:
 def _two_lines(name: str) -> Optional[Tuple[str, str]]:
     """The name broken where the longer half is shortest."""
     parts = name.split(" ")
-    if len(parts) < 2 or len(name) > _MAX_NAME:
+    if len(parts) < 2:
         return None
     halves = [(" ".join(parts[:i]), " ".join(parts[i:])) for i in range(1, len(parts))]
     return min(halves, key=lambda h: max(len(h[0]), len(h[1])))
@@ -592,9 +592,6 @@ def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, pa
          attempts: Optional[int] = None) -> Optional[_Attempt]:
     """The first attempt with every name, or None. Unless `patient`, a depth far from fitting is given up at once.
     Whoever found no place most often chooses first in the next one."""
-    if any(len(e.name) > _MAX_NAME for e in family.entries.values()) or \
-            family.down is not None and any(len(n.kids) > _MAX_KIDS for n in family.down.walk()):
-        return None
     left_out: Counter = Counter()
     for n, tune in enumerate(tunes(bool(family.down and family.down.kids))[:attempts]):
         try:
@@ -627,6 +624,7 @@ class _Selection:
             if partner is None:
                 raise ValueError(f"{person} has no {'publishable ' if self.shared else ''}partner. Pass the partner "
                                  "explicitly.")
+        self.refuse_extremes(person, partner)
         if kind == "couple":
             chart: Any = build_couple_chart(con, person, partner, generations=generations, locale=locale,
                                             audience=audience)
@@ -640,11 +638,23 @@ class _Selection:
         self.locale, self.audience = chart.locale, audience
         self.pair = (self.roots[0], self.roots[1] if self.couple else partner)
         self.below: Dict[int, DescendantChart] = {}
+        self.all_below: Optional[Set[str]] = None
         self.depth_down = 0
         if kind != "bowtie":
             self.depth_down = min(descendants, self.select(descendants).generations)
         # An empty slot at the end of a line is not drawn, so it is no generation either.
         self.depth_up = max([c.gen for c in chart.ancestors if c.kind != "blank"] + [0])
+
+    def refuse_extremes(self, person: str, partner: Optional[str]) -> None:
+        """Before any work: names, children or marriages beyond what a sheet can hold."""
+        longest = self.con.execute("SELECT max(max(length(given_name), length(surname), length(full_name))) "
+                                   "FROM persons").fetchone()[0] or 0
+        pair = [p for p in (person, partner) if p]
+        near = {*pair, *(kid for p in pair for kid in self.tree.children.get(p, ()))}
+        most = max(len(found.get(p, ())) for p in near for found in (self.tree.children, self.tree.partners))
+        if longest > _MAX_NAME or most > _MAX_RELATIVES:
+            raise ChartDoesNotFit(f"The tree has a name over {_MAX_NAME} characters, or someone with over "
+                                  f"{_MAX_RELATIVES} children or partners. That is more than any sheet holds.")
 
     def select(self, depth: int) -> DescendantChart:
         """The couple's descendants, selected anew for each depth so that references stay on the sheet."""
@@ -744,10 +754,13 @@ class _Selection:
 
     def descendants_of_the_couple(self) -> Set[str]:
         """Everyone recorded below this marriage whom the chart may draw."""
+        if self.all_below is not None:
+            return self.all_below
         found: Set[str] = set()
         for kid in self.tree.children.get(self.pair[0], set()) & self.tree.children.get(self.pair[1] or "", set()):
             if not is_withheld(self.tree.row(kid) or {}):
                 found |= {kid} | _descendants(self.tree, kid, self.shared)
+        self.all_below = found
         return found
 
     def notes(self, shown: Sequence[Card], dchart: Optional[DescendantChart], build: _Builder, root: Node,
