@@ -60,6 +60,7 @@ REGISTER_URL_TEMPLATES: Dict[str, str] = {
 
 IDENTIFIER_FORMATS: Dict[str, re.Pattern[str]] = {
     "cz_ico": re.compile(r"^\d{8}$"),
+    "cz_party_code": re.compile(r"^\d{1,5}$"),
     "fr_siren": re.compile(r"^\d{9}$"),
 }
 

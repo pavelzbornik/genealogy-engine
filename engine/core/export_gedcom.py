@@ -256,11 +256,18 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             }
         except sqlite3.OperationalError:
             organizations = {}
+    from .election_party import (
+        extract_election_party,
+        format_election_party_event_detail,
+        format_election_party_summary,
+        format_election_party_title,
+    )
     from .organizations import (
         is_sensitive_category_hidden_for_living,
         sensitive_organization_category,
     )
     living_policy = proj.get("living_policy") if isinstance(proj.get("living_policy"), dict) else {}
+    party_hidden_for_living = is_sensitive_category_hidden_for_living("party", living_policy)
 
     def _org_hidden_for_living(org_row: Optional[Dict[str, Any]]) -> bool:
         if not org_row:
@@ -366,15 +373,21 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     # Also hide records that back any hidden sensitive-organisation event of living people
     # and have no deceased participant anywhere on the record (e.g. a register record backing
-    # both a living person's membership and their birth/residence events).
+    # both a living person's membership and their birth/residence events), EXCEPT election
+    # candidacy records whose party facts live in structured extra.election_party.
+    election_party_by_rec: Dict[str, Dict[str, Any]] = {}
+    for rid_r, rec_r in records.items():
+        ep_obj = extract_election_party(rec_r.get("extra_json"))
+        if ep_obj is not None:
+            election_party_by_rec[rid_r] = ep_obj
+    living_by_pid = {
+        r[0]: bool(r[1])
+        for r in con.execute("SELECT person_id, is_living FROM person_computed")
+    }
+    rec_has_dead_part: Set[str] = set()
     hidden_records_by_person: Dict[str, Set[str]] = defaultdict(set)
     if organizations:
-        living_by_pid = {
-            r[0]: bool(r[1])
-            for r in con.execute("SELECT person_id, is_living FROM person_computed")
-        }
         rec_has_hidden_sens: Set[str] = set()
-        rec_has_dead_part: Set[str] = set()
         person_rec_hidden: Dict[Tuple[str, str], bool] = {}
         person_rec_visible: Set[Tuple[str, str]] = set()
         for rid, eid, oid in con.execute("""
@@ -391,7 +404,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             has_dead = any(not living_by_pid.get(p_id, True) for p_id in ep_pids)
             if has_dead:
                 rec_has_dead_part.add(rid)
-            is_sens_org_hidden = org_row is not None and _org_hidden_for_living(org_row)
+            is_ep_rec = rid in election_party_by_rec
+            is_sens_org_hidden = (not is_ep_rec) and org_row is not None and _org_hidden_for_living(org_row)
             if is_sens_org_hidden and has_liv and not has_dead:
                 rec_has_hidden_sens.add(rid)
             for p_id in ep_pids:
@@ -405,6 +419,18 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         for (p_id, rid) in person_rec_hidden:
             if (p_id, rid) not in person_rec_visible:
                 hidden_records_by_person[p_id].add(rid)
+    else:
+        for rid, eid in con.execute("""
+            SELECT ee.record_id, e.id
+            FROM event_evidence ee
+            JOIN events e ON e.id = ee.event_id
+            WHERE ee.record_id IS NOT NULL AND e.status <> 'superseded'
+        """):
+            ep_pids = [
+                r[0] for r in con.execute("SELECT person_id FROM event_participants WHERE event_id=?", (eid,))
+            ]
+            if any(not living_by_pid.get(p_id, True) for p_id in ep_pids):
+                rec_has_dead_part.add(rid)
 
     def media_lines(key):
         if (_media_root is None or _media is None or not key or Path(key).name != key
@@ -481,10 +507,25 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         if not hidden(pid):
             emitted_event_ids: Set[str] = set()
             for ev in ev_by_person.get(pid, []):
+                ev_ep = None
+                if ev["kind"] == "membership":
+                    for rid_e, _ in ev_evidence.get(ev["id"], []):
+                        if rid_e and rid_e in election_party_by_rec:
+                            ev_ep = election_party_by_rec[rid_e]
+                            break
+                show_ev_ep = ev_ep is not None and (not is_living or not party_hidden_for_living)
                 org_id = ev.get("organization_id")
                 org = organizations.get(org_id) if org_id else None
                 if org is not None:
                     if is_living and _org_hidden_for_living(org):
+                        if ev_ep is not None:
+                            # Keep the neutral candidacy event without party/list info.
+                            lines.append("1 EVEN")
+                            lines.extend(_ged_lines(2, "TYPE", "Membership"))
+                            lines.extend(event_lines(2, ev))
+                            if (ev.get("detail") or "").strip():
+                                lines.extend(_ged_lines(2, "NOTE", ev["detail"].strip()))
+                            emitted_event_ids.add(ev["id"])
                         continue
                     reg_parts = []
                     try:
@@ -511,7 +552,11 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                         lines.extend(_ged_lines(2, "TYPE", ev_type))
                         lines.extend(_ged_lines(2, "AGNC", org["name"]))
                         lines.extend(event_lines(2, ev))
-                        note_text = " | ".join(x for x in (role_val, reg_note) if x)
+                        ep_detail = (
+                            format_election_party_event_detail(ev.get("detail") or "", ev_ep)
+                            if show_ev_ep else ""
+                        )
+                        note_text = " | ".join(x for x in (role_val, ep_detail, reg_note) if x)
                         if note_text:
                             lines.extend(_ged_lines(2, "NOTE", note_text))
                         emitted_event_ids.add(ev["id"])
@@ -525,6 +570,18 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                         if reg_note:
                             lines.extend(_ged_lines(2, "NOTE", reg_note))
                         emitted_event_ids.add(ev["id"])
+                    continue
+                if ev_ep is not None:
+                    lines.append("1 EVEN")
+                    lines.extend(_ged_lines(2, "TYPE", "Membership"))
+                    lines.extend(event_lines(2, ev))
+                    ev_note = (
+                        format_election_party_event_detail(ev.get("detail") or "", ev_ep)
+                        if show_ev_ep else (ev.get("detail") or "").strip()
+                    )
+                    if ev_note:
+                        lines.extend(_ged_lines(2, "NOTE", ev_note))
+                    emitted_event_ids.add(ev["id"])
                     continue
                 gtag = tag_map.get(ev["kind"])
                 if not gtag:
@@ -588,16 +645,22 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     for rec_id in sorted(used_records):
         rec = records[rec_id]
+        ep_rec = election_party_by_rec.get(rec_id)
+        show_ep_rec = ep_rec is not None and (not party_hidden_for_living or rec_id in rec_has_dead_part)
         lines.append(f"0 {xref_s[rec_id]} SOUR")
-        title = rec.get('title') or rec_id
+        base_title = rec.get('title') or rec_id
+        title = format_election_party_title(base_title, ep_rec) if show_ep_rec else base_title
         if rec.get('date_iso') or rec.get('date_text'):
             title += ' ' + (rec.get('date_text') or rec['date_iso'])
         lines.extend(_ged_lines(1, "TITL", title))
         publ = ', '.join(x for x in (rec.get('archive'), rec.get('vol_title'), rec.get('scan')) if x)
         if publ:
             lines.extend(_ged_lines(1, 'PUBL', publ))
-        if rec.get('translation_text') or rec.get('summary'):
-            lines.extend(_ged_lines(1, 'TEXT', rec.get('translation_text') or rec['summary']))
+        text_val = rec.get('translation_text') or rec.get('summary') or ''
+        if show_ep_rec and not rec.get('translation_text') and text_val:
+            text_val = format_election_party_summary(text_val, ep_rec)
+        if text_val:
+            lines.extend(_ged_lines(1, 'TEXT', text_val))
         if rec.get("url"):
             lines.extend(_ged_lines(1, "NOTE", rec["url"]))
 
