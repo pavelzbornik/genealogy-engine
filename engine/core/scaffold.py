@@ -117,6 +117,12 @@ def init_workspace(
             "show_on_web": False,
             "gedcom_redact_living": True,
             "presumed_dead_after_years": 100,
+            "sensitive_organizations": {
+                "health": "hide",
+                "religion": "hide",
+                "union": "hide",
+                "party": "hide",
+            },
         },
         "lineages": [],
         "surname_variants": [],

@@ -36,6 +36,7 @@ export const fr: Dictionary = {
     matchingRecords: 'actes correspondants',
     archiveShort: 'archives',
     openAtPortal: 'voir sur le portail',
+    openNationalList: 'consulter la liste nationale des décès (INSEE)',
     portalDefault: 'des archives',
     unknown: 'inconnu',
     unknownF: 'inconnue',

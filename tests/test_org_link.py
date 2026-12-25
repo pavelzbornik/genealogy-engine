@@ -242,12 +242,12 @@ def test_link_open_data_dry_run_apply_idempotent_and_guards(tmp_path: Path):
     dry = link_open_data_organizations(str(root), str(refs_path), siren_map_path=str(siren_map_path), apply=False)
     assert dry["dry_run"] is True
     assert not (root / "data" / "organizations.json").exists()
-    assert dry["counts_by_kind"] == {"company": 1, "military_unit": 2, "municipality": 2, "other": 1}
+    assert dry["counts_by_kind"] == {"company": 2, "military_unit": 2, "municipality": 2, "other": 1}
     assert dry["skipped"]["sole_trader"] == 1
     assert dry["skipped"]["decoration"] == 1
     assert dry["skipped"]["archive_or_file"] == 1
     assert dry["skipped"]["missing_official_id"] == 1
-    assert dry["skipped"]["sensitive_living"] == 1
+    assert dry["skipped"].get("sensitive_living", 0) == 0
     assert dry["skipped"]["already_linked"] == 1
     assert len(dry["doubtful_units"]) == 4
     multi_names = {m["name"] for m in dry["multi_person_organizations"]}
@@ -260,7 +260,7 @@ def test_link_open_data_dry_run_apply_idempotent_and_guards(tmp_path: Path):
     assert (root / "data" / "records" / "od.json").read_bytes() == rec_bytes_before
 
     orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
-    assert len(orgs) == 6
+    assert len(orgs) == 7
     # Verify seat_place_id set for municipality & Czech company, NEVER copied from soldier commune for military_unit
     reg_org = next(o for o in orgs.values() if o["name"] == "101e régiment d'infanterie")
     assert reg_org.get("seat_place_id") is None
@@ -270,8 +270,10 @@ def test_link_open_data_dry_run_apply_idempotent_and_guards(tmp_path: Path):
     cz_org = next(o for o in orgs.values() if o["name"] == "Bohemia Mill s.r.o.")
     assert cz_org["identifiers"] == {"cz_ico": "12345678"}
     assert cz_org["seat_place_id"] == "pl_lindenfeld"
-    assert not any("Clinique" in o["name"] for o in orgs.values())
-    assert any("Hôpital" in o["name"] for o in orgs.values())
+    clinique = next(o for o in orgs.values() if "Clinique" in o["name"])
+    assert clinique.get("sensitive_category") == "health"
+    hopital = next(o for o in orgs.values() if "Hôpital" in o["name"])
+    assert hopital.get("sensitive_category") == "health"
 
     evs = json.loads((root / "data" / "events" / "by-volume" / "od.json").read_text("utf-8"))
     assert evs["ev_elu_birth"].get("organization_id") is None
@@ -290,7 +292,7 @@ def test_link_open_data_dry_run_apply_idempotent_and_guards(tmp_path: Path):
     con = connect_db(default_db_path(str(root)))
     try:
         cnt = con.execute("SELECT COUNT(*) FROM organizations").fetchone()[0]
-        assert cnt == 6
+        assert cnt == 7
     finally:
         con.close()
 
@@ -453,14 +455,14 @@ def test_org_link_edge_cases_stale_db_dates_admin_code_reuse_and_conflicts(tmp_p
     }, ensure_ascii=False), encoding="utf-8")
 
     res = link_open_data_organizations(str(root), str(refs_path), siren_map_path=str(siren_map_path), apply=True)
-    # 1. Absent-DB living person skipped on both new trade union AND reused org with sensitive former_names; deceased political party also skipped
-    assert res["skipped"]["sensitive_living"] == 3
+    # 1. Political party skipped even for deceased; living trade union and reused org are tagged & linked (not blocked)
+    assert res["skipped"]["sensitive_living"] == 1
     assert res["skipped"]["conflict_other_org"] == 1
     orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
-    # Only Commune de Saint-Loup + Cross Border s.r.o. created; Never Created Corp was NOT created as an empty shell
-    assert res["organizations_created"] == 2
+    # Commune de Saint-Loup + Cross Border s.r.o. + Syndicat Général created; Never Created Corp and Parti politique NOT created
+    assert res["organizations_created"] == 3
     assert not any("Never Created" in o["name"] for o in orgs.values())
-    assert not any("Syndicat" in o["name"] for o in orgs.values())
+    assert any("Syndicat" in o["name"] and o.get("sensitive_category") == "union" for o in orgs.values())
     assert not any("Parti politique" in o["name"] for o in orgs.values())
     # 2. admin_code disambiguated Saint-Loup homonym cleanly
     sl_org = next(o for o in orgs.values() if o["name"] == "Commune de Saint-Loup")
@@ -559,21 +561,22 @@ def test_org_link_czech_legal_forms_private_records_and_elections(tmp_path: Path
     }, ensure_ascii=False), encoding="utf-8")
 
     res = link_open_data_organizations(str(root), str(refs_path), apply=True)
-    # Dotted Czech suffixes under 'organizace' classify cleanly as company / association; deceased union allowed & keeps marker
-    assert res["counts_by_kind"] == {"association": 3, "company": 2, "cooperative": 1, "owners_association": 1, "school": 1}
+    # Dotted Czech suffixes under 'organizace' classify cleanly; trade unions & health orgs are tagged & linked (only political party skipped)
+    assert res["counts_by_kind"] == {"association": 4, "company": 3, "cooperative": 1, "owners_association": 1, "school": 1}
     assert res["skipped"]["sole_trader"] == 1
     assert res["skipped"]["election_or_candidacy"] == 1
     assert res["skipped"]["private_record"] == 4
-    # Living trade union + ARES political party legal form + living person with sensitive keyword past truncation cut
-    assert res["skipped"]["sensitive_living"] == 3
+    # Political party legal form remains skipped; living union & long-tail health are tagged
+    assert res["skipped"]["sensitive_living"] == 1
     orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
-    assert len(orgs) == 8
+    assert len(orgs) == 10
     assert all(o["seat_place_id"] == "pl_lipa" for o in orgs.values())
     sro_org = next(o for o in orgs.values() if o["name"] == "Lípa Strojírna s.r.o.")
     assert sro_org["summary"] == "Mgr. Jan Novák založil strojírenský závod v obci Lípa"
     dec_union = next(o for o in orgs.values() if o["name"] == "Základní organizace Sever")
     assert dec_union["summary"] == "Odborová organizace"
-    assert not any("Regionální správa" in o["name"] for o in orgs.values())
+    long_org = next(o for o in orgs.values() if "Regionální správa" in o["name"])
+    assert long_org.get("sensitive_category") == "health"
 
 
 def test_org_link_backfills_event_year_end_from_ref_and_blocks_psychosocial_health(tmp_path: Path):
@@ -636,10 +639,13 @@ def test_org_link_backfills_event_year_end_from_ref_and_blocks_psychosocial_heal
         "r_syndrome": {"ico": "20000004", "official_name": "Asociace pacientů se vzácným syndromem, z.s.", "kind": "Spolek", "seat_municipality": "Lípa", "role": "člen výboru"},
     }, ensure_ascii=False), encoding="utf-8")
 
-    # First run links orgs and stores year_end=2021 on ev_ended, leaves ev_open without year_end, blocks both health orgs
+    # First run links all 4 orgs (tagging both health orgs with sensitive_category='health') and stores year_end=2021 on ev_ended
     res = link_open_data_organizations(str(root), str(refs_path), apply=True)
-    assert res["organizations_created"] == 2
-    assert res["skipped"]["sensitive_living"] == 2
+    assert res["organizations_created"] == 4
+    assert res["skipped"].get("sensitive_living", 0) == 0
+    orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
+    health_orgs = [o for o in orgs.values() if o.get("sensitive_category") == "health"]
+    assert len(health_orgs) == 2
     evs = json.loads((root / "data" / "events" / "by-volume" / "od.json").read_text("utf-8"))
     assert evs["ev_ended"]["date"]["year_end"] == 2021
     assert "year_end" not in evs["ev_open"]["date"]

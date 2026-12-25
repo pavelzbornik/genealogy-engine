@@ -20,7 +20,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.25"
+SCHEMA_VERSION = "1.3.26"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -260,6 +260,7 @@ CREATE TABLE IF NOT EXISTS organizations (
     former_names_json TEXT NOT NULL DEFAULT '[]',
     identifiers_json TEXT NOT NULL DEFAULT '{}',
     sources_json TEXT NOT NULL DEFAULT '[]',
+    sensitive_category TEXT NOT NULL DEFAULT '',
     extra_json TEXT NOT NULL DEFAULT '{}',
     source_file TEXT NOT NULL
 );
@@ -1020,7 +1021,12 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
         return
 
     if kind == "organizations":
-        from .organizations import derive_register_url, organization_slug
+        from .organizations import (
+            derive_register_url,
+            normalize_sensitive_category,
+            organization_slug,
+            sensitive_organization_category,
+        )
 
         data = read_json(abs_path, {})
         for oid, org in data.items():
@@ -1033,20 +1039,24 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             former_names = org.get("former_names") if isinstance(org.get("former_names"), list) else []
             sources = org.get("sources") if isinstance(org.get("sources"), list) else []
             summary = str(org.get("summary") or "")
+            sens_cat = normalize_sensitive_category(
+                org.get("sensitive_category")
+                or sensitive_organization_category(name, summary, org.get("kind") or "", former_names)
+            )
             o_extra = {
                 k: val for k, val in org.items()
                 if k not in (
                     "id", "slug", "name", "kind", "seat_place_id", "seat_address_id",
                     "from_year", "to_year", "url", "summary", "former_names",
-                    "identifiers", "sources",
+                    "identifiers", "sources", "sensitive_category",
                 )
             }
             con.execute(
                 """INSERT OR REPLACE INTO organizations(
                     id, slug, name, kind, seat_place_id, seat_address_id,
                     from_year, to_year, url, summary, former_names_json,
-                    identifiers_json, sources_json, extra_json, source_file
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    identifiers_json, sources_json, sensitive_category, extra_json, source_file
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     oid, slug, name, org.get("kind") or "other",
                     org.get("seat_place_id"), org.get("seat_address_id"),
@@ -1054,6 +1064,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     json.dumps(former_names, ensure_ascii=False),
                     json.dumps(identifiers, ensure_ascii=False),
                     json.dumps(sources, ensure_ascii=False),
+                    sens_cat,
                     json.dumps(o_extra, ensure_ascii=False), rel_path,
                 ),
             )
@@ -1572,46 +1583,207 @@ def _index_text(con, kind, key, path, title, body):
 def _refresh_visitor_search(con, kinds):
     # FTS5 rank uses corpus-wide statistics. Keep working text out of the corpus entirely.
     # _sync_logs copies the log entries it writes.
-    for entity, inputs in (("person", {"persons"}), ("record", {"records", "volumes"}),
-                           ("story", {"story"})):
-        if kinds & inputs:
-            con.execute("DELETE FROM visitor_fts WHERE entity_type = ?", (entity,))
-            con.execute(
-                "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
-                "FROM search_fts WHERE entity_type = ?", (entity,),
-            )
-    if kinds & {"organizations", "events", "persons", "records", "volumes", "project"}:
-        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'organization'")
-        # Exclude organisations referenced exclusively by living/private persons or solely by private records.
+    from .organizations import sensitive_organization_policy
+
+    proj_row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
+    proj = json.loads(proj_row[0]) if proj_row and proj_row[0] else {}
+    lp = proj.get("living_policy") if isinstance(proj, dict) and isinstance(proj.get("living_policy"), dict) else {}
+    show_on_web = bool(lp.get("show_on_web", False))
+    sens_policy = sensitive_organization_policy(lp)
+    hidden_cats = sorted(k for k, v in sens_policy.items() if v != "show")
+
+    if kinds & {"persons"}:
+        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'person'")
         con.execute(
-            """INSERT INTO visitor_fts
-               SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
-               FROM search_fts f
-               WHERE f.entity_type = 'organization'
-                 AND (
-                   NOT EXISTS (
-                     SELECT 1 FROM events e WHERE e.organization_id = f.entity_id AND e.status <> 'superseded'
-                   )
-                   OR EXISTS (
-                     SELECT 1
-                     FROM events e
-                     JOIN event_participants ep ON ep.event_id = e.id
-                     JOIN persons p ON p.id = ep.person_id
-                     LEFT JOIN person_computed pc ON pc.person_id = p.id
-                     WHERE e.organization_id = f.entity_id
-                       AND e.status <> 'superseded'
-                       AND COALESCE(pc.is_living, 0) = 0
-                       AND COALESCE(p.privacy, 'default') <> 'private'
-                       AND (
-                         NOT EXISTS (SELECT 1 FROM event_evidence ee WHERE ee.event_id = e.id AND ee.record_id IS NOT NULL)
-                         OR EXISTS (
-                           SELECT 1 FROM event_evidence ee JOIN records r ON r.id = ee.record_id
-                           WHERE ee.event_id = e.id AND COALESCE(r.private, 0) = 0
-                         )
-                       )
-                   )
-                 )"""
+            "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+            "FROM search_fts WHERE entity_type = 'person'",
         )
+
+    if kinds & {"organizations", "events", "persons", "records", "volumes", "project"}:
+        hidden_cat_sql = (
+            "o.sensitive_category IN (" + ",".join("?" for _ in hidden_cats) + ")"
+            if hidden_cats else "0"
+        )
+        # Refresh records: omit records that back any hidden living sensitive-org event
+        # and have no deceased participant on any non-superseded event citing them.
+        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'record'")
+        con.execute(
+            f"""INSERT INTO visitor_fts
+                SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
+                FROM search_fts f
+                WHERE f.entity_type = 'record'
+                  AND NOT (
+                    EXISTS (
+                      SELECT 1 FROM event_evidence ee
+                      JOIN events e ON e.id = ee.event_id
+                      JOIN organizations o ON o.id = e.organization_id
+                      WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
+                        AND ({hidden_cat_sql})
+                        AND EXISTS (
+                          SELECT 1 FROM event_participants ep
+                          LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                          WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 1
+                        )
+                        AND NOT EXISTS (
+                          SELECT 1 FROM event_participants ep
+                          LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                          WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 0
+                        )
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM event_evidence ee
+                      JOIN events e ON e.id = ee.event_id
+                      JOIN event_participants ep ON ep.event_id = e.id
+                      LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                      WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
+                        AND COALESCE(pc.is_living, 1) = 0
+                    )
+                  )""",
+            hidden_cats,
+        )
+
+        # Refresh organizations: omit organisations referenced exclusively by hidden living/private roles.
+        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'organization'")
+        if show_on_web:
+            # When living people are shown on web, only hidden sensitive categories hide living members.
+            con.execute(
+                f"""INSERT INTO visitor_fts
+                    SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
+                    FROM search_fts f
+                    JOIN organizations o ON o.id = f.entity_id
+                    WHERE f.entity_type = 'organization'
+                      AND (
+                        NOT EXISTS (
+                          SELECT 1 FROM events e WHERE e.organization_id = f.entity_id AND e.status <> 'superseded'
+                        )
+                        OR NOT ({hidden_cat_sql})
+                        OR EXISTS (
+                          SELECT 1
+                          FROM events e
+                          JOIN event_participants ep ON ep.event_id = e.id
+                          JOIN persons p ON p.id = ep.person_id
+                          LEFT JOIN person_computed pc ON pc.person_id = p.id
+                          WHERE e.organization_id = f.entity_id
+                            AND e.status <> 'superseded'
+                            AND COALESCE(pc.is_living, 1) = 0
+                            AND COALESCE(NULLIF(LOWER(TRIM(p.privacy)), ''), 'default') = 'default'
+                        )
+                        OR EXISTS (
+                          SELECT 1 FROM events e
+                          WHERE e.organization_id = f.entity_id AND e.status <> 'superseded'
+                            AND NOT EXISTS (SELECT 1 FROM event_participants ep WHERE ep.event_id = e.id)
+                        )
+                      )""",
+                hidden_cats,
+            )
+        else:
+            # When show_on_web is false, omit organisations referenced exclusively by living/private persons or private records.
+            con.execute(
+                """INSERT INTO visitor_fts
+                   SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
+                   FROM search_fts f
+                   WHERE f.entity_type = 'organization'
+                     AND (
+                       NOT EXISTS (
+                         SELECT 1 FROM events e WHERE e.organization_id = f.entity_id AND e.status <> 'superseded'
+                       )
+                       OR EXISTS (
+                         SELECT 1
+                         FROM events e
+                         JOIN event_participants ep ON ep.event_id = e.id
+                         JOIN persons p ON p.id = ep.person_id
+                         LEFT JOIN person_computed pc ON pc.person_id = p.id
+                         WHERE e.organization_id = f.entity_id
+                           AND e.status <> 'superseded'
+                           AND COALESCE(pc.is_living, 1) = 0
+                           AND COALESCE(NULLIF(LOWER(TRIM(p.privacy)), ''), 'default') = 'default'
+                           AND (
+                             NOT EXISTS (SELECT 1 FROM event_evidence ee WHERE ee.event_id = e.id AND ee.record_id IS NOT NULL)
+                             OR EXISTS (
+                               SELECT 1 FROM event_evidence ee JOIN records r ON r.id = ee.record_id
+                               WHERE ee.event_id = e.id AND COALESCE(r.private, 0) = 0
+                             )
+                           )
+                       )
+                     )"""
+            )
+    if kinds & {"story", "organizations", "events", "persons", "records", "volumes", "project"}:
+        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'story'")
+        con.execute(
+            "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+            "FROM search_fts WHERE entity_type = 'story' AND entity_id NOT IN ('data/novinky.md', 'data/news.md')"
+        )
+        news_rows = con.execute(
+            "SELECT path, title, body FROM stories WHERE path IN ('data/novinky.md', 'data/news.md')"
+        ).fetchall()
+        if news_rows:
+            hidden_rids = {
+                r[0] for r in con.execute(
+                    "SELECT id FROM records WHERE COALESCE(private, 0) = 0 AND id NOT IN "
+                    "(SELECT entity_id FROM visitor_fts WHERE entity_type = 'record')"
+                )
+            }
+            hidden_org_slugs = set()
+            for oid, slug in con.execute(
+                "SELECT id, slug FROM organizations WHERE id NOT IN "
+                "(SELECT entity_id FROM visitor_fts WHERE entity_type = 'organization')"
+            ):
+                if oid:
+                    hidden_org_slugs.add(oid)
+                    if oid.startswith("org_"):
+                        hidden_org_slugs.add(oid[4:])
+                if slug:
+                    hidden_org_slugs.add(slug)
+            url_pol = proj.get("url_policy") if isinstance(proj, dict) and isinstance(proj.get("url_policy"), dict) else {}
+            rec_prefs = sorted({url_pol.get("record_prefix") or "/zdroj/", "/zdroj/", "/acte/", "/source/", "/record/"})
+            org_prefs = sorted({url_pol.get("organization_prefix") or "/organizace/", "/organizace/", "/organisation/", "/organization/"})
+            rec_link_re = re.compile(r"\((?:" + "|".join(re.escape(p) for p in rec_prefs) + r")([^/)]+)/?\)")
+            org_link_re = re.compile(r"\((?:" + "|".join(re.escape(p) for p in org_prefs) + r")([^/)]+)/?\)")
+
+            def _news_block_hidden(block: str) -> bool:
+                if any(m.group(1) in hidden_rids for m in rec_link_re.finditer(block)):
+                    return True
+                if any(m.group(1) in hidden_org_slugs for m in org_link_re.finditer(block)):
+                    return True
+                return False
+
+            for npath, ntitle, nbody in news_rows:
+                raw_text = (nbody or "").lstrip("\ufeff").replace("\r\n", "\n")
+                out_lines: List[str] = []
+                cur_item: List[str] = []
+
+                def _flush_news():
+                    if not cur_item:
+                        return
+                    joined = "\n".join(cur_item)
+                    cur_item.clear()
+                    if not _news_block_hidden(joined):
+                        out_lines.append(joined)
+
+                for line in raw_text.split("\n"):
+                    s = line.strip()
+                    if not s or s.startswith("# ") or s.startswith("## "):
+                        _flush_news()
+                        out_lines.append(line)
+                    elif re.match(r"^[-*]\s+", s):
+                        _flush_news()
+                        cur_item.append(line)
+                    else:
+                        cur_item.append(line)
+                _flush_news()
+                filtered_body = "\n".join(out_lines)
+                folded_body = _fold_search(filtered_body)
+                con.execute(
+                    "INSERT INTO visitor_fts VALUES (?,?,?,?,?,?)",
+                    (
+                        "story",
+                        npath,
+                        ntitle or npath,
+                        folded_body,
+                        filtered_body if folded_body != filtered_body else None,
+                        _fold_search(ntitle or npath),
+                    ),
+                )
     if "research" in kinds:
         con.execute("DELETE FROM visitor_fts WHERE entity_type = 'research'")
         # Read the final rows after legacy duplicate IDs have been resolved.

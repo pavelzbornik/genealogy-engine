@@ -17,6 +17,7 @@ import uuid
 
 from .db import connect_db
 from .export_book import export_book
+from .organizations import SENSITIVE_ORG_CATEGORIES, sensitive_organization_policy
 from .publication_privacy import is_restricted, is_withheld, restricted_events
 
 REGISTER_VERSION = 7
@@ -119,8 +120,23 @@ def _one_state(db):
         db.rollback()
 
 
+def _living_policy_allows_guard(current, guard_policy):
+    """Allow an existing book set when non-sensitive policy keys match and no sensitive org category was tightened from show -> hide."""
+    if current == guard_policy:
+        return True
+    if not isinstance(current, dict) or not isinstance(guard_policy, dict):
+        return False
+    cur_rest = {k: v for k, v in current.items() if k != "sensitive_organizations"}
+    grd_rest = {k: v for k, v in guard_policy.items() if k != "sensitive_organizations"}
+    if cur_rest != grd_rest:
+        return False
+    cur_sens = sensitive_organization_policy(current)
+    grd_sens = sensitive_organization_policy(guard_policy)
+    return all(cur_sens[cat] == "show" for cat in SENSITIVE_ORG_CATEGORIES if grd_sens[cat] == "show")
+
+
 def _broken_rule(db, root, guard):
-    if _living_policy(db) != guard["living_policy"]:
+    if not _living_policy_allows_guard(_living_policy(db), guard["living_policy"]):
         return "the living policy changed"
     people = _people(db)
     for pid in guard["people"]:

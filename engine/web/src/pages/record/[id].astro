@@ -69,7 +69,9 @@ const fmtAge = (ageText: string | null | undefined) => {
                 <>
                   {r.scan && ' – '}
                   <a href={r.url} target="_blank" rel="noopener">
-                    {t.common.openAtPortal} {r.portal || t.common.portalDefault}
+                    {r.url_kind === 'national_list'
+                      ? t.common.openNationalList
+                      : `${t.common.openAtPortal} ${r.portal || t.common.portalDefault}`}
                   </a>
                 </>
               )}

@@ -52,6 +52,29 @@ The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts wha
 - `private` masks living people and anyone deceased within 30 years (`Chráněná osoba`, `Personne protégée`, or `Protected person`).
 - `full` (or `--no-redact`) writes all people unmasked for the owner's own archive.
 
+## Living-person policy (`living_policy`)
+
+`project.json` controls how living people appear across the website, search, news, GEDCOM exports, and books under `living_policy`:
+
+```json
+"living_policy": {
+  "presumed_dead_after_years": 100,
+  "show_on_web": false,
+  "gedcom_redact_living": true,
+  "sensitive_organizations": {
+    "health": "hide",
+    "religion": "hide",
+    "union": "hide",
+    "party": "hide"
+  }
+}
+```
+
+- `sensitive_organizations` sets per-category visibility (`"show"` or `"hide"`) for roles of living people in organisations whose category is `health`, `religion`, `union`, or `party`. When missing or unset, every category defaults to `"hide"`.
+- Under `"hide"`, the role and any organisation or record tied only to living participants are omitted from person pages, source pages, organisation pages, place and house pages, lists, search, news, and GEDCOM (including `--no-redact` exports). Deceased people are unaffected.
+- Under `"show"`, the organisation, event role, source title, and direct register link display normally. Political-party entries stay blocked at write time and `party` remains `"hide"` unless changed explicitly.
+- Existing workspace-specific approval keys (such as `citlive_schvaleno`) are left untouched.
+
 ## Family branches
 
 The engine works out every lineage's branches from the relationships each time it builds the database. The website section, the branch pages, the [branch tree chart](couple-chart.md#branch-tree) and the [book page](book-export.md#family-branches-page) all use the result, so adding a child to a side branch updates them without an edit to `data/branches.json`.

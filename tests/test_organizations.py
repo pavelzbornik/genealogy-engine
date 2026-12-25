@@ -140,6 +140,7 @@ def test_organization_crud_and_sqlite_indexing(tmp_path: Path):
     edit_organization(str(ws), "org_lindenfeld_mill", {"summary": "Steam mill and foundry on the millrace."})
     assert show_organization(str(ws), "org_lindenfeld_mill")["summary"] == "Steam mill and foundry on the millrace."
 
+    from engine.core.db import default_db_path
     con = sqlite3.connect(default_db_path(str(ws)))
     try:
         row = con.execute("SELECT name, kind, url FROM organizations WHERE id='org_lindenfeld_mill'").fetchone()
@@ -232,6 +233,7 @@ def test_organization_merge_and_remove_dry_run_and_apply(tmp_path: Path):
     assert kept["identifiers"] == {"cz_ico": "00123456"}
     assert kept["from_year"] == 1874 and kept["to_year"] == 1952
 
+    from engine.core.db import default_db_path
     con = sqlite3.connect(default_db_path(str(ws)))
     try:
         assert con.execute("SELECT organization_id FROM events WHERE id='ev_i1_occ'").fetchone()[0] == "org_mill_new"
@@ -290,25 +292,33 @@ def test_living_person_sensitive_org_blocked_while_deceased_allowed(tmp_path: Pa
         },
     )
 
-    # Living person (I3) MUST be blocked from religion, trade union, or health organisations
-    for idx, oid in enumerate(("org_union", "org_clinic", "org_church")):
-        with pytest.raises(ValidationError, match="sensitive"):
-            apply_record_bundle(
-                str(ws),
-                {
-                    "record": {"id": f"rec_liv_{idx}", "volume_id": "vol_reg", "kind": "other", "title": "Modern entry"},
-                    "events": [
-                        {
-                            "id": f"ev_i3_sens_{idx}",
-                            "kind": "membership",
-                            "date": {"iso": "2020", "year": 2020, "precision": "year"},
-                            "organization_id": oid,
-                            "organization_role": "member",
-                            "participants": [{"person_id": "I3", "role": "principal"}],
-                        }
-                    ],
-                },
-            )
+    # Living person (I3) can link to health, religion, and trade union orgs (tagged in DB, governed by living_policy.sensitive_organizations)
+    for idx, (oid, expected_cat) in enumerate((("org_union", "union"), ("org_clinic", "health"), ("org_church", "religion"))):
+        apply_record_bundle(
+            str(ws),
+            {
+                "record": {"id": f"rec_liv_{idx}", "volume_id": "vol_reg", "kind": "other", "title": "Modern entry"},
+                "events": [
+                    {
+                        "id": f"ev_i3_sens_{idx}",
+                        "kind": "membership",
+                        "date": {"iso": "2020", "year": 2020, "precision": "year"},
+                        "organization_id": oid,
+                        "organization_role": "member",
+                        "participants": [{"person_id": "I3", "role": "principal"}],
+                    }
+                ],
+            },
+        )
+    from engine.core.db import default_db_path
+    con = sqlite3.connect(default_db_path(str(ws)))
+    try:
+        cats = dict(con.execute("SELECT id, sensitive_category FROM organizations").fetchall())
+        assert cats["org_union"] == "union"
+        assert cats["org_clinic"] == "health"
+        assert cats["org_church"] == "religion"
+    finally:
+        con.close()
 
 
 def test_reasoner_org_age_bounds_and_membership_start_date(tmp_path: Path):
@@ -600,8 +610,16 @@ def test_gedcom_plain_events_without_organizations_unchanged_and_audit_duplicate
             ],
         },
     )
-    with pytest.raises(ValueError, match="living_person_sensitive_organization|sensitive"):
-        edit_organization(str(ws), "org_tech", {"name": "Prague Trade Union Clinic"})
+    # Renaming a living person's org into health/union tags sensitive_category in SQLite (governed by living_policy);
+    # renaming into a political party remains rejected.
+    edit_organization(str(ws), "org_tech", {"name": "Prague Trade Union Clinic"})
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        assert con.execute("SELECT sensitive_category FROM organizations WHERE id='org_tech'").fetchone()[0] == "union"
+    finally:
+        con.close()
+    with pytest.raises(ValueError, match="Political parties are forbidden"):
+        edit_organization(str(ws), "org_tech", {"name": "Civic Political Party"})
 
     # Hand-edited duplicate identifier caught by audit references section
     (ws / "data" / "organizations.json").write_text(
@@ -666,26 +684,25 @@ def test_security_and_privacy_hardening_regressions(tmp_path: Path):
     edit_organization(str(ws), "org_ico_edit", {"identifiers": {"cz_ico": "22222222"}})
     assert "ico=22222222" in show_organization(str(ws), "org_ico_edit")["url"]
 
-    # I1/S2: kind == "parish" and former_names carrying sensitive org block living person
+    # I1/S2: kind == "parish" tags sensitive_category='religion' in DB; linking living people is allowed and governed by living_policy
     add_organization(str(ws), "org_parish", {"name": "Lindenfeld Parish", "kind": "parish"})
-    with pytest.raises(ValidationError, match="living_person_sensitive_organization"):
-        apply_record_bundle(
-            str(ws),
-            {
-                "record": {"id": "rec_parish_liv", "volume_id": "vol_reg", "kind": "other", "title": "Parish list"},
-                "events": [
-                    {
-                        "id": "ev_i3_parish",
-                        "kind": "membership",
-                        "date": {"iso": "2020", "year": 2020, "precision": "year"},
-                        "organization_id": "org_parish",
-                        "participants": [{"person_id": "I3", "role": "principal"}],
-                    }
-                ],
-            },
-        )
+    apply_record_bundle(
+        str(ws),
+        {
+            "record": {"id": "rec_parish_liv", "volume_id": "vol_reg", "kind": "other", "title": "Parish list"},
+            "events": [
+                {
+                    "id": "ev_i3_parish",
+                    "kind": "membership",
+                    "date": {"iso": "2020", "year": 2020, "precision": "year"},
+                    "organization_id": "org_parish",
+                    "participants": [{"person_id": "I3", "role": "principal"}],
+                }
+            ],
+        },
+    )
 
-    # S2: Flipping an already-linked deceased person to living when linked to a sensitive org is blocked
+    # S2: Flipping an already-linked deceased person to living succeeds and display is governed by living_policy
     apply_record_bundle(
         str(ws),
         {
@@ -701,10 +718,8 @@ def test_security_and_privacy_hardening_regressions(tmp_path: Path):
             ],
         },
     )
-    with pytest.raises(ValueError, match="sensitive organization org_parish") as exc_liv:
-        set_person_living(str(ws), "I2", True)
-    assert "Karel" not in str(exc_liv.value)
-    assert "Lindenfeld" not in str(exc_liv.value)
+    set_person_living(str(ws), "I2", True)
+    set_person_living(str(ws), "I2", False)
 
     # S3: Organisation linked ONLY to a living person must NOT appear in visitor_fts
     add_organization(str(ws), "org_liv_only", {"name": "LivingOnly GmbH", "kind": "company", "identifiers": {"cz_ico": "44445555"}})

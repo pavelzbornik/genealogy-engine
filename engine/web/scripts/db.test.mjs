@@ -1947,3 +1947,485 @@ test('listResearchLog excludes internal kind=removal audit log entries', async (
   const rows = listResearchLog(50, dbPath);
   assert.deepEqual(rows.map((r) => r.id), ['log_1']);
 });
+
+test('living_policy.sensitive_organizations show/hide across all 4 categories, living & deceased, and every web surface', async (t) => {
+  const {
+    getPersonProfile,
+    getRecordPage,
+    listRecords,
+    listOrganizations,
+    getOrganizationPage,
+    getPlacePage,
+    listStaticSlugs,
+    searchFts,
+  } = await import('../src/lib/db.ts');
+  const { getStructuredNews } = await import('../src/lib/views.ts');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-sens-policy-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const projBase = {
+    schema_version: 1,
+    id: 'demo',
+    locale: 'cs',
+    name: 'Demo',
+    root_person_id: 'I_DEAD',
+    adapters: ['cz'],
+    url_policy: {
+      ancestor_prefix: '/osoba/',
+      relative_prefix: '/pribuzny/',
+      house_prefix: '/dum/',
+      place_prefix: '/obec/',
+      record_prefix: '/zdroj/',
+      line_prefix: '/rod/',
+    },
+    living_policy: {
+      show_on_web: true,
+      gedcom_redact_living: true,
+      presumed_dead_after_years: 100,
+    },
+    lineages: [],
+  };
+
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE persons (
+        id TEXT PRIMARY KEY, slug TEXT, full_name TEXT, given_name TEXT, surname TEXT,
+        maiden_surname TEXT, birth_name TEXT, sex TEXT, privacy TEXT DEFAULT 'default',
+        living_override INTEGER, notes TEXT DEFAULT '', name_variants_json TEXT DEFAULT '[]',
+        external_ids_json TEXT DEFAULT '{}', extra_json TEXT DEFAULT '{}', familysearch_id TEXT
+      );
+      CREATE TABLE person_computed (
+        person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 1,
+        is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]',
+        is_blood INTEGER DEFAULT 1, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob',
+        birth_year INTEGER, birth_date TEXT, birth_place_id TEXT,
+        death_year INTEGER, death_date TEXT, death_place_id TEXT,
+        est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER,
+        has_conflict INTEGER DEFAULT 0, profile_url TEXT
+      );
+      CREATE TABLE person_legacy_ids (person_id TEXT, legacy_id TEXT);
+      CREATE TABLE person_records (person_id TEXT, record_id TEXT, role TEXT DEFAULT 'principal', confidence TEXT DEFAULT 'prob');
+      CREATE TABLE places (
+        id TEXT PRIMARY KEY, name TEXT, country TEXT DEFAULT 'CZ', lat REAL, lon REAL,
+        aliases_json TEXT DEFAULT '[]', historical_names_json TEXT DEFAULT '[]',
+        maps_json TEXT DEFAULT '[]', extra_json TEXT DEFAULT '{}'
+      );
+      CREATE TABLE place_jurisdictions (
+        place_id TEXT, kind TEXT, name TEXT, from_year INTEGER, to_year INTEGER, volume_ids_json TEXT DEFAULT '[]'
+      );
+      CREATE TABLE addresses (
+        id TEXT PRIMARY KEY, place_id TEXT, label TEXT, house_number TEXT, lat REAL, lon REAL,
+        precision TEXT DEFAULT 'obec', extra_json TEXT DEFAULT '{}'
+      );
+      CREATE TABLE address_events (address_id TEXT, event_id TEXT);
+      CREATE TABLE volumes (
+        id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}'
+      );
+      CREATE TABLE records (
+        id TEXT PRIMARY KEY, volume_id TEXT, scan TEXT DEFAULT '', kind TEXT DEFAULT 'membership',
+        date_iso TEXT, year INTEGER, date_text TEXT DEFAULT '', title TEXT, summary TEXT DEFAULT '',
+        url TEXT DEFAULT '', orig_lang TEXT DEFAULT '', orig_text TEXT DEFAULT '', translation_text TEXT DEFAULT '',
+        boxes_json TEXT DEFAULT '[]', diffs_json TEXT DEFAULT '[]', extraction_state TEXT DEFAULT 'complete',
+        reading_confidence TEXT DEFAULT '', reading_review TEXT DEFAULT '', reading_note TEXT DEFAULT '',
+        cause_of_death_json TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}'
+      );
+      CREATE TABLE organizations (
+        id TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'other',
+        seat_place_id TEXT, seat_address_id TEXT, from_year INTEGER, to_year INTEGER,
+        url TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
+        former_names_json TEXT NOT NULL DEFAULT '[]', identifiers_json TEXT NOT NULL DEFAULT '{}',
+        sources_json TEXT NOT NULL DEFAULT '[]', sensitive_category TEXT NOT NULL DEFAULT '',
+        extra_json TEXT NOT NULL DEFAULT '{}', source_file TEXT NOT NULL DEFAULT 'data/organizations.json'
+      );
+      CREATE TABLE organization_identifiers (
+        organization_id TEXT NOT NULL, scheme TEXT NOT NULL, code TEXT NOT NULL, source_file TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE events (
+        id TEXT PRIMARY KEY, kind TEXT, status TEXT DEFAULT 'accepted', date_iso TEXT, year INTEGER, year_end INTEGER,
+        precision TEXT DEFAULT 'exact', orig_calendar TEXT DEFAULT 'gregorian', orig_date TEXT DEFAULT '',
+        place_id TEXT, address_id TEXT, organization_id TEXT, organization_role TEXT, occupation TEXT,
+        detail TEXT DEFAULT '', conflict_note TEXT DEFAULT ''
+      );
+      CREATE TABLE event_participants (
+        event_id TEXT, person_id TEXT, role TEXT, occupation TEXT, age_text TEXT
+      );
+      CREATE TABLE event_evidence (
+        event_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob'
+      );
+      CREATE TABLE relationships (
+        id TEXT PRIMARY KEY, from_person_id TEXT, to_person_id TEXT, kind TEXT, role TEXT,
+        status TEXT DEFAULT 'accepted', proof_json TEXT DEFAULT '{}'
+      );
+      CREATE TABLE relationship_evidence (relationship_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob');
+      CREATE TABLE findings (
+        id TEXT PRIMARY KEY, severity TEXT, code TEXT, entity_ids_json TEXT, message TEXT, status TEXT DEFAULT 'open'
+      );
+      CREATE TABLE documents (id TEXT PRIMARY KEY, caption TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE document_persons (document_id TEXT, person_id TEXT);
+      CREATE TABLE research_items (id TEXT PRIMARY KEY, public_flag INTEGER DEFAULT 0, public_title TEXT DEFAULT '', title TEXT DEFAULT '', status TEXT DEFAULT 'open', next_step TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE research_item_persons (item_id TEXT, person_id TEXT);
+      CREATE TABLE stories (path TEXT PRIMARY KEY, title TEXT, body TEXT);
+      CREATE VIRTUAL TABLE visitor_fts USING fts5(entity_type, entity_id, title, body, original UNINDEXED, title_terms);
+    `);
+
+    db.prepare("INSERT INTO _meta (key, value) VALUES ('project_json', ?)").run(JSON.stringify(projBase));
+    db.exec(`
+      INSERT INTO places (id, name, lat, lon) VALUES ('pl_lipa', 'Lípa', 49.3, 14.15);
+      INSERT INTO volumes (id, archive, portal, title, url, extra_json) VALUES
+        ('vol_reg', 'Justice', 'or.justice.cz', 'Veřejný rejstřík', 'https://or.justice.cz/', '{"kind":"database"}');
+      INSERT INTO persons (id, slug, full_name, given_name, surname, sex) VALUES
+        ('I_DEAD', 'jan-novak-1890', 'Jan Novák', 'Jan', 'Novák', 'M'),
+        ('I_LIV', 'petra-novakova-1985', 'Petra Nováková', 'Petra', 'Nováková', 'F');
+      INSERT INTO person_computed (person_id, is_direct_ancestor, is_living, birth_year, death_year) VALUES
+        ('I_DEAD', 1, 0, 1890, 1960),
+        ('I_LIV', 0, 1, 1985, NULL);
+    `);
+
+    const cats = [
+      ['health', 'Spolek zdraví Lípa', '11111111'],
+      ['religion', 'Farní spolek Lípa', '22222222'],
+      ['union', 'Odbory železničářů Lípa', '33333333'],
+      ['party', 'Politický klub Lípa', '44444444'],
+    ];
+    for (const [cat, orgName, ico] of cats) {
+      const oidLiv = `org_liv_${cat}`;
+      const oidDead = `org_dead_${cat}`;
+      const recLiv = `rec_liv_${cat}`;
+      const recDead = `rec_dead_${cat}`;
+      const evLiv = `ev_liv_${cat}`;
+      const evDead = `ev_dead_${cat}`;
+      db.prepare(`
+        INSERT INTO organizations (id, slug, name, kind, seat_place_id, from_year, url, summary, sensitive_category)
+        VALUES (?, ?, ?, 'association', 'pl_lipa', 2015, ?, ?, ?)
+      `).run(oidLiv, `liv-${cat}`, `${orgName} (živá)`, `https://or.justice.cz/ias/ui/rejstrik-$firma?ico=${ico}&jenPlatne=VSECHNY`, `Popis ${cat}`, cat);
+      db.prepare(`
+        INSERT INTO organizations (id, slug, name, kind, seat_place_id, from_year, url, summary, sensitive_category)
+        VALUES (?, ?, ?, 'association', 'pl_lipa', 1920, ?, ?, ?)
+      `).run(oidDead, `dead-${cat}`, `${orgName} (historická)`, `https://or.justice.cz/ias/ui/rejstrik-$firma?ico=9${ico.slice(1)}&jenPlatne=VSECHNY`, `Historický popis ${cat}`, cat);
+      db.prepare(`
+        INSERT INTO records (id, volume_id, kind, date_iso, year, title, summary, url)
+        VALUES (?, 'vol_reg', 'membership', '2020-01-01', 2020, ?, ?, ?)
+      `).run(recLiv, `Petra Nováková, ${orgName} (živá)`, `Role v ${orgName}`, `https://or.justice.cz/ias/ui/rejstrik-$firma?ico=${ico}&jenPlatne=VSECHNY`);
+      db.prepare(`
+        INSERT INTO records (id, volume_id, kind, date_iso, year, title, summary, url)
+        VALUES (?, 'vol_reg', 'membership', '1925-01-01', 1925, ?, ?, ?)
+      `).run(recDead, `Jan Novák, ${orgName} (historická)`, `Historická role v ${orgName}`, `https://or.justice.cz/ias/ui/rejstrik-$firma?ico=9${ico.slice(1)}&jenPlatne=VSECHNY`);
+      db.prepare(`
+        INSERT INTO events (id, kind, date_iso, year, place_id, organization_id, organization_role, detail)
+        VALUES (?, 'membership', '2020-01-01', 2020, 'pl_lipa', ?, 'členka', ?)
+      `).run(evLiv, oidLiv, `${orgName} (živá)`);
+      db.prepare(`
+        INSERT INTO events (id, kind, date_iso, year, place_id, organization_id, organization_role, detail)
+        VALUES (?, 'membership', '1925-01-01', 1925, 'pl_lipa', ?, 'člen', ?)
+      `).run(evDead, oidDead, `${orgName} (historická)`);
+      db.prepare("INSERT INTO event_participants (event_id, person_id, role) VALUES (?, 'I_LIV', 'principal')").run(evLiv);
+      db.prepare("INSERT INTO event_participants (event_id, person_id, role) VALUES (?, 'I_DEAD', 'principal')").run(evDead);
+      db.prepare("INSERT INTO event_evidence (event_id, record_id, confidence) VALUES (?, ?, 'prob')").run(evLiv, recLiv);
+      db.prepare("INSERT INTO event_evidence (event_id, record_id, confidence) VALUES (?, ?, 'prob')").run(evDead, recDead);
+      db.prepare("INSERT INTO person_records (person_id, record_id) VALUES ('I_LIV', ?), ('I_DEAD', ?)").run(recLiv, recDead);
+      db.prepare("INSERT INTO visitor_fts (entity_type, entity_id, title, body, original, title_terms) VALUES ('organization', ?, ?, ?, NULL, ?)").run(oidLiv, `${orgName} (živá)`, `${cat}tokenliv ${orgName}`, `${cat}tokenliv`);
+      db.prepare("INSERT INTO visitor_fts (entity_type, entity_id, title, body, original, title_terms) VALUES ('record', ?, ?, ?, NULL, ?)").run(recLiv, `Petra Nováková, ${orgName}`, `${cat}tokenliv ${orgName}`, `${cat}tokenliv`);
+      db.prepare("INSERT INTO visitor_fts (entity_type, entity_id, title, body, original, title_terms) VALUES ('organization', ?, ?, ?, NULL, ?)").run(oidDead, `${orgName} (historická)`, `${cat}tokendead ${orgName}`, `${cat}tokendead`);
+      db.prepare("INSERT INTO visitor_fts (entity_type, entity_id, title, body, original, title_terms) VALUES ('record', ?, ?, ?, NULL, ?)").run(recDead, `Jan Novák, ${orgName}`, `${cat}tokendead ${orgName}`, `${cat}tokendead`);
+    }
+    db.prepare("INSERT INTO stories (path, title, body) VALUES ('data/novinky.md', 'Novinky', ?)").run(
+      '## 2026-12-25\n' +
+      '- Nový záznam [Spolek zdraví Lípa](/zdroj/rec_liv_health/) a [org](/organizace/liv-health/).\n' +
+      '- Historický záznam [Spolek zdraví](/zdroj/rec_dead_health/).\n'
+    );
+  } finally {
+    db.close();
+  }
+
+  // 1. Default (missing sensitive_organizations) -> ALL 4 categories hidden for living, ALL 4 visible for deceased!
+  const livDef = getPersonProfile('petra-novakova-1985', dbPath);
+  const deadDef = getPersonProfile('jan-novak-1890', dbPath);
+  assert.equal(livDef.events.length, 0, 'all 4 sensitive categories hidden on living person by default');
+  assert.equal(livDef.organizations.length, 0);
+  assert.equal(deadDef.events.length, 4, 'dead person unaffected by default hide');
+  assert.equal(deadDef.organizations.length, 4);
+  for (const cat of ['health', 'religion', 'union', 'party']) {
+    assert.equal(getRecordPage(`rec_liv_${cat}`, dbPath), null, `rec_liv_${cat} hidden`);
+    assert.ok(getRecordPage(`rec_dead_${cat}`, dbPath), `rec_dead_${cat} visible`);
+    assert.equal(getOrganizationPage(`liv-${cat}`, dbPath), null, `org liv-${cat} hidden`);
+    assert.ok(getOrganizationPage(`dead-${cat}`, dbPath), `org dead-${cat} visible`);
+    assert.equal(searchFts(`${cat}tokenliv`, undefined, 20, dbPath).length, 0, `search omits living ${cat}`);
+    assert.equal(searchFts(`${cat}tokendead`, undefined, 20, dbPath).length, 2, `search keeps dead ${cat}`);
+  }
+  assert.equal(listOrganizations(dbPath).length, 4);
+  assert.equal(getPlacePage('lipa', dbPath).organizations.length, 4);
+  assert.equal(listRecords(100, 0, dbPath).length, 4);
+  assert.equal(listStaticSlugs(dbPath).organizations.length, 4);
+  assert.equal(listStaticSlugs(dbPath).records.length, 4);
+  const newsHide = getStructuredNews(dbPath);
+  assert.equal(newsHide.counts.total, 1, 'news omits item linking hidden record/org');
+  assert.ok(!newsHide.groups[0].items[0].html.includes('rec_liv_health'));
+  const { getRecordsByIds } = await import('../src/lib/views.ts');
+  const recsHide = getRecordsByIds(['rec_liv_health', 'rec_dead_health'], dbPath);
+  assert.equal(Boolean(recsHide.rec_liv_health), false);
+  assert.equal(Boolean(recsHide.rec_dead_health), true);
+
+  // 2. Enable health, religion, union = "show", keep party = "hide"
+  const dbShow = new DatabaseSync(dbPath);
+  try {
+    dbShow.prepare("UPDATE _meta SET value = ? WHERE key = 'project_json'").run(JSON.stringify({
+      ...projBase,
+      living_policy: {
+        ...projBase.living_policy,
+        sensitive_organizations: { health: 'show', religion: 'show', union: 'show', party: 'hide' },
+      },
+    }));
+  } finally {
+    dbShow.close();
+  }
+  const livShow = getPersonProfile('petra-novakova-1985', dbPath);
+  assert.equal(livShow.events.length, 3);
+  assert.equal(livShow.organizations.length, 3);
+  assert.ok(!livShow.events.some((e) => e.organization_id === 'org_liv_party'));
+  for (const cat of ['health', 'religion', 'union']) {
+    assert.ok(getRecordPage(`rec_liv_${cat}`, dbPath), `rec_liv_${cat} visible when show`);
+    assert.ok(getOrganizationPage(`liv-${cat}`, dbPath), `org liv-${cat} visible when show`);
+    assert.equal(searchFts(`${cat}tokenliv`, undefined, 20, dbPath).length, 2, `search includes living ${cat}`);
+  }
+  assert.equal(getRecordPage('rec_liv_party', dbPath), null, 'party stays hidden');
+  assert.equal(getOrganizationPage('liv-party', dbPath), null, 'party org stays hidden');
+  assert.equal(searchFts('partytokenliv', undefined, 20, dbPath).length, 0, 'party stays hidden in search');
+  assert.equal(listOrganizations(dbPath).length, 7);
+  assert.equal(getPlacePage('lipa', dbPath).organizations.length, 7);
+  assert.equal(listRecords(100, 0, dbPath).length, 7);
+  const newsShow = getStructuredNews(dbPath);
+  assert.equal(newsShow.counts.total, 2, 'news includes item when health is show');
+  const recsShow = getRecordsByIds(['rec_liv_health', 'rec_liv_party'], dbPath);
+  assert.equal(Boolean(recsShow.rec_liv_health), true);
+  assert.equal(Boolean(recsShow.rec_liv_party), false);
+});
+
+test('sensitive-org hiding covers multi-event records, /records page, static media, mixed orgs, houses, branches, and legacy DBs', async (t) => {
+  const {
+    getPersonProfile,
+    getRecordPage,
+    getOrganizationPage,
+    getPlacePage,
+    getAddressPage,
+    listVisibleRecordsForPage,
+    hiddenRecordMediaIds,
+  } = await import('../src/lib/db.ts');
+  const { getBranchDetail } = await import('../src/lib/views.ts');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-sens-r2-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE persons (
+        id TEXT PRIMARY KEY, slug TEXT, full_name TEXT, given_name TEXT, surname TEXT, birth_surname TEXT,
+        sex TEXT DEFAULT 'U', privacy TEXT DEFAULT 'default', familysearch_id TEXT, notes TEXT DEFAULT '', extra_json TEXT DEFAULT '{}'
+      );
+      CREATE TABLE person_computed (
+        person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 1,
+        is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]',
+        is_blood INTEGER DEFAULT 1, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob',
+        birth_year INTEGER, birth_date TEXT, birth_place_id TEXT,
+        death_year INTEGER, death_date TEXT, death_place_id TEXT,
+        est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER,
+        has_conflict INTEGER DEFAULT 0, profile_url TEXT
+      );
+      CREATE TABLE person_legacy_ids (person_id TEXT, legacy_id TEXT);
+      CREATE TABLE person_records (person_id TEXT, record_id TEXT, role TEXT DEFAULT 'principal', confidence TEXT DEFAULT 'prob');
+      CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, country TEXT DEFAULT 'CZ', lat REAL, lon REAL, aliases_json TEXT DEFAULT '[]', historical_names_json TEXT DEFAULT '[]', maps_json TEXT DEFAULT '[]', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE place_jurisdictions (place_id TEXT, kind TEXT, name TEXT, from_year INTEGER, to_year INTEGER, volume_ids_json TEXT DEFAULT '[]');
+      CREATE TABLE addresses (id TEXT PRIMARY KEY, place_id TEXT, label TEXT, house_number TEXT, lat REAL, lon REAL, precision TEXT DEFAULT 'obec', source TEXT DEFAULT '', history_json TEXT DEFAULT '[]', images_json TEXT DEFAULT '[]', note TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE address_events (address_id TEXT, event_id TEXT);
+      CREATE TABLE volumes (id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE records (
+        id TEXT PRIMARY KEY, volume_id TEXT, scan TEXT DEFAULT '', kind TEXT DEFAULT 'membership',
+        date_iso TEXT, year INTEGER, date_text TEXT DEFAULT '', title TEXT, summary TEXT DEFAULT '',
+        url TEXT DEFAULT '', orig_lang TEXT DEFAULT '', orig_text TEXT DEFAULT '', translation_text TEXT DEFAULT '',
+        boxes_json TEXT DEFAULT '[]', diffs_json TEXT DEFAULT '[]', extraction_state TEXT DEFAULT 'complete',
+        reading_confidence TEXT DEFAULT '', reading_review TEXT DEFAULT '', reading_note TEXT DEFAULT '',
+        cause_of_death_json TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}'
+      );
+      CREATE TABLE organizations (
+        id TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'other',
+        seat_place_id TEXT, seat_address_id TEXT, from_year INTEGER, to_year INTEGER,
+        url TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
+        former_names_json TEXT NOT NULL DEFAULT '[]', identifiers_json TEXT NOT NULL DEFAULT '{}',
+        sources_json TEXT NOT NULL DEFAULT '[]', sensitive_category TEXT NOT NULL DEFAULT '',
+        extra_json TEXT NOT NULL DEFAULT '{}', source_file TEXT NOT NULL DEFAULT 'data/organizations.json'
+      );
+      CREATE TABLE organization_identifiers (organization_id TEXT NOT NULL, scheme TEXT NOT NULL, code TEXT NOT NULL, source_file TEXT NOT NULL DEFAULT '');
+      CREATE TABLE events (
+        id TEXT PRIMARY KEY, kind TEXT, status TEXT DEFAULT 'accepted', date_iso TEXT, year INTEGER, year_end INTEGER,
+        precision TEXT DEFAULT 'exact', orig_calendar TEXT DEFAULT 'gregorian', orig_date TEXT DEFAULT '',
+        place_id TEXT, address_id TEXT, organization_id TEXT, organization_role TEXT, occupation TEXT,
+        detail TEXT DEFAULT '', conflict_note TEXT DEFAULT ''
+      );
+      CREATE TABLE event_participants (event_id TEXT, person_id TEXT, role TEXT, occupation TEXT, age_text TEXT);
+      CREATE TABLE event_evidence (event_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob');
+      CREATE TABLE relationships (id TEXT PRIMARY KEY, from_person_id TEXT, to_person_id TEXT, kind TEXT, role TEXT, status TEXT DEFAULT 'accepted', proof_json TEXT DEFAULT '{}');
+      CREATE TABLE relationship_evidence (relationship_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob');
+      CREATE TABLE findings (id TEXT PRIMARY KEY, severity TEXT, code TEXT, entity_ids_json TEXT, message TEXT, status TEXT DEFAULT 'open');
+      CREATE TABLE documents (id TEXT PRIMARY KEY, caption TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE document_persons (document_id TEXT, person_id TEXT);
+      CREATE TABLE research_items (id TEXT PRIMARY KEY, public_flag INTEGER DEFAULT 0, public_title TEXT DEFAULT '', title TEXT DEFAULT '', status TEXT DEFAULT 'open', next_step TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE research_item_persons (item_id TEXT, person_id TEXT);
+      CREATE TABLE branches (id TEXT PRIMARY KEY, line_slug TEXT, slug TEXT, name TEXT, founder_ids_json TEXT DEFAULT '[]', relation_type TEXT DEFAULT '', description TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"hide","religion":"hide","union":"hide","party":"hide"}},"url_policy":{"ancestor_prefix":"/osoba/","relative_prefix":"/pribuzny/","record_prefix":"/zdroj/","place_prefix":"/obec/","house_prefix":"/dum/","line_prefix":"/rod/","organization_prefix":"/organizace/"}}');
+      INSERT INTO places (id, name) VALUES ('pl_lipa', 'Lípa');
+      INSERT INTO addresses (id, place_id, label, house_number) VALUES ('addr_1', 'pl_lipa', 'čp. 1', '1'), ('addr_2', 'pl_lipa', 'čp. 2', '2');
+      INSERT INTO volumes (id, archive, portal, title, url) VALUES ('v1', 'Justice', 'or.justice.cz', 'Rejstřík', 'https://or.justice.cz/');
+      INSERT INTO persons (id, slug, full_name, given_name, surname, sex) VALUES
+        ('I_DEAD', 'jan-novak', 'Jan Novák', 'Jan', 'Novák', 'M'),
+        ('I_LIV', 'petra-novakova', 'Petra Nováková', 'Petra', 'Nováková', 'F');
+      INSERT INTO person_computed (person_id, is_direct_ancestor, is_living, birth_year, death_year) VALUES
+        ('I_DEAD', 1, 0, 1890, 1960),
+        ('I_LIV', 0, 1, 1985, NULL);
+      INSERT INTO branches (id, line_slug, slug, name, founder_ids_json) VALUES ('br_1', 'novak', 'lipa', 'Lípa', '["I_LIV"]');
+      INSERT INTO organizations (id, slug, name, kind, seat_place_id, sources_json, sensitive_category) VALUES
+        ('org_mixed_health', 'mixed-health', 'Smíšený zdravotní spolek', 'association', 'pl_lipa', '["rec_liv_multi","rec_dead_ok"]', 'health');
+      INSERT INTO records (id, volume_id, kind, title, url) VALUES
+        ('rec_liv_multi', 'v1', 'membership', 'Petra Nováková, Smíšený zdravotní spolek', 'https://or.justice.cz/ias/ui/rejstrik-$firma?ico=11111111&jenPlatne=VSECHNY'),
+        ('rec_dead_ok', 'v1', 'membership', 'Jan Novák, Smíšený zdravotní spolek', 'https://or.justice.cz/'),
+        ('rec_mixed_ev', 'v1', 'membership', 'Společný zápis', 'https://or.justice.cz/ias/ui/rejstrik-$firma?ico=22222222&jenPlatne=VSECHNY');
+      INSERT INTO events (id, kind, date_iso, year, place_id, address_id, organization_id, organization_role, detail) VALUES
+        ('ev_liv_mem', 'membership', '2020-01-01', 2020, 'pl_lipa', 'addr_1', 'org_mixed_health', 'členka', 'Smíšený zdravotní spolek'),
+        ('ev_liv_birth', 'birth', '1985-04-10', 1985, 'pl_lipa', NULL, NULL, NULL, ''),
+        ('ev_dead_mem', 'membership', '1930-01-01', 1930, 'pl_lipa', NULL, 'org_mixed_health', 'člen', 'Smíšený zdravotní spolek'),
+        ('ev_org_only', 'other', '1925-01-01', 1925, 'pl_lipa', 'addr_1', 'org_mixed_health', NULL, 'Založení spolku'),
+        ('ev_mixed_sens', 'membership', '2021-01-01', 2021, 'pl_lipa', NULL, 'org_mixed_health', 'členové', 'Společné členství'),
+        ('ev_mixed_nonsens', 'residence', '2021-01-01', 2021, 'pl_lipa', NULL, NULL, NULL, 'Bydliště');
+      INSERT INTO address_events VALUES ('addr_1', 'ev_liv_mem'), ('addr_1', 'ev_org_only'), ('addr_2', 'ev_liv_birth');
+      INSERT INTO event_participants (event_id, person_id, role) VALUES
+        ('ev_liv_mem', 'I_LIV', 'principal'),
+        ('ev_liv_birth', 'I_LIV', 'principal'),
+        ('ev_dead_mem', 'I_DEAD', 'principal'),
+        ('ev_mixed_sens', 'I_DEAD', 'principal'),
+        ('ev_mixed_sens', 'I_LIV', 'principal'),
+        ('ev_mixed_nonsens', 'I_LIV', 'principal');
+      INSERT INTO event_evidence (event_id, record_id, confidence) VALUES
+        ('ev_liv_mem', 'rec_liv_multi', 'prob'),
+        ('ev_liv_birth', 'rec_liv_multi', 'prob'),
+        ('ev_dead_mem', 'rec_dead_ok', 'prob'),
+        ('ev_mixed_sens', 'rec_mixed_ev', 'prob'),
+        ('ev_mixed_nonsens', 'rec_mixed_ev', 'prob');
+      INSERT INTO person_records (person_id, record_id) VALUES
+        ('I_LIV', 'rec_liv_multi'), ('I_DEAD', 'rec_dead_ok'), ('I_LIV', 'rec_mixed_ev'), ('I_DEAD', 'rec_mixed_ev');
+    `);
+  } finally {
+    db.close();
+  }
+
+  // Multi-event living sensitive record is hidden everywhere while birth event remains without leaking hidden source pill
+  assert.equal(getRecordPage('rec_liv_multi', dbPath), null);
+  assert.equal(listVisibleRecordsForPage(dbPath).some((r) => r.id === 'rec_liv_multi'), false);
+  assert.equal(hiddenRecordMediaIds(dbPath).has('rec_liv_multi'), true);
+  assert.equal(getBranchDetail('novak', 'lipa', dbPath).records.some((r) => r.id === 'rec_liv_multi'), false);
+  const livProf = getPersonProfile('petra-novakova', dbPath);
+  const birthEv = livProf.events.find((e) => e.id === 'ev_liv_birth');
+  assert.ok(birthEv, 'birth event stays on profile');
+  assert.equal(birthEv.evidence.some((ev) => ev.record_id === 'rec_liv_multi'), false, 'hidden multi-event record stripped from birth evidence pill');
+  assert.equal(livProf.records.some((r) => r.id === 'rec_liv_multi'), false);
+  // Dead person record card sanitizes bare portal home URL
+  const deadProf = getPersonProfile('jan-novak', dbPath);
+  assert.equal(deadProf.records.find((r) => r.id === 'rec_dead_ok').url, '');
+  // Mixed org sources omit hidden living record
+  const orgPage = getOrganizationPage('mixed-health', dbPath);
+  assert.ok(orgPage);
+  assert.equal(orgPage.sources.some((s) => s.id === 'rec_liv_multi'), false);
+  assert.equal(orgPage.sources.some((s) => s.id === 'rec_dead_ok'), true);
+  // Place house people omit living person linked only via hidden sensitive org; address keeps participant-less historical org event
+  const placePage = getPlacePage('lipa', dbPath);
+  assert.equal(placePage.houses[0].people.some((p) => p.id === 'I_LIV'), false);
+  const addrPage = getAddressPage('addr_1', dbPath);
+  assert.equal(addrPage.events.some((e) => e.id === 'ev_liv_mem'), false);
+  assert.equal(addrPage.events.some((e) => e.id === 'ev_org_only'), true);
+  const addrBirthPage = getAddressPage('addr_2', dbPath);
+  const addrBirth = addrBirthPage.events.find((e) => e.id === 'ev_liv_birth');
+  assert.ok(addrBirth);
+  assert.equal(addrBirth.records.some((r) => r.id === 'rec_liv_multi'), false, 'hidden multi-event record stripped from house page event pills');
+  // Mixed record omits living participant from the hidden sensitive-org event while keeping them on the non-sensitive event
+  const mixedRec = getRecordPage('rec_mixed_ev', dbPath);
+  assert.ok(mixedRec);
+  const sensEvOnRec = mixedRec.events.find((e) => e.id === 'ev_mixed_sens');
+  const nonSensEvOnRec = mixedRec.events.find((e) => e.id === 'ev_mixed_nonsens');
+  assert.equal(sensEvOnRec.participants.some((p) => p.id === 'I_LIV'), false);
+  assert.equal(nonSensEvOnRec.participants.some((p) => p.id === 'I_LIV'), true);
+
+  // Turning off site.features.organizations must NOT disable living sensitive-org event hiding
+  const dbFeatOff = new DatabaseSync(dbPath);
+  try {
+    dbFeatOff.prepare("UPDATE _meta SET value = ? WHERE key = 'project_json'").run(JSON.stringify({
+      locale: 'cs',
+      site: { features: { organizations: false } },
+      living_policy: { show_on_web: true, sensitive_organizations: { health: 'hide', religion: 'hide', union: 'hide', party: 'hide' } },
+      url_policy: { ancestor_prefix: '/osoba/', relative_prefix: '/pribuzny/', record_prefix: '/zdroj/', place_prefix: '/obec/', house_prefix: '/dum/', line_prefix: '/rod/', organization_prefix: '/organizace/' },
+    }));
+  } finally {
+    dbFeatOff.close();
+  }
+  const livOff = getPersonProfile('petra-novakova', dbPath);
+  assert.equal(livOff.events.some((e) => e.id === 'ev_liv_mem'), false);
+  assert.equal(getPlacePage('lipa', dbPath).houses[0].people.some((p) => p.id === 'I_LIV'), false);
+
+  // Pre-organizations DB (no organizations table at all) does not crash getAddressPage or getPlacePage
+  const dbLegacy = new DatabaseSync(dbPath);
+  try {
+    dbLegacy.exec('DROP TABLE organizations; DROP TABLE organization_identifiers;');
+  } finally {
+    dbLegacy.close();
+  }
+  assert.ok(getAddressPage('addr_1', dbPath));
+  assert.ok(getPlacePage('lipa', dbPath));
+});
+
+test('getRecordPage never falls back to volume portal home page and labels INSEE national list honestly', async (t) => {
+  const { getRecordPage } = await import('../src/lib/db.ts');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-rec-url-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE volumes (id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE records (
+        id TEXT PRIMARY KEY, volume_id TEXT, scan TEXT DEFAULT '', kind TEXT DEFAULT 'other',
+        date_iso TEXT, year INTEGER, date_text TEXT DEFAULT '', title TEXT, summary TEXT DEFAULT '',
+        url TEXT DEFAULT '', orig_lang TEXT DEFAULT '', orig_text TEXT DEFAULT '', translation_text TEXT DEFAULT '',
+        boxes_json TEXT DEFAULT '[]', diffs_json TEXT DEFAULT '[]', extraction_state TEXT DEFAULT 'complete',
+        reading_confidence TEXT DEFAULT '', reading_review TEXT DEFAULT '', reading_note TEXT DEFAULT '',
+        cause_of_death_json TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}'
+      );
+      CREATE TABLE event_evidence (event_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob');
+      CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT, date_iso TEXT, year INTEGER, orig_calendar TEXT, orig_date TEXT, place_id TEXT, address_id TEXT, organization_id TEXT, organization_role TEXT, occupation TEXT, detail TEXT);
+      CREATE TABLE event_participants (event_id TEXT, person_id TEXT, role TEXT, occupation TEXT, age_text TEXT);
+      CREATE TABLE persons (id TEXT PRIMARY KEY, slug TEXT, full_name TEXT, privacy TEXT DEFAULT 'default');
+      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, is_direct_ancestor INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, birth_year INTEGER, death_year INTEGER);
+      CREATE TABLE person_records (person_id TEXT, record_id TEXT, role TEXT DEFAULT 'principal', confidence TEXT DEFAULT 'prob');
+      CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE addresses (id TEXT PRIMARY KEY, label TEXT, extra_json TEXT DEFAULT '{}');
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"fr","url_policy":{"record_prefix":"/source/"}}');
+      INSERT INTO volumes VALUES
+        ('v_mdh', 'SHD', 'memoiredeshommes.defense.gouv.fr', 'MDH', 'https://www.memoiredeshommes.defense.gouv.fr/', '{"kind":"database"}'),
+        ('v_insee', 'INSEE', 'data.gouv.fr', 'Fichier des décès', 'https://www.data.gouv.fr/datasets/fichier-des-personnes-decedees', '{"kind":"database"}');
+      INSERT INTO records (id, volume_id, title, url) VALUES
+        ('rec_empty', 'v_mdh', 'No direct URL', ''),
+        ('rec_home', 'v_mdh', 'Bare portal home URL', 'https://www.memoiredeshommes.defense.gouv.fr/'),
+        ('rec_direct', 'v_mdh', 'Direct fiche URL', 'https://www.memoiredeshommes.defense.gouv.fr/ark:/40699/m005239f123456'),
+        ('rec_insee', 'v_insee', 'INSEE death record', 'https://www.data.gouv.fr/datasets/fichier-des-personnes-decedees');
+    `);
+  } finally {
+    db.close();
+  }
+
+  assert.equal(getRecordPage('rec_empty', dbPath).record.url, '');
+  assert.equal(getRecordPage('rec_home', dbPath).record.url, '');
+  assert.equal(getRecordPage('rec_direct', dbPath).record.url, 'https://www.memoiredeshommes.defense.gouv.fr/ark:/40699/m005239f123456');
+  assert.equal(getRecordPage('rec_direct', dbPath).record.url_kind, 'direct');
+  assert.equal(getRecordPage('rec_insee', dbPath).record.url, 'https://www.data.gouv.fr/datasets/fichier-des-personnes-decedees');
+  assert.equal(getRecordPage('rec_insee', dbPath).record.url_kind, 'national_list');
+});

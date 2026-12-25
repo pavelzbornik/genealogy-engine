@@ -17,6 +17,7 @@ from .organizations import (
     ORGANIZATION_KINDS,
     _all_records,
     derive_register_url,
+    normalize_sensitive_category,
     organization_slug,
     sensitive_organization_category,
     validate_organization_entry,
@@ -665,6 +666,15 @@ def link_open_data_organizations(
                 entry["seat_place_id"] = spec["seat_place_id"]
             if spec["summary"]:
                 entry["summary"] = spec["summary"]
+            sens_norm = normalize_sensitive_category(
+                sensitive_organization_category(
+                    spec["name"],
+                    f"{spec.get('raw_summary', spec['summary'])} {spec.get('raw_kind', '')}".strip(),
+                    spec["kind"],
+                )
+            )
+            if sens_norm:
+                entry["sensitive_category"] = sens_norm
             key_to_org_id[lk] = oid
             new_org_entries[oid] = entry
             return oid, True
@@ -730,10 +740,6 @@ def link_open_data_organizations(
             if "political_party" in cats:
                 skipped["sensitive_living"] += 1
                 sensitive_living_details.append({"record_id": rid, "org_name": spec["name"], "category": "political_party"})
-                return True
-            if cats and any(living_map.get(pid, False) for pid in person_ids):
-                skipped["sensitive_living"] += 1
-                sensitive_living_details.append({"record_id": rid, "org_name": spec["name"], "category": cats[0]})
                 return True
             return False
 
