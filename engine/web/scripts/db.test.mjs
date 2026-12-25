@@ -2555,7 +2555,7 @@ test('sole-trader record row (FR SIREN + CZ IČO from structured extra) and end-
     identifier_formatted: 'IČO 23000050',
   });
 
-  // Raw NAF/APE codes and generic parenthetical roles are NOT rendered as trade labels
+  // Raw NAF/APE codes, generic parenthetical roles, and ARES register-entry date phrases are NOT rendered as trade labels
   assert.equal(
     extractSoleTraderInfo({ sole_trader: true, siren: '770000123', trade: '10.71C' }, []).trade,
     null,
@@ -2563,6 +2563,33 @@ test('sole-trader record row (FR SIREN + CZ IČO from structured extra) and end-
   assert.equal(
     extractSoleTraderInfo({ ico: '23000050', kind: 'Podnikající fyzická osoba', role: 'živnostník (podnikatel)' }, []).trade,
     null,
+  );
+  assert.deepEqual(
+    extractSoleTraderInfo(
+      { ico: '23000050', kind: 'Fyzická osoba podnikající dle živnostenského zákona', role: 'podnikatel (v rejstříku zapsán od 6. 5. 1991 do 15. 9. 1994)' },
+      [],
+    ),
+    {
+      trade: null,
+      identifier_scheme: 'cz_ico',
+      identifier_code: '23000050',
+      identifier_formatted: 'IČO 23000050',
+    },
+  );
+  assert.equal(
+    extractSoleTraderInfo(
+      { ico: '23000050', kind: 'Zahraniční fyzická osoba', role: 'podnikatel (v rejstříku zapsán od 31. 8. 1998)' },
+      [],
+    ).trade,
+    null,
+  );
+  // Real RES trade description inside parentheses stays intact
+  assert.equal(
+    extractSoleTraderInfo(
+      { ico: '23000050', kind: 'Fyzická osoba podnikající dle živnostenského zákona', role: 'živnostník (Výroba, obchod a služby neuvedené v přílohách 1 až 3 živnostenského zákona)' },
+      [],
+    ).trade,
+    'Výroba, obchod a služby neuvedené v přílohách 1 až 3 živnostenského zákona',
   );
 
   // Full DB integration: record page exposes soleTrader (when no org) + event year_end; person page sorts & pins end-year-only event

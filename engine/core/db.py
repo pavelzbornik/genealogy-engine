@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 from collections import defaultdict, deque
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
@@ -20,7 +21,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.28"
+SCHEMA_VERSION = "1.3.29"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -624,6 +625,59 @@ def _volume_is_published(portal: str, extra_json: Optional[str]) -> bool:
     return portal not in ("family", "gedcom") or bool(extra.get("public"))
 
 
+_SOLE_TRADER_KINDS = frozenset({
+    "sole_trader",
+    "sole trader",
+    "entrepreneur_individuel",
+    "entrepreneur individuel",
+    "osvc",
+    "podnikajici fyzicka osoba",
+    "zemedelsky podnikatel - fyzicka osoba",
+    "zahranicni fyzicka osoba",
+})
+
+
+def _fold_ascii_lower(raw: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", str(raw or ""))
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).strip().lower()
+
+
+def _public_sole_trader_extra_json(extra_json: str) -> str:
+    """Return a minimal allowlisted sole-trader JSON (trade + SIREN/IČO only, never addresses or dates)."""
+    try:
+        extra = json.loads(extra_json or "{}")
+    except Exception:
+        return "{}"
+    if not isinstance(extra, dict):
+        return "{}"
+    kind_raw = str(extra.get("kind") or "").strip()
+    kind_fold = _fold_ascii_lower(kind_raw)
+    is_sole = (
+        extra.get("sole_trader") is True
+        or kind_fold in _SOLE_TRADER_KINDS
+        or kind_fold.startswith("fyzicka osoba podnikajici")
+    )
+    if not is_sole:
+        return "{}"
+    out: Dict[str, Any] = {}
+    if extra.get("sole_trader") is True:
+        out["sole_trader"] = True
+    if kind_raw:
+        out["kind"] = kind_raw
+    siren = re.sub(r"\D+", "", str(extra.get("siren") or ""))
+    if len(siren) == 9:
+        out["siren"] = siren
+    ico = re.sub(r"\D+", "", str(extra.get("ico") or ""))
+    if 1 <= len(ico) <= 8:
+        out["ico"] = ico.zfill(8)
+    trade = re.sub(r"\s+", " ", str(extra.get("trade") or "")).strip()
+    if trade:
+        out["trade"] = trade
+    if not (out.get("siren") or out.get("ico") or out.get("trade")):
+        return "{}"
+    return json.dumps(out, ensure_ascii=False, sort_keys=True)
+
+
 def _split_private_records(con: sqlite3.Connection) -> bool:
     """Move the text of private records (private volume, record `"private": true`, or no volume) out of `records`,
     and back when published.
@@ -656,6 +710,12 @@ def _split_private_records(con: sqlite3.Connection) -> bool:
                 con.execute("UPDATE records SET title=?, date_iso=?, year=?, date_text=? WHERE id=?",
                             (title, date_iso, year, date_text or "", rec_id))
             con.execute("DELETE FROM private_record_texts WHERE record_id=?", (rec_id,))
+        elif volume_id in published_volumes and record_private:
+            # Published-volume private sole-trader records expose only trade + SIREN/IČO (never addresses or text).
+            con.execute("UPDATE records SET extra_json=? WHERE id=?",
+                        (_public_sole_trader_extra_json(extra_json or "{}"), rec_id))
+        else:
+            con.execute("UPDATE records SET extra_json='{}' WHERE id=?", (rec_id,))
     # A record whose volume is missing counts as private too, so a deleted family volume never publishes its text,
     # even after a full rebuild. `record apply` refuses unknown volumes, so ordinary records always have one.
     stashed = {r[0] for r in con.execute("SELECT record_id FROM private_record_texts")}
@@ -680,8 +740,9 @@ def _split_private_records(con: sqlite3.Connection) -> bool:
             con.execute("INSERT OR REPLACE INTO private_record_texts(record_id, summary, orig_text, translation_text, "
                         "extra_json, source_file) VALUES (?,?,?,?,?,?)",
                         (rec_id, summary, orig, trans, extra_json or "{}", src))
-            con.execute("UPDATE records SET summary='', orig_text='', translation_text='', extra_json='{}' WHERE id=?",
-                        (rec_id,))
+            safe_extra = _public_sole_trader_extra_json(extra_json or "{}") if volume_id in published_volumes else "{}"
+            con.execute("UPDATE records SET summary='', orig_text='', translation_text='', extra_json=? WHERE id=?",
+                        (safe_extra, rec_id))
     # The flag covers records without text too, so the web and the static build can leave out their media.
     con.execute("UPDATE records SET private=1")
     con.executemany(
