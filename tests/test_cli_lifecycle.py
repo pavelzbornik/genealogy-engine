@@ -81,6 +81,7 @@ OTHER = {
         'cz index search|match',
         'it index search|match',
         'at index search|match',
+        'open-data status|search',
         'report volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog|branches',
     ),
     "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
