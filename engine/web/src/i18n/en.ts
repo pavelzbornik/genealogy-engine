@@ -204,9 +204,12 @@ export const en: Dictionary = {
     mapCaptionPlace: 'Seat coordinates from place',
     emptyList: 'No organisations recorded yet.',
     sinceYear: 'since {year}',
+    untilYear: 'until {year}',
     closedYear: 'closed {year}',
     closedBadge: 'closed',
     inLiquidationBadge: 'in liquidation',
+    soleTraderRowLabel: 'Trade',
+    soleTraderOwnName: 'in own name, no company',
   },
   record: {
     headingAll: 'Archival Records',
