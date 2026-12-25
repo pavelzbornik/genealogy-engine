@@ -39,6 +39,7 @@ from ..adapters.common.open_data_validator import (
 from ..adapters.cz.open_data import (
     CZ_BIG_CITIES,
     CZ_VOLUMES,
+    DEFAULT_CZ_DATASETS,
     cz_cache_status,
     search_cz_open_data,
     surname_stem_cz,
@@ -702,7 +703,7 @@ def classify_surnames(
     workspace_place_coords: Optional[Dict[str, Tuple[float, float]]] = None,
     place_provider: Any = None,
     place_index_path: Optional[str] = None,
-    max_national_count: int = 2500,
+    max_national_count: int = 800,
     max_radius_km: float = 80.0,
     big_city_share_threshold: float = 0.5,
 ) -> Dict[str, Dict[str, Any]]:
@@ -852,6 +853,68 @@ def _cluster_entries(entries: Sequence[Dict[str, Any]], country: str) -> Tuple[L
                 if b_year is None or cl["birth_year"] is None or abs(b_year - cl["birth_year"]) <= 1:
                     matched_cluster = cl
                     match_certainty = "strong"
+                    break
+            # 2b. Same official number (ico/siren) + same name (e.g. undated ARES + dated Justice for same company)
+            e_off_id = (
+                f"ico:{entry['ico']}" if entry.get("ico")
+                else (f"siren:{entry['siren']}" if entry.get("siren") else "")
+            )
+            if e_off_id:
+                cl_off_ids = {
+                    (f"ico:{s['ico']}" if s.get("ico") else (f"siren:{s['siren']}" if s.get("siren") else ""))
+                    for s in cl["sources"]
+                } - {""}
+                if e_off_id in cl_off_ids:
+                    # Never merge conflicting birth years (e.g. partial/year-only son onto dated father)
+                    if b_year is not None and cl["birth_year"] is not None:
+                        by_tol = 1 if (entry.get("birth_approx") or cl["birth_approx"]) else 0
+                        if abs(b_year - cl["birth_year"]) > by_tol:
+                            continue
+                    cl_dated = bool(cl["birth_date"] or cl["birth_year"] is not None or cl["death_year"] is not None)
+                    e_dated = bool(b_date or b_year is not None or d_date or e_dy is not None)
+                    # Only merge undated onto dated when lifespan allows and no competing dated cluster shares (sk, fg, e_off_id)
+                    if not e_dated and cl_dated:
+                        ok_life, reason_life = _lifespan_allows_undated(
+                            [cl["birth_date"]] if cl["birth_date"] else [],
+                            [cl["birth_year"]] if cl["birth_year"] is not None else [],
+                            [cl["death_year"]] if cl["death_year"] is not None else [],
+                            [entry],
+                        )
+                        if not ok_life:
+                            blocked_merges.append({
+                                "source_id": entry.get("source_id"),
+                                "candidate_key": cl["person_key"],
+                                "reason": reason_life,
+                            })
+                            continue
+                        competing = [
+                            c2 for c2 in clusters
+                            if c2["surname_key"] == sk and c2["first_given"] == fg
+                            and (c2["birth_date"] or c2["birth_year"] is not None or c2["death_year"] is not None)
+                            and any(
+                                (f"ico:{s['ico']}" if s.get("ico") else (f"siren:{s['siren']}" if s.get("siren") else "")) == e_off_id
+                                for s in c2["sources"]
+                            )
+                            and _lifespan_allows_undated(
+                                [c2["birth_date"]] if c2["birth_date"] else [],
+                                [c2["birth_year"]] if c2["birth_year"] is not None else [],
+                                [c2["death_year"]] if c2["death_year"] is not None else [],
+                                [entry],
+                            )[0]
+                        ]
+                        if len(competing) > 1:
+                            # Disambiguate only if exact date_from matches one dated cluster uniquely
+                            e_df = entry.get("date_from") or entry.get("record_date")
+                            if not e_df or not any((s.get("date_from") or s.get("record_date")) == e_df for s in cl["sources"]):
+                                continue
+                            df_matches = [
+                                c2 for c2 in competing
+                                if any((s.get("date_from") or s.get("record_date")) == e_df for s in c2["sources"])
+                            ]
+                            if len(df_matches) != 1:
+                                continue
+                    matched_cluster = cl
+                    match_certainty = "strong" if (e_dated or cl_dated) else "probable"
                     break
             # 3. Same birth year (±1 when approx) + same municipality -> probable
             if b_year is not None and cl["birth_year"] is not None:
@@ -1430,7 +1493,7 @@ def open_data_search(
     datasets: Optional[Sequence[str]] = None,
     include_sirene: bool = False,
     include_elus: bool = False,
-    max_national_count: int = 2500,
+    max_national_count: int = 800,
     max_radius_km: float = 80.0,
     common_radius_km: float = 15.0,
     core_lineages: bool = False,
@@ -1462,7 +1525,7 @@ def open_data_search(
             raw_res = search_cz_open_data(
                 data_dir,
                 target_surnames,
-                datasets=datasets or ("justice", "volby", "res", "psp", "udhpsh"),
+                datasets=datasets or DEFAULT_CZ_DATASETS,
                 place_provider=active_place_provider,
                 place_index_path=active_place_index,
             )

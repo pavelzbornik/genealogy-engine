@@ -127,8 +127,9 @@ Once the Czech and French open data threads finish their per-person source layou
 ### Shared core (`engine/core/open_data.py`)
 
 - Reads surnames and places from the workspace tree.
-- Classifies surnames as `small_local` vs `common` using configurable counts, radius (via the existing `PlaceIndexProvider` from PR #250), and a big-city guard.
-- Clusters person appearances across datasets with stated certainty, matches against existing tree persons (avoiding duplicates of existing `Iod_cz_*` and `od_*` entries), and outputs a human-readable report before any write.
+- Classifies surnames as `small_local` vs `common` using configurable counts (default `--max-national 800`), surname-scoped radius (default `--common-radius-km 15` via the existing `PlaceIndexProvider` from PR #250), `--core-lineages` to skip bare fragments of compound lineages, and a big-city guard.
+- Clusters person appearances across datasets with stated certainty, matches against all canonical tree persons (including merged and renamed profiles) in strict priority order (official number plus name, existing source ID plus name, exact birth or death date plus name, birth year plus canonical municipality plus name), isolates undated same-name same-municipality hits into a separate `maybe_existing` bucket excluded from `batch.json`, and outputs a human-readable report before any write.
+- Acceptance note on same-name/same-number overlap: during Czech acceptance verification, the single remaining candidate sharing a name and an official number with an existing workspace record turned out to be a duplicate caused by an unspaced numbered-list prefix (`"4)<Given> <Surname>"`) on an older undated court-register entry in `justice.angazovane_osoby`, while newer dated entries for the same shareholder omitted the prefix. Stripping leading numeric list prefixes (`^\s*\d+\s*\)\s*`) in `_split_cz_name` merges that undated entry with the dated shareholder record and matches it by `official_number_and_name`; distinct people in the same organisation with different birth dates remain separate.
 - Generates import batches following the per-person record layout:
   - **One record per person and source entry**, with a plain human title, a summary stating the organisation or act (name, role, activity, from-to), a direct URL opening that exact entry, and zero internal dataset names or codes visible on the site.
   - Links multi-person organisations into `data/organizations.json` by official number (`cz_ico` / `fr_siren`) and surfaces shared organisations as a research hint only.
@@ -137,7 +138,7 @@ Once the Czech and French open data threads finish their per-person source layou
 
 Keep `genealogy-engine` core stdlib-only (`pyproject.toml` `dependencies = []`); load `duckdb` or `pyarrow` optionally at runtime with a clear message when reading Parquet or DuckDB extracts. Copy zero code from `kokes/od` (MPL-2.0).
 
-- **Czech (`engine/adapters/cz/open_data.py`):** reads official source files directly (and supports existing local DuckDB extracts read-only for acceptance) across `justice`, `volby`, `res`, `psp`, and `udhpsh`.
+- **Czech (`engine/adapters/cz/open_data.py`):** reads official source files directly (and supports existing local DuckDB extracts read-only for acceptance) across `justice`, `ares` (`od_ares.duckdb`: `ares.fosoby` joined with `ares.firmy`), `volby`, `res`, `psp`, and `udhpsh`.
 - **French (`engine/adapters/fr/open_data.py`, `engine/adapters/fr/cog.py`, `engine/adapters/fr/leonore.py`, and upgraded `engine/adapters/fr/insee.py`):**
   - Upgrade `insee.py` to read Parquet files, apply the mandatory INSEE opposition list CSV, and resolve historical commune codes via `FrCogProvider` (implementing `PlaceIndexProvider`).
   - Add Base Léonore reader; reuse existing `mdh.py` and `insee_noms.py`.

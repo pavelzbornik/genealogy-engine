@@ -1,4 +1,4 @@
-"""Clean-room read-only Czech open-data adapter (`justice`, `volby`, `res`, `psp`, `udhpsh`).
+"""Clean-room read-only Czech open-data adapter (`justice`, `ares`, `volby`, `res`, `psp`, `udhpsh`).
 
 Reads official Czech open-data extracts (DuckDB caches or plain JSONL/CSV fixtures)
 without copying any external code. Strictly excludes political party names/codes,
@@ -27,6 +27,13 @@ CZ_VOLUMES = {
         "portal": "dataor.justice.cz",
         "title": "Veřejný rejstřík – otevřená data",
         "url": "https://dataor.justice.cz/",
+    },
+    "ares": {
+        "id": "od_cz_ares_2026",
+        "archive": "Ministerstvo financí ČR",
+        "portal": "ares.gov.cz",
+        "title": "Administrativní registr ekonomických subjektů",
+        "url": "https://ares.gov.cz/",
     },
     "volby": {
         "id": "od_cz_volby_2026",
@@ -59,7 +66,7 @@ CZ_VOLUMES = {
     },
 }
 
-DEFAULT_CZ_DATASETS = ("justice", "volby", "res", "psp", "udhpsh")
+DEFAULT_CZ_DATASETS = ("justice", "ares", "volby", "res", "psp", "udhpsh")
 
 _CZ_SOLE_TRADER_LEGAL_RE = re.compile(r"fyzick[aá]\s+osoba|podnikaj[ií]c[ií]|živnost", re.I)
 _CZ_SOLE_TRADER_CODES = frozenset({"101", "102", "105", "107", "108", "424"})
@@ -223,9 +230,13 @@ _CZ_TITLE_RE = re.compile(
 )
 
 
+_CZ_LIST_PREFIX_RE = re.compile(r"^\s*\d+\s*\)\s*")
+
+
 def _split_cz_name(full_name: str) -> Tuple[str, str]:
     """Split Czech 'Jméno Příjmení' or 'PŘÍJMENÍ Jméno' into (given_name, surname)."""
-    cleaned = _CZ_TITLE_RE.sub(" ", str(full_name or "")).strip(" ,;")
+    raw_clean = _CZ_LIST_PREFIX_RE.sub("", str(full_name or ""))
+    cleaned = _CZ_TITLE_RE.sub(" ", raw_clean).strip(" ,;")
     parts = [p.strip(",;") for p in re.split(r"\s+", cleaned) if p.strip(",;")]
     if not parts:
         return "", ""
@@ -286,7 +297,7 @@ def cz_cache_status(data_dir: Path | str) -> Dict[str, Any]:
     base = Path(data_dir).expanduser().resolve()
     db_dir = base / "db" if (base / "db").is_dir() else base
     datasets: Dict[str, Any] = {}
-    for ds in (*DEFAULT_CZ_DATASETS, "ares"):
+    for ds in DEFAULT_CZ_DATASETS:
         duck = db_dir / f"od_{ds}.duckdb"
         jsonl = base / f"{ds}.jsonl"
         if duck.is_file():
@@ -340,7 +351,7 @@ def _build_cz_entry(
     url: str = "",
     private: bool = False,
 ) -> Dict[str, Any]:
-    """Emit one plain-Czech per-person record matching the approved live rodokmen layout."""
+    """Emit one plain-Czech per-person record matching the approved per-person workspace layout."""
     full_name = " ".join(p for p in (given_name.strip(), surname.strip()) if p).strip()
     years_lbl = _format_cz_years(date_from or record_date, date_to)
     org_clean = str(organization_name or "").strip()
@@ -629,6 +640,79 @@ def _resolve_cz_muni_name(
     return result
 
 
+def _search_cz_duckdb_ares(
+    db_path: Path,
+    wanted_variants: Set[str],
+    *,
+    place_provider: Any = None,
+    place_index_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    duckdb = _require_duckdb()
+    con = duckdb.connect(str(db_path), read_only=True)
+    out: List[Dict[str, Any]] = []
+    muni_name_cache: Dict[str, Tuple[Optional[str], str]] = {}
+    try:
+        like_clauses = " OR ".join("lower(strip_accents(coalesce(f.prijmeni, ''))) LIKE ?" for _ in wanted_variants)
+        params = [f"%{v}%" for v in sorted(wanted_variants)]
+        sql = f"""
+            SELECT f.ico, f.jmeno, f.prijmeni, f.nazev_funkce, f.nazev_organu,
+                   f.datum_zapisu, f.datum_vymazu, f.bydliste, f.adresa,
+                   c.obchodni_firma, c.sidlo
+            FROM ares.fosoby f
+            LEFT JOIN (
+                SELECT ico, MIN(obchodni_firma) AS obchodni_firma, MIN(sidlo) AS sidlo
+                FROM ares.firmy
+                GROUP BY ico
+            ) c ON c.ico = f.ico
+            WHERE f.prijmeni IS NOT NULL AND ({like_clauses})
+            ORDER BY f.ico, f.prijmeni, f.jmeno, f.nazev_funkce, f.datum_zapisu
+        """
+        for row in con.execute(sql, params).fetchall():
+            ico_raw, jmeno, prijmeni, funkce, organ, d_zap, d_vym, bydl, adresa, org_name, sidlo = row
+            jmeno_s = _CZ_TITLE_RE.sub(" ", _CZ_LIST_PREFIX_RE.sub("", str(jmeno or ""))).strip(" ,;")
+            prijmeni_s = _CZ_TITLE_RE.sub(" ", _CZ_LIST_PREFIX_RE.sub("", str(prijmeni or ""))).strip(" ,;")
+            if jmeno_s.isupper():
+                jmeno_s = jmeno_s.title()
+            if prijmeni_s.isupper():
+                prijmeni_s = prijmeni_s.title()
+            if jmeno_s and prijmeni_s:
+                given, surname = jmeno_s, prijmeni_s
+            else:
+                given, surname = _split_cz_name(f"{jmeno_s} {prijmeni_s}".strip())
+            if not given or not _match_surname_variants(surname, wanted_variants):
+                continue
+            ico = _format_ico(ico_raw)
+            from_iso, _ = _clean_date_iso(d_zap)
+            to_iso, _ = _clean_date_iso(d_vym)
+            raw_muni = _clean_municipality(bydl) or _clean_municipality(adresa) or _clean_municipality(sidlo)
+            mcode, muni = _resolve_cz_muni_name(raw_muni, place_provider, place_index_path, muni_name_cache)
+            role_txt = str(funkce or organ or "").strip() or "člen orgánu"
+            url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY" if ico else ""
+            out.append(_build_cz_entry(
+                dataset="ares",
+                source_id=_stable_cz_id("cz_ares", ico, given, surname, role_txt, from_iso, to_iso),
+                given_name=given,
+                surname=surname,
+                sex=_infer_sex(given, surname),
+                birth_date=None,
+                birth_year=None,
+                municipality=muni,
+                municipality_code=mcode,
+                role=role_txt,
+                event_kind="membership",
+                record_date=from_iso,
+                date_from=from_iso,
+                date_to=to_iso,
+                organization_name=str(org_name or "").strip() or None,
+                organization_kind="organizace",
+                ico=ico,
+                url=url,
+            ))
+    finally:
+        con.close()
+    return out
+
+
 def _search_cz_duckdb_volby(
     db_path: Path,
     wanted_variants: Set[str],
@@ -894,6 +978,10 @@ def search_cz_open_data(
         elif duck.is_file():
             if ds == "justice":
                 ds_hits = _search_cz_duckdb_justice(duck, wanted)
+            elif ds == "ares":
+                ds_hits = _search_cz_duckdb_ares(
+                    duck, wanted, place_provider=place_provider, place_index_path=place_index_path,
+                )
             elif ds == "volby":
                 ds_hits = _search_cz_duckdb_volby(
                     duck, wanted, place_provider=place_provider, place_index_path=place_index_path,
