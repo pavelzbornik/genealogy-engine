@@ -475,3 +475,76 @@ def test_org_link_edge_cases_stale_db_dates_admin_code_reuse_and_conflicts(tmp_p
     # 4. In-batch multi-identifier dedup linked both events to the single Cross Border org
     assert evs["ev_multi_1"]["organization_id"] == evs["ev_multi_2"]["organization_id"]
 
+
+def test_org_link_czech_legal_forms_private_records_and_elections(tmp_path: Path):
+    """Czech open-data legal forms map cleanly, private records & elections & sole traders are skipped."""
+    root = tmp_path / "cz_ws"
+    (root / "data" / "persons").mkdir(parents=True)
+    (root / "data" / "events" / "by-volume").mkdir(parents=True)
+    (root / "data" / "records").mkdir(parents=True)
+    (root / "data" / "relationships").mkdir(parents=True)
+    write_json_atomic(root / "project.json", {
+        "schema_version": 1, "id": "czdemo", "locale": "cs", "name": "CZ Demo",
+        "root_person_id": "P_CZ_DEC", "adapters": ["cz"],
+    })
+    write_json_atomic(root / "data" / "places.json", {
+        "pl_lipa": {"id": "pl_lipa", "name": "Lípa", "admin_code": "599901"},
+    })
+    write_json_atomic(root / "data" / "addresses.json", {})
+    write_json_atomic(root / "data" / "volumes.json", {
+        "vol_od": {"id": "vol_od", "archive": "OD", "portal": "od", "title": "OD", "kind": "database"},
+        "vol_priv": {"id": "vol_priv", "archive": "OD", "portal": "od", "title": "Private OD", "kind": "database", "private": True},
+    })
+    write_json_atomic(root / "data" / "documents.json", {})
+    write_json_atomic(root / "data" / "persons" / "0.json", {
+        "P_CZ_DEC": {"id": "P_CZ_DEC", "slug": "jan-novak", "given_name": "Jan", "surname": "Novák", "full_name": "Jan Novák", "sex": "M", "living_override": False},
+        "P_CZ_LIV": {"id": "P_CZ_LIV", "slug": "eva-novakova", "given_name": "Eva", "surname": "Nováková", "full_name": "Eva Nováková", "sex": "F", "living_override": True},
+    })
+    write_json_atomic(root / "data" / "records" / "od.json", {
+        "r_sro": {"id": "r_sro", "volume_id": "vol_od", "kind": "occupation", "title": "SRO"},
+        "r_svj": {"id": "r_svj", "volume_id": "vol_od", "kind": "membership", "title": "SVJ"},
+        "r_spolek": {"id": "r_spolek", "volume_id": "vol_od", "kind": "membership", "title": "Spolek"},
+        "r_druz": {"id": "r_druz", "volume_id": "vol_od", "kind": "membership", "title": "Družstvo"},
+        "r_skola": {"id": "r_skola", "volume_id": "vol_od", "kind": "occupation", "title": "Škola"},
+        "r_osvc": {"id": "r_osvc", "volume_id": "vol_od", "kind": "occupation", "title": "OSVČ"},
+        "r_volby": {"id": "r_volby", "volume_id": "vol_od", "kind": "membership", "title": "Volby"},
+        "r_priv_rec": {"id": "r_priv_rec", "volume_id": "vol_od", "kind": "membership", "title": "Soukromý záznam", "private": True},
+        "r_priv_vol": {"id": "r_priv_vol", "volume_id": "vol_priv", "kind": "membership", "title": "Soukromý svazek"},
+        "r_odbory": {"id": "r_odbory", "volume_id": "vol_od", "kind": "membership", "title": "Odbory"},
+    })
+    write_json_atomic(root / "data" / "events" / "by-volume" / "od.json", {
+        f"ev_{k}": {
+            "id": f"ev_{k}",
+            "kind": "occupation" if k in ("sro", "skola", "osvc") else "membership",
+            "status": "accepted",
+            "date": {"iso": "2010", "year": 2010, "precision": "year"},
+            "participants": [{"person_id": "P_CZ_LIV" if k in ("odbory", "svj") else "P_CZ_DEC", "role": "principal"}],
+            "evidence": [{"record_id": f"r_{k}", "confidence": "prob"}],
+        }
+        for k in ("sro", "svj", "spolek", "druz", "skola", "osvc", "volby", "priv_rec", "priv_vol", "odbory")
+    })
+    refs_path = tmp_path / "cz_refs.json"
+    refs_path.write_text(json.dumps({
+        "r_sro": {"ico": "10000001", "official_name": "Lípa Strojírna s.r.o.", "kind": "Společnost s ručením omezeným", "seat_municipality": "Lípa", "municipality_code": "599901", "role": "jednatel"},
+        "r_svj": {"ico": "10000002", "official_name": "Společenství vlastníků jednotek Lipová 10", "kind": "Společenství vlastníků jednotek", "seat_municipality": "Lípa", "role": "předsedkyně výboru"},
+        "r_spolek": {"ico": "10000003", "official_name": "Hasičský spolek Lípa, z.s.", "kind": "Spolek", "seat_municipality": "Lípa", "role": "člen"},
+        "r_druz": {"ico": "10000004", "official_name": "Bytové družstvo Lipová v likvidaci", "kind": "organizace", "seat_municipality": "Lípa", "role": "místopředseda"},
+        "r_skola": {"ico": "10000005", "official_name": "Mateřská škola Lípa", "kind": "Příspěvková organizace", "seat_municipality": "Lípa", "role": "ředitel"},
+        "r_osvc": {"ico": "10000006", "official_name": None, "kind": "Fyzická osoba podnikající dle živnostenského zákona", "seat_municipality": "Lípa", "role": "živnostník"},
+        "r_volby": {"ico": None, "official_name": None, "kind": "Komunální volby 2018", "seat_municipality": "Lípa", "role": "kandidát"},
+        "r_priv_rec": {"ico": "10000007", "official_name": "Soukromý spolek", "kind": "Spolek", "seat_municipality": "Lípa", "role": "člen"},
+        "r_priv_vol": {"ico": "10000008", "official_name": "Soukromá firma s.r.o.", "kind": "Společnost s ručením omezeným", "seat_municipality": "Lípa", "role": "jednatel"},
+        "r_odbory": {"ico": "10000009", "official_name": "Základní organizace Lípa", "kind": "Odborová organizace", "seat_municipality": "Lípa", "role": "předsedkyně"},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    res = link_open_data_organizations(str(root), str(refs_path), apply=True)
+    assert res["counts_by_kind"] == {"association": 1, "company": 1, "cooperative": 1, "owners_association": 1, "school": 1}
+    assert res["skipped"]["sole_trader"] == 1
+    assert res["skipped"]["election_or_candidacy"] == 1
+    assert res["skipped"]["private_record"] == 2
+    assert res["skipped"]["sensitive_living"] == 1
+    orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
+    assert len(orgs) == 5
+    assert all(o["seat_place_id"] == "pl_lipa" for o in orgs.values())
+
+

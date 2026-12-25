@@ -1732,6 +1732,9 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
   const millPriv = getOrganizationPage('lindenfeld-mill', dbPath);
   assert.ok(millPriv);
   assert.equal(millPriv.people.some((p) => p.id === 'I6'), false);
+  // Witness on another person's occupation event must NOT inherit the principal's occupation/detail as an occupation chip
+  const witnessProf = getPersonProfile('witness-only', dbPath);
+  assert.deepEqual(witnessProf.occupations, []);
   const mariePriv = millPriv.people.find((p) => p.id === 'I3');
   assert.ok(mariePriv);
   assert.equal(mariePriv.confidence, 'prob');
