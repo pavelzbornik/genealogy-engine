@@ -2387,8 +2387,16 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       participants: evPartMap.get(String(e.id)) ?? [],
     }));
     const recExtra = parseJson<Record<string, any>>(rec.extra_json, {});
-    const soleTrader = !rec.private && recordOrganizations.length === 0
-      ? extractSoleTraderInfo(recExtra, formattedEvents)
+    const soleTrader = recordOrganizations.length === 0
+      ? (rec.private
+        ? extractSoleTraderInfo({
+            sole_trader: recExtra.sole_trader,
+            kind: recExtra.kind,
+            siren: recExtra.siren,
+            ico: recExtra.ico,
+            trade: recExtra.trade,
+          }, [])
+        : extractSoleTraderInfo(recExtra, formattedEvents))
       : null;
 
     return {

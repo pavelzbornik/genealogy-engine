@@ -278,12 +278,15 @@ export function formatSirenNumber(raw: string): string {
 }
 
 const RAW_ACTIVITY_CODE_RE = /^\d{2}\.?\d{2}[A-Z]?$/i;
+const REGISTER_DATE_PHRASE_RE = /^(?:(?:v\s+rejstriku\s+)?zapsan[aey]?\b|(?:od|do|depuis|jusqu'?en|from|until)\s+\d)/i;
 
 function isDisplayableTrade(raw: unknown): string | null {
   const s = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!s) return null;
   if (RAW_ACTIVITY_CODE_RE.test(s)) return null;
-  if (GENERIC_SOLE_TRADER_OCCS.has(foldName(s))) return null;
+  const folded = foldName(s);
+  if (GENERIC_SOLE_TRADER_OCCS.has(folded)) return null;
+  if (REGISTER_DATE_PHRASE_RE.test(folded)) return null;
   return s;
 }
 

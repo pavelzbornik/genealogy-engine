@@ -1155,18 +1155,27 @@ def test_sole_trader_structured_extra_and_end_only_date_dict(tmp_path: Path):
     assert rec["extra"]["to"] == "1984-06-15"
     assert ev["date"] == {"precision": "unknown", "year_end": 1984}
 
-    # End-to-end sync_db -> SQLite records.extra_json -> web getRecordPage (public shown, private stashed/hidden)
+    # End-to-end sync_db -> SQLite records.extra_json -> web getRecordPage:
+    # - public sole trader: full extra_json exposed, soleTrader shown
+    # - private sole trader on a published volume: summary/address/dates stay stashed in private_record_texts,
+    #   only allowlisted trade + SIREN stay in records.extra_json so the Entreprise row renders with no address
+    # - sole trader on an unpublished volume & private non-sole-trader record: extra_json stays empty '{}', soleTrader null
     ws = _make_workspace(tmp_path, country="FR", locale="fr")
     write_json_atomic(ws / "data" / "volumes.json", {
         "insee_sirene": {
             "id": "insee_sirene", "archive": "INSEE", "portal": "annuaire-entreprises.data.gouv.fr",
             "title": "Sirene", "kind": "database", "url": "",
         },
+        "fam_notes": {
+            "id": "fam_notes", "archive": "Family", "portal": "family",
+            "title": "Private Notes", "kind": "family_document", "url": "",
+        },
     })
     write_json_atomic(ws / "data" / "persons" / "0.json", {
         "I_JEAN": {"id": "I_JEAN", "slug": "jean-martin", "given_name": "Jean", "surname": "Martin", "full_name": "Jean Martin", "sex": "M"},
     })
     write_json_atomic(ws / "data" / "events" / "by-volume" / "insee_sirene.json", {})
+    write_json_atomic(ws / "data" / "events" / "by-volume" / "fam_notes.json", {})
     apply_record_bundle(str(ws), {
         "record": {
             "id": "rec_pub_sole", "volume_id": "insee_sirene", "kind": "other",
@@ -1183,13 +1192,47 @@ def test_sole_trader_structured_extra_and_end_only_date_dict(tmp_path: Path):
     apply_record_bundle(str(ws), {
         "record": {
             "id": "rec_priv_sole", "volume_id": "insee_sirene", "kind": "other", "private": True,
-            "title": "Private sole trader",
+            "title": "Living sole trader",
             "summary": "Secret details.",
-            "extra": {"sole_trader": True, "kind": "entrepreneur_individuel", "siren": "770000124", "trade": "Secret trade"},
+            "extra": {
+                "sole_trader": True,
+                "kind": "entrepreneur_individuel",
+                "siren": "770000124",
+                "trade": "Menuiserie",
+                "address": "12 Rue Secrète",
+                "from": "2020-01-10",
+                "to": "2024-05-01",
+            },
         },
         "events": [{
             "id": "ev_priv_sole", "kind": "occupation", "status": "accepted",
-            "date": {"iso": "1980", "year": 1980, "precision": "year"},
+            "date": {"iso": "2020", "year": 2020, "precision": "year"},
+            "participants": [{"person_id": "I_JEAN", "role": "principal"}],
+        }],
+    })
+    apply_record_bundle(str(ws), {
+        "record": {
+            "id": "rec_unpub_sole", "volume_id": "fam_notes", "kind": "other",
+            "title": "Unpublished sole trader note",
+            "summary": "Private family note.",
+            "extra": {"sole_trader": True, "kind": "entrepreneur_individuel", "siren": "770000125", "trade": "Menuiserie"},
+        },
+        "events": [{
+            "id": "ev_unpub_sole", "kind": "occupation", "status": "accepted",
+            "date": {"iso": "2021", "year": 2021, "precision": "year"},
+            "participants": [{"person_id": "I_JEAN", "role": "principal"}],
+        }],
+    })
+    apply_record_bundle(str(ws), {
+        "record": {
+            "id": "rec_priv_other", "volume_id": "insee_sirene", "kind": "other", "private": True,
+            "title": "Private non-sole record",
+            "summary": "Secret non-sole summary.",
+            "extra": {"note": "Keep private"},
+        },
+        "events": [{
+            "id": "ev_priv_other", "kind": "other", "status": "accepted",
+            "date": {"iso": "2022", "year": 2022, "precision": "year"},
             "participants": [{"person_id": "I_JEAN", "role": "principal"}],
         }],
     })
@@ -1198,9 +1241,23 @@ def test_sole_trader_structured_extra_and_end_only_date_dict(tmp_path: Path):
     con = sqlite3.connect(db_path)
     try:
         pub_ex, pub_priv = con.execute("SELECT extra_json, private FROM records WHERE id='rec_pub_sole'").fetchone()
-        priv_ex, priv_priv = con.execute("SELECT extra_json, private FROM records WHERE id='rec_priv_sole'").fetchone()
+        priv_ex, priv_priv, priv_sum = con.execute("SELECT extra_json, private, summary FROM records WHERE id='rec_priv_sole'").fetchone()
+        priv_stash_ex, priv_stash_sum = con.execute("SELECT extra_json, summary FROM private_record_texts WHERE record_id='rec_priv_sole'").fetchone()
+        unpub_ex, unpub_priv = con.execute("SELECT extra_json, private FROM records WHERE id='rec_unpub_sole'").fetchone()
+        other_ex, other_priv = con.execute("SELECT extra_json, private FROM records WHERE id='rec_priv_other'").fetchone()
+
         assert pub_priv == 0 and json.loads(pub_ex)["siren"] == "770000123"
-        assert priv_priv == 1 and json.loads(priv_ex) == {}
+        assert priv_priv == 1 and priv_sum == ""
+        assert json.loads(priv_ex) == {
+            "kind": "entrepreneur_individuel",
+            "siren": "770000124",
+            "sole_trader": True,
+            "trade": "Menuiserie",
+        }
+        assert json.loads(priv_stash_ex)["address"] == "12 Rue Secrète"
+        assert priv_stash_sum == "Secret details."
+        assert unpub_priv == 1 and json.loads(unpub_ex) == {}
+        assert other_priv == 1 and json.loads(other_ex) == {}
     finally:
         con.close()
 
@@ -1214,7 +1271,13 @@ def test_sole_trader_structured_extra_and_end_only_date_dict(tmp_path: Path):
             f"assert.equal(pub.soleTrader.identifier_formatted, 'SIREN 770 000 123');"
             f"assert.equal(pub.events[0].year_end, 1984);"
             f"const priv = getRecordPage('rec_priv_sole', {json.dumps(db_path)});"
-            f"assert.equal(priv.soleTrader, null);"
+            f"assert.equal(priv.record.summary, '');"
+            f"assert.equal(priv.soleTrader.trade, 'Menuiserie');"
+            f"assert.equal(priv.soleTrader.identifier_formatted, 'SIREN 770 000 124');"
+            f"const unpub = getRecordPage('rec_unpub_sole', {json.dumps(db_path)});"
+            f"assert.equal(unpub.soleTrader, null);"
+            f"const other = getRecordPage('rec_priv_other', {json.dumps(db_path)});"
+            f"assert.equal(other.soleTrader, null);"
         )
         res = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True)
         assert res.returncode == 0, f"Node integration check failed: {res.stderr}"
