@@ -494,6 +494,8 @@ def test_org_link_czech_legal_forms_private_records_and_elections(tmp_path: Path
     write_json_atomic(root / "data" / "volumes.json", {
         "vol_od": {"id": "vol_od", "archive": "OD", "portal": "od", "title": "OD", "kind": "database"},
         "vol_priv": {"id": "vol_priv", "archive": "OD", "portal": "od", "title": "Private OD", "kind": "database", "private": True},
+        "vol_extra_priv": {"id": "vol_extra_priv", "archive": "OD", "portal": "od", "title": "Extra Priv", "kind": "database", "extra": {"private": True}},
+        "vol_family": {"id": "vol_family", "archive": "Family", "portal": "family", "title": "Family docs", "kind": "family_document"},
     })
     write_json_atomic(root / "data" / "documents.json", {})
     write_json_atomic(root / "data" / "persons" / "0.json", {
@@ -502,49 +504,75 @@ def test_org_link_czech_legal_forms_private_records_and_elections(tmp_path: Path
     })
     write_json_atomic(root / "data" / "records" / "od.json", {
         "r_sro": {"id": "r_sro", "volume_id": "vol_od", "kind": "occupation", "title": "SRO"},
+        "r_org_sro": {"id": "r_org_sro", "volume_id": "vol_od", "kind": "occupation", "title": "Org SRO"},
+        "r_org_zs": {"id": "r_org_zs", "volume_id": "vol_od", "kind": "membership", "title": "Org ZS"},
         "r_svj": {"id": "r_svj", "volume_id": "vol_od", "kind": "membership", "title": "SVJ"},
         "r_spolek": {"id": "r_spolek", "volume_id": "vol_od", "kind": "membership", "title": "Spolek"},
         "r_druz": {"id": "r_druz", "volume_id": "vol_od", "kind": "membership", "title": "Družstvo"},
         "r_skola": {"id": "r_skola", "volume_id": "vol_od", "kind": "occupation", "title": "Škola"},
         "r_osvc": {"id": "r_osvc", "volume_id": "vol_od", "kind": "occupation", "title": "OSVČ"},
         "r_volby": {"id": "r_volby", "volume_id": "vol_od", "kind": "membership", "title": "Volby"},
+        "r_party_cz": {"id": "r_party_cz", "volume_id": "vol_od", "kind": "membership", "title": "Strana"},
         "r_priv_rec": {"id": "r_priv_rec", "volume_id": "vol_od", "kind": "membership", "title": "Soukromý záznam", "private": True},
         "r_priv_vol": {"id": "r_priv_vol", "volume_id": "vol_priv", "kind": "membership", "title": "Soukromý svazek"},
+        "r_priv_extra": {"id": "r_priv_extra", "volume_id": "vol_extra_priv", "kind": "membership", "title": "Extra priv"},
+        "r_priv_family": {"id": "r_priv_family", "volume_id": "vol_family", "kind": "membership", "title": "Family vol"},
         "r_odbory": {"id": "r_odbory", "volume_id": "vol_od", "kind": "membership", "title": "Odbory"},
+        "r_odbory_dec": {"id": "r_odbory_dec", "volume_id": "vol_od", "kind": "membership", "title": "Odbory historické"},
+        "r_long_sens": {"id": "r_long_sens", "volume_id": "vol_od", "kind": "membership", "title": "Long tail sens"},
     })
     write_json_atomic(root / "data" / "events" / "by-volume" / "od.json", {
         f"ev_{k}": {
             "id": f"ev_{k}",
-            "kind": "occupation" if k in ("sro", "skola", "osvc") else "membership",
+            "kind": "occupation" if k in ("sro", "org_sro", "skola", "osvc") else "membership",
             "status": "accepted",
             "date": {"iso": "2010", "year": 2010, "precision": "year"},
-            "participants": [{"person_id": "P_CZ_LIV" if k in ("odbory", "svj") else "P_CZ_DEC", "role": "principal"}],
+            "participants": [{"person_id": "P_CZ_LIV" if k in ("odbory", "svj", "long_sens") else "P_CZ_DEC", "role": "principal"}],
             "evidence": [{"record_id": f"r_{k}", "confidence": "prob"}],
         }
-        for k in ("sro", "svj", "spolek", "druz", "skola", "osvc", "volby", "priv_rec", "priv_vol", "odbory")
+        for k in (
+            "sro", "org_sro", "org_zs", "svj", "spolek", "druz", "skola", "osvc", "volby",
+            "party_cz", "priv_rec", "priv_vol", "priv_extra", "priv_family", "odbory", "odbory_dec", "long_sens",
+        )
     })
+    long_neutral = "Mgr. Jan Novák založil strojírenský závod v obci Lípa. " + ("Výroba a opravy strojů, zámečnictví, obrábění kovů. " * 4)
+    long_tail_sens = "Regionální společnost se sídlem v obci Lípa. " + ("Obchodní činnost a správa majetku v kraji. " * 4) + "Provozuje soukromou nemocnici."
     refs_path = tmp_path / "cz_refs.json"
     refs_path.write_text(json.dumps({
-        "r_sro": {"ico": "10000001", "official_name": "Lípa Strojírna s.r.o.", "kind": "Společnost s ručením omezeným", "seat_municipality": "Lípa", "municipality_code": "599901", "role": "jednatel"},
+        "r_sro": {"ico": "10000001", "official_name": "Lípa Strojírna s.r.o.", "kind": "Společnost s ručením omezeným", "seat_municipality": "Lípa", "municipality_code": "599901", "role": "jednatel", "summary": long_neutral},
+        "r_org_sro": {"ico": "10000011", "official_name": "Stavba Lípa s.r.o. v likvidaci", "kind": "organizace", "seat_municipality": "Lípa", "role": "jednatel"},
+        "r_org_zs": {"ico": "10000012", "official_name": "Klub přátel Lípy, z.s.", "kind": "organizace", "seat_municipality": "Lípa", "role": "člen"},
         "r_svj": {"ico": "10000002", "official_name": "Společenství vlastníků jednotek Lipová 10", "kind": "Společenství vlastníků jednotek", "seat_municipality": "Lípa", "role": "předsedkyně výboru"},
         "r_spolek": {"ico": "10000003", "official_name": "Hasičský spolek Lípa, z.s.", "kind": "Spolek", "seat_municipality": "Lípa", "role": "člen"},
         "r_druz": {"ico": "10000004", "official_name": "Bytové družstvo Lipová v likvidaci", "kind": "organizace", "seat_municipality": "Lípa", "role": "místopředseda"},
         "r_skola": {"ico": "10000005", "official_name": "Mateřská škola Lípa", "kind": "Příspěvková organizace", "seat_municipality": "Lípa", "role": "ředitel"},
         "r_osvc": {"ico": "10000006", "official_name": None, "kind": "Fyzická osoba podnikající dle živnostenského zákona", "seat_municipality": "Lípa", "role": "živnostník"},
         "r_volby": {"ico": None, "official_name": None, "kind": "Komunální volby 2018", "seat_municipality": "Lípa", "role": "kandidát"},
+        "r_party_cz": {"ico": "10000013", "official_name": "Místní hnutí", "kind": "Politická strana, politické hnutí", "seat_municipality": "Lípa", "role": "člen"},
         "r_priv_rec": {"ico": "10000007", "official_name": "Soukromý spolek", "kind": "Spolek", "seat_municipality": "Lípa", "role": "člen"},
         "r_priv_vol": {"ico": "10000008", "official_name": "Soukromá firma s.r.o.", "kind": "Společnost s ručením omezeným", "seat_municipality": "Lípa", "role": "jednatel"},
+        "r_priv_extra": {"ico": "10000014", "official_name": "Extra priv s.r.o.", "kind": "Společnost s ručením omezeným", "seat_municipality": "Lípa", "role": "jednatel"},
+        "r_priv_family": {"ico": "10000015", "official_name": "Rodinný spolek", "kind": "Spolek", "seat_municipality": "Lípa", "role": "člen"},
         "r_odbory": {"ico": "10000009", "official_name": "Základní organizace Lípa", "kind": "Odborová organizace", "seat_municipality": "Lípa", "role": "předsedkyně"},
+        "r_odbory_dec": {"ico": "10000016", "official_name": "Základní organizace Sever", "kind": "Odborová organizace", "seat_municipality": "Lípa", "role": "předseda"},
+        "r_long_sens": {"ico": "10000017", "official_name": "Regionální správa Lípa s.r.o.", "kind": "Společnost s ručením omezeným", "seat_municipality": "Lípa", "role": "jednatelka", "summary": long_tail_sens},
     }, ensure_ascii=False), encoding="utf-8")
 
     res = link_open_data_organizations(str(root), str(refs_path), apply=True)
-    assert res["counts_by_kind"] == {"association": 1, "company": 1, "cooperative": 1, "owners_association": 1, "school": 1}
+    # Dotted Czech suffixes under 'organizace' classify cleanly as company / association; deceased union allowed & keeps marker
+    assert res["counts_by_kind"] == {"association": 3, "company": 2, "cooperative": 1, "owners_association": 1, "school": 1}
     assert res["skipped"]["sole_trader"] == 1
     assert res["skipped"]["election_or_candidacy"] == 1
-    assert res["skipped"]["private_record"] == 2
-    assert res["skipped"]["sensitive_living"] == 1
+    assert res["skipped"]["private_record"] == 4
+    # Living trade union + ARES political party legal form + living person with sensitive keyword past truncation cut
+    assert res["skipped"]["sensitive_living"] == 3
     orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
-    assert len(orgs) == 5
+    assert len(orgs) == 8
     assert all(o["seat_place_id"] == "pl_lipa" for o in orgs.values())
+    sro_org = next(o for o in orgs.values() if o["name"] == "Lípa Strojírna s.r.o.")
+    assert sro_org["summary"] == "Mgr. Jan Novák založil strojírenský závod v obci Lípa"
+    dec_union = next(o for o in orgs.values() if o["name"] == "Základní organizace Sever")
+    assert dec_union["summary"] == "Odborová organizace"
+    assert not any("Regionální správa" in o["name"] for o in orgs.values())
 
 
