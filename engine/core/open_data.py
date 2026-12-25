@@ -1437,6 +1437,10 @@ def _build_batch_and_org_refs(
                 or bool(e.get("siren"))
                 or e.get("organization_kind") == "military_unit"
                 or (
+                    e.get("organization_kind") == "political_party"
+                    and bool(e.get("organization_name"))
+                )
+                or (
                     e.get("organization_kind") == "municipality"
                     and bool(e.get("municipality_code"))
                     and bool(e.get("organization_name"))

@@ -541,7 +541,8 @@ def test_cz_dataset_allowlist_political_party_stems_and_municipality_cleaning(tm
     assert cz_clean_municipality("Lípa 42") == "Lípa"
     assert cz_clean_municipality(", ,") == ""
 
-    # I3: political party is hard-rejected (never turned into a private record); udhpsh volume is private
+    # I3: political party and udhpsh are accepted and tagged sensitive_category='party' (not hard-rejected or neutralized);
+    # financial/money fields remain strictly rejected.
     ws = _make_workspace(tmp_path, country="CZ", locale="cs")
     write_json_atomic(ws / "data" / "persons" / "0.json", {
         "I1": {"id": "I1", "slug": "jan-kovar-1960", "given_name": "Jan", "surname": "Kovář", "full_name": "Jan Kovář", "sex": "M"},
@@ -559,22 +560,22 @@ def test_cz_dataset_allowlist_political_party_stems_and_municipality_cleaning(tm
     (od_dir / "udhpsh.jsonl").write_text(json.dumps({
         "source_id": "u_donor", "given_name": "Milan", "surname": "Kovář",
         "birth_date": "1972-08-12", "municipality": "Lípa",
-        "role": "donor", "event_kind": "other", "record_date": "2020-04-01",
+        "role": "dárce", "event_kind": "other", "record_date": "2020-04-01",
+        "organization_name": "Občanské hnutí Lípa", "organization_kind": "political_party",
+        "ico": "62345679",
     }) + "\n", encoding="utf-8")
 
     out_dir = tmp_path / "cz_i3_out"
     rep = open_data_search(str(ws), country="cz", data_dir=str(od_dir), out_dir=str(out_dir))
-    assert rep["rejected_count"] == 1
-    assert any(
-        "forbidden_political_party" in e.get("reasons", [])
-        for r in rep["rejected"] for e in r.get("rejected_entries", [])
-    )
-    assert rep["new_candidates_count"] == 1
+    assert rep["rejected_count"] == 0
+    assert rep["new_candidates_count"] == 2
     batch_doc = json.loads((out_dir / "batch.json").read_text("utf-8"))
-    vol_steps = [s for s in batch_doc["steps"] if s["op"] == "registry upsert"]
-    assert len(vol_steps) == 1
-    assert vol_steps[0]["id"] == "od_cz_udhpsh_2026"
-    assert vol_steps[0]["entry"]["private"] is True
+    vol_steps = {s["id"]: s["entry"] for s in batch_doc["steps"] if s["op"] == "registry upsert"}
+    assert "od_cz_udhpsh_2026" in vol_steps
+    assert not vol_steps["od_cz_udhpsh_2026"].get("private")
+    org_refs = json.loads((out_dir / "org_refs.json").read_text("utf-8"))
+    assert len(org_refs) == 2
+    assert all(r.get("kind") == "political_party" for r in org_refs.values())
     check_manifest(str(ws), batch_doc)
     assert run_manifest(str(ws), batch_doc, dry_run=True)["ok"] is True
 

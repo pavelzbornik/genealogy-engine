@@ -72,7 +72,7 @@ The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts wha
 
 - `sensitive_organizations` sets per-category visibility (`"show"` or `"hide"`) for roles of living people in organisations whose category is `health`, `religion`, `union`, or `party`. When missing or unset, every category defaults to `"hide"`.
 - Under `"hide"`, the role and any organisation or record tied only to living participants are omitted from person pages, source pages, organisation pages, place and house pages, lists, search, news, and GEDCOM (including `--no-redact` exports). Deceased people are unaffected.
-- Under `"show"`, the organisation, event role, source title, and direct register link display normally. Political-party entries stay blocked at write time and `party` remains `"hide"` unless changed explicitly.
+- Under `"show"`, the organisation, event role, source title, and direct register link (when one exists) display normally. All four categories (`health`, `religion`, `union`, `party`) follow the same rule and default to `"hide"` unless changed explicitly.
 - Existing workspace-specific approval keys (such as `citlive_schvaleno`) are left untouched.
 
 ## Family branches

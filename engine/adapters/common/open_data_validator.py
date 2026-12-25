@@ -483,19 +483,12 @@ def validate_open_data_entry(
             source_id=sid,
         ))
 
-    # Political parties remain rejected; health/religion/union are tagged and governed by living_policy at display time.
+    # Health, religion, trade union, and political party entries are tagged and governed by living_policy at display time.
     org_name = str(entry.get("organization_name") or "").strip()
     org_kind = str(entry.get("organization_kind") or "").strip()
     if org_name or org_kind:
         cat = sensitive_organization_category(org_name, str(entry.get("activity") or ""), org_kind)
-        if cat == "political_party":
-            errors.append(ValidationIssue(
-                code="forbidden_political_party",
-                severity="error",
-                message="Political party entries are not permitted.",
-                source_id=sid,
-            ))
-        elif cat is not None:
+        if cat is not None:
             entry["sensitive_category"] = normalize_sensitive_category(cat)
 
     # Age & date checks

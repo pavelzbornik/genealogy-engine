@@ -70,6 +70,7 @@ test('an older set stays up after ordinary edits and hides when something it sho
     'personal edition switched off': [false, `UPDATE _meta SET value='{"living_policy":{"show_on_web":false}}'`],
     'living policy removed': [false, `UPDATE _meta SET value='{}'`],
     'sensitive orgs relaxed from default hide to show': [true, `UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"hide"}}}'`],
+    'sensitive orgs party relaxed from default hide to show': [true, `UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"show"}}}'`],
   };
   for (const [name, [shown, sql]] of Object.entries(cases)) {
     const path = join(root, 'test.sqlite');
@@ -175,6 +176,21 @@ test('tightening sensitive_organizations from show to hide invalidates an existi
   }));
   assert.equal(catalog(path, root).length, 1);
   db.exec(`UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"hide","religion":"show","union":"show","party":"hide"}}}'`);
+  assert.equal(catalog(path, root).length, 0);
+
+  // Tightening party from show to hide also invalidates an existing book guard
+  db.exec(`UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"show"}}}'`);
+  writeFileSync(join(root, 'books', 'catalog.json'), JSON.stringify({
+    id,
+    volumes: [{slug: null, edition: 'general', file: '0.pdf', images: []}],
+    guard: {
+      version: 1,
+      living_policy: {show_on_web: true, sensitive_organizations: {health: 'show', religion: 'show', union: 'show', party: 'show'}},
+      people: [], living: [], restricted_events: {}, records: [], images: [],
+    },
+  }));
+  assert.equal(catalog(path, root).length, 1);
+  db.exec(`UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"hide"}}}'`);
   assert.equal(catalog(path, root).length, 0);
   db.close();
 });

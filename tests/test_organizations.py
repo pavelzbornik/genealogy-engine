@@ -174,8 +174,10 @@ def test_organization_validation_rejects_bad_data_and_duplicates(tmp_path: Path)
     with pytest.raises(ValueError, match="to_year"):
         add_organization(str(ws), "org_bad_years", {"name": "Bad Years", "kind": "factory", "from_year": 1920, "to_year": 1910})
 
-    with pytest.raises(ValueError, match=r"(?i)political|kind"):
-        add_organization(str(ws), "org_party", {"name": "Civic Party", "kind": "political_party"})
+    # political_party is an allowed kind (governed at display time by living_policy.sensitive_organizations)
+    add_organization(str(ws), "org_party", {"name": "Civic Party", "kind": "political_party"})
+    with pytest.raises(ValueError, match=r"(?i)unknown organization kind"):
+        add_organization(str(ws), "org_unknown_kind", {"name": "Mystery Org", "kind": "not_a_real_kind"})
 
     with pytest.raises(ValueError, match=r"(?i)forbidden|privacy"):
         add_organization(str(ws), "org_fin", {"name": "Acme Ltd", "kind": "company", "insolvency": True})
@@ -292,8 +294,9 @@ def test_living_person_sensitive_org_blocked_while_deceased_allowed(tmp_path: Pa
         },
     )
 
-    # Living person (I3) can link to health, religion, and trade union orgs (tagged in DB, governed by living_policy.sensitive_organizations)
-    for idx, (oid, expected_cat) in enumerate((("org_union", "union"), ("org_clinic", "health"), ("org_church", "religion"))):
+    # Living person (I3) can link to health, religion, trade union, and political party orgs (governed by living_policy.sensitive_organizations)
+    add_organization(str(ws), "org_party_liv", {"name": "Civic Party Lindenfeld", "kind": "political_party"})
+    for idx, (oid, expected_cat) in enumerate((("org_union", "union"), ("org_clinic", "health"), ("org_church", "religion"), ("org_party_liv", "party"))):
         apply_record_bundle(
             str(ws),
             {
@@ -317,6 +320,7 @@ def test_living_person_sensitive_org_blocked_while_deceased_allowed(tmp_path: Pa
         assert cats["org_union"] == "union"
         assert cats["org_clinic"] == "health"
         assert cats["org_church"] == "religion"
+        assert cats["org_party_liv"] == "party"
     finally:
         con.close()
 
@@ -610,16 +614,19 @@ def test_gedcom_plain_events_without_organizations_unchanged_and_audit_duplicate
             ],
         },
     )
-    # Renaming a living person's org into health/union tags sensitive_category in SQLite (governed by living_policy);
-    # renaming into a political party remains rejected.
+    # Renaming a living person's org into health/union/party updates sensitive_category in SQLite (governed by living_policy)
     edit_organization(str(ws), "org_tech", {"name": "Prague Trade Union Clinic"})
     con = connect_db(default_db_path(str(ws)), read_only=True)
     try:
         assert con.execute("SELECT sensitive_category FROM organizations WHERE id='org_tech'").fetchone()[0] == "union"
     finally:
         con.close()
-    with pytest.raises(ValueError, match="Political parties are forbidden"):
-        edit_organization(str(ws), "org_tech", {"name": "Civic Political Party"})
+    edit_organization(str(ws), "org_tech", {"name": "Civic Political Party"})
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        assert con.execute("SELECT sensitive_category FROM organizations WHERE id='org_tech'").fetchone()[0] == "party"
+    finally:
+        con.close()
 
     # Hand-edited duplicate identifier caught by audit references section
     (ws / "data" / "organizations.json").write_text(

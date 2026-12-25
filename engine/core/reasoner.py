@@ -267,37 +267,6 @@ def run_reasoner(
     except sqlite3.OperationalError:
         pass
 
-    # Check living-person sensitive-organisation rule across ALL non-superseded events (including disputed & vital)
-    if orgs_by_id:
-        from .organizations import sensitive_organization_category
-
-        try:
-            sens_rows = con.execute("""
-                SELECT e.id AS event_id, e.organization_id, ep.person_id
-                FROM events e
-                JOIN event_participants ep ON ep.event_id = e.id
-                WHERE e.status <> 'superseded' AND e.organization_id IS NOT NULL AND e.organization_id <> ''
-            """).fetchall()
-        except sqlite3.OperationalError:
-            sens_rows = []
-        for srow in sens_rows:
-            pid = srow["person_id"]
-            org_id = srow["organization_id"]
-            if pid not in scope_ids or not persons.get(pid, {}).get("is_living"):
-                continue
-            org = orgs_by_id.get(org_id)
-            if org is None:
-                continue
-            sens_cat = sensitive_organization_category(
-                org.get("name", ""), org.get("summary", ""), org.get("kind", ""), org.get("former_names") or ()
-            )
-            if sens_cat == "political_party":
-                add_finding(
-                    "living_person_sensitive_organization",
-                    [pid, srow["event_id"], org_id],
-                    f"Living person {pid} linked on event {srow['event_id']} to political party organization {org_id}",
-                )
-
     # Load accepted events & participants
     events_by_id: Dict[str, Dict[str, Any]] = {}
     try:

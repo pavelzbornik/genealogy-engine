@@ -842,18 +842,6 @@ def validate_record_bundle(
             elif org_id not in organizations:
                 errors.append({"severity": "hard", "code": "unknown_organization",
                                "message": f"Event '{eid}' references unknown organization_id '{org_id}'"})
-            else:
-                from .organizations import sensitive_organization_category
-                org_row = organizations[org_id]
-                cat = sensitive_organization_category(
-                    org_row.get("name", ""),
-                    org_row.get("summary", ""),
-                    org_row.get("kind", ""),
-                    org_row.get("former_names") or (),
-                )
-                if cat == "political_party":
-                    errors.append({"severity": "hard", "code": "sensitive_organization",
-                                   "message": f"Organization '{org_id}' is a political party and cannot be linked"})
 
         allowed_structured = set(ev_spec.get("structured_fields") or [])
         if "cadastral" in ev and ev["cadastral"] is not None:

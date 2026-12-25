@@ -2382,6 +2382,111 @@ test('sensitive-org hiding covers multi-event records, /records page, static med
   assert.ok(getPlacePage('lipa', dbPath));
 });
 
+test('living_policy.sensitive_organizations.party hides/shows political_party orgs & records and localizes kind label', async (t) => {
+  const {
+    getPersonProfile,
+    getRecordPage,
+    getOrganizationPage,
+    listOrganizations,
+    listVisibleRecordsForPage,
+    listStaticSlugs,
+  } = await import('../src/lib/db.ts');
+  const { getDictionary } = await import('../src/i18n/index.ts');
+
+  assert.equal(getDictionary('cs').organizationKinds.political_party, 'Politická strana / hnutí');
+  assert.equal(getDictionary('fr').organizationKinds.political_party, 'Parti politique');
+  assert.equal(getDictionary('en').organizationKinds.political_party, 'Political party');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-party-policy-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE persons (id TEXT PRIMARY KEY, slug TEXT, given_name TEXT, surname TEXT, maiden_surname TEXT, full_name TEXT, sex TEXT, notes TEXT, privacy TEXT DEFAULT 'default', external_ids_json TEXT DEFAULT '{}', extra_json TEXT DEFAULT '{}', living_override INTEGER);
+      CREATE TABLE person_legacy_ids (person_id TEXT, legacy_id TEXT);
+      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 0, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT DEFAULT '');
+      CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE addresses (id TEXT PRIMARY KEY, place_id TEXT, label TEXT, house_number TEXT, lat REAL, lon REAL, precision TEXT, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE volumes (id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE records (id TEXT PRIMARY KEY, volume_id TEXT, scan TEXT DEFAULT '', kind TEXT, date_iso TEXT, date_text TEXT, year INTEGER, title TEXT, summary TEXT, url TEXT DEFAULT '', orig_lang TEXT DEFAULT '', orig_text TEXT DEFAULT '', translation_text TEXT DEFAULT '', boxes_json TEXT DEFAULT '[]', diffs_json TEXT DEFAULT '[]', extraction_state TEXT DEFAULT 'complete', reading_confidence TEXT DEFAULT '', reading_review TEXT DEFAULT '', reading_note TEXT DEFAULT '', cause_of_death_json TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE organizations (id TEXT PRIMARY KEY, slug TEXT, name TEXT, kind TEXT, seat_place_id TEXT, seat_address_id TEXT, from_year INTEGER, to_year INTEGER, url TEXT, summary TEXT, former_names_json TEXT DEFAULT '[]', identifiers_json TEXT DEFAULT '{}', sources_json TEXT DEFAULT '[]', sensitive_category TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE organization_identifiers (organization_id TEXT, scheme TEXT, code TEXT);
+      CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT DEFAULT 'accepted', date_iso TEXT, year INTEGER, year_end INTEGER, precision TEXT, orig_calendar TEXT, orig_date TEXT, place_id TEXT, address_id TEXT, occupation TEXT, detail TEXT, conflict_note TEXT, organization_id TEXT, organization_role TEXT);
+      CREATE TABLE event_participants (event_id TEXT, person_id TEXT, role TEXT, occupation TEXT, age_text TEXT);
+      CREATE TABLE event_evidence (event_id TEXT, record_id TEXT, confidence TEXT);
+      CREATE TABLE relationships (id TEXT PRIMARY KEY, from_person_id TEXT, to_person_id TEXT, kind TEXT, role TEXT, status TEXT DEFAULT 'accepted', proof_json TEXT DEFAULT '{}');
+      CREATE TABLE relationship_evidence (relationship_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob');
+      CREATE TABLE findings (id TEXT PRIMARY KEY, severity TEXT, code TEXT, entity_ids_json TEXT, message TEXT, status TEXT DEFAULT 'open');
+      CREATE TABLE documents (id TEXT PRIMARY KEY, caption TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE document_persons (document_id TEXT, person_id TEXT);
+      CREATE TABLE research_items (id TEXT PRIMARY KEY, public_flag INTEGER DEFAULT 0, public_title TEXT DEFAULT '', title TEXT DEFAULT '', status TEXT DEFAULT 'open', next_step TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE research_item_persons (item_id TEXT, person_id TEXT);
+      CREATE TABLE branches (id TEXT PRIMARY KEY, line_slug TEXT, slug TEXT, name TEXT, founder_ids_json TEXT DEFAULT '[]', relation_type TEXT DEFAULT '', description TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE person_records (person_id TEXT, record_id TEXT, role TEXT DEFAULT 'principal', confidence TEXT DEFAULT 'prob');
+
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","site":{"features":{"organizations":true}},"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"hide"}},"url_policy":{"ancestor_prefix":"/osoba/","relative_prefix":"/pribuzny/","record_prefix":"/zdroj/","place_prefix":"/obec/","house_prefix":"/dum/","line_prefix":"/rod/","organization_prefix":"/organizace/"}}');
+      INSERT INTO volumes VALUES ('vol_udh', 'ÚDHPSH', 'udh.gov.cz', 'Evidence dárců', '', '{"kind":"database"}');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex) VALUES
+        ('I_LIV', 'petra-novakova', 'Petra', 'Nováková', 'Petra Nováková', 'F'),
+        ('I_DEAD', 'jan-novak', 'Jan', 'Novák', 'Jan Novák', 'M');
+      INSERT INTO person_computed (person_id, is_living, birth_year, death_year) VALUES
+        ('I_LIV', 1, 1985, NULL),
+        ('I_DEAD', 0, 1890, 1960);
+      INSERT INTO organizations (id, slug, name, kind, url, summary, sensitive_category) VALUES
+        ('org_party_liv', 'obcanske-hnuti-lipa', 'Občanské hnutí Lípa', 'political_party', '', 'Politické hnutí.', 'party'),
+        ('org_party_dead', 'historicka-strana', 'Historická strana', 'political_party', '', 'Historická strana.', 'party');
+      INSERT INTO records (id, volume_id, kind, date_iso, date_text, year, title, summary, url, private) VALUES
+        ('rec_party_liv', 'vol_udh', 'other', '2021-01-01', '2021', 2021, 'Petra Nováková, dárce – Občanské hnutí Lípa (2021)', 'Evidence dárců uvádí osobu Petra Nováková jako dárce.', '', 0),
+        ('rec_party_dead', 'vol_udh', 'membership', '1925-01-01', '1925', 1925, 'Jan Novák, Historická strana', 'Historický záznam.', '', 0);
+      INSERT INTO events (id, kind, date_iso, year, detail, organization_id, organization_role) VALUES
+        ('ev_party_liv', 'other', '2021-01-01', 2021, 'dárce (2021)', 'org_party_liv', 'dárce'),
+        ('ev_party_dead', 'membership', '1925-01-01', 1925, 'člen (1925)', 'org_party_dead', 'člen');
+      INSERT INTO event_participants (event_id, person_id, role) VALUES
+        ('ev_party_liv', 'I_LIV', 'principal'),
+        ('ev_party_dead', 'I_DEAD', 'principal');
+      INSERT INTO event_evidence (event_id, record_id, confidence) VALUES
+        ('ev_party_liv', 'rec_party_liv', 'prob'),
+        ('ev_party_dead', 'rec_party_dead', 'prob');
+    `);
+  } finally {
+    db.close();
+  }
+
+  // Under party=hide: living party hidden everywhere, dead party visible
+  assert.equal(getOrganizationPage('obcanske-hnuti-lipa', dbPath), null);
+  assert.ok(getOrganizationPage('historicka-strana', dbPath));
+  assert.equal(getRecordPage('rec_party_liv', dbPath), null);
+  assert.ok(getRecordPage('rec_party_dead', dbPath));
+  assert.equal(listOrganizations(dbPath).some((o) => o.id === 'org_party_liv'), false);
+  assert.equal(listVisibleRecordsForPage(dbPath).some((r) => r.id === 'rec_party_liv'), false);
+  assert.equal(listStaticSlugs(dbPath).organizations.includes('obcanske-hnuti-lipa'), false);
+  assert.equal(getPersonProfile('petra-novakova', dbPath).events.some((e) => e.id === 'ev_party_liv'), false);
+
+  // Under party=show: living party visible everywhere
+  const dbShow = new DatabaseSync(dbPath);
+  try {
+    dbShow.prepare("UPDATE _meta SET value = ? WHERE key = 'project_json'").run(JSON.stringify({
+      locale: 'cs',
+      site: { features: { organizations: true } },
+      living_policy: { show_on_web: true, sensitive_organizations: { health: 'show', religion: 'show', union: 'show', party: 'show' } },
+      url_policy: { ancestor_prefix: '/osoba/', relative_prefix: '/pribuzny/', record_prefix: '/zdroj/', place_prefix: '/obec/', house_prefix: '/dum/', line_prefix: '/rod/', organization_prefix: '/organizace/' },
+    }));
+  } finally {
+    dbShow.close();
+  }
+  const orgShown = getOrganizationPage('obcanske-hnuti-lipa', dbPath);
+  assert.ok(orgShown);
+  assert.equal(orgShown.organization.kind, 'political_party');
+  assert.equal(orgShown.people.length, 1);
+  assert.ok(getRecordPage('rec_party_liv', dbPath));
+  assert.equal(listOrganizations(dbPath).some((o) => o.id === 'org_party_liv'), true);
+  assert.equal(listVisibleRecordsForPage(dbPath).some((r) => r.id === 'rec_party_liv'), true);
+  assert.equal(listStaticSlugs(dbPath).organizations.includes('obcanske-hnuti-lipa'), true);
+  assert.equal(getPersonProfile('petra-novakova', dbPath).events.some((e) => e.id === 'ev_party_liv'), true);
+});
+
 test('getRecordPage never falls back to volume portal home page and labels INSEE national list honestly', async (t) => {
   const { getRecordPage } = await import('../src/lib/db.ts');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-rec-url-'));
