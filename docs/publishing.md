@@ -59,7 +59,7 @@ An agent can do all of this with the `genealogy-publish` skill, which `skills sy
 
 `engine.core.publication_posters` changes the posters of a finished proof without building the book again. The input must be the file the proof was made from. Sizes are `a3`, `a2`, `50x70`, `a1` and `a0`.
 
-- `set_couple_poster_size(path, out_dir, size)` draws the couple's poster again on other paper, with the people of the book. `build_proof` takes the same choice as `settings["poster_size"]`.
+- `set_couple_poster_size(path, out_dir, size, style=None)` draws the couple's poster again on other paper or in another style, with the people of the book. The styles are `cards`, `wings` and `tree`; without one the poster keeps its own. `build_proof` takes the same choices as `settings["poster_size"]` and `settings["poster_style"]`.
 - `name_choices(path, focus)` lists the family names of the subject's own line and how many people have each spelling in the file. It suggests nothing about which spellings are one family.
 - `set_name_poster(path, out_dir, {"person", "name", "forms", "size"})` adds a second poster of everyone born with a name in the given spellings, side branches included. It is drawn from the whole input, so it names people the book leaves out. Living and restricted people and their descendants are left out and looked for in the finished files. It comes with a "Who is who" as A4 pages, and opens the question `review:name-poster`. `None` instead of a choice removes it, without the input.
 

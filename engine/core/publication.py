@@ -300,6 +300,8 @@ SETTINGS_FORMAT = "genealogy-publish-settings"
 CHART_WARNINGS = (("small part of the poster", "poster_underfilled"), ("requested generations", "generations_limited"),
                   ("Compact cards", "compact_cards"), ("partner is withheld", "partner_withheld"))
 # The size an owner chooses for a poster, and the charts' own name for that paper.
+# The styles of the couple poster and the couple chart's name for each.
+POSTER_STYLES = {"cards": "boxed", "wings": "wings", "tree": "tree"}
 POSTER_SIZES = {"a3": "a3", "a2": "a2", "50x70": "poster", "a1": "a1", "a0": "a0"}
 REPRODUCIBLE_EPOCH = "946684800"   # 2000-01-01; any fixed value makes repeated builds byte-identical
 
@@ -688,12 +690,14 @@ def _shared_book(export_book: Any, con: Any, ws: Path, proof: Path, work: Path, 
 
 
 def _draw_couple_poster(con: Any, ws: Path, work: Path, out: Path, report: Dict[str, Any], partners: List[str],
-                        language: str, size: str) -> Optional[Dict[str, Any]]:
+                        language: str, size: str, style: str) -> Optional[Dict[str, Any]]:
     """Draw the couple's poster into out/proof and enter it in the report. Returns its clearance, or None when there
     is no poster; the report then says why."""
     from .pdf_facts import pdf_facts
 
     proof = out / "proof"
+    from .charts import render_chart
+
     chart = _couple_chart()
     if chart is None or len(partners) != 2:
         report["layouts"].append({"id": "poster", "product": "poster", "available": False,
@@ -702,9 +706,14 @@ def _draw_couple_poster(con: Any, ws: Path, work: Path, out: Path, report: Dict[
         try:
             # The chart writes its HTML beside the PDF, and HTML can hold local paths: render in work/, keep the PDF.
             (work / "poster").mkdir(parents=True, exist_ok=True)
-            chart_report = chart.render_couple_chart(con, str(ws), str(work / "poster" / "poster.pdf"), partners[0],
-                                                     partners[1], layout=POSTER_SIZES[size], locale=language,
-                                                     audience="shared")
+            pdf = str(work / "poster" / "poster.pdf")
+            if style == "cards":
+                chart_report = chart.render_couple_chart(con, str(ws), pdf, partners[0], partners[1],
+                                                         layout=POSTER_SIZES[size], locale=language, audience="shared")
+            else:
+                chart_report = render_chart(con, str(ws), pdf, "couple", partners[0], partners[1],
+                                            layout=POSTER_SIZES[size], variant=POSTER_STYLES[style], locale=language,
+                                            audience="shared")
             if (work / "poster" / "poster.pdf").is_file():
                 shutil.copyfile(work / "poster" / "poster.pdf", proof / "poster.pdf")
         except ValueError as exc:
@@ -731,7 +740,7 @@ def _draw_couple_poster(con: Any, ws: Path, work: Path, out: Path, report: Dict[
         else:
             facts = pdf_facts((proof / "poster.pdf").read_bytes()) or {}
             printed = chart_report.get("print") or {}
-            layout = {"id": "poster", "product": "poster", "size": size,
+            layout = {"id": "poster", "product": "poster", "size": size, "style": style,
                       "trim_mm": printed.get("trim_mm") or facts.get("trim_mm"),
                       "bleed_mm": printed.get("bleed_mm", 0), "sheets": facts.get("pages", 1)}
             for key in ("generations", "requested_generations", "recorded_generations", "min_pt"):
@@ -764,6 +773,8 @@ def build_proof(path: Any, out_dir: Any, settings: Optional[Dict[str, Any]] = No
     settings = dict(settings or {})
     if settings.get("poster_size") not in (None, *POSTER_SIZES):
         raise ValueError(f"A poster is one of: {', '.join(POSTER_SIZES)}.")
+    if settings.get("poster_style") not in (None, *POSTER_STYLES):
+        raise ValueError(f"A couple poster is one of: {', '.join(POSTER_STYLES)}.")
     # Fonts are subset with a timestamp; a fixed one makes the same input give the same PDF bytes.
     previous_epoch = os.environ.get("SOURCE_DATE_EPOCH")
     os.environ.setdefault("SOURCE_DATE_EPOCH", REPRODUCIBLE_EPOCH)
@@ -939,10 +950,10 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any],
     report["decisions"].extend(shared_book["decisions"])
 
     partners = selection["partners"] or (focus.get("couple") or [])
-    size = settings.get("poster_size") or "50x70"
+    size, style = settings.get("poster_size") or "50x70", settings.get("poster_style") or "cards"
     con = connect_db(db_path, read_only=True)
     try:
-        cleared = _draw_couple_poster(con, ws, work, out, report, partners, language, size)
+        cleared = _draw_couple_poster(con, ws, work, out, report, partners, language, size, style)
     finally:
         con.close()
     if cleared is not None:
@@ -1006,7 +1017,7 @@ def _build_proof(path: Any, out_dir: Any, settings: Dict[str, Any],
     report["settings"] = {"title": title or "Family book", "focus": focus, "language": language,
                           "edition": settings.get("edition", "general"),
                           "profile": settings.get("profile", "publication"),
-                          "poster_size": size,
+                          "poster_size": size, "poster_style": style,
                           "generations": settings.get("generations"), "anchor": selection["anchor"],
                           "partners": selection["partners"], "kept_people": int(kept_people),
                           "repeated_ancestors": selection["repeated_ancestors"]}
