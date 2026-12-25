@@ -57,6 +57,18 @@ function czStems(token: string): string[] {
       out.add(token.slice(0, -suf.length));
     }
   }
+  // Czech adjectival plural -ští/-čtí (-sti/-cti) <-> -ský/-ská/-cký/-cká (e.g. Novovští <-> Novovský/Novovská)
+  if (token.length > 5 && token.endsWith('sti')) {
+    out.add(token.slice(0, -3) + 'sk');
+  }
+  if (token.length > 5 && token.endsWith('cti')) {
+    out.add(token.slice(0, -3) + 'ck');
+  }
+  for (const suf of ['ych', 'ymi']) {
+    if (token.length > suf.length + 3 && token.endsWith(suf)) {
+      out.add(token.slice(0, -suf.length));
+    }
+  }
   if (token.length >= 4 && /[ayi]$/.test(token)) {
     out.add(token.slice(0, -1));
   }
@@ -153,4 +165,71 @@ export function formatRecordDate(
   if (raw) return raw;
   if (dateIso) return formatIsoDate(dateIso, locale);
   return '';
+}
+
+export function isoDateYear(iso: string | null | undefined): number | null {
+  const m = /^\s*(\d{4})(?:-|$)/.exec(String(iso || ''));
+  return m ? Number(m[1]) : null;
+}
+
+export function lifeLineAnchor(index: number, count: number, hasTail: boolean): 'start' | 'middle' | 'end' {
+  if (index === 0) return 'start';
+  if (index === count - 1 && !hasTail) return 'end';
+  return 'middle';
+}
+
+export function lifeLineTextX(x: number, anchor: 'start' | 'middle' | 'end'): number {
+  return x + (anchor === 'start' ? -10 : anchor === 'end' ? 10 : 0);
+}
+
+const SINGLE_ELECTION_RE = /\b(?:kandidat\w*|candidat\w*|volb\w*|election\w*)\b/;
+
+export function isSingleElectionEvent(ev: {
+  organization_role?: string | null;
+  detail?: string | null;
+}): boolean {
+  const hay = foldName(`${ev.organization_role || ''} ${ev.detail || ''}`);
+  return SINGLE_ELECTION_RE.test(hay);
+}
+
+export function formatPersonEventDate(
+  ev: {
+    kind?: string;
+    date_iso?: string | null;
+    year?: number | null;
+    year_end?: number | null;
+    orig_date?: string | null;
+    orig_calendar?: string | null;
+    organization_id?: string | null;
+    organization_role?: string | null;
+    organization_to_year?: number | null;
+    detail?: string | null;
+  },
+  isLiving: boolean,
+  t: Dictionary,
+): string {
+  if (ev.year != null && ev.year_end != null && ev.year !== ev.year_end) {
+    return `${ev.year}–${ev.year_end}`;
+  }
+  if (
+    ev.kind === 'membership'
+    && Boolean(ev.organization_id)
+    && ev.year != null
+    && ev.year_end == null
+    && isLiving
+    && ev.organization_to_year == null
+    && !isSingleElectionEvent(ev)
+  ) {
+    return t.organization.sinceYear.replace('{year}', String(ev.year));
+  }
+  return formatIsoDate(ev.date_iso ?? null, t.locale, ev.orig_date ?? undefined, ev.orig_calendar ?? undefined)
+    || (ev.year != null ? String(ev.year) : '—');
+}
+
+export function isUsefulBirthWindow(
+  min: number | null | undefined,
+  max: number | null | undefined,
+  maxSpan = 40,
+): boolean {
+  return min != null && max != null && max >= min && (max - min) <= maxSpan;
 }

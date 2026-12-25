@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import '../styles/map.css';
 import { getProjectConfig } from '../lib/db.ts';
 import { getDictionary } from '../i18n/index.ts';
+import { lifeLineAnchor, lifeLineTextX } from '../lib/personLabels.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
@@ -35,9 +36,8 @@ const xs = known.map((_, i) => X0 + i * (known.length > 1 ? step : 0));
 const last = xs[xs.length - 1] ?? X0;
 const max = Math.max(8, Math.floor(step / 7));
 const fit = (s: string) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
-const anchor = (i: number) =>
-  i === 0 && known.length > 1 ? 'start' : i === known.length - 1 && !tail && known.length > 1 ? 'end' : 'middle';
-const tx = (i: number) => xs[i] + (anchor(i) === 'start' ? -10 : anchor(i) === 'end' ? 10 : 0);
+const anchor = (i: number) => lifeLineAnchor(i, known.length, tail);
+const tx = (i: number) => lifeLineTextX(xs[i], anchor(i));
 const aria =
   t.person.lifeAxisAria + life.map((e) => [e.label, e.place, e.spouse].filter(Boolean).join(' ')).join(', ');
 const payload = JSON.stringify(
