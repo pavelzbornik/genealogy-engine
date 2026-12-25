@@ -88,12 +88,19 @@ export const GET: APIRoute = () => {
       (db.prepare('PRAGMA table_info(search_log)').all() as Array<{ name: string }>).map((c) => String(c.name)),
     );
     const hasOutcome = cols.has('outcome');
+    const hasKind = cols.has('kind');
+    const kindCond = hasKind ? "COALESCE(kind, '') <> 'removal'" : '';
     const hasNonLegacy =
       cols.has('source_file') &&
       Number(
-        (db.prepare("SELECT COUNT(*) AS c FROM search_log WHERE source_file <> 'data/log/legacy.jsonl'").get() as { c: number })?.c ?? 0,
+        (db.prepare(
+          `SELECT COUNT(*) AS c FROM search_log WHERE source_file <> 'data/log/legacy.jsonl'${kindCond ? ` AND ${kindCond}` : ''}`,
+        ).get() as { c: number })?.c ?? 0,
       ) > 0;
-    const whereClause = hasNonLegacy ? "WHERE source_file <> 'data/log/legacy.jsonl'" : '';
+    const conds: string[] = [];
+    if (hasNonLegacy) conds.push("source_file <> 'data/log/legacy.jsonl'");
+    if (kindCond) conds.push(kindCond);
+    const whereClause = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const rows = db.prepare(`
       SELECT id, log_date, volume_id, scans, result, text${hasOutcome ? ', outcome' : ''}
       FROM search_log

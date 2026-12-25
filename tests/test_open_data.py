@@ -358,22 +358,30 @@ def test_open_data_search_cz_dedup_clustering_shared_orgs_and_bulk_guard(tmp_pat
     assert "justice" not in eva["sources"][0]["title"].lower()
     assert "&jenPlatne=VSECHNY" in eva["sources"][0]["url"]
 
-    # Bulk threshold guard blocks when new_candidates > threshold without --confirm-bulk
+    # Guard: workspace already containing imported open-data people (Iod_cz_*) refuses batch export even with --confirm-bulk
     out_dir = tmp_path / "out_batch"
-    with pytest.raises(BulkImportBlockedError):
-        open_data_search(str(ws), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=False, out_dir=str(out_dir))
+    with pytest.raises(BulkImportBlockedError, match="existing imported open-data"):
+        open_data_search(str(ws), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=True, out_dir=str(out_dir))
     assert not out_dir.exists()
 
-    # With confirm_bulk=True, emits report.json, batch.json, and org_refs.json (never mutating workspace data/)
-    rep_out = open_data_search(str(ws), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=True, out_dir=str(out_dir))
+    # On a fresh workspace without existing Iod_cz_* imports, bulk threshold guard still blocks without --confirm-bulk
+    ws_fresh = _make_workspace(tmp_path / "fresh", country="CZ", locale="cs")
+    write_json_atomic(ws_fresh / "data" / "persons" / "0.json", {
+        "I1": {"id": "I1", "slug": "jan-kovar-1960", "given_name": "Jan", "surname": "Kovář", "full_name": "Jan Kovář", "sex": "M"},
+    })
+    write_json_atomic(ws_fresh / "data" / "events" / "by-volume" / "base.json", {})
+    with pytest.raises(BulkImportBlockedError, match="threshold"):
+        open_data_search(str(ws_fresh), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=False, out_dir=str(out_dir))
+    assert not out_dir.exists()
+    rep_out = open_data_search(str(ws_fresh), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=True, out_dir=str(out_dir))
     assert (out_dir / "report.json").is_file()
     assert (out_dir / "batch.json").is_file()
     assert (out_dir / "org_refs.json").is_file()
     assert rep_out["emitted_files"]["batch_steps"] >= 3
     batch_doc = json.loads((out_dir / "batch.json").read_text("utf-8"))
     # C1: emitted batch.json must pass check_manifest AND dry-run rehearsal via engine.core.batch
-    check_manifest(str(ws), batch_doc)
-    rehearsal = run_manifest(str(ws), batch_doc, dry_run=True)
+    check_manifest(str(ws_fresh), batch_doc)
+    rehearsal = run_manifest(str(ws_fresh), batch_doc, dry_run=True)
     assert rehearsal["ok"] is True
     org_refs = json.loads((out_dir / "org_refs.json").read_text("utf-8"))
     assert any(r["ico"] == "12345678" for r in org_refs.values())
@@ -468,12 +476,21 @@ def test_open_data_fr_elus_opt_in_and_existing_source_id_dedup(tmp_path: Path):
     assert claire["given_name"] == "Claire" and claire["is_living"] is True
     assert "party" not in claire["sources"][0] and "nuance" not in claire["sources"][0]
 
-    # M5: emitting batch + org_refs includes non-EPCI municipality ref and passes batch dry-run
+    # Guard: workspace with existing od_* persons refuses batch export until dedup verification completes
     out_dir = tmp_path / "fr_out"
-    open_data_search(str(ws), country="fr", data_dir=str(od_dir), include_elus=True, out_dir=str(out_dir))
+    with pytest.raises(BulkImportBlockedError, match="existing imported open-data"):
+        open_data_search(str(ws), country="fr", data_dir=str(od_dir), include_elus=True, confirm_bulk=True, out_dir=str(out_dir))
+
+    # M5: emitting batch + org_refs on a fresh workspace includes non-EPCI municipality ref and passes batch dry-run
+    ws_fresh = _make_workspace(tmp_path / "fr_fresh", country="FR", locale="fr")
+    write_json_atomic(ws_fresh / "data" / "persons" / "0.json", {
+        "I1": {"id": "I1", "slug": "jean-marchand-1910", "given_name": "Jean", "surname": "Marchand", "full_name": "Jean Marchand", "sex": "M"},
+    })
+    write_json_atomic(ws_fresh / "data" / "events" / "by-volume" / "base.json", {})
+    open_data_search(str(ws_fresh), country="fr", data_dir=str(od_dir), include_elus=True, out_dir=str(out_dir))
     batch_doc = json.loads((out_dir / "batch.json").read_text("utf-8"))
-    check_manifest(str(ws), batch_doc)
-    rehearsal = run_manifest(str(ws), batch_doc, dry_run=True)
+    check_manifest(str(ws_fresh), batch_doc)
+    rehearsal = run_manifest(str(ws_fresh), batch_doc, dry_run=True)
     assert rehearsal["ok"] is True
     org_refs = json.loads((out_dir / "org_refs.json").read_text("utf-8"))
     assert any(r.get("kind") == "municipality" and r.get("municipality_code") == "38500" for r in org_refs.values())
@@ -541,6 +558,10 @@ def test_cz_dataset_allowlist_political_party_stems_and_municipality_cleaning(tm
 
     # I3: political party is hard-rejected (never turned into a private record); udhpsh volume is private
     ws = _make_workspace(tmp_path, country="CZ", locale="cs")
+    write_json_atomic(ws / "data" / "persons" / "0.json", {
+        "I1": {"id": "I1", "slug": "jan-kovar-1960", "given_name": "Jan", "surname": "Kovář", "full_name": "Jan Kovář", "sex": "M"},
+    })
+    write_json_atomic(ws / "data" / "events" / "by-volume" / "base.json", {})
     od_dir = tmp_path / "cz_i3"
     od_dir.mkdir()
     (od_dir / "justice.jsonl").write_text(json.dumps({

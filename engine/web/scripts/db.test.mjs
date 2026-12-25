@@ -1920,3 +1920,30 @@ test('organization people cards and person timelines show from-to, open-ended si
   const activeFr = getOrganizationPage('stavba-a-s', dbPath);
   assert.equal(activeFr.people.find((p) => p.id === 'I2').years, 'depuis 2013');
 });
+
+test('listResearchLog excludes internal kind=removal audit log entries', async () => {
+  const { listResearchLog } = await import('../src/lib/views.ts');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-log-removal-'));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE search_log (
+        id TEXT PRIMARY KEY,
+        log_date TEXT NOT NULL DEFAULT '',
+        volume_id TEXT,
+        scans TEXT NOT NULL DEFAULT '',
+        result TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO search_log (id, log_date, volume_id, scans, result, text, kind) VALUES
+        ('log_1', '2026-01-01', 'vol_1', '1-5', 'found', 'Checked parish register.', ''),
+        ('log_2', '2026-01-02', NULL, '', '', 'Removed organization org_hidden_clinic.', 'removal');
+    `);
+  } finally {
+    db.close();
+  }
+  const rows = listResearchLog(50, dbPath);
+  assert.deepEqual(rows.map((r) => r.id), ['log_1']);
+});

@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..adapters.common.open_data_validator import (
+    BulkImportBlockedError,
     DEFAULT_BULK_THRESHOLD,
     can_merge_undated_candidate,
     check_bulk_threshold,
@@ -1096,6 +1097,16 @@ def open_data_search(
     }
 
     if out_dir is not None:
+        imported_existing = sum(
+            1 for ex in existing_persons
+            if str(ex.get("id") or "").startswith(("Iod_cz_", "od_"))
+        )
+        if imported_existing > 0:
+            raise BulkImportBlockedError(
+                f"Refusing to write batch.json for a workspace with {imported_existing} existing imported open-data "
+                f"persons (Iod_cz_*/od_*): cross-matching against merged tree persons, official numbers, and existing "
+                f"source records is pending acceptance verification to prevent duplicates."
+            )
         check_bulk_threshold(
             len(new_candidates), confirm_bulk=confirm_bulk, threshold=bulk_threshold,
         )
