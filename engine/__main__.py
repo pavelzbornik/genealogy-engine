@@ -497,6 +497,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_od_search.add_argument("--include-elus", action="store_true", help="FR opt-in: include RNE Élus")
     p_od_search.add_argument("--max-national", type=int, default=2500, help="Surname national count cutoff for small_local vs common")
     p_od_search.add_argument("--max-radius-km", type=float, default=80.0, help="Median distance cutoff (km) for small_local vs common")
+    p_od_search.add_argument("--common-radius-km", type=float, default=15.0, help="Radius in km around non-big-city workspace places for common surnames (default: 15)")
+    p_od_search.add_argument("--core-lineages", action="store_true", help="Target only primary lineage surnames (omitting bare fragments of compound lineages)")
     p_od_search.add_argument("--bulk-threshold", type=int, default=25, help="Max new persons emitted without --confirm-bulk (default: 25)")
     p_od_search.add_argument("--confirm-bulk", action="store_true", help="Allow emitting a batch exceeding --bulk-threshold new persons")
     p_od_search.add_argument("--cog-index", default=None, help="Optional path to built fr_cog.sqlite index")
@@ -2153,6 +2155,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 include_elus=bool(args.include_elus),
                 max_national_count=args.max_national,
                 max_radius_km=args.max_radius_km,
+                common_radius_km=args.common_radius_km,
+                core_lineages=bool(args.core_lineages),
                 bulk_threshold=args.bulk_threshold,
                 confirm_bulk=bool(args.confirm_bulk),
                 out_dir=args.out_dir,
@@ -2167,9 +2171,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(
                 f"open-data ({res['country']}): datasets={','.join(res['datasets_searched']) or 'none'} "
                 f"raw={res['raw_entries_count']} clusters={res['clusters_count']} "
-                f"matched_existing={res['matched_existing_count']} new={res['new_candidates_count']} "
-                f"rejected={res['rejected_count']} warnings={res['warnings_count']} "
-                f"shared_orgs={len(res['shared_organization_hints'])}"
+                f"matched_existing={res['matched_existing_count']} maybe_existing={res['maybe_existing_count']} "
+                f"new={res['new_candidates_count']} rejected={res['rejected_count']} "
+                f"warnings={res['warnings_count']} shared_orgs={len(res['shared_organization_hints'])}"
             )
             if res.get("emitted_files"):
                 print(json.dumps(res["emitted_files"], ensure_ascii=False, indent=2))

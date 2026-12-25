@@ -358,30 +358,22 @@ def test_open_data_search_cz_dedup_clustering_shared_orgs_and_bulk_guard(tmp_pat
     assert "justice" not in eva["sources"][0]["title"].lower()
     assert "&jenPlatne=VSECHNY" in eva["sources"][0]["url"]
 
-    # Guard: workspace already containing imported open-data people (Iod_cz_*) refuses batch export even with --confirm-bulk
+    # Bulk threshold guard blocks when new_candidates > threshold without --confirm-bulk
     out_dir = tmp_path / "out_batch"
-    with pytest.raises(BulkImportBlockedError, match="existing imported open-data"):
-        open_data_search(str(ws), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=True, out_dir=str(out_dir))
+    with pytest.raises(BulkImportBlockedError, match="threshold"):
+        open_data_search(str(ws), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=False, out_dir=str(out_dir))
     assert not out_dir.exists()
 
-    # On a fresh workspace without existing Iod_cz_* imports, bulk threshold guard still blocks without --confirm-bulk
-    ws_fresh = _make_workspace(tmp_path / "fresh", country="CZ", locale="cs")
-    write_json_atomic(ws_fresh / "data" / "persons" / "0.json", {
-        "I1": {"id": "I1", "slug": "jan-kovar-1960", "given_name": "Jan", "surname": "Kovář", "full_name": "Jan Kovář", "sex": "M"},
-    })
-    write_json_atomic(ws_fresh / "data" / "events" / "by-volume" / "base.json", {})
-    with pytest.raises(BulkImportBlockedError, match="threshold"):
-        open_data_search(str(ws_fresh), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=False, out_dir=str(out_dir))
-    assert not out_dir.exists()
-    rep_out = open_data_search(str(ws_fresh), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=True, out_dir=str(out_dir))
+    # With confirm_bulk=True, emits report.json, batch.json, and org_refs.json with 0 duplicates of existing persons
+    rep_out = open_data_search(str(ws), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=True, out_dir=str(out_dir))
     assert (out_dir / "report.json").is_file()
     assert (out_dir / "batch.json").is_file()
     assert (out_dir / "org_refs.json").is_file()
     assert rep_out["emitted_files"]["batch_steps"] >= 3
     batch_doc = json.loads((out_dir / "batch.json").read_text("utf-8"))
     # C1: emitted batch.json must pass check_manifest AND dry-run rehearsal via engine.core.batch
-    check_manifest(str(ws_fresh), batch_doc)
-    rehearsal = run_manifest(str(ws_fresh), batch_doc, dry_run=True)
+    check_manifest(str(ws), batch_doc)
+    rehearsal = run_manifest(str(ws), batch_doc, dry_run=True)
     assert rehearsal["ok"] is True
     org_refs = json.loads((out_dir / "org_refs.json").read_text("utf-8"))
     assert any(r["ico"] == "12345678" for r in org_refs.values())
@@ -466,31 +458,22 @@ def test_open_data_fr_elus_opt_in_and_existing_source_id_dedup(tmp_path: Path):
     assert "rne_elus" not in rep_off["datasets_searched"]
     assert rep_off["raw_entries_count"] == 0
 
-    # Opt-in includes elus: Paul matches od_existing01 by SIREN (0 duplicate!), Claire is new & living
+    # Opt-in includes elus: Paul matches od_existing01 by SIREN (official_number_and_name, 0 duplicate!), Claire is new & living
     rep_on = open_data_search(str(ws), country="fr", data_dir=str(od_dir), include_elus=True)
     assert "rne_elus" in rep_on["datasets_searched"]
     assert rep_on["matched_existing_count"] == 1
-    assert rep_on["matched_existing"][0]["match_basis"] == "existing_source_id"
+    assert rep_on["matched_existing"][0]["match_basis"] == "official_number_and_name"
     assert rep_on["new_candidates_count"] == 1
     claire = rep_on["new_candidates"][0]
     assert claire["given_name"] == "Claire" and claire["is_living"] is True
     assert "party" not in claire["sources"][0] and "nuance" not in claire["sources"][0]
 
-    # Guard: workspace with existing od_* persons refuses batch export until dedup verification completes
+    # M5: emitting batch + org_refs includes non-EPCI municipality ref and passes batch dry-run
     out_dir = tmp_path / "fr_out"
-    with pytest.raises(BulkImportBlockedError, match="existing imported open-data"):
-        open_data_search(str(ws), country="fr", data_dir=str(od_dir), include_elus=True, confirm_bulk=True, out_dir=str(out_dir))
-
-    # M5: emitting batch + org_refs on a fresh workspace includes non-EPCI municipality ref and passes batch dry-run
-    ws_fresh = _make_workspace(tmp_path / "fr_fresh", country="FR", locale="fr")
-    write_json_atomic(ws_fresh / "data" / "persons" / "0.json", {
-        "I1": {"id": "I1", "slug": "jean-marchand-1910", "given_name": "Jean", "surname": "Marchand", "full_name": "Jean Marchand", "sex": "M"},
-    })
-    write_json_atomic(ws_fresh / "data" / "events" / "by-volume" / "base.json", {})
-    open_data_search(str(ws_fresh), country="fr", data_dir=str(od_dir), include_elus=True, out_dir=str(out_dir))
+    open_data_search(str(ws), country="fr", data_dir=str(od_dir), include_elus=True, out_dir=str(out_dir))
     batch_doc = json.loads((out_dir / "batch.json").read_text("utf-8"))
-    check_manifest(str(ws_fresh), batch_doc)
-    rehearsal = run_manifest(str(ws_fresh), batch_doc, dry_run=True)
+    check_manifest(str(ws), batch_doc)
+    rehearsal = run_manifest(str(ws), batch_doc, dry_run=True)
     assert rehearsal["ok"] is True
     org_refs = json.loads((out_dir / "org_refs.json").read_text("utf-8"))
     assert any(r.get("kind") == "municipality" and r.get("municipality_code") == "38500" for r in org_refs.values())
@@ -553,6 +536,8 @@ def test_cz_dataset_allowlist_political_party_stems_and_municipality_cleaning(tm
     assert cz_clean_municipality("Hlavní 12, 110 00 Praha 1") == "Praha"
     assert cz_clean_municipality("110 00 Praha 1, Hlavní 12") == "Praha"
     assert cz_clean_municipality("Praha 4 - Nusle, Na Návsi 10/2") == "Praha"
+    assert cz_clean_municipality("Praha-Čakovice") == "Praha"
+    assert cz_clean_municipality("Brno-Bosonohy") == "Brno"
     assert cz_clean_municipality("Lípa 42") == "Lípa"
     assert cz_clean_municipality(", ,") == ""
 
@@ -715,4 +700,230 @@ def test_insee_parquet_requires_opposition_and_normalizes_act_zeros(tmp_path: Pa
     assert res["excluded_opposition"] == 1
     assert len(res["rows"]) == 1
     assert res["rows"][0]["given_name"] == "Luc"
+
+
+def test_dedup_priority_order_merged_variants_maybe_bucket_and_titles(tmp_path: Path):
+    """Priority order (official number -> source id -> exact DOB -> year+muni -> maybe), merged name_variants, and Stanislav/arch titles."""
+    from engine.adapters.cz.open_data import _split_cz_name
+
+    # Title regex strips standalone 'arch.' without mangling 'Stanislav'
+    assert _split_cz_name("Ing. arch. Martin Kovář") == ("Martin", "Kovář")
+    assert _split_cz_name("arch. Martin Kovář") == ("Martin", "Kovář")
+    assert _split_cz_name("Stanislav Kovář") == ("Stanislav", "Kovář")
+
+    ws = _make_workspace(tmp_path, country="CZ", locale="cs")
+    # Merged tree person (married name in name_variants), non-principal member on shared org, RES /res/<ico> record, and undated town resident
+    persons = json.loads((ws / "data" / "persons" / "0.json").read_text("utf-8"))
+    persons["I_merged"] = {
+        "id": "I_merged", "slug": "klara-novakova-1971",
+        "given_name": "Klára", "surname": "Nováková", "full_name": "Klára Nováková", "sex": "F",
+        "name_variants": [{"name": "Klára Kovářová"}],
+    }
+    persons["I_member"] = {
+        "id": "I_member", "slug": "stanislav-kovar-1973",
+        "given_name": "Stanislav", "surname": "Kovář", "full_name": "Stanislav Kovář", "sex": "M",
+    }
+    persons["I_res_ex"] = {
+        "id": "I_res_ex", "slug": "daniel-kovar",
+        "given_name": "Daniel", "surname": "Kovář", "full_name": "Daniel Kovář", "sex": "M",
+    }
+    persons["I_town"] = {
+        "id": "I_town", "slug": "karel-kovar-1970",
+        "given_name": "Karel", "surname": "Kovář", "full_name": "Karel Kovář", "sex": "M",
+    }
+    write_json_atomic(ws / "data" / "persons" / "0.json", persons)
+    write_json_atomic(ws / "data" / "records" / "od_cz_res_2026.json", {
+        "rec_od_cz_daniel_10101010": {
+            "id": "rec_od_cz_daniel_10101010", "volume_id": "od_cz_res_2026", "kind": "occupation",
+            "title": "Daniel Kovář", "url": "https://ares.gov.cz/ekonomicke-subjekty/res/10101010",
+            "extra": {"ico": "10101010", "official_name": "Daniel Kovář", "seat_municipality": "Lípa"},
+        },
+        "rec_od_cz_shared_20202020": {
+            "id": "rec_od_cz_shared_20202020", "volume_id": "od_cz_justice_2026", "kind": "membership",
+            "title": "Spolek Lípa", "url": "https://or.justice.cz/ias/ui/rejstrik-$firma?ico=20202020&jenPlatne=VSECHNY",
+            "extra": {"ico": "20202020", "seat_municipality": "Lípa"},
+        },
+    })
+    events = json.loads((ws / "data" / "events" / "by-volume" / "base.json").read_text("utf-8"))
+    events["ev_merged_b"] = {
+        "id": "ev_merged_b", "kind": "birth", "status": "accepted",
+        "date": {"iso": "1971-04-08", "year": 1971, "month": 4, "day": 8, "precision": "exact"},
+        "participants": [{"person_id": "I_merged", "role": "principal"}], "evidence": [],
+    }
+    events["ev_shared_mem"] = {
+        "id": "ev_shared_mem", "kind": "membership", "status": "accepted",
+        "date": {"iso": "2016-03-10", "year": 2016, "month": 3, "day": 10, "precision": "exact"},
+        "place_id": "pl_lindenfeld",
+        "participants": [{"person_id": "I_merged", "role": "principal"}, {"person_id": "I_member", "role": "member"}],
+        "evidence": [{"record_id": "rec_od_cz_shared_20202020", "confidence": "prob"}],
+    }
+    events["ev_res_daniel"] = {
+        "id": "ev_res_daniel", "kind": "occupation", "status": "accepted",
+        "date": {"iso": "2021-07-04", "year": 2021, "month": 7, "day": 4, "precision": "exact"},
+        "place_id": "pl_lindenfeld",
+        "participants": [{"person_id": "I_res_ex", "role": "principal"}],
+        "evidence": [{"record_id": "rec_od_cz_daniel_10101010", "confidence": "prob"}],
+    }
+    events["ev_town_b"] = {
+        "id": "ev_town_b", "kind": "birth", "status": "accepted",
+        "date": {"iso": "1970-05-01", "year": 1970, "month": 5, "day": 1, "precision": "exact"},
+        "place_id": "pl_lindenfeld",
+        "participants": [{"person_id": "I_town", "role": "principal"}], "evidence": [],
+    }
+    write_json_atomic(ws / "data" / "events" / "by-volume" / "base.json", events)
+
+    od_dir = tmp_path / "cz_prio"
+    od_dir.mkdir()
+    (od_dir / "justice.jsonl").write_text("\n".join([
+        # Matches merged person I_merged via name_variants ('Klára Kovářová') + exact birth date
+        json.dumps({
+            "source_id": "j_klara", "given_name": "Klára", "surname": "Kovářová",
+            "birth_date": "1971-04-08", "municipality": "Lípa",
+            "role": "členka", "organization_name": "Klub Lípa z.s.",
+            "organization_kind": "Spolek", "ico": "11223344", "date_from": "2020-01-01",
+        }),
+        # Matches non-principal member I_member via Priority 1 official_number_and_name (20202020)
+        json.dumps({
+            "source_id": "j_stanislav", "given_name": "Stanislav", "surname": "Kovář",
+            "birth_date": "1973-09-12", "municipality": "Lípa",
+            "role": "člen", "organization_name": "Spolek Lípa",
+            "organization_kind": "Spolek", "ico": "20202020", "date_from": "2016-03-10",
+        }),
+    ]), encoding="utf-8")
+    (od_dir / "res.jsonl").write_text("\n".join([
+        # Matches I_res_ex via Priority 1 official_number_and_name (/res/10101010 + extra.ico)
+        json.dumps({
+            "source_id": "r_daniel", "given_name": "Daniel", "surname": "Kovář",
+            "municipality": "Lípa", "role": "živnostník", "ico": "10101010",
+            "is_sole_trader": True, "date_from": "2021-07-04",
+        }),
+        # Undated Karel Kovář in Lípa with NEW IČO -> must land in third bucket 'maybe_existing', NOT new and NOT batch.json!
+        json.dumps({
+            "source_id": "r_karel_maybe", "given_name": "Karel", "surname": "Kovář",
+            "municipality": "Lípa", "role": "živnostník", "ico": "55667788",
+            "is_sole_trader": True, "date_from": "2018-05-01",
+        }),
+        # Distinct undated sole trader in Lípa with new name -> genuinely new!
+        json.dumps({
+            "source_id": "r_new_ondrej", "given_name": "Ondřej", "surname": "Kovář",
+            "municipality": "Lípa", "role": "živnostník", "ico": "66778899",
+            "is_sole_trader": True, "date_from": "2019-06-01",
+        }),
+    ]), encoding="utf-8")
+
+    out_dir = tmp_path / "prio_out"
+    rep = open_data_search(str(ws), country="cz", data_dir=str(od_dir), out_dir=str(out_dir))
+    matched_map = {m["existing_person_id"]: m["match_basis"] for m in rep["matched_existing"]}
+    assert matched_map["I_merged"] == "exact_birth_date_and_name"
+    assert matched_map["I_member"] == "official_number_and_name"
+    assert matched_map["I_res_ex"] == "official_number_and_name"
+    # Third bucket 'maybe_existing': Karel Kovář (undated, same municipality, new IČO)
+    assert rep["maybe_existing_count"] == 1
+    assert rep["maybe_existing"][0]["existing_person_id"] == "I_town"
+    assert rep["maybe_existing"][0]["match_basis"] == "undated_same_name_and_municipality"
+    # Only Ondřej Kovář is new and emitted into batch.json (Karel is NEVER in batch.json!)
+    assert rep["new_candidates_count"] == 1
+    assert rep["new_candidates"][0]["given_name"] == "Ondřej"
+    batch_txt = (out_dir / "batch.json").read_text("utf-8")
+    assert "55667788" not in batch_txt
+    assert "66778899" in batch_txt
+    batch_doc = json.loads(batch_txt)
+    check_manifest(str(ws), batch_doc)
+    assert run_manifest(str(ws), batch_doc, dry_run=True)["ok"] is True
+
+
+def test_reproducible_cut_core_lineages_and_common_radius_km(tmp_path: Path):
+    """--core-lineages skips bare fragments of compound lineages; common_radius_km=15 keeps nearby and drops far/big-city hits."""
+    ws = _make_workspace(tmp_path, country="FR", locale="fr")
+    write_json_atomic(ws / "project.json", {
+        "schema_version": 1, "id": "demo_fr_cut", "locale": "fr", "name": "Demo FR",
+        "root_person_id": "I1", "adapters": ["fr"],
+        "lineages": [
+            {"id": "l1", "slug": "marchand-leblanc", "name": "Marchand-Leblanc", "forms": ["Marchand-Leblanc", "Marchand"]},
+            {"id": "l2", "slug": "dupont", "name": "Dupont", "forms": ["Dupont"]},
+        ],
+    })
+    write_json_atomic(ws / "data" / "places.json", {
+        "pl_valbourg": {"id": "pl_valbourg", "name": "Valbourg", "lat": 45.20, "lon": 5.70, "country": "FR"},
+        "pl_near": {"id": "pl_near", "name": "Procheville", "lat": 45.25, "lon": 5.75, "country": "FR"},
+        "pl_paris": {"id": "pl_paris", "name": "Paris", "lat": 48.8566, "lon": 2.3522, "country": "FR"},
+    })
+    write_json_atomic(ws / "data" / "surnames.json", {
+        "dupont": {"names": ["Dupont"], "stats": {"total": 10000}},
+        "marchand-leblanc": {"names": ["Marchand-Leblanc"], "stats": {"total": 50}},
+    })
+    od_dir = tmp_path / "fr_cut"
+    (od_dir / "leonore").mkdir(parents=True)
+    (od_dir / "leonore" / "base_leonore.csv").write_text(
+        "id_legionnaire,nom,autre_nom,prenoms,sexe,date_naissance,lieu_naissance,id_wikidata,cote,dossier,url_leonore\n"
+        '1,MARCHAND-LEBLANC,,Henri,homme,1880-03-10,"Seine, Paris",,LH/1/1,1,https://www.leonore.archives-nationales.culture.gouv.fr/ui/notice/1\n'
+        '2,MARCHAND,,Paul,homme,1882-04-12,"Isère, Valbourg",,LH/1/2,2,https://www.leonore.archives-nationales.culture.gouv.fr/ui/notice/2\n'
+        '3,DUPONT,,Jean,homme,1884-05-15,"Isère, Procheville",,LH/1/3,3,https://www.leonore.archives-nationales.culture.gouv.fr/ui/notice/3\n'
+        '4,DUPONT,,Pierre,homme,1886-06-20,"Seine, Paris",,LH/1/4,4,https://www.leonore.archives-nationales.culture.gouv.fr/ui/notice/4\n',
+        encoding="utf-8",
+    )
+
+    rep_core = open_data_search(
+        str(ws), country="fr", data_dir=str(od_dir),
+        core_lineages=True, common_radius_km=15.0,
+    )
+    # Bare 'Marchand' fragment is excluded under core_lineages=True; compound 'Marchand-Leblanc' stays nationwide even in Paris!
+    assert "Marchand" not in rep_core["surnames_queried"]
+    assert "Marchand-Leblanc" in rep_core["surnames_queried"]
+    names_found = {(c["given_name"], c["surname"]) for c in rep_core["new_candidates"]}
+    assert ("Henri", "MARCHAND-LEBLANC") in names_found
+    # Common 'Dupont' keeps Procheville (~7 km from Valbourg) and excludes Paris (big city)
+    assert ("Jean", "DUPONT") in names_found
+    assert ("Pierre", "DUPONT") not in names_found
+    assert ("Paul", "MARCHAND") not in names_found
+
+
+def test_volby_kodzastup_resolution_and_mdh_death_conflict_guard(tmp_path: Path):
+    """volby resolves kodzastup to canonical municipality ahead of bydlisten part-name; Priority 2 blocks conflicting death dates."""
+    duckdb = pytest.importorskip("duckdb")
+    from engine.core.open_data import _match_existing_person
+    from engine.core.place_index import PlaceCandidate
+
+    # 1. Stub place provider mapping kodzastup '599901' -> 'Lípa' even when bydlisten says 'Lípa II - Předměstí'
+    class _StubProvider:
+        def lookup_by_code(self, code, index_path=None):
+            if code == "599901":
+                return [PlaceCandidate(country="CZ", code="599901", name="Lípa", kind="municipality",
+                                       municipality_code="599901", municipality_name="Lípa", lat=49.3, lon=14.15, source="stub")]
+            return []
+
+    od_dir = tmp_path / "cz_volby_part"
+    (od_dir / "db").mkdir(parents=True)
+    con = duckdb.connect(str(od_dir / "db" / "od_volby.duckdb"))
+    con.execute("CREATE SCHEMA volby")
+    con.execute("""
+        CREATE TABLE volby.komunalni_kandidati (
+            datum DATE, jmeno_prijmeni VARCHAR, vek INTEGER, povolani VARCHAR,
+            bydlisten VARCHAR, kodzastup VARCHAR
+        )
+    """)
+    con.execute("INSERT INTO volby.komunalni_kandidati VALUES ('2002-11-01', 'Martin Kovář', 26, 'technik', 'Lípa II - Předměstí', '599901')")
+    con.close()
+
+    res = search_cz_open_data(od_dir, ["Kovář"], datasets=["volby"], place_provider=_StubProvider())
+    assert len(res["entries"]) == 1
+    assert res["entries"][0]["municipality"] == "Lípa"
+    assert res["entries"][0]["municipality_code"] == "599901"
+
+    # 2. Priority 2 coarse mdh_base key must NOT false-merge two homonyms with conflicting exact death dates
+    ex = [{
+        "id": "od_ex_soldier", "given_name": "Jean", "first_given": "jean", "first_givens": {"jean"},
+        "surname": "Marchand", "surname_keys": {"marchand"},
+        "birth_dates": set(), "birth_years": set(),
+        "death_dates": {"1915-05-10"}, "death_years": {1915},
+        "places": set(), "muni_codes": set(),
+        "official_numbers": set(), "source_keys": {"mdh_base:mpf"},
+    }]
+    cand = {
+        "given_name": "Jean", "surname": "Marchand",
+        "birth_date": None, "birth_year": None,
+        "death_date": "1918-09-20", "death_year": 1918,
+        "sources": [{"dataset": "mdh", "source_id": "fr_mdh_mpf_14_18_abc", "title": "MPF"}],
+    }
+    assert _match_existing_person(cand, ex, "FR") is None
 

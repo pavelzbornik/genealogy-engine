@@ -145,7 +145,11 @@ def _clean_date_iso(val: Any) -> Tuple[Optional[str], Optional[int]]:
 
 
 _CZ_PSC_RE = re.compile(r"\b\d{3}\s?\d{2}\b")
-_CZ_PRAHA_DISTRICT_RE = re.compile(r"^Praha\s+(?:[0-9]{1,2}|[IVX]+)(?:\s*[-–].*)?$", re.I)
+_CZ_BIG_CITY_DISTRICT_RE = re.compile(
+    r"^(Praha|Brno|Ostrava|Plze[ňn])(?:\s+(?:\d{1,2}|[IVX]+)(?:\s*[-–].*)?|\s*[-–]\s*(?!venkov\b)\S.*)$",
+    re.I,
+)
+_CZ_BIG_CITY_CANON = {"praha": "Praha", "brno": "Brno", "ostrava": "Ostrava", "plzen": "Plzeň"}
 _CZ_STREET_PART_RE = re.compile(
     r"(?:\bč\.?\s*[peo]\.?|\bul\.|\bnám\.|\btř\.|\d+[a-z]?/\d+|\b\d+[a-z]?\s*$)",
     re.I,
@@ -156,8 +160,9 @@ _CZ_TRAILING_HOUSE_RE = re.compile(r"\s+(?:č\.?\s*[peo]\.?\s*)?\d+[a-z]?(?:/\d+
 def _normalize_muni_segment(seg: str) -> str:
     s = _CZ_PSC_RE.sub("", seg)
     s = re.sub(r"\s+", " ", s).strip(" ,;.-")
-    if _CZ_PRAHA_DISTRICT_RE.match(s):
-        return "Praha"
+    m = _CZ_BIG_CITY_DISTRICT_RE.match(s)
+    if m:
+        return _CZ_BIG_CITY_CANON.get(fold_cz(m.group(1)), m.group(1))
     return s
 
 
@@ -193,12 +198,12 @@ def _clean_municipality(raw: Any) -> str:
         # Otherwise pick first segment that does not look like a street/house fragment
         for part in parts:
             cleaned = _normalize_muni_segment(part)
-            if cleaned and (_CZ_PRAHA_DISTRICT_RE.match(part.strip()) or not _CZ_STREET_PART_RE.search(cleaned)):
+            if cleaned and (_CZ_BIG_CITY_DISTRICT_RE.match(part.strip()) or not _CZ_STREET_PART_RE.search(cleaned)):
                 return cleaned
         return ""
     cleaned = _normalize_muni_segment(parts[0])
-    if cleaned == "Praha":
-        return "Praha"
+    if fold_cz(cleaned) in _CZ_BIG_CITY_CANON:
+        return cleaned
     cleaned = _CZ_TRAILING_HOUSE_RE.sub("", cleaned).strip(" ,;.-")
     if not cleaned or _CZ_STREET_PART_RE.search(cleaned):
         return ""
@@ -211,8 +216,9 @@ def _stable_cz_id(prefix: str, *parts: Any) -> str:
 
 
 _CZ_TITLE_RE = re.compile(
-    r"\b(?:Ing\.?\s*arch|Ing|Mgr|BcA?|MUDr|MDDr|MVDr|JUDr|PhDr|RNDr|PharmDr|ThDr|PaedDr|"
-    r"Doc|Prof|Dr|DiS|Ph\.?\s*D|CSc|DrSc|MBA|MSc|BBA|LL\.?\s*M|akad\.?\s*arch)\.?\,?\s*",
+    r"(?<!\w)(?:Ing\.?\s*arch|Ing|Mgr|MgA|BcA?|MUDr|MDDr|MVDr|JUDr|PhDr|RNDr|PharmDr|ThDr|PaedDr|"
+    r"ThLic|ThMgr|PhMr|RSDr|RCDr|Doc|Prof|Dr|DiS|Ph\.?\s*D|CSc|DrSc|MBA|MSc|BBA|LL\.?\s*M|"
+    r"akad\.?\s*arch|akad|arch|dipl|pater|msgr|plk|pplk|mjr|kpt|por|npor|gen|brig|ml|st|jr|sr)(?:\.(?!\w)|\b)\,?\s*",
     re.I,
 )
 
@@ -516,7 +522,7 @@ def _search_cz_duckdb_justice(db_path: Path, wanted_variants: Set[str]) -> List[
         sql = f"""
             SELECT a.ico, a.jmeno_prijmeni, a.datum_narozeni, a.funkce,
                    a.funkce_od, a.funkce_do, a.clenstvi_od, a.clenstvi_do,
-                   a.datum_zapis, a.datum_vymaz, a.bydliste,
+                   a.datum_zapis, a.datum_vymaz, a.bydliste, a.adresa,
                    s.nazev AS org_name
             FROM justice.angazovane_osoby a
             LEFT JOIN (
@@ -528,7 +534,7 @@ def _search_cz_duckdb_justice(db_path: Path, wanted_variants: Set[str]) -> List[
             ORDER BY a.ico, a.jmeno_prijmeni, a.datum_narozeni, a.funkce, a.funkce_od, a.clenstvi_od, a.datum_zapis
         """
         for row in con.execute(sql, params).fetchall():
-            ico_raw, jp, dob, funkce, f_od, f_do, c_od, c_do, d_zap, d_vym, bydl, org_name = row
+            ico_raw, jp, dob, funkce, f_od, f_do, c_od, c_do, d_zap, d_vym, bydl, adresa, org_name = row
             given, surname = _split_cz_name(str(jp or ""))
             if not _match_surname_variants(surname, wanted_variants):
                 continue
@@ -537,7 +543,8 @@ def _search_cz_duckdb_justice(db_path: Path, wanted_variants: Set[str]) -> List[
             from_iso, _ = _clean_date_iso(f_od or c_od or d_zap)
             to_iso, _ = _clean_date_iso(f_do or c_do or d_vym)
             rec_iso, _ = _clean_date_iso(d_zap or f_od or c_od)
-            muni = _clean_municipality(bydl)
+            # Keep municipality name only (never street/house number); fall back from bydliste to adresa.obec
+            muni = _clean_municipality(bydl) or _clean_municipality(adresa)
             url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY" if ico else ""
             out.append(_build_cz_entry(
                 dataset="justice",
@@ -564,37 +571,68 @@ def _search_cz_duckdb_justice(db_path: Path, wanted_variants: Set[str]) -> List[
     return out
 
 
-def _search_cz_duckdb_volby(db_path: Path, wanted_variants: Set[str]) -> List[Dict[str, Any]]:
+def _resolve_cz_muni_code(
+    code: Optional[str],
+    place_provider: Any,
+    place_index_path: Optional[str],
+    cache: Dict[str, str],
+) -> str:
+    c = str(code or "").strip()
+    if not c or place_provider is None:
+        return ""
+    if c in cache:
+        return cache[c]
+    name = ""
+    try:
+        cands = place_provider.lookup_by_code(c, index_path=place_index_path)
+        if cands:
+            name = str(cands[0].municipality_name or cands[0].name or "").strip()
+    except Exception:
+        name = ""
+    cache[c] = name
+    return name
+
+
+def _search_cz_duckdb_volby(
+    db_path: Path,
+    wanted_variants: Set[str],
+    *,
+    place_provider: Any = None,
+    place_index_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     duckdb = _require_duckdb()
     con = duckdb.connect(str(db_path), read_only=True)
     out: List[Dict[str, Any]] = []
+    muni_cache: Dict[str, str] = {}
     tables = [
-        ("komunalni_kandidati", "kandidát do zastupitelstva"),
-        ("kraje_kandidati", "kandidát do krajského zastupitelstva"),
-        ("psp_kandidati", "kandidát do Poslanecké sněmovny"),
-        ("senat_kandidati", "kandidát do Senátu"),
-        ("ep_kandidati", "kandidát do Evropského parlamentu"),
+        ("komunalni_kandidati", "kandidát do zastupitelstva", "kodzastup"),
+        ("kraje_kandidati", "kandidát do krajského zastupitelstva", "bydlistek"),
+        ("psp_kandidati", "kandidát do Poslanecké sněmovny", "bydlistek"),
+        ("senat_kandidati", "kandidát do Senátu", "bydlistek"),
+        ("ep_kandidati", "kandidát do Evropského parlamentu", "bydlistek"),
     ]
     try:
-        existing = {
-            r[0] for r in con.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_schema='volby'"
-            ).fetchall()
-        }
+        cols_by_tbl: Dict[str, Set[str]] = {}
+        for tname, cname in con.execute(
+            "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='volby'"
+        ).fetchall():
+            cols_by_tbl.setdefault(tname, set()).add(cname)
         like_clauses = " OR ".join("lower(strip_accents(coalesce(jmeno_prijmeni, ''))) LIKE ?" for _ in wanted_variants)
         params = [f"%{v}%" for v in sorted(wanted_variants)]
-        for tbl, role_lbl in tables:
-            if tbl not in existing:
+        for tbl, role_lbl, code_col in tables:
+            tcols = cols_by_tbl.get(tbl)
+            if not tcols:
                 continue
+            code_expr = f"CAST({code_col} AS VARCHAR)" if code_col in tcols else "NULL"
             # Strictly omit party columns (pstrana, nstrana, vstrana, estrana, kstrana, ostrana)
             sql = f"""
-                SELECT datum, jmeno_prijmeni, vek, povolani, bydlisten
+                SELECT datum, jmeno_prijmeni, vek, povolani, bydlisten, {code_expr} AS muni_code
                 FROM volby."{tbl}"
                 WHERE jmeno_prijmeni IS NOT NULL AND ({like_clauses})
                 ORDER BY datum, jmeno_prijmeni, vek, bydlisten, povolani
             """
             for row in con.execute(sql, params).fetchall():
-                datum, jp, vek, povolani, bydl = row
+                datum, jp, vek, povolani, bydl, mcode_raw = row
                 given, surname = _split_cz_name(str(jp or ""))
                 if not _match_surname_variants(surname, wanted_variants):
                     continue
@@ -607,16 +645,21 @@ def _search_cz_duckdb_volby(db_path: Path, wanted_variants: Set[str]) -> List[Di
                             b_year = rec_year - age_i
                     except (TypeError, ValueError):
                         pass
+                mcode = re.sub(r"[^0-9]", "", str(mcode_raw or "").strip()) or None
+                # Resolve canonical municipality from kodzastup/bydlistek first (bydlisten often holds a sub-part name)
+                resolved_muni = _resolve_cz_muni_code(mcode, place_provider, place_index_path, muni_cache) if mcode else ""
+                muni = _clean_municipality(resolved_muni) if resolved_muni else _clean_municipality(bydl)
                 out.append(_build_cz_entry(
                     dataset="volby",
-                    source_id=_stable_cz_id(f"cz_volby_{tbl}", rec_iso, jp, vek, bydl, povolani),
+                    source_id=_stable_cz_id(f"cz_volby_{tbl}", rec_iso, jp, vek, bydl, mcode, povolani),
                     given_name=given,
                     surname=surname,
                     sex=_infer_sex(given, surname),
                     birth_date=None,
                     birth_year=b_year,
                     birth_approx=b_year is not None,
-                    municipality=_clean_municipality(bydl),
+                    municipality=muni,
+                    municipality_code=mcode,
                     role=role_lbl,
                     activity=str(povolani or "").strip(),
                     event_kind="membership",
@@ -630,10 +673,17 @@ def _search_cz_duckdb_volby(db_path: Path, wanted_variants: Set[str]) -> List[Di
     return out
 
 
-def _search_cz_duckdb_res(db_path: Path, wanted_variants: Set[str]) -> List[Dict[str, Any]]:
+def _search_cz_duckdb_res(
+    db_path: Path,
+    wanted_variants: Set[str],
+    *,
+    place_provider: Any = None,
+    place_index_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     duckdb = _require_duckdb()
     con = duckdb.connect(str(db_path), read_only=True)
     out: List[Dict[str, Any]] = []
+    muni_cache: Dict[str, str] = {}
     try:
         like_clauses = " OR ".join("lower(strip_accents(coalesce(firma, ''))) LIKE ?" for _ in wanted_variants)
         params = [f"%{v}%" for v in sorted(wanted_variants)]
@@ -650,14 +700,21 @@ def _search_cz_duckdb_res(db_path: Path, wanted_variants: Set[str]) -> List[Dict
         """
         for row in con.execute(sql, params).fetchall():
             ico_raw, firma, pforma, d_vzn, d_zan, ic_zuj = row
-            # Sole trader 'firma' is usually 'Jméno Příjmení' (strip academic titles)
-            cleaned_name = re.sub(r"\b(?:Ing|Mgr|Bc|MUDr|JUDr|PhDr|RNDr|DiS|Ph\.D|CSc)\.?\,?\s*", "", str(firma or ""), flags=re.I).strip()
-            given, surname = _split_cz_name(cleaned_name)
+            # Sole-trader 'firma' sometimes appends a profession after a comma (e.g. 'Bc. Jana Nováková, advokát')
+            firma_person = str(firma or "").split(",", 1)[0].strip()
+            given, surname = _split_cz_name(firma_person)
             if not given or not _match_surname_variants(surname, wanted_variants):
                 continue
             ico = _format_ico(ico_raw)
             from_iso, _ = _clean_date_iso(d_vzn)
             to_iso, _ = _clean_date_iso(d_zan)
+            raw_zuj = str(ic_zuj or "").strip()
+            if raw_zuj and raw_zuj.isdigit():
+                mcode = raw_zuj
+                muni = _resolve_cz_muni_code(mcode, place_provider, place_index_path, muni_cache)
+            else:
+                mcode = None
+                muni = _clean_municipality(raw_zuj)
             url = f"https://ares.gov.cz/ekonomicke-subjekty?ico={ico}" if ico else ""
             out.append(_build_cz_entry(
                 dataset="res",
@@ -667,8 +724,8 @@ def _search_cz_duckdb_res(db_path: Path, wanted_variants: Set[str]) -> List[Dict
                 sex=_infer_sex(given, surname),
                 birth_date=None,
                 birth_year=None,
-                municipality="",
-                municipality_code=str(ic_zuj).strip() if ic_zuj else None,
+                municipality=muni,
+                municipality_code=mcode,
                 role="živnostník",
                 event_kind="occupation",
                 record_date=from_iso,
@@ -769,6 +826,8 @@ def search_cz_open_data(
     surnames: Iterable[str],
     *,
     datasets: Sequence[str] = DEFAULT_CZ_DATASETS,
+    place_provider: Any = None,
+    place_index_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Search local Czech open-data extracts read-only for ``surnames``."""
     allowed = set(DEFAULT_CZ_DATASETS)
@@ -788,14 +847,6 @@ def search_cz_open_data(
     missing: List[str] = []
     counts: Dict[str, int] = {}
 
-    duck_handlers = {
-        "justice": _search_cz_duckdb_justice,
-        "volby": _search_cz_duckdb_volby,
-        "res": _search_cz_duckdb_res,
-        "psp": _search_cz_duckdb_psp,
-        "udhpsh": _search_cz_duckdb_udhpsh,
-    }
-
     for ds in datasets:
         jsonl = base / f"{ds}.jsonl"
         duck = db_dir / f"od_{ds}.duckdb"
@@ -804,8 +855,21 @@ def search_cz_open_data(
             searched.append(ds)
             counts[ds] = len(ds_hits)
             entries.extend(ds_hits)
-        elif duck.is_file() and ds in duck_handlers:
-            ds_hits = duck_handlers[ds](duck, wanted)
+        elif duck.is_file():
+            if ds == "justice":
+                ds_hits = _search_cz_duckdb_justice(duck, wanted)
+            elif ds == "volby":
+                ds_hits = _search_cz_duckdb_volby(
+                    duck, wanted, place_provider=place_provider, place_index_path=place_index_path,
+                )
+            elif ds == "res":
+                ds_hits = _search_cz_duckdb_res(
+                    duck, wanted, place_provider=place_provider, place_index_path=place_index_path,
+                )
+            elif ds == "psp":
+                ds_hits = _search_cz_duckdb_psp(duck, wanted)
+            else:
+                ds_hits = _search_cz_duckdb_udhpsh(duck, wanted)
             searched.append(ds)
             counts[ds] = len(ds_hits)
             entries.extend(ds_hits)
