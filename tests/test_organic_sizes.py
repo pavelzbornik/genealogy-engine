@@ -203,6 +203,25 @@ def test_sixty_children_are_no_reason_to_refuse(tmp_path):
     assert sheet.generations == 7 and "60 more recorded relatives are not on this sheet" in words(sheet)
 
 
+def test_the_children_are_selected_without_walking_the_whole_tree(tmp_path, monkeypatch):
+    """A crafted tree may branch without end below the grandchildren, whom the poster does not show."""
+    from engine.core import descendants
+
+    more = ("0 @G0@ INDI\n1 NAME Zoé /La Vergne/\n1 SEX F\n1 DEAT\n2 DATE 2005\n1 FAMC @Y0@\n"
+            "0 @Y0@ FAM\n1 HUSB @C0@\n1 CHIL @G0@\n")
+    _, con, person = line_workspace(tmp_path, more=more, links={"C0": "1 FAMS @Y0@\n"})
+    depths, build = [], descendants.build_descendants
+
+    def spied(*args, **kwargs):
+        depths.append(kwargs.get("generations"))
+        return build(*args, **kwargs)
+    monkeypatch.setattr(descendants, "build_descendants", spied)
+    monkeypatch.setattr(organic_chart, "build_descendants", spied)
+    sheet = couple(con, person, "wings", "poster")
+    con.close()
+    assert depths == [1] and "Zoé" not in words(sheet) and "1 more recorded relative" in words(sheet)
+
+
 def test_shared_descendants_are_counted_once(line, monkeypatch):
     _, con, person = line
     counted, count = [], organic_chart._descendants

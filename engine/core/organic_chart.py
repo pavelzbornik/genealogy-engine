@@ -614,8 +614,8 @@ class _Selection:
     """Everybody the chart may draw, and the family it draws at a given depth."""
 
     def __init__(self, con: sqlite3.Connection, kind: str, person: str, partner: Optional[str], shape: str,
-                 generations: int, descendants: int, locale: Optional[str], audience: str):
-        self.con, self.kind, self.shape = con, kind, shape
+                 generations: int, descendants: int, locale: Optional[str], audience: str, measure: bool = True):
+        self.con, self.kind, self.shape, self.measure = con, kind, shape, measure
         self.shared = audience == "shared"
         self.tree = _Tree(con)
         self.couple = None
@@ -660,7 +660,8 @@ class _Selection:
         """The couple's descendants, selected anew for each depth so that references stay on the sheet."""
         if depth not in self.below:
             self.below[depth] = build_descendants(self.con, self.pair[0], self.pair[1], generations=depth,
-                                                  locale=self.locale, audience=self.audience, keep_order=True)
+                                                  locale=self.locale, audience=self.audience, keep_order=True,
+                                                  measure=self.measure)
         return self.below[depth]
 
     def given(self, pid: Optional[str]) -> str:
@@ -819,7 +820,9 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
     does not fit raises ChartDoesNotFit; the descendants then lose generations, as on the boxed charts."""
     want = generations or (5 if kind == "couple" and layout == "page" else _MOST[kind])
     want_down = descendants or (3 if kind == "family-bowtie" else 1)
-    selection = _Selection(con, kind, person, partner, shape, want, want_down, locale, audience)
+    # The children alone say nothing about the depth below them, and measuring it walks the whole tree.
+    selection = _Selection(con, kind, person, partner, shape, want, want_down, locale, audience,
+                           measure=kind != "couple" or descendants is not None)
     up, down = selection.depth_up, selection.depth_down
     fmt, scale = _format(layout)
     floor = f"{fmt.min_pt * scale:g}"
@@ -882,7 +885,8 @@ def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: st
     paths = write_chart(sheet, out_path, theme=theme, check=check)
     recorded, extra, cycles = dict(selection.recorded), {}, list(getattr(chart, "cycles", []))
     if dchart is not None:
-        recorded["descendants"] = dchart.recorded_generations
+        if selection.measure:
+            recorded["descendants"] = dchart.recorded_generations
         extra = {"descendant_generations": sheet.descendant_generations,
                  "requested_descendant_generations": sheet.requested[1], "merged_unions": dchart.merged_unions}
         cycles += [c for c in dchart.cycles if c not in cycles]
