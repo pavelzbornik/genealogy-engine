@@ -1,6 +1,7 @@
 """Private, rebuildable index of INSEE fixed-width death files."""
 from __future__ import annotations
 
+import csv
 import hashlib
 from collections import defaultdict
 from itertools import groupby
@@ -10,6 +11,7 @@ import tempfile
 from contextlib import closing
 from datetime import date
 from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from ...core.calendars import fold_ascii
 from ...core.db import connect_db
@@ -329,3 +331,183 @@ def handle(args, root, db_path):
             return list(search(db, args.surname, args.birth))
         with closing(connect_db(db_path, read_only=True)) as tree:
             return match(db, tree)
+
+
+def _norm_insee_date(val: Any) -> str:
+    """Normalize an INSEE date (YYYYMMDD or YYYY-MM-DD) to compact 8 digits."""
+    s = re.sub(r"[^0-9]", "", str(val or "").strip())
+    return s[:8] if len(s) >= 8 else s
+
+
+def _iso_from_insee_date(stamp: str) -> Tuple[Optional[str], Optional[int]]:
+    s = _norm_insee_date(stamp)
+    if len(s) != 8 or not s.isdigit():
+        return None, None
+    y, mo, dy = int(s[:4]), int(s[4:6]), int(s[6:8])
+    if not (1700 <= y <= 2100):
+        return None, None
+    if mo == 0:
+        return f"{y:04d}", y
+    if not (1 <= mo <= 12):
+        return f"{y:04d}", y
+    if dy == 0:
+        return f"{y:04d}-{mo:02d}", y
+    try:
+        date(y, mo, dy)
+    except ValueError:
+        return f"{y:04d}-{mo:02d}", y
+    return f"{y:04d}-{mo:02d}-{dy:02d}", y
+
+
+def load_opposition_set(csv_path: Path | str) -> Set[Tuple[str, str, str]]:
+    """Load the mandatory INSEE Fichier d'opposition décès CSV.
+
+    Returns a set of ``(death_date_yyyymmdd, death_commune_code, act_number)`` keys
+    for every person who exercised their right to oppose publication of their death record.
+    """
+    path = Path(csv_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"INSEE opposition CSV not found: {path}")
+    opposed: Set[Tuple[str, str, str]] = set()
+    with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
+        reader = csv.reader(fh, delimiter=";")
+        header = next(reader, None)
+        if not header:
+            return opposed
+        for row in reader:
+            if len(row) < 3:
+                continue
+            d_stamp = _norm_insee_date(row[0])
+            code = str(row[1] or "").strip().upper()
+            act = str(row[2] or "").strip()
+            if d_stamp and code and act:
+                opposed.add((d_stamp, code, act))
+    return opposed
+
+
+def _iter_parquet_rows(parquet_path: Path, surnames_upper: Set[str]) -> Iterable[Dict[str, Any]]:
+    """Read matching rows from an INSEE deaths Parquet file via optional duckdb or pyarrow."""
+    try:
+        import duckdb  # type: ignore[import-not-found]
+    except ImportError:
+        duckdb = None
+
+    if duckdb is not None:
+        con = duckdb.connect(":memory:")
+        try:
+            # Query using normalized uppercase surname set (DuckDB handles Parquet pushdown cleanly)
+            # We match on broad ASCII-folded prefix/set via Python post-filter if accented variants exist
+            cols = [r[0] for r in con.execute(
+                "DESCRIBE SELECT * FROM read_parquet(?)", [str(parquet_path)]
+            ).fetchall()]
+            wanted_list = sorted(surnames_upper)
+            placeholders = ",".join("?" for _ in wanted_list)
+            # Match either exact UPPER(nom) or stripped punctuation/hyphens
+            sql = (
+                f"SELECT * FROM read_parquet(?) "
+                f"WHERE regexp_replace(upper(strip_accents(trim(coalesce(nom, '')))), '[^A-Z0-9]', '', 'g') IN ({placeholders})"
+            )
+            rows = con.execute(sql, [str(parquet_path), *wanted_list]).fetchall()
+            for r in rows:
+                yield dict(zip(cols, r))
+        finally:
+            con.close()
+        return
+
+    try:
+        import pyarrow.parquet as pq  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise RuntimeError(
+            "Reading INSEE Parquet files requires optional package 'duckdb' or 'pyarrow'. "
+            "Install one of them in your Python environment (core engine stays stdlib-only)."
+        ) from exc
+
+    pf = pq.ParquetFile(str(parquet_path))
+    for batch in pf.iter_batches(batch_size=65536):
+        data = batch.to_pydict()
+        noms = data.get("nom") or []
+        for idx, nom in enumerate(noms):
+            if key(str(nom or "")).upper() in surnames_upper:
+                yield {col: vals[idx] for col, vals in data.items()}
+
+
+def search_parquet(
+    parquet_path: Path | str,
+    surnames: Iterable[str],
+    *,
+    opposition_path: Optional[Path | str] = None,
+    cog_provider: Any = None,
+    cog_index_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Search an INSEE Fichier des décès Parquet file with mandatory opposition filtering.
+
+    Returns ``{"rows": [...], "excluded_opposition": int}``.
+    When ``cog_provider`` (e.g. :class:`FrCogProvider`) is supplied, birth and death
+    commune codes are resolved to canonical municipality names and coordinates.
+    """
+    pq_path = Path(parquet_path)
+    if not pq_path.is_file():
+        raise FileNotFoundError(f"INSEE Parquet file not found: {pq_path}")
+
+    wanted = {key(s).upper() for s in surnames if key(s)}
+    if not wanted:
+        return {"rows": [], "excluded_opposition": 0}
+
+    opposed: Set[Tuple[str, str, str]] = set()
+    if opposition_path is not None:
+        opposed = load_opposition_set(opposition_path)
+
+    rows_out: List[Dict[str, Any]] = []
+    excluded_opposition = 0
+
+    def _resolve_commune(code: str, fallback_name: str) -> Tuple[str, Optional[str]]:
+        if cog_provider is not None and code:
+            cands = cog_provider.lookup_by_code(code, index_path=cog_index_path)
+            if cands:
+                return cands[0].municipality_name, cands[0].municipality_code
+        return fallback_name, code or None
+
+    for raw in _iter_parquet_rows(pq_path, wanted):
+        nom = str(raw.get("nom") or "").strip()
+        if key(nom).upper() not in wanted:
+            continue
+        opp_flag = raw.get("opposition")
+        if opp_flag in (True, 1, "1", "true", "True", "O", "oui"):
+            excluded_opposition += 1
+            continue
+        d_stamp = _norm_insee_date(raw.get("date_deces"))
+        d_code = str(raw.get("code_insee_deces") or "").strip().upper()
+        act = str(raw.get("numero_acte_deces") or "").strip()
+        if opposed and (d_stamp, d_code, act) in opposed:
+            excluded_opposition += 1
+            continue
+
+        b_stamp = _norm_insee_date(raw.get("date_naissance"))
+        b_iso, b_year = _iso_from_insee_date(b_stamp)
+        d_iso, d_year = _iso_from_insee_date(d_stamp)
+        b_code = str(raw.get("code_insee_naissance") or "").strip().upper()
+        b_commune_raw = str(raw.get("commune_naissance") or "").strip()
+        b_place, b_muni_code = _resolve_commune(b_code, b_commune_raw)
+        d_place, d_muni_code = _resolve_commune(d_code, "")
+        sex_raw = str(raw.get("sexe") or "").strip()
+        sex = "M" if sex_raw in ("1", "M") else ("F" if sex_raw in ("2", "F") else "U")
+        rows_out.append({
+            "surname": nom,
+            "given_name": str(raw.get("prenoms") or "").strip(),
+            "sex": sex,
+            "birth_date": b_iso,
+            "birth_year": b_year,
+            "birth_code": b_code,
+            "birth_place": b_place,
+            "birth_municipality_code": b_muni_code,
+            "birth_country": str(raw.get("pays_naissance") or "").strip(),
+            "death_date": d_iso,
+            "death_year": d_year,
+            "death_code": d_code,
+            "death_place": d_place,
+            "death_municipality_code": d_muni_code,
+            "act_number": act,
+            "source_file": str(raw.get("fichier_origine") or "").strip(),
+        })
+
+    return {"rows": rows_out, "excluded_opposition": excluded_opposition}

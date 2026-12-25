@@ -482,6 +482,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_org_link.add_argument("--apply", action="store_true", help="Write changes to data/organizations.json and event shards (default is dry-run)")
     p_org_link.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner findings during write check")
 
+    p_od = sub.add_parser("open-data", help="Search local Czech and French official open-data extracts (read-only dry-run by default)")
+    od_sub = p_od.add_subparsers(dest="od_cmd", required=True)
+    p_od_status = od_sub.add_parser("status", help="Inspect available local open-data cache files and place index")
+    p_od_status.add_argument("--country", required=True, choices=["cz", "fr", "CZ", "FR"], help="Country adapter (cz or fr)")
+    p_od_status.add_argument("--data-dir", default=None, help="Path to local open-data cache directory")
+
+    p_od_search = od_sub.add_parser("search", help="Search local open-data extracts, classify surnames, validate, deduplicate, and report")
+    p_od_search.add_argument("--country", required=True, choices=["cz", "fr", "CZ", "FR"], help="Country adapter (cz or fr)")
+    p_od_search.add_argument("--data-dir", required=True, help="Path to local open-data cache directory (read-only)")
+    p_od_search.add_argument("--surname", action="append", default=[], help="Target surname to search (repeatable; defaults to workspace surnames)")
+    p_od_search.add_argument("--dataset", action="append", default=[], help="Limit CZ datasets (repeatable: justice, volby, res, psp, udhpsh)")
+    p_od_search.add_argument("--include-sirene", action="store_true", help="FR opt-in: include INSEE Sirene (statutDiffusion=='O' only)")
+    p_od_search.add_argument("--include-elus", action="store_true", help="FR opt-in: include RNE Élus")
+    p_od_search.add_argument("--max-national", type=int, default=2500, help="Surname national count cutoff for small_local vs common")
+    p_od_search.add_argument("--max-radius-km", type=float, default=80.0, help="Median distance cutoff (km) for small_local vs common")
+    p_od_search.add_argument("--bulk-threshold", type=int, default=25, help="Max new persons emitted without --confirm-bulk (default: 25)")
+    p_od_search.add_argument("--confirm-bulk", action="store_true", help="Allow emitting a batch exceeding --bulk-threshold new persons")
+    p_od_search.add_argument("--cog-index", default=None, help="Optional path to built fr_cog.sqlite index")
+    p_od_search.add_argument("--out-dir", default=None, help="Optional output folder for report.json, batch.json, and org_refs.json (never writes workspace data/)")
+    p_od_search.add_argument("--json", dest="as_json", action="store_true", help="Emit full JSON report to stdout")
+
     p_surname = sub.add_parser("surname", help="Surname section of lineage pages: names, origin text and figures")
     surname_sub = p_surname.add_subparsers(dest="surname_cmd", required=True)
     p_sn_index = surname_sub.add_parser("index-kotik", help="Rebuild the local Czech surname dictionary from OCR")
@@ -2112,6 +2133,46 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "open-data":
+        from .adapters.common.open_data_validator import BulkImportBlockedError
+        from .core.open_data import open_data_search, open_data_status
+        try:
+            if args.od_cmd == "status":
+                res = open_data_status(args.country, data_dir=args.data_dir)
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            res = open_data_search(
+                root,
+                country=args.country,
+                data_dir=args.data_dir,
+                surnames=args.surname or None,
+                datasets=args.dataset or None,
+                include_sirene=bool(args.include_sirene),
+                include_elus=bool(args.include_elus),
+                max_national_count=args.max_national,
+                max_radius_km=args.max_radius_km,
+                bulk_threshold=args.bulk_threshold,
+                confirm_bulk=bool(args.confirm_bulk),
+                out_dir=args.out_dir,
+                cog_index_path=args.cog_index,
+            )
+        except (BulkImportBlockedError, ValueError, FileNotFoundError, RuntimeError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"open-data ({res['country']}): datasets={','.join(res['datasets_searched']) or 'none'} "
+                f"raw={res['raw_entries_count']} clusters={res['clusters_count']} "
+                f"matched_existing={res['matched_existing_count']} new={res['new_candidates_count']} "
+                f"rejected={res['rejected_count']} warnings={res['warnings_count']} "
+                f"shared_orgs={len(res['shared_organization_hints'])}"
+            )
+            if res.get("emitted_files"):
+                print(json.dumps(res["emitted_files"], ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "organization":

@@ -1,0 +1,454 @@
+"""Tests for Phase 4 shared open-data search, privacy/age validator, FR COG, Léonore, and INSEE Parquet."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.adapters.common.open_data_validator import (
+    BulkImportBlockedError,
+    can_merge_undated_candidate,
+    check_bulk_threshold,
+    compute_default_living,
+    is_filler_birth_date,
+    validate_open_data_entry,
+    validate_open_data_person,
+)
+from engine.adapters.fr.cog import FrCogProvider
+from engine.adapters.fr import insee as fr_insee
+from engine.adapters.fr import leonore as fr_leonore
+from engine.core.open_data import open_data_search, open_data_status
+from engine.core.place_index import get_place_index_provider
+from engine.core.storage import write_json_atomic
+
+
+def _make_workspace(tmp_path: Path, *, country: str = "CZ", locale: str = "cs") -> Path:
+    root = tmp_path / f"ws_{country.lower()}"
+    (root / "data" / "persons").mkdir(parents=True)
+    (root / "data" / "events" / "by-volume").mkdir(parents=True)
+    (root / "data" / "records").mkdir(parents=True)
+    (root / "data" / "relationships").mkdir(parents=True)
+    write_json_atomic(root / "project.json", {
+        "schema_version": 1,
+        "id": f"demo_{country.lower()}",
+        "locale": locale,
+        "name": f"Demo {country}",
+        "root_person_id": "I1",
+        "adapters": [country.lower()],
+        "lineages": [
+            {"id": "lin_1", "name": "Kovář" if country == "CZ" else "Marchand", "forms": ["Kovář", "Kovářová"] if country == "CZ" else ["Marchand"]},
+        ],
+    })
+    write_json_atomic(root / "data" / "places.json", {
+        "pl_lindenfeld": {"id": "pl_lindenfeld", "name": "Lípa", "lat": 49.30, "lon": 14.15, "country": "CZ"},
+        "pl_valbourg": {"id": "pl_valbourg", "name": "Valbourg", "lat": 45.20, "lon": 5.70, "country": "FR"},
+    })
+    write_json_atomic(root / "data" / "addresses.json", {})
+    write_json_atomic(root / "data" / "volumes.json", {})
+    write_json_atomic(root / "data" / "documents.json", {})
+    write_json_atomic(root / "data" / "persons" / "0.json", {
+        "I1": {
+            "id": "I1",
+            "slug": "jan-kovar-1960" if country == "CZ" else "jean-marchand-1910",
+            "given_name": "Jan" if country == "CZ" else "Jean",
+            "surname": "Kovář" if country == "CZ" else "Marchand",
+            "full_name": "Jan Kovář" if country == "CZ" else "Jean Marchand",
+            "sex": "M",
+        },
+        "Iod_cz_existing01" if country == "CZ" else "od_existing01": {
+            "id": "Iod_cz_existing01" if country == "CZ" else "od_existing01",
+            "slug": "petr-kovar-1975" if country == "CZ" else "paul-marchand-1920",
+            "given_name": "Petr" if country == "CZ" else "Paul",
+            "surname": "Kovář" if country == "CZ" else "Marchand",
+            "full_name": "Petr Kovář" if country == "CZ" else "Paul Marchand",
+            "sex": "M",
+        },
+    })
+    write_json_atomic(root / "data" / "events" / "by-volume" / "base.json", {
+        "ev_ex_b": {
+            "id": "ev_ex_b",
+            "kind": "birth",
+            "status": "accepted",
+            "date": {"iso": "1975-06-15", "year": 1975, "month": 6, "day": 15, "precision": "exact"}
+            if country == "CZ"
+            else {"iso": "1920-03-10", "year": 1920, "month": 3, "day": 10, "precision": "exact"},
+            "place_id": "pl_lindenfeld" if country == "CZ" else "pl_valbourg",
+            "participants": [{"person_id": "Iod_cz_existing01" if country == "CZ" else "od_existing01", "role": "principal"}],
+            "evidence": [],
+        },
+    })
+    return root
+
+
+def test_validator_enforces_allowlist_privacy_opt_outs_age_and_bulk_guard():
+    # 1. Forbidden fields (party, money, street address, relationships) rejected
+    ok, errs, _ = validate_open_data_entry({
+        "dataset": "volby",
+        "source_id": "s1",
+        "title": "Test",
+        "pstrana": "Example Party",
+        "castka": 5000,
+        "ulice": "Main Street 12",
+    })
+    assert not ok
+    codes = {e.code for e in errs}
+    assert "forbidden_field" in codes
+
+    # 2. Confidence capped at 'prob' (never 'doc')
+    ok_doc, errs_doc, _ = validate_open_data_entry({
+        "dataset": "justice",
+        "source_id": "s2",
+        "title": "Test",
+        "confidence": "doc",
+    })
+    assert not ok_doc
+    assert any(e.code == "confidence_exceeds_prob" for e in errs_doc)
+
+    # 3. INSEE opposition & Sirene non-diffusible opt-outs rejected
+    ok_opp, errs_opp, _ = validate_open_data_entry({
+        "dataset": "insee_deces",
+        "source_id": "s3",
+        "insee_opposition": True,
+    })
+    assert not ok_opp and any(e.code == "insee_opposition_excluded" for e in errs_opp)
+
+    ok_sir, errs_sir, _ = validate_open_data_entry({
+        "dataset": "sirene",
+        "source_id": "s4",
+        "statut_diffusion": "P",
+    })
+    assert not ok_sir and any(e.code == "sirene_non_diffusible" for e in errs_sir)
+
+    # 4. Birth on/after record date rejected (e.g. born 2023-07-31 vs record 2023-06-01)
+    ok_after, errs_after, _ = validate_open_data_entry(
+        {"dataset": "justice", "source_id": "s5", "record_date": "2023-06-01", "role": "jednatel"},
+        birth_date="2023-07-31",
+        birth_year=2023,
+    )
+    assert not ok_after and any(e.code == "birth_on_or_after_record" for e in errs_after)
+
+    # 5. Age < 18 at adult-role record date rejected; age 18 allowed
+    ok_minor, errs_minor, _ = validate_open_data_entry(
+        {"dataset": "volby", "source_id": "s6", "record_date": "2022-09-23", "role": "kandidát"},
+        birth_date="2004-09-24",
+        birth_year=2004,
+    )
+    assert not ok_minor and any(e.code == "under_18_adult_role" for e in errs_minor)
+
+    ok_adult, errs_adult, _ = validate_open_data_entry(
+        {"dataset": "volby", "source_id": "s7", "record_date": "2022-09-23", "role": "kandidát"},
+        birth_date="2004-09-23",
+        birth_year=2004,
+    )
+    assert ok_adult and not errs_adult
+
+    # 6. Undated same-municipality merge < 18 guard
+    allowed, reason = can_merge_undated_candidate(
+        "2008-05-01", 2008, [{"dataset": "res", "source_id": "u1", "date_from": "2022-01-10", "is_sole_trader": True}],
+    )
+    assert not allowed and reason == "under_18_adult_role"
+
+    # 7. Exact YYYY-01-01 birth date emits filler warning (does not reject valid adult)
+    assert is_filler_birth_date("1980-01-01") is True
+    assert is_filler_birth_date("1980-01-02") is False
+    vres = validate_open_data_person({
+        "person_key": "k1",
+        "given_name": "Karel",
+        "surname": "Nový",
+        "birth_date": "1980-01-01",
+        "birth_year": 1980,
+        "sources": [{"dataset": "justice", "source_id": "s8", "record_date": "2020-05-01", "role": "jednatel"}],
+    })
+    assert vres.ok
+    assert any(w.code == "possible_filler_birth_date" for w in vres.warnings)
+
+    # 8. Sensitive living organisation blocked, deceased allowed
+    ok_sliv, errs_sliv, _ = validate_open_data_entry(
+        {"dataset": "justice", "source_id": "s9", "organization_name": "Nemocnice Lípa a.s.", "organization_kind": "company"},
+        is_living=True,
+    )
+    assert not ok_sliv and any(e.code == "sensitive_living_organization" for e in errs_sliv)
+    ok_sdec, _, _ = validate_open_data_entry(
+        {"dataset": "justice", "source_id": "s9", "organization_name": "Nemocnice Lípa a.s.", "organization_kind": "company"},
+        is_living=False,
+    )
+    assert ok_sdec
+
+    # 9. Living defaults & bulk threshold guard
+    assert compute_default_living({"birth_year": 1985}, current_year=2026) is True
+    assert compute_default_living({"birth_year": 1910}, current_year=2026) is False
+    assert compute_default_living({"birth_year": 1985, "death_year": 2020}, current_year=2026) is False
+    with pytest.raises(BulkImportBlockedError):
+        check_bulk_threshold(26, confirm_bulk=False, threshold=25)
+    check_bulk_threshold(26, confirm_bulk=True, threshold=25)
+    check_bulk_threshold(25, confirm_bulk=False, threshold=25)
+
+
+def test_fr_cog_provider_builds_and_resolves_current_and_historical_codes(tmp_path: Path):
+    cog_dir = tmp_path / "cog"
+    cog_dir.mkdir()
+    (cog_dir / "v_commune_2026.csv").write_text(
+        '"TYPECOM","COM","REG","DEP","CTCD","ARR","TNCC","NCC","NCCENR","LIBELLE","CAN","COMPARENT"\n'
+        '"COM","38500","84","38","38D","381","0","VALBOURG","Valbourg","Valbourg","3801",""\n'
+        '"COMD","38501","84","38","38D","381","0","ANCIEN BOURG","Ancien-Bourg","Ancien-Bourg","3801","38500"\n',
+        encoding="utf-8",
+    )
+    (cog_dir / "v_commune_depuis_1943.csv").write_text(
+        '"TYPECOM","COM","TNCC","NCC","NCCENR","LIBELLE","DATE_DEBUT","DATE_FIN"\n'
+        '"COM","38999","0","VIEUX VILLAGE","Vieux-Village","Vieux-Village","1943-01-01","1972-12-31"\n',
+        encoding="utf-8",
+    )
+    (cog_dir / "v_mvt_commune_2026.csv").write_text(
+        '"MOD","DATE_EFF","TYPECOM_AV","COM_AV","TNCC_AV","NCC_AV","NCCENR_AV","LIBELLE_AV","TYPECOM_AP","COM_AP","TNCC_AP","NCC_AP","NCCENR_AP","LIBELLE_AP"\n'
+        '"32","1973-01-01","COM","38999","0","VIEUX VILLAGE","Vieux-Village","Vieux-Village","COM","38500","0","VALBOURG","Valbourg","Valbourg"\n',
+        encoding="utf-8",
+    )
+    (cog_dir / "communes_gps.json").write_text(json.dumps([
+        {"code": "38500", "nom": "Valbourg", "centre": {"type": "Point", "coordinates": [5.7012, 45.2034]}, "codeDepartement": "38"},
+    ]), encoding="utf-8")
+
+    prov = get_place_index_provider("FR")
+    assert isinstance(prov, FrCogProvider)
+    idx_path = str(tmp_path / "fr_cog.sqlite")
+    meta = prov.build(index_path=idx_path, source=str(cog_dir))
+    assert meta.country == "FR"
+    assert meta.municipality_count == 1
+    assert prov.status(idx_path)["built"] is True
+
+    # Current commune code
+    c1 = prov.lookup_by_code("38500", index_path=idx_path)
+    assert len(c1) == 1 and c1[0].name == "Valbourg" and c1[0].district == "Isère"
+    assert abs(c1[0].lat - 45.2034) < 1e-4
+
+    # Historical 1943 commune code resolves via v_mvt_commune to current Valbourg + inherits coords
+    c_hist = prov.lookup_by_code("38999", index_path=idx_path)
+    assert len(c_hist) == 1
+    assert c_hist[0].name == "Vieux-Village"
+    assert c_hist[0].municipality_code == "38500"
+    assert c_hist[0].municipality_name == "Valbourg"
+    assert abs(c_hist[0].lat - 45.2034) < 1e-4
+
+    # Name lookup is accent-insensitive
+    c_nm = prov.lookup_by_name("ancien-bourg", index_path=idx_path)
+    assert len(c_nm) == 1 and c_nm[0].municipality_code == "38500"
+
+
+def test_fr_leonore_and_insee_opposition_loader(tmp_path: Path):
+    leo = tmp_path / "base_leonore.csv"
+    leo.write_text(
+        "id_legionnaire,nom,autre_nom,prenoms,sexe,date_naissance,lieu_naissance,id_wikidata,cote,dossier,url_leonore\n"
+        '101,MARCHAND,,Henri Louis,homme,1872-04-15,"Isère, Valbourg",,LH/1000/1,101,https://www.leonore.archives-nationales.culture.gouv.fr/ui/notice/101\n'
+        '102,DUPONT,MARCHAND,Claire,femme,1880-01-01,"Rhône, Lyon",,LH/1000/2,102,\n',
+        encoding="utf-8",
+    )
+    hits = fr_leonore.search_csv(leo, ["Marchand"])
+    assert len(hits) == 2
+    assert hits[0]["birth_date"] == "1872-04-15" and hits[0]["sex"] == "M"
+    assert hits[1]["url"] == "https://www.leonore.archives-nationales.culture.gouv.fr/ui/notice/102"
+
+    opp = tmp_path / "fichier-opposition-deces-261209.csv"
+    opp.write_text(
+        "\ufeffDate de décès;Code du lieu de décès;Numéro d'acte de décès\n"
+        "20160121;38500;170\n",
+        encoding="utf-8",
+    )
+    opposed = fr_insee.load_opposition_set(opp)
+    assert ("20160121", "38500", "170") in opposed
+
+
+def test_open_data_search_cz_dedup_clustering_shared_orgs_and_bulk_guard(tmp_path: Path):
+    ws = _make_workspace(tmp_path, country="CZ", locale="cs")
+    od_dir = tmp_path / "cz_od"
+    od_dir.mkdir()
+    # Fixture with:
+    # 1. Existing Petr Kovář (1975-06-15) -> must match Iod_cz_existing01 (0 duplicate!)
+    # 2. New Eva Kovářová (1980-01-01) -> valid adult, triggers 01-01 filler warning, shares org 12345678 with Petr
+    # 3. New Marek Kovář (2010-05-01) + undated RES sole trader in Lípa (2022) -> undated merge BLOCKED (<18)
+    # 4. Bad row with birth after record date -> REJECTED
+    # 5. Sensitive living org -> neutralized & marked private
+    (od_dir / "justice.jsonl").write_text("\n".join([
+        json.dumps({
+            "source_id": "j_petr", "given_name": "Petr", "surname": "Kovář",
+            "birth_date": "1975-06-15", "municipality": "Lípa",
+            "role": "jednatel", "organization_name": "Stavba Lípa s.r.o.",
+            "organization_kind": "Společnost s ručením omezeným", "ico": "12345678",
+            "date_from": "2010-05-01", "date_to": "2020-06-30",
+        }),
+        json.dumps({
+            "source_id": "j_eva", "given_name": "Eva", "surname": "Kovářová",
+            "birth_date": "1980-01-01", "municipality": "Lípa",
+            "role": "členka dozorčí rady", "organization_name": "Stavba Lípa s.r.o.",
+            "organization_kind": "Společnost s ručením omezeným", "ico": "12345678",
+            "date_from": "2015-03-01",
+        }),
+        json.dumps({
+            "source_id": "j_bad_dob", "given_name": "Tomáš", "surname": "Kovář",
+            "birth_date": "2023-07-31", "municipality": "Lípa",
+            "role": "jednatel", "organization_name": "Alfa Lípa s.r.o.",
+            "organization_kind": "Společnost s ručením omezeným", "ico": "22345678",
+            "record_date": "2023-06-01", "date_from": "2023-06-01",
+        }),
+        json.dumps({
+            "source_id": "j_marek", "given_name": "Marek", "surname": "Kovář",
+            "birth_date": "2010-05-01", "municipality": "Lípa",
+            "role": "společník", "organization_name": "Beta Lípa s.r.o.",
+            "organization_kind": "Společnost s ručením omezeným", "ico": "32345678",
+            "date_from": "2022-01-01",
+        }),
+        json.dumps({
+            "source_id": "j_sens", "given_name": "Lucie", "surname": "Kovářová",
+            "birth_date": "1982-04-10", "municipality": "Lípa",
+            "role": "předsedkyně", "organization_name": "Nemocnice Lípa z.s.",
+            "organization_kind": "Spolek", "ico": "42345678",
+            "date_from": "2020-01-01",
+        }),
+    ]), encoding="utf-8")
+    (od_dir / "res.jsonl").write_text("\n".join([
+        json.dumps({
+            "source_id": "res_marek_undated", "given_name": "Marek", "surname": "Kovář",
+            "municipality": "Lípa", "role": "živnostník", "ico": "52345678",
+            "is_sole_trader": True, "date_from": "2022-04-01",
+        }),
+    ]), encoding="utf-8")
+
+    st = open_data_status("cz", data_dir=str(od_dir))
+    assert st["datasets"]["justice"]["available"] is True
+    assert st["datasets"]["res"]["available"] is True
+
+    # Dry-run search (zero workspace writes!)
+    rep = open_data_search(str(ws), country="cz", data_dir=str(od_dir))
+    assert rep["dry_run"] is True
+    assert rep["matched_existing_count"] == 1
+    assert rep["matched_existing"][0]["existing_person_id"] == "Iod_cz_existing01"
+    # Eva (valid), Lucie (neutralized private), and Marek undated sole trader (kept separate from 2010 Marek!)
+    assert rep["new_candidates_count"] == 3
+    assert any(w["code"] == "possible_filler_birth_date" for w in rep["warnings"])
+    # Birth after record date (Tomáš) & under-18 Marek rejected
+    assert rep["rejected_count"] == 2
+    assert any(m["reason"] == "under_18_adult_role" for m in rep["blocked_undated_merges"])
+    # Shared organisation hint surfaced for Stavba Lípa s.r.o. (Petr + Eva)
+    assert len(rep["shared_organization_hints"]) == 1
+    assert rep["shared_organization_hints"][0]["org_key"] == "12345678"
+    assert rep["shared_organization_hints"][0]["people_count"] == 2
+    # Sensitive living entry neutralized (private=True, no org name or URL)
+    lucie = next(c for c in rep["new_candidates"] if c["given_name"] == "Lucie")
+    assert lucie["sources"][0]["private"] is True
+    assert lucie["sources"][0]["url"] == ""
+    assert "Nemocnice" not in lucie["sources"][0]["title"]
+    # Plain title has no dataset codes
+    eva = next(c for c in rep["new_candidates"] if c["given_name"] == "Eva")
+    assert "justice" not in eva["sources"][0]["title"].lower()
+    assert "&jenPlatne=VSECHNY" in eva["sources"][0]["url"]
+
+    # Bulk threshold guard blocks when new_candidates > threshold without --confirm-bulk
+    out_dir = tmp_path / "out_batch"
+    with pytest.raises(BulkImportBlockedError):
+        open_data_search(str(ws), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=False, out_dir=str(out_dir))
+    assert not out_dir.exists()
+
+    # With confirm_bulk=True, emits report.json, batch.json, and org_refs.json (never mutating workspace data/)
+    rep_out = open_data_search(str(ws), country="cz", data_dir=str(od_dir), bulk_threshold=2, confirm_bulk=True, out_dir=str(out_dir))
+    assert (out_dir / "report.json").is_file()
+    assert (out_dir / "batch.json").is_file()
+    assert (out_dir / "org_refs.json").is_file()
+    assert rep_out["emitted_files"]["batch_steps"] >= 3
+    org_refs = json.loads((out_dir / "org_refs.json").read_text("utf-8"))
+    assert any(r["ico"] == "12345678" for r in org_refs.values())
+    assert not any(r.get("ico") == "42345678" for r in org_refs.values())
+
+
+def test_open_data_cli_status_and_search_dry_run(tmp_path: Path):
+    ws = _make_workspace(tmp_path, country="FR", locale="fr")
+    od_dir = tmp_path / "fr_od"
+    (od_dir / "leonore").mkdir(parents=True)
+    (od_dir / "leonore" / "base_leonore.csv").write_text(
+        "id_legionnaire,nom,autre_nom,prenoms,sexe,date_naissance,lieu_naissance,id_wikidata,cote,dossier,url_leonore\n"
+        '55,MARCHAND,,Paul,homme,1920-03-10,"Isère, Valbourg",,LH/1/1,55,https://www.leonore.archives-nationales.culture.gouv.fr/ui/notice/55\n'
+        '56,MARCHAND,,Louis,homme,1885-07-14,"Isère, Valbourg",,LH/1/2,56,https://www.leonore.archives-nationales.culture.gouv.fr/ui/notice/56\n',
+        encoding="utf-8",
+    )
+    proc_st = subprocess.run(
+        [sys.executable, "-m", "engine", "--root", str(ws), "open-data", "status", "--country", "fr", "--data-dir", str(od_dir)],
+        cwd=str(ROOT), capture_output=True, text=True, check=True,
+    )
+    st = json.loads(proc_st.stdout)
+    assert st["country"] == "FR" and st["datasets"]["leonore"]["available"] is True
+
+    proc_s = subprocess.run(
+        [sys.executable, "-m", "engine", "--root", str(ws), "open-data", "search", "--country", "fr", "--data-dir", str(od_dir), "--json"],
+        cwd=str(ROOT), capture_output=True, text=True, check=True,
+    )
+    rep = json.loads(proc_s.stdout)
+    assert rep["dry_run"] is True
+    assert rep["matched_existing_count"] == 1
+    assert rep["matched_existing"][0]["existing_person_id"] == "od_existing01"
+    assert rep["new_candidates_count"] == 1
+    assert rep["new_candidates"][0]["given_name"] == "Louis"
+    assert rep["new_candidates"][0]["is_living"] is False
+    assert "sirene" not in rep["datasets_searched"]
+    assert "rne_elus" not in rep["datasets_searched"]
+
+
+def test_open_data_fr_elus_opt_in_and_existing_source_id_dedup(tmp_path: Path):
+    """RNE Élus stays off by default, omits political fields when opted in, and matches existing records by SIREN/URL."""
+    ws = _make_workspace(tmp_path, country="FR", locale="fr")
+    write_json_atomic(ws / "data" / "records" / "od_sir.json", {
+        "rec_ex_siren": {
+            "id": "rec_ex_siren",
+            "volume_id": "insee_sirene",
+            "kind": "occupation",
+            "title": "Paul Marchand, entrepreneur individuel",
+            "url": "https://annuaire-entreprises.data.gouv.fr/entreprise/400000001",
+        },
+    })
+    write_json_atomic(ws / "data" / "events" / "by-volume" / "od_sir.json", {
+        "ev_ex_siren": {
+            "id": "ev_ex_siren",
+            "kind": "occupation",
+            "status": "accepted",
+            "date": {"iso": "2018", "year": 2018, "precision": "year"},
+            "participants": [{"person_id": "od_existing01", "role": "principal"}],
+            "evidence": [{"record_id": "rec_ex_siren", "confidence": "prob"}],
+        },
+    })
+
+    od_dir = tmp_path / "fr_od_elus"
+    (od_dir / "rne_elus").mkdir(parents=True)
+    (od_dir / "rne_elus" / "elus-maires-mai.csv").write_text(
+        "Code du département;Libellé du département;Code de la collectivité à statut particulier;"
+        "Libellé de la collectivité à statut particulier;Code de la commune;Libellé de la commune;"
+        "Nom de l'élu;Prénom de l'élu;Code sexe;Date de naissance;Code de la catégorie socio-professionnelle;"
+        "Libellé de la catégorie socio-professionnelle;Date de début du mandat;Date de début de la fonction\n"
+        "38;Isère;;;38500;Valbourg;MARCHAND;Claire;F;1975-04-12;38;Ingénieur;2020-05-18;2020-05-25\n",
+        encoding="utf-8",
+    )
+    (od_dir / "rne_elus" / "elus-conseillers-communautaires-epci.csv").write_text(
+        "Code du département;Libellé du département;N° SIREN;Libellé de l'EPCI;"
+        "Code de la commune;Libellé de la commune;Nom de l'élu;Prénom de l'élu;"
+        "Code sexe;Date de naissance;Date de début du mandat;Libellé de la fonction\n"
+        "38;Isère;400000001;Valbourg Métropole;38500;Valbourg;MARCHAND;Paul;M;;2020-05-18;Conseiller communautaire\n",
+        encoding="utf-8",
+    )
+
+    # Off by default
+    rep_off = open_data_search(str(ws), country="fr", data_dir=str(od_dir))
+    assert "rne_elus" not in rep_off["datasets_searched"]
+    assert rep_off["raw_entries_count"] == 0
+
+    # Opt-in includes elus: Paul matches od_existing01 by SIREN (0 duplicate!), Claire is new & living
+    rep_on = open_data_search(str(ws), country="fr", data_dir=str(od_dir), include_elus=True)
+    assert "rne_elus" in rep_on["datasets_searched"]
+    assert rep_on["matched_existing_count"] == 1
+    assert rep_on["matched_existing"][0]["match_basis"] == "existing_source_id"
+    assert rep_on["new_candidates_count"] == 1
+    claire = rep_on["new_candidates"][0]
+    assert claire["given_name"] == "Claire" and claire["is_living"] is True
+    assert "party" not in claire["sources"][0] and "nuance" not in claire["sources"][0]
+
