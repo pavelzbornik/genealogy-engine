@@ -581,6 +581,88 @@ def test_org_link_czech_legal_forms_private_records_and_elections(tmp_path: Path
     assert long_org.get("sensitive_category") == "health"
 
 
+def test_org_link_political_party_donors_and_identifierless_matching(tmp_path: Path):
+    """Political party donors patch 'other' in Pass 1 or create 'other' in Pass 2; identifier-less parties link cleanly."""
+    root = tmp_path / "party_ws"
+    (root / "data" / "persons").mkdir(parents=True)
+    (root / "data" / "events" / "by-volume").mkdir(parents=True)
+    (root / "data" / "records").mkdir(parents=True)
+    (root / "data" / "relationships").mkdir(parents=True)
+    write_json_atomic(root / "project.json", {
+        "schema_version": 1, "id": "partydemo", "locale": "cs", "name": "Party Demo",
+        "root_person_id": "P_LIV", "adapters": ["cz"],
+    })
+    write_json_atomic(root / "data" / "places.json", {"pl_lipa": {"id": "pl_lipa", "name": "Lípa"}})
+    write_json_atomic(root / "data" / "addresses.json", {})
+    write_json_atomic(root / "data" / "volumes.json", {
+        "vol_udh": {"id": "vol_udh", "title": "ÚDHPSH", "portal": "udh.gov.cz", "kind": "database"},
+    })
+    write_json_atomic(root / "data" / "persons" / "0.json", {
+        "P_LIV": {"id": "P_LIV", "given_name": "Petra", "surname": "Nováková", "full_name": "Petra Nováková", "sex": "F", "living_override": True},
+    })
+    write_json_atomic(root / "data" / "records" / "vol_udh.json", {
+        "r_donor_p1": {"id": "r_donor_p1", "volume_id": "vol_udh", "kind": "other", "title": "Donor Pass 1"},
+        "r_donor_noid": {"id": "r_donor_noid", "volume_id": "vol_udh", "kind": "other", "title": "Donor No ICO"},
+        "r_donor_p2": {"id": "r_donor_p2", "volume_id": "vol_udh", "kind": "birth", "title": "Donor Pass 2"},
+        "r_member_p2": {"id": "r_member_p2", "volume_id": "vol_udh", "kind": "birth", "title": "Member Pass 2"},
+        "r_org_party": {"id": "r_org_party", "volume_id": "vol_udh", "kind": "membership", "title": "Organizace party"},
+    })
+    write_json_atomic(root / "data" / "events" / "by-volume" / "vol_udh.json", {
+        "ev_donor_p1": {
+            "id": "ev_donor_p1", "kind": "other", "status": "accepted",
+            "date": {"iso": "2021-01-01", "year": 2021, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV", "role": "principal"}],
+            "evidence": [{"record_id": "r_donor_p1", "confidence": "prob"}],
+        },
+        "ev_donor_noid": {
+            "id": "ev_donor_noid", "kind": "other", "status": "accepted",
+            "date": {"iso": "2022-01-01", "year": 2022, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV", "role": "principal"}],
+            "evidence": [{"record_id": "r_donor_noid", "confidence": "prob"}],
+        },
+        "ev_birth_p2_d": {
+            "id": "ev_birth_p2_d", "kind": "birth", "status": "accepted",
+            "date": {"iso": "1985-04-10", "year": 1985, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV", "role": "principal"}],
+            "evidence": [{"record_id": "r_donor_p2", "confidence": "prob"}],
+        },
+        "ev_birth_p2_m": {
+            "id": "ev_birth_p2_m", "kind": "birth", "status": "accepted",
+            "date": {"iso": "1985-04-10", "year": 1985, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV", "role": "principal"}],
+            "evidence": [{"record_id": "r_member_p2", "confidence": "prob"}],
+        },
+        "ev_org_party": {
+            "id": "ev_org_party", "kind": "membership", "status": "accepted",
+            "date": {"iso": "2020-01-01", "year": 2020, "precision": "exact"},
+            "participants": [{"person_id": "P_LIV", "role": "principal"}],
+            "evidence": [{"record_id": "r_org_party", "confidence": "prob"}],
+        },
+    })
+    refs_path = root / "refs.json"
+    refs_path.write_text(json.dumps({
+        "r_donor_p1": {"ico": "12345680", "official_name": "Občanské hnutí Lípa", "kind": "political_party", "role": "dárce", "from": "2021-01-01"},
+        "r_donor_noid": {"ico": None, "official_name": "Hnutí bez IČO Lípa", "kind": "political_party", "role": "dárce", "from": "2022-01-01"},
+        "r_donor_p2": {"ico": "12345682", "official_name": "Strana Dárců Lípa", "kind": "political_party", "role": "dárce", "from": "2023-01-01"},
+        "r_member_p2": {"ico": "12345683", "official_name": "Strana Členů Lípa", "kind": "political_party", "role": "člen", "from": "2023-01-01"},
+        "r_org_party": {"ico": "12345684", "official_name": "Politická strana Sever", "kind": "organizace", "role": "člen", "from": "2020-01-01"},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    res = link_open_data_organizations(str(root), str(refs_path), apply=True)
+    assert res["skipped"].get("missing_official_id", 0) == 0
+    assert res["organizations_created"] == 5
+    assert res["events_updated"] == 3
+    assert res["events_created"] == 2
+    assert all(c["url"] == "" for c in res["created"])
+    orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
+    assert all(o["kind"] == "political_party" and o.get("sensitive_category") == "party" for o in orgs.values())
+    evs = json.loads((root / "data" / "events" / "by-volume" / "vol_udh.json").read_text("utf-8"))
+    assert evs["ev_donor_p1"]["kind"] == "other" and evs["ev_donor_p1"]["organization_role"] == "dárce"
+    assert evs["ev_donor_noid"]["kind"] == "other" and evs["ev_donor_noid"]["organization_id"] in orgs
+    assert evs["ev_orglink_r_donor_p2"]["kind"] == "other" and evs["ev_orglink_r_donor_p2"]["organization_role"] == "dárce"
+    assert evs["ev_orglink_r_member_p2"]["kind"] == "membership" and evs["ev_orglink_r_member_p2"]["organization_role"] == "člen"
+
+
 def test_org_link_backfills_event_year_end_from_ref_and_blocks_psychosocial_health(tmp_path: Path):
     """Pass 1 stores year_end from structured ref['to'] (including on already-linked events) and widens health screening."""
     root = tmp_path / "end_ws"

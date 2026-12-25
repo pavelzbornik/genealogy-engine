@@ -212,6 +212,8 @@ def _classify_ref_kind(raw_kind: str, official_name: str = "") -> Tuple[str, str
     if folded == "prispevkova organizace":
         return "ok", "school" if _CZ_SCHOOL_NAME_RE.search(name_f) else "other"
     if folded == "organizace":
+        if _POLITICAL_KIND_RE.search(name_f):
+            return "ok", "political_party"
         if "spolecenstvi vlastniku" in name_f:
             return "ok", "owners_association"
         if "druzstvo" in name_f:
@@ -458,9 +460,10 @@ def link_open_data_organizations(
                         if isinstance(part, dict) and part.get("person_id"):
                             linked_person_orgs.add((str(part["person_id"]), oid))
 
-        # Index existing orgs by (scheme, code) and by normalized military_unit name
+        # Index existing orgs by (scheme, code) and by normalized military_unit / political_party name
         org_by_identifier: Dict[Tuple[str, str], str] = {}
         org_by_mil_key: Dict[str, str] = {}
+        org_by_party_key: Dict[str, str] = {}
         used_org_ids: Set[str] = set()
         used_org_slugs: Set[str] = set()
         for oid, o in orgs.items():
@@ -474,6 +477,8 @@ def link_open_data_organizations(
                     org_by_identifier[(scheme, code.strip())] = oid
             if o.get("kind") == "military_unit" and isinstance(o.get("name"), str):
                 org_by_mil_key[_fold_ascii(o["name"])] = oid
+            elif o.get("kind") == "political_party" and isinstance(o.get("name"), str):
+                org_by_party_key[_fold_ascii(o["name"])] = oid
 
         skipped: Counter[str] = Counter()
         doubtful_map: Dict[Tuple[str, str], List[str]] = defaultdict(list)
@@ -525,16 +530,20 @@ def link_open_data_organizations(
                 }
             else:
                 identifiers = _extract_identifiers(ref, kind, siren_map)
-                if not identifiers:
+                name = raw_name
+                if not identifiers and kind != "political_party":
                     skipped["missing_official_id"] += 1
                     continue
-                name = raw_name
                 if not name:
                     skipped["missing_name"] += 1
                     continue
                 if kind == "municipality":
                     name = _FR_COMMUNE_ELISION_RE.sub(r"\1 d'\2", name)
-                first_pair = next(iter(sorted(identifiers.items())))
+                if identifiers:
+                    first_pair = next(iter(sorted(identifiers.items())))
+                    lookup_key: Tuple[str, ...] = ("id", first_pair[0], first_pair[1])
+                else:
+                    lookup_key = ("party", _fold_ascii(name))
                 seat_place_id = _match_seat_place(ref, places)
                 raw_summary = str(ref.get("summary") or "").strip()
                 short_summary = _shorten_summary(raw_summary)
@@ -542,7 +551,7 @@ def link_open_data_organizations(
                 if not short_summary and _fold_ascii(raw_kind) == "odborova organizace":
                     short_summary = raw_kind
                 org_spec = {
-                    "lookup_key": ("id", first_pair[0], first_pair[1]),
+                    "lookup_key": lookup_key,
                     "name": name,
                     "kind": kind,
                     "raw_kind": raw_kind,
@@ -557,6 +566,7 @@ def link_open_data_organizations(
         # Assign provisional org_ids per lookup_key / identifier (reusing existing orgs when present)
         key_to_org_id: Dict[Tuple[str, ...], str] = {}
         planned_by_identifier: Dict[Tuple[str, str], str] = {}
+        planned_by_party_key: Dict[str, str] = {}
         new_org_entries: Dict[str, Dict[str, Any]] = {}
 
         def _find_existing_org(spec: Dict[str, Any]) -> Optional[str]:
@@ -566,6 +576,8 @@ def link_open_data_organizations(
             for scheme, code in spec["identifiers"].items():
                 if (scheme, code) in org_by_identifier:
                     return org_by_identifier[(scheme, code)]
+            if spec["kind"] == "political_party":
+                return org_by_party_key.get(_fold_ascii(spec["name"]))
             return None
 
         def _get_or_plan_org(spec: Dict[str, Any]) -> Tuple[str, bool]:
@@ -588,6 +600,17 @@ def link_open_data_organizations(
                             existing_ids[s2] = c2
                             planned_by_identifier[(s2, c2)] = oid
                     return oid, True
+            if spec["kind"] == "political_party":
+                pk = _fold_ascii(spec["name"])
+                if pk in planned_by_party_key:
+                    oid = planned_by_party_key[pk]
+                    key_to_org_id[lk] = oid
+                    existing_ids = new_org_entries[oid].setdefault("identifiers", {})
+                    for s2, c2 in spec["identifiers"].items():
+                        if s2 not in existing_ids and (s2, c2) not in org_by_identifier and (s2, c2) not in planned_by_identifier:
+                            existing_ids[s2] = c2
+                            planned_by_identifier[(s2, c2)] = oid
+                    return oid, True
 
             code_suffix = next(iter(spec["identifiers"].values()), "")
             oid = _slugify_org_id(spec["name"], used_org_ids, used_org_slugs, code_suffix=code_suffix)
@@ -602,6 +625,8 @@ def link_open_data_organizations(
                 entry["identifiers"] = dict(spec["identifiers"])
                 for scheme, code in spec["identifiers"].items():
                     planned_by_identifier[(scheme, code)] = oid
+            if spec["kind"] == "political_party":
+                planned_by_party_key[_fold_ascii(spec["name"])] = oid
             if spec["seat_place_id"]:
                 entry["seat_place_id"] = spec["seat_place_id"]
             if spec["summary"]:

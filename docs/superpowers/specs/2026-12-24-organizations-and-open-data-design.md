@@ -149,7 +149,7 @@ Keep `genealogy-engine` core stdlib-only (`pyproject.toml` `dependencies = []`);
 
 Every candidate person and record passes a mandatory validator before report or batch emission:
 
-- **Field allowlist only:** name, birth/death date or year, municipality, organisation reference/role/from-to, source reference and direct URL. Reject political party names, financial/insolvency data, and home addresses.
+- **Field allowlist only:** name, birth/death date or year, municipality, organisation reference/role/from-to, source reference and direct URL. Reject financial/insolvency data and home addresses; tag health, religion, trade union, and political party entries for `living_policy.sensitive_organizations`.
 - **Living and certainty defaults:** mark living unless a death is recorded; cap confidence at `prob`; never create a family relationship from a shared surname or shared organisation.
 - **Opt-out exclusion:** exclude anyone on the INSEE opposition list and any Sirene unit with `statutDiffusion != 'O'`.
 - **Age and date checks:**

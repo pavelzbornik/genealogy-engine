@@ -210,7 +210,7 @@ def sensitive_organization_category(
     k = str(kind or "").lower()
     if k == "political_party":
         return "political_party"
-    parts = [str(name or ""), str(summary or ""), *_extract_former_name_texts(former_names)]
+    parts = [str(name or ""), str(summary or ""), str(kind or ""), *_extract_former_name_texts(former_names)]
     text = " ".join(p for p in parts if p).strip()
     if text and _POLITICAL_PARTY_RE.search(text):
         return "political_party"

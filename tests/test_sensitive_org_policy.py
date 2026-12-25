@@ -191,6 +191,39 @@ def test_import_validator_edits_and_org_link_tag_instead_of_blocking(tmp_path: P
     ok_u, errs_u, _ = validate_open_data_entry(ent_udh, is_living=True, birth_date="1985-04-10")
     assert ok_u, f"Expected UDHPSH donor entry to validate cleanly, got {errs_u}"
 
+    # UDHPSH without party name fails closed (private=True) so living donors cannot leak unlinked under party=hide
+    ent_udh_nameless = _build_cz_entry(
+        dataset="udhpsh", source_id="cz_udh_noname",
+        given_name="Petra", surname="Nováková", sex="F",
+        birth_date="1985-04-10", birth_year=1985, municipality="Lípa",
+        role="dárce", event_kind="other", record_date="2021-01-01", date_from="2021-01-01",
+        organization_name=None, organization_kind="political_party", ico=None,
+    )
+    assert ent_udh_nameless["private"] is True
+
+    # JSONL fixture defaults udhpsh event_kind to 'other' and omits broken or.justice.cz URL for Czech party legal form
+    from engine.adapters.cz.open_data import search_cz_open_data
+    fx_dir = tmp_path / "cz_party_fx"
+    fx_dir.mkdir()
+    (fx_dir / "udhpsh.jsonl").write_text(json.dumps({
+        "source_id": "u_default_kind", "given_name": "Petra", "surname": "Nováková",
+        "birth_date": "1985-04-10", "municipality": "Lípa",
+        "role": "dárce", "record_date": "2021-01-01",
+        "organization_name": "Občanské hnutí Lípa", "ico": "12345680",
+    }) + "\n", encoding="utf-8")
+    (fx_dir / "justice.jsonl").write_text(json.dumps({
+        "source_id": "j_cz_party", "given_name": "Petra", "surname": "Nováková",
+        "birth_date": "1985-04-10", "municipality": "Lípa",
+        "role": "členka", "date_from": "2020-01-01",
+        "organization_name": "Místní hnutí Lípa",
+        "organization_kind": "Politická strana, politické hnutí", "ico": "12345681",
+    }) + "\n", encoding="utf-8")
+    fx_res = search_cz_open_data(fx_dir, ["Nováková"], datasets=["udhpsh", "justice"])
+    by_sid = {e["source_id"]: e for e in fx_res["entries"]}
+    assert by_sid["u_default_kind"]["event_kind"] == "other"
+    assert by_sid["u_default_kind"]["url"] == ""
+    assert by_sid["j_cz_party"]["url"] == ""
+
     # Financial / money fields remain strictly rejected
     bad_money = dict(ent_udh, castka=5000)
     ok_m, errs_m, _ = validate_open_data_entry(bad_money, is_living=True, birth_date="1985-04-10")

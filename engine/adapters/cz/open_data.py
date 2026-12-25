@@ -1,10 +1,11 @@
 """Clean-room read-only Czech open-data adapter (`justice`, `ares`, `volby`, `res`, `psp`, `udhpsh`).
 
 Reads official Czech open-data extracts (DuckDB caches or plain JSONL/CSV fixtures)
-without copying any external code. Strictly excludes political party names/codes,
-financial amounts/insolvency data, and residential street addresses, and emits
-one plain-Czech record per person and source entry plus structured organisation
-references for Phase 3 linking.
+without copying any external code. Strictly excludes financial amounts,
+insolvency data, and residential street addresses, tags health, religion,
+trade union, and political party entries for `living_policy.sensitive_organizations`,
+and emits one plain-Czech record per person and source entry plus structured
+organisation references for Phase 3 linking.
 """
 from __future__ import annotations
 
@@ -364,6 +365,11 @@ def _build_cz_entry(
         sens_cat = normalize_sensitive_category(
             sensitive_organization_category(org_clean, activity, str(organization_kind or ""))
         )
+    if sens_cat == "party" and url and "or.justice.cz" in url.lower():
+        url = ""
+    # Fail closed if an UDHPSH donor row lacks a party name (no party org can be linked to govern visibility).
+    if dataset == "udhpsh" and not org_clean:
+        private = True
 
     if dataset == "udhpsh":
         role_txt = role or "dárce"
@@ -488,11 +494,18 @@ def _read_jsonl_fixture(path: Path, dataset: str, wanted_variants: Set[str]) -> 
             )
             url = str(raw.get("url") or "").strip()
             raw_org_kind = str(raw.get("organization_kind") or "").strip()
-            if not url and ico:
+            raw_org_name = None if is_sole else (str(raw.get("organization_name") or raw.get("nazev") or "").strip() or None)
+            raw_activity = str(raw.get("activity") or "").strip()
+            is_party_entry = (
+                dataset == "udhpsh"
+                or sensitive_organization_category(raw_org_name or "", raw_activity, raw_org_kind) == "political_party"
+            )
+            if not url and ico and not is_party_entry:
                 if dataset == "res" and is_sole:
                     url = f"https://ares.gov.cz/ekonomicke-subjekty?ico={ico}"
-                elif dataset in ("justice", "ares", "res") and raw_org_kind.lower() != "political_party":
+                elif dataset in ("justice", "ares", "res"):
                     url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY"
+            default_ev_kind = "other" if dataset == "udhpsh" else "membership"
             out.append(_build_cz_entry(
                 dataset=dataset,
                 source_id=str(raw.get("source_id") or f"cz_{dataset}_{idx}"),
@@ -507,13 +520,13 @@ def _read_jsonl_fixture(path: Path, dataset: str, wanted_variants: Set[str]) -> 
                 municipality=_clean_municipality(raw.get("municipality") or raw.get("obec")),
                 municipality_code=str(raw.get("municipality_code") or "").strip() or None,
                 role=str(raw.get("role") or raw.get("funkce") or "").strip(),
-                activity=str(raw.get("activity") or "").strip(),
-                event_kind="occupation" if is_sole else str(raw.get("event_kind") or "membership"),
+                activity=raw_activity,
+                event_kind="occupation" if is_sole else str(raw.get("event_kind") or default_ev_kind),
                 record_date=rec_iso,
                 date_from=from_iso,
                 date_to=to_iso,
-                organization_name=None if is_sole else str(raw.get("organization_name") or raw.get("nazev") or "").strip() or None,
-                organization_kind=str(raw.get("organization_kind") or "").strip() or None,
+                organization_name=raw_org_name,
+                organization_kind=raw_org_kind or None,
                 ico=ico,
                 is_sole_trader=is_sole,
                 url=url,
@@ -556,7 +569,9 @@ def _search_cz_duckdb_justice(db_path: Path, wanted_variants: Set[str]) -> List[
             rec_iso, _ = _clean_date_iso(d_zap or f_od or c_od)
             # Keep municipality name only (never street/house number); fall back from bydliste to adresa.obec
             muni = _clean_municipality(bydl) or _clean_municipality(adresa)
-            url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY" if ico else ""
+            org_name_clean = str(org_name or "").strip() or None
+            is_party = sensitive_organization_category(org_name_clean or "", "", "organizace") == "political_party"
+            url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY" if (ico and not is_party) else ""
             out.append(_build_cz_entry(
                 dataset="justice",
                 source_id=_stable_cz_id("cz_justice", ico, jp, b_iso, funkce, from_iso, to_iso, rec_iso),
@@ -571,8 +586,8 @@ def _search_cz_duckdb_justice(db_path: Path, wanted_variants: Set[str]) -> List[
                 record_date=rec_iso,
                 date_from=from_iso,
                 date_to=to_iso,
-                organization_name=str(org_name or "").strip() or None,
-                organization_kind="organizace",
+                organization_name=org_name_clean,
+                organization_kind="political_party" if is_party else "organizace",
                 ico=ico,
                 is_sole_trader=False,
                 url=url,
@@ -687,7 +702,9 @@ def _search_cz_duckdb_ares(
             raw_muni = _clean_municipality(bydl) or _clean_municipality(adresa) or _clean_municipality(sidlo)
             mcode, muni = _resolve_cz_muni_name(raw_muni, place_provider, place_index_path, muni_name_cache)
             role_txt = str(funkce or organ or "").strip() or "člen orgánu"
-            url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY" if ico else ""
+            org_name_clean = str(org_name or "").strip() or None
+            is_party = sensitive_organization_category(org_name_clean or "", "", "organizace") == "political_party"
+            url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY" if (ico and not is_party) else ""
             out.append(_build_cz_entry(
                 dataset="ares",
                 source_id=_stable_cz_id("cz_ares", ico, given, surname, role_txt, from_iso, to_iso),
@@ -703,8 +720,8 @@ def _search_cz_duckdb_ares(
                 record_date=from_iso,
                 date_from=from_iso,
                 date_to=to_iso,
-                organization_name=str(org_name or "").strip() or None,
-                organization_kind="organizace",
+                organization_name=org_name_clean,
+                organization_kind="political_party" if is_party else "organizace",
                 ico=ico,
                 url=url,
             ))
