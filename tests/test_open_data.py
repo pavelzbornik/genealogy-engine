@@ -1101,3 +1101,50 @@ def test_cz_ares_duckdb_adapter_and_same_ico_clustering(tmp_path: Path):
     assert len(petr_cls) == 1
     assert petr_cls[0]["certainty"] == "probable"
 
+
+def test_sole_trader_structured_extra_and_end_only_date_dict():
+    from engine.core.open_data import _build_batch_and_org_refs, _build_date_dict
+
+    assert _build_date_dict(None, "1984-06-15") == {"precision": "unknown", "year_end": 1984}
+    assert _build_date_dict("1975-03-01", "1984-06-15") == {
+        "iso": "1975-03-01", "year": 1975, "month": 3, "day": 1, "precision": "exact", "year_end": 1984,
+    }
+    assert _build_date_dict(None, None) is None
+
+    cand = {
+        "person_key": "martin_jean",
+        "given_name": "Jean",
+        "surname": "Martin",
+        "sex": "M",
+        "is_living": False,
+        "birth_date": "1930-05-01",
+        "birth_year": 1930,
+        "sources": [{
+            "dataset": "sirene",
+            "source_id": "fr_sirene_770000123",
+            "volume_id": "insee_sirene",
+            "title": "Jean Martin, boulangerie (radiée en 1984)",
+            "summary": "Entreprise individuelle radiée en 1984.",
+            "record_date": None,
+            "date_from": None,
+            "date_to": "1984-06-15",
+            "url": "https://annuaire-entreprises.data.gouv.fr/entreprise/770000123",
+            "siren": "770000123",
+            "activity": "Boulangerie",
+            "event_kind": "occupation",
+            "is_sole_trader": True,
+            "private": False,
+            "confidence": "prob",
+        }],
+    }
+    batch, _org_refs = _build_batch_and_org_refs([cand], [], country="FR")
+    apply_steps = [s for s in batch["steps"] if s["op"] == "record apply"]
+    assert len(apply_steps) == 1
+    rec = apply_steps[0]["bundle"]["record"]
+    ev = apply_steps[0]["bundle"]["events"][0]
+    assert rec["extra"]["sole_trader"] is True
+    assert rec["extra"]["siren"] == "770000123"
+    assert rec["extra"]["trade"] == "Boulangerie"
+    assert rec["extra"]["to"] == "1984-06-15"
+    assert ev["date"] == {"precision": "unknown", "year_end": 1984}
+

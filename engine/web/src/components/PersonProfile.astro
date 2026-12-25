@@ -12,7 +12,7 @@ import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { readingBadge } from '../lib/readingBadge.ts';
-import { formatPersonEventDate, formatRecordDate, isDatabaseVolume, isUsefulBirthWindow, personRelationLabel, personStatusBadge } from '../lib/personLabels.ts';
+import { eventTimelineYear, formatPersonEventDate, formatRecordDate, isDatabaseVolume, isUsefulBirthWindow, personRelationLabel, personStatusBadge } from '../lib/personLabels.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../i18n/index.ts';
 
 const { data } = Astro.props;
@@ -126,18 +126,21 @@ const lifeEvents: Array<{ sym: string; label: string; place?: string; detail?: s
 const seenLife = new Set<string>();
 for (const ev of activeEvents) {
   if (ev.status !== 'accepted') continue;
-  const y = ev.year ?? (ev.date_iso ? Number(String(ev.date_iso).slice(0, 4)) || null : null);
+  const y = eventTimelineYear(ev);
   if (!y) continue;
   const sym = lifeSym[ev.kind] ?? '·';
   const kindLbl = (t.eventKinds as Record<string, string>)[ev.kind] ?? ev.kind;
   const key = `${sym}|${y}|${ev.place_name || ''}`;
   if (seenLife.has(key)) continue;
   seenLife.add(key);
+  const isEndOnly = ev.year == null && !ev.date_iso && ev.year_end != null;
+  const dateLbl = isEndOnly ? formatEventDate(ev) : String(y);
+  const detailDate = formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || (isEndOnly ? formatEventDate(ev) : '');
   lifeEvents.push({
     sym,
-    label: sym === '·' ? `${y} ${kindLbl}` : `${sym} ${y}`,
+    label: sym === '·' ? `${dateLbl} ${kindLbl}` : `${sym} ${y}`,
     place: ev.place_name || undefined,
-    detail: [formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar), kindLbl, ev.place_name, ev.detail].filter(Boolean).join(' – '),
+    detail: [detailDate, kindLbl, ev.place_name, ev.detail].filter(Boolean).join(' – '),
   });
 }
 if (!p.is_living && lifeEvents.length > 0 && !lifeEvents.some((e) => e.sym === '†')) {

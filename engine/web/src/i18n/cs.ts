@@ -204,9 +204,12 @@ export const cs: Dictionary = {
     mapCaptionPlace: 'Souřadnice sídla podle obce',
     emptyList: 'Zatím bez evidovaných organizací.',
     sinceYear: 'od roku {year}',
+    untilYear: 'do roku {year}',
     closedYear: 'zanikla {year}',
     closedBadge: 'zanikla',
     inLiquidationBadge: 'v likvidaci',
+    soleTraderRowLabel: 'Živnost',
+    soleTraderOwnName: 'na vlastní jméno, bez firmy',
   },
   record: {
     headingAll: 'Zápisy z matrik',

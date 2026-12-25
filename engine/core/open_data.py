@@ -1266,7 +1266,10 @@ def _build_date_dict(
 ) -> Optional[Dict[str, Any]]:
     """Build a canonical engine date object accepted by `validate_record_bundle`."""
     p = parse_iso_date(date_from)
+    p_to = parse_iso_date(date_to)
     if p is None:
+        if p_to is not None:
+            return {"precision": "unknown", "year_end": p_to[0]}
         return None
     y, mo, dy = p
     if mo is not None and dy is not None:
@@ -1290,7 +1293,6 @@ def _build_date_dict(
             "year": y,
             "precision": "about" if approx else "year",
         }
-    p_to = parse_iso_date(date_to)
     if p_to is not None and p_to[0] >= y:
         d["year_end"] = p_to[0]
     return d
@@ -1379,6 +1381,23 @@ def _build_batch_and_org_refs(
             }
             if rec_date:
                 rec_obj["date"] = rec_date
+            if e.get("is_sole_trader"):
+                st_extra: Dict[str, Any] = {
+                    "sole_trader": True,
+                    "kind": "entrepreneur_individuel" if cc == "FR" else "sole_trader",
+                    "source_dataset": e.get("dataset"),
+                }
+                if e.get("siren"):
+                    st_extra["siren"] = e["siren"]
+                if e.get("ico"):
+                    st_extra["ico"] = e["ico"]
+                if e.get("activity"):
+                    st_extra["trade"] = e["activity"]
+                if e.get("date_from"):
+                    st_extra["from"] = e["date_from"]
+                if e.get("date_to"):
+                    st_extra["to"] = e["date_to"]
+                rec_obj["extra"] = st_extra
 
             ev_obj: Dict[str, Any] = {
                 "id": eid,

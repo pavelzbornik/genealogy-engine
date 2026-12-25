@@ -144,9 +144,12 @@ export interface Dictionary {
     mapCaptionPlace: string;
     emptyList: string;
     sinceYear: string;
+    untilYear: string;
     closedYear: string;
     closedBadge: string;
     inLiquidationBadge: string;
+    soleTraderRowLabel: string;
+    soleTraderOwnName: string;
   };
   record: {
     headingAll: string;

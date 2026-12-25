@@ -192,6 +192,18 @@ export function isSingleElectionEvent(ev: {
   return SINGLE_ELECTION_RE.test(hay);
 }
 
+export function eventTimelineYear(ev: {
+  year?: number | null;
+  date_iso?: string | null;
+  year_end?: number | null;
+}): number | null {
+  if (ev.year != null) return Number(ev.year);
+  const fromIso = isoDateYear(ev.date_iso);
+  if (fromIso != null) return fromIso;
+  if (ev.year_end != null) return Number(ev.year_end);
+  return null;
+}
+
 export function formatPersonEventDate(
   ev: {
     kind?: string;
@@ -211,6 +223,9 @@ export function formatPersonEventDate(
   if (ev.year != null && ev.year_end != null && ev.year !== ev.year_end) {
     return `${ev.year}–${ev.year_end}`;
   }
+  if (ev.year == null && !ev.date_iso && ev.year_end != null) {
+    return t.organization.untilYear.replace('{year}', String(ev.year_end));
+  }
   if (
     ev.kind === 'membership'
     && Boolean(ev.organization_id)
@@ -224,6 +239,104 @@ export function formatPersonEventDate(
   }
   return formatIsoDate(ev.date_iso ?? null, t.locale, ev.orig_date ?? undefined, ev.orig_calendar ?? undefined)
     || (ev.year != null ? String(ev.year) : '—');
+}
+
+export interface SoleTraderInfo {
+  trade: string | null;
+  identifier_scheme: 'fr_siren' | 'cz_ico' | null;
+  identifier_code: string | null;
+  identifier_formatted: string | null;
+}
+
+const SOLE_TRADER_KINDS = new Set([
+  'sole_trader',
+  'sole trader',
+  'entrepreneur_individuel',
+  'entrepreneur individuel',
+  'osvc',
+  'podnikajici fyzicka osoba',
+  'zemedelsky podnikatel - fyzicka osoba',
+  'zahranicni fyzicka osoba',
+]);
+
+const GENERIC_SOLE_TRADER_OCCS = new Set([
+  'zivnostnik',
+  'zivnostnice',
+  'podnikatel',
+  'podnikatelka',
+  'sole trader',
+  'entrepreneur individuel',
+  'entrepreneur',
+]);
+
+export function formatSirenNumber(raw: string): string {
+  const digits = String(raw || '').replace(/\D+/g, '');
+  if (digits.length === 9) {
+    return `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6, 9)}`;
+  }
+  return String(raw || '').trim();
+}
+
+export function extractSoleTraderInfo(
+  extra: Record<string, any> | null | undefined,
+  events: Array<{ occupation?: string | null; participants?: Array<{ occupation?: string | null }> }> = [],
+): SoleTraderInfo | null {
+  if (!extra || typeof extra !== 'object') return null;
+  const kindFold = foldName(String(extra.kind || ''));
+  const isSole = extra.sole_trader === true
+    || SOLE_TRADER_KINDS.has(kindFold)
+    || kindFold.startsWith('fyzicka osoba podnikajici');
+  if (!isSole) return null;
+
+  let identifier_scheme: 'fr_siren' | 'cz_ico' | null = null;
+  let identifier_code: string | null = null;
+  let identifier_formatted: string | null = null;
+
+  const rawSiren = String(extra.siren || '').replace(/\D+/g, '');
+  const rawIco = String(extra.ico || '').replace(/\D+/g, '');
+  if (rawSiren.length === 9) {
+    identifier_scheme = 'fr_siren';
+    identifier_code = rawSiren;
+    identifier_formatted = `SIREN ${formatSirenNumber(rawSiren)}`;
+  } else if (rawIco.length > 0 && rawIco.length <= 8) {
+    const padded = rawIco.padStart(8, '0');
+    identifier_scheme = 'cz_ico';
+    identifier_code = padded;
+    identifier_formatted = `IČO ${padded}`;
+  }
+
+  let trade: string | null = null;
+  const explicitTrade = String(extra.trade || extra.activity || '').replace(/\s+/g, ' ').trim();
+  if (explicitTrade && !GENERIC_SOLE_TRADER_OCCS.has(foldName(explicitTrade))) {
+    trade = explicitTrade;
+  }
+  if (!trade && typeof extra.role === 'string') {
+    const roleClean = extra.role.replace(/\s+/g, ' ').trim();
+    const paren = /\(([^()]+)\)\s*$/.exec(roleClean);
+    if (paren && paren[1].trim() && !GENERIC_SOLE_TRADER_OCCS.has(foldName(paren[1]))) {
+      trade = paren[1].trim();
+    } else if (roleClean && !GENERIC_SOLE_TRADER_OCCS.has(foldName(roleClean))) {
+      trade = roleClean;
+    }
+  }
+  if (!trade) {
+    for (const ev of events) {
+      const candidates = [
+        ev.occupation,
+        ...(ev.participants ?? []).map((p) => p.occupation),
+      ];
+      for (const c of candidates) {
+        const s = String(c || '').replace(/\s+/g, ' ').trim();
+        if (s && !GENERIC_SOLE_TRADER_OCCS.has(foldName(s))) {
+          trade = s;
+          break;
+        }
+      }
+      if (trade) break;
+    }
+  }
+
+  return { trade, identifier_scheme, identifier_code, identifier_formatted };
 }
 
 export function isUsefulBirthWindow(

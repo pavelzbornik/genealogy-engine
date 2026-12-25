@@ -2487,6 +2487,150 @@ test('living_policy.sensitive_organizations.party hides/shows political_party or
   assert.equal(getPersonProfile('petra-novakova', dbPath).events.some((e) => e.id === 'ev_party_liv'), true);
 });
 
+test('sole-trader record row (FR SIREN + CZ IČO from structured extra) and end-year-only dates on person, record, and LifeLine', async (t) => {
+  const { getRecordPage, getPersonProfile } = await import('../src/lib/db.ts');
+  const {
+    formatPersonEventDate,
+    eventTimelineYear,
+    formatSirenNumber,
+    extractSoleTraderInfo,
+  } = await import('../src/lib/personLabels.ts');
+  const { getDictionary } = await import('../src/i18n/index.ts');
+
+  const tFr = getDictionary('fr');
+  const tCs = getDictionary('cs');
+  const tEn = getDictionary('en');
+
+  assert.equal(tFr.organization.soleTraderRowLabel, 'Entreprise');
+  assert.equal(tFr.organization.soleTraderOwnName, 'à son nom propre, sans société');
+  assert.equal(tFr.organization.untilYear, 'jusqu’en {year}');
+  assert.equal(tCs.organization.soleTraderRowLabel, 'Živnost');
+  assert.equal(tCs.organization.soleTraderOwnName, 'na vlastní jméno, bez firmy');
+  assert.equal(tCs.organization.untilYear, 'do roku {year}');
+  assert.equal(tEn.organization.untilYear, 'until {year}');
+
+  assert.equal(formatSirenNumber('770000123'), '770 000 123');
+  assert.equal(formatSirenNumber('770 000 123'), '770 000 123');
+
+  // End-year-only event formats as "jusqu’en 1984" / "do roku 1984" / "until 1984" and gets timeline year 1984
+  const endOnlyEv = { kind: 'occupation', date_iso: null, year: null, year_end: 1984, orig_date: '', orig_calendar: 'gregorian' };
+  assert.equal(formatPersonEventDate(endOnlyEv, false, tFr), 'jusqu’en 1984');
+  assert.equal(formatPersonEventDate(endOnlyEv, false, tCs), 'do roku 1984');
+  assert.equal(formatPersonEventDate(endOnlyEv, false, tEn), 'until 1984');
+  assert.equal(eventTimelineYear(endOnlyEv), 1984);
+
+  // Start + end range formats as 1975–1984
+  const rangeEv = { kind: 'occupation', date_iso: '1975-03-01', year: 1975, year_end: 1984 };
+  assert.equal(formatPersonEventDate(rangeEv, false, tFr), '1975–1984');
+  assert.equal(eventTimelineYear(rangeEv), 1975);
+
+  // Neither start nor end -> '—' and null timeline year
+  const unknownEv = { kind: 'occupation', date_iso: null, year: null, year_end: null };
+  assert.equal(formatPersonEventDate(unknownEv, false, tFr), '—');
+  assert.equal(eventTimelineYear(unknownEv), null);
+
+  // Structured extraction rejects un-structured plain text records (no title/summary parsing!)
+  assert.equal(extractSoleTraderInfo({}, [{ occupation: 'Boulangerie' }]), null);
+
+  // Structured FR Sirene + CZ RES/ARES sole-trader extraction
+  const frInfo = extractSoleTraderInfo(
+    { sole_trader: true, kind: 'entrepreneur_individuel', siren: '770000123', trade: 'Boulangerie', source_dataset: 'sirene' },
+    [{ occupation: 'Boulangerie' }],
+  );
+  assert.deepEqual(frInfo, {
+    trade: 'Boulangerie',
+    identifier_scheme: 'fr_siren',
+    identifier_code: '770000123',
+    identifier_formatted: 'SIREN 770 000 123',
+  });
+
+  const czInfo = extractSoleTraderInfo(
+    { ico: '23000050', kind: 'Fyzická osoba podnikající dle živnostenského zákona', role: 'živnostník (Opravy motorových vozidel)', source_dataset: 'res' },
+    [{ occupation: 'živnostník' }],
+  );
+  assert.deepEqual(czInfo, {
+    trade: 'Opravy motorových vozidel',
+    identifier_scheme: 'cz_ico',
+    identifier_code: '23000050',
+    identifier_formatted: 'IČO 23000050',
+  });
+
+  // Full DB integration: record page exposes soleTrader (when no org) + event year_end; person page sorts & pins end-year-only event
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-sole-trader-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE persons (id TEXT PRIMARY KEY, slug TEXT, given_name TEXT, surname TEXT, maiden_surname TEXT, full_name TEXT, sex TEXT, notes TEXT, privacy TEXT DEFAULT 'default', external_ids_json TEXT DEFAULT '{}', extra_json TEXT DEFAULT '{}', living_override INTEGER);
+      CREATE TABLE person_legacy_ids (person_id TEXT, legacy_id TEXT);
+      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 1, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 1, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT DEFAULT '');
+      CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE addresses (id TEXT PRIMARY KEY, place_id TEXT, label TEXT, house_number TEXT, lat REAL, lon REAL, precision TEXT, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE volumes (id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE records (id TEXT PRIMARY KEY, volume_id TEXT, scan TEXT DEFAULT '', kind TEXT, date_iso TEXT, date_text TEXT, year INTEGER, title TEXT, summary TEXT, url TEXT DEFAULT '', orig_lang TEXT DEFAULT '', orig_text TEXT DEFAULT '', translation_text TEXT DEFAULT '', boxes_json TEXT DEFAULT '[]', diffs_json TEXT DEFAULT '[]', extraction_state TEXT DEFAULT 'complete', reading_confidence TEXT DEFAULT '', reading_review TEXT DEFAULT '', reading_note TEXT DEFAULT '', cause_of_death_json TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE organizations (id TEXT PRIMARY KEY, slug TEXT, name TEXT, kind TEXT, seat_place_id TEXT, seat_address_id TEXT, from_year INTEGER, to_year INTEGER, url TEXT, summary TEXT, former_names_json TEXT DEFAULT '[]', identifiers_json TEXT DEFAULT '{}', sources_json TEXT DEFAULT '[]', sensitive_category TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE organization_identifiers (organization_id TEXT, scheme TEXT, code TEXT);
+      CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT DEFAULT 'accepted', date_iso TEXT, year INTEGER, year_end INTEGER, precision TEXT, orig_calendar TEXT, orig_date TEXT, place_id TEXT, address_id TEXT, occupation TEXT, detail TEXT, conflict_note TEXT, organization_id TEXT, organization_role TEXT);
+      CREATE TABLE event_participants (event_id TEXT, person_id TEXT, role TEXT, occupation TEXT, age_text TEXT);
+      CREATE TABLE event_evidence (event_id TEXT, record_id TEXT, confidence TEXT);
+      CREATE TABLE relationships (id TEXT PRIMARY KEY, from_person_id TEXT, to_person_id TEXT, kind TEXT, role TEXT, status TEXT DEFAULT 'accepted', proof_json TEXT DEFAULT '{}');
+      CREATE TABLE relationship_evidence (relationship_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob');
+      CREATE TABLE findings (id TEXT PRIMARY KEY, severity TEXT, code TEXT, entity_ids_json TEXT, message TEXT, status TEXT DEFAULT 'open');
+      CREATE TABLE documents (id TEXT PRIMARY KEY, caption TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE document_persons (document_id TEXT, person_id TEXT);
+      CREATE TABLE research_items (id TEXT PRIMARY KEY, public_flag INTEGER DEFAULT 0, public_title TEXT DEFAULT '', title TEXT DEFAULT '', status TEXT DEFAULT 'open', next_step TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE research_item_persons (item_id TEXT, person_id TEXT);
+      CREATE TABLE branches (id TEXT PRIMARY KEY, line_slug TEXT, slug TEXT, name TEXT, founder_ids_json TEXT DEFAULT '[]', relation_type TEXT DEFAULT '', description TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE person_records (person_id TEXT, record_id TEXT, role TEXT DEFAULT 'principal', confidence TEXT DEFAULT 'prob');
+
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"fr","site":{"features":{"organizations":true}},"living_policy":{"show_on_web":true},"url_policy":{"ancestor_prefix":"/personne/","relative_prefix":"/parent/","record_prefix":"/acte/","place_prefix":"/commune/","house_prefix":"/maison/","line_prefix":"/lignee/","organization_prefix":"/organisation/"}}');
+      INSERT INTO places VALUES ('pl_valbourg', 'Valbourg', 45.75, 4.85, '{}');
+      INSERT INTO volumes VALUES ('insee_sirene', 'INSEE', 'annuaire-entreprises.data.gouv.fr', 'Sirene', '', '{"kind":"database"}');
+      INSERT INTO persons (id, slug, given_name, surname, full_name, sex) VALUES ('I_JEAN', 'jean-martin', 'Jean', 'Martin', 'Jean Martin', 'M');
+      INSERT INTO person_computed (person_id, is_living, birth_year, death_year) VALUES ('I_JEAN', 0, 1930, 1995);
+      INSERT INTO records (id, volume_id, kind, title, summary, url, extra_json) VALUES (
+        'rec_sirene_1', 'insee_sirene', 'other',
+        'Jean Martin, boulangerie à Valbourg (radiée en 1984)',
+        'Entreprise individuelle radiée en 1984.',
+        'https://annuaire-entreprises.data.gouv.fr/entreprise/770000123',
+        '{"sole_trader":true,"kind":"entrepreneur_individuel","siren":"770000123","trade":"Boulangerie","to":"1984-06-15","source_dataset":"sirene"}'
+      );
+      INSERT INTO events (id, kind, date_iso, year, year_end, precision, place_id, detail) VALUES
+        ('ev_birth', 'birth', '1930-05-01', 1930, NULL, 'exact', 'pl_valbourg', ''),
+        ('ev_occ_end', 'occupation', NULL, NULL, 1984, 'unknown', 'pl_valbourg', 'Entreprise individuelle.'),
+        ('ev_death', 'death', '1995-02-10', 1995, NULL, 'exact', 'pl_valbourg', '');
+      INSERT INTO event_participants (event_id, person_id, role, occupation) VALUES
+        ('ev_birth', 'I_JEAN', 'principal', NULL),
+        ('ev_occ_end', 'I_JEAN', 'principal', 'Boulangerie'),
+        ('ev_death', 'I_JEAN', 'principal', NULL);
+      INSERT INTO event_evidence (event_id, record_id, confidence) VALUES
+        ('ev_occ_end', 'rec_sirene_1', 'prob');
+    `);
+  } finally {
+    db.close();
+  }
+
+  const recPage = getRecordPage('rec_sirene_1', dbPath);
+  assert.ok(recPage);
+  assert.equal(recPage.organizations.length, 0);
+  assert.deepEqual(recPage.soleTrader, {
+    trade: 'Boulangerie',
+    identifier_scheme: 'fr_siren',
+    identifier_code: '770000123',
+    identifier_formatted: 'SIREN 770 000 123',
+  });
+  assert.equal(recPage.events[0].year_end, 1984);
+
+  const prof = getPersonProfile('jean-martin', dbPath);
+  assert.ok(prof);
+  // Chronological order places end-year-only 1984 between 1930 birth and 1995 death
+  assert.deepEqual(prof.events.map((e) => e.id), ['ev_birth', 'ev_occ_end', 'ev_death']);
+  // Map point includes 1984
+  assert.deepEqual(prof.mapPoints[0].years, [1930, 1984, 1995]);
+});
+
 test('getRecordPage never falls back to volume portal home page and labels INSEE national list honestly', async (t) => {
   const { getRecordPage } = await import('../src/lib/db.ts');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-rec-url-'));

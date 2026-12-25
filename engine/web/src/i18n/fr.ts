@@ -204,9 +204,12 @@ export const fr: Dictionary = {
     mapCaptionPlace: 'Coordonnées du siège d’après la commune',
     emptyList: 'Aucune organisation enregistrée pour le moment.',
     sinceYear: 'depuis {year}',
+    untilYear: 'jusqu’en {year}',
     closedYear: 'fermée en {year}',
     closedBadge: 'fermée',
     inLiquidationBadge: 'en liquidation',
+    soleTraderRowLabel: 'Entreprise',
+    soleTraderOwnName: 'à son nom propre, sans société',
   },
   record: {
     headingAll: 'Actes et registres',

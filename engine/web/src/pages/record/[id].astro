@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig, getRecordPage, listStaticSlugs } from '../../lib/db.ts';
 import { readingBadge } from '../../lib/readingBadge.ts';
-import { formatRecordDate, isDatabaseVolume } from '../../lib/personLabels.ts';
+import { formatPersonEventDate, formatRecordDate, isDatabaseVolume } from '../../lib/personLabels.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -88,6 +88,18 @@ const fmtAge = (ageText: string | null | undefined) => {
                   <a href={org.url}>{org.name}</a>
                 </>
               ))}
+            </td>
+          </tr>
+        )}
+        {data.soleTrader && (
+          <tr>
+            <th>{t.organization.soleTraderRowLabel}</th>
+            <td>
+              {[
+                t.organization.soleTraderOwnName,
+                data.soleTrader.trade,
+                data.soleTrader.identifier_formatted,
+              ].filter(Boolean).join(' · ')}
             </td>
           </tr>
         )}
@@ -194,7 +206,7 @@ const fmtAge = (ageText: string | null | undefined) => {
         {data.events.map((ev: any) => (
           <li>
             <div class="ev-head">
-              <span class="ev-date">{formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—'}</span>
+              <span class="ev-date">{formatPersonEventDate(ev, false, t)}</span>
               <b>{t.eventKinds[ev.kind] ?? ev.kind}</b>
               {ev.place_name && <span>{ev.place_name}</span>}
               {ev.address_url && ev.address_label && <a href={ev.address_url}>{ev.address_label}</a>}
