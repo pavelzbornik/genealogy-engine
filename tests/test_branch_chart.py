@@ -287,6 +287,26 @@ def test_a_sheet_with_its_own_list_names_at_least_as_many(family, layout):
     assert len(plain.named) <= len(thorough.named)
 
 
+def test_only_a_sheet_with_its_own_list_places_names_thoroughly(family, monkeypatch):
+    from engine.core import branch_names
+
+    asked, place = {}, branch_names.place
+
+    def spied(*args, **how):
+        found = place(*args, **how)
+        if how.get("branches"):
+            found = found[9:]                       # tidier lines that cost names
+        asked[how.get("retry", False), bool(how.get("branches"))] = len(found)
+        return found
+    monkeypatch.setattr(branch_names, "place", spied)
+    lay(family, "poster")
+    assert set(asked) == {(False, False)}
+    asked.clear()
+    full = lay(family, "poster", separate_list=True)
+    assert set(asked) == {(True, False), (True, True)}
+    assert len(full.named) == asked[True, False] > asked[True, True]
+
+
 def test_the_separate_list_takes_as_many_pages_as_it_needs(family, monkeypatch):
     from dataclasses import replace
 

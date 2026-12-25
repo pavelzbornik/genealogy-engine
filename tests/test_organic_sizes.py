@@ -128,6 +128,20 @@ def test_a_small_family_grows_and_its_title_does_not(tmp_path, monkeypatch, shap
     assert max(t.size_pt for t in grown.pages[0].texts if t.y < 60) == pytest.approx(title, rel=.02)
 
 
+def test_growing_is_given_up_early(full, monkeypatch):
+    """A dense tree must not try every arrangement at a size it cannot have."""
+    tried, attempt = [], organic_chart._Attempt
+
+    def counted(*args, **kwargs):
+        made = attempt(*args, **kwargs)
+        tried.append((made.fmt.width, len(made.unnamed)))
+        return made
+    monkeypatch.setattr(organic_chart, "_Attempt", counted)
+    couple(*full, "wings", "a1")
+    failed = [width for width, unnamed in tried if unnamed and width == tried[-1][0]]
+    assert 0 < len(failed) <= 6
+
+
 def test_growing_never_costs_a_generation(full, monkeypatch):
     con, person = full
     grown = couple(con, person, "wings", "poster")

@@ -586,11 +586,12 @@ def _missing(sheet: _Attempt) -> int:
     return len(sheet.unnamed)
 
 
-def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, patient: bool) -> Optional[_Attempt]:
+def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, patient: bool,
+         attempts: Optional[int] = None) -> Optional[_Attempt]:
     """The first attempt with every name, or None. Unless `patient`, a depth far from fitting is given up at once.
     Whoever found no place most often chooses first in the next one."""
     left_out: Counter = Counter()
-    for n, tune in enumerate(tunes(bool(family.down and family.down.kids))):
+    for n, tune in enumerate(tunes(bool(family.down and family.down.kids))[:attempts]):
         try:
             sheet = _Attempt(family, fmt, theme, shape, tune, left_out)
         except Fit:
@@ -811,7 +812,7 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
             continue
         for growth in _GROWTH[1:] if kind == "couple" and layout != "page" else ():
             larger, larger_scale = _format(layout, growth)
-            grown = _fit(family, larger, theme, shape, patient=False)
+            grown = _fit(family, larger, theme, shape, patient=False, attempts=6)
             if grown is None:
                 break
             made, fmt, scale = grown, larger, larger_scale

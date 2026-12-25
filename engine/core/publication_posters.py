@@ -301,7 +301,8 @@ def set_couple_poster_size(path: Any, out_dir: Any, size: str, style: Optional[s
     out = Path(out_dir).resolve()
     report = _report(out)
     settings = report["settings"]
-    style = style or settings.get("poster_style") or "cards"
+    if style is None:
+        style = settings.get("poster_style") or "cards"
     if style not in POSTER_STYLES:
         raise ValueError(f"A couple poster is one of: {', '.join(POSTER_STYLES)}.")
     if not any(f["role"] == "poster" for f in report["files"]) or settings["anchor"] is None:

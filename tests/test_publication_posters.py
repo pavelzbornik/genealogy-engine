@@ -456,6 +456,8 @@ def test_an_unknown_style_is_a_mistake(ged, couple_proof, tmp_path):
     with pytest.raises(ValueError, match="cards, wings, tree"):
         set_couple_poster_size(ged, out, "a1", style="time")
     with pytest.raises(ValueError, match="cards, wings, tree"):
+        set_couple_poster_size(ged, out, "a1", style="")
+    with pytest.raises(ValueError, match="cards, wings, tree"):
         build_proof(ged, tmp_path / "x", {"poster_style": "boxed"})
     assert _hashes(out) == before
 
@@ -504,11 +506,12 @@ def test_a_proof_made_from_a_folder_is_refused_and_not_a_crash(tmp_path, couple_
         assert refused.value.reason == "another_input"
 
 
-def test_the_size_stays_when_the_engine_builds_again(ged, couple_proof, tmp_path):
+def test_size_and_style_stay_when_the_engine_builds_again(ged, couple_proof, tmp_path):
     out, _ = couple_proof
-    set_couple_poster_size(ged, out, "a2")
+    set_couple_poster_size(ged, out, "a2", style="tree")
     saved = json.loads((out / "publish.json").read_text(encoding="utf-8"))
-    assert _poster(build_proof(ged, tmp_path / "again", saved["settings"]))["size"] == "a2"
+    again = _poster(build_proof(ged, tmp_path / "again", saved["settings"]))
+    assert (again["size"], again["style"]) == ("a2", "tree")
 
 
 def test_both_posters_can_change_without_touching_each_other(ged, couple_proof):

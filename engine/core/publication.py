@@ -299,9 +299,9 @@ SETTINGS_FORMAT = "genealogy-publish-settings"
 # the chart's own tests, map them to codes a host can rely on. Anything else is "chart_note".
 CHART_WARNINGS = (("small part of the poster", "poster_underfilled"), ("requested generations", "generations_limited"),
                   ("Compact cards", "compact_cards"), ("partner is withheld", "partner_withheld"))
-# The size an owner chooses for a poster, and the charts' own name for that paper.
 # The styles of the couple poster and the couple chart's name for each.
 POSTER_STYLES = {"cards": "boxed", "wings": "wings", "tree": "tree"}
+# The size an owner chooses for a poster, and the charts' own name for that paper.
 POSTER_SIZES = {"a3": "a3", "a2": "a2", "50x70": "poster", "a1": "a1", "a0": "a0"}
 REPRODUCIBLE_EPOCH = "946684800"   # 2000-01-01; any fixed value makes repeated builds byte-identical
 
@@ -453,7 +453,8 @@ def chart_warning_codes(chart_report: Dict[str, Any]) -> List[str]:
         codes = [next((code for phrase, code in CHART_WARNINGS if phrase in str(note)), "chart_note")
                  for note in chart_report.get("warnings") or []]
     drawn, wanted = chart_report.get("generations"), chart_report.get("requested_generations")
-    recorded = [v for v in (chart_report.get("recorded_generations") or {}).values() if isinstance(v, int)]
+    recorded = [v for side, v in (chart_report.get("recorded_generations") or {}).items()
+                if side != "descendants" and isinstance(v, int)]
     if isinstance(drawn, int) and isinstance(wanted, int) and drawn < min([wanted] + ([max(recorded)] if recorded else [])):
         codes.append("generations_limited")
     return list(dict.fromkeys(codes))

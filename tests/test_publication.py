@@ -506,6 +506,12 @@ def _poster(report):
     return next(layout for layout in report["layouts"] if layout["id"] == "poster")
 
 
+def test_children_do_not_count_as_ancestor_generations_left_out():
+    report = {"generations": 0, "requested_generations": 7, "recorded_generations": {"a": 0, "b": 0, "descendants": 2}}
+    assert publication.chart_warning_codes(report) == []
+    assert publication.chart_warning_codes({**report, "recorded_generations": {"a": 3}}) == ["generations_limited"]
+
+
 def test_a_poster_that_states_a_shared_rendering_is_clear(tmp_path, fake_renderer, monkeypatch):
     chart = _FakeChart(_STATED)
     monkeypatch.setattr(publication, "_couple_chart", lambda: chart)
