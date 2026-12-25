@@ -537,6 +537,7 @@ def test_cz_dataset_allowlist_political_party_stems_and_municipality_cleaning(tm
     assert cz_clean_municipality("110 00 Praha 1, Hlavní 12") == "Praha"
     assert cz_clean_municipality("Praha 4 - Nusle, Na Návsi 10/2") == "Praha"
     assert cz_clean_municipality("Lípa 42") == "Lípa"
+    assert cz_clean_municipality(", ,") == ""
 
     # I3: political party is hard-rejected (never turned into a private record); udhpsh volume is private
     ws = _make_workspace(tmp_path, country="CZ", locale="cs")

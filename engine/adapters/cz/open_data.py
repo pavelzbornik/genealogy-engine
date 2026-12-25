@@ -181,6 +181,8 @@ def _clean_municipality(raw: Any) -> str:
         except Exception:
             pass
     parts = [p.strip() for p in s.split(",") if p.strip()]
+    if not parts:
+        return ""
     if len(parts) > 1:
         # Prefer segment carrying a Czech postal code (e.g. '110 00 Praha 1')
         for part in parts:
