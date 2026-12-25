@@ -897,8 +897,10 @@ def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: st
 
 
 def report_organic(con: sqlite3.Connection, sheet: Sheet, shape: str, audience: str, report: Dict[str, Any],
-                   name_living: bool, write: Callable[[Any], Dict[str, Optional[str]]]) -> Dict[str, Any]:
-    """Let `write` write the sheet, with the check a shared chart has to pass, and fill in the report."""
+                   name_living: bool, write: Callable[[Any], Dict[str, Optional[str]]],
+                   also_withheld: Sequence[Dict[str, Any]] = ()) -> Dict[str, Any]:
+    """Let `write` write the sheet, with the check a shared chart has to pass, and fill in the report. `also_withheld`
+    are people the check has to look for beyond those of this sheet."""
     from .chart_plate import clearance_check
     from .charts import _merge_people, _privacy
 
@@ -910,7 +912,8 @@ def report_organic(con: sqlite3.Connection, sheet: Sheet, shape: str, audience: 
     published = list(sheet.names)
     if selection.couple is not None:
         published += [name for unions in selection.couple.other_unions.values() for name, _, _ in unions]
-    check = clearance_check(withheld, published, selection.locale) if audience == "shared" else None
+    check = clearance_check(_merge_people(withheld, also_withheld), published, selection.locale) \
+        if audience == "shared" else None
     paths = write(check)
     recorded, extra, cycles = dict(selection.recorded), {}, list(getattr(chart, "cycles", []))
     if dchart is not None:

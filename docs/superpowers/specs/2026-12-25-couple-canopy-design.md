@@ -42,7 +42,8 @@ One straight row per generation with level names, centred under the couple. A de
 
 - An ancestor couple is marked only when the sheet reaches it on two or more lines. At the last generation drawn, nothing points beyond the sheet.
 - Both partners' shared ancestors and repeats inside one family are marked alike: a small circled number at every place. The couple is drawn in full once, at the place with the lowest number, as today. The other lines end there.
-- A list in the bottom left corner names each number and the generations at which it stands.
+- Two parents share a number only when they stand together at every place. Someone who married twice has a number of their own.
+- A list in the bottom left corner names each number and the generations at which it stands. When the corner is too low for all of them, the list says how many more there are and the report has them all.
 - When the partners share ancestors on the sheet, a panel in the bottom right corner shows how each partner descends from them, person by person. It holds up to three couples, the nearest first. A couple that a partner reaches only through another shared couple comes after the others. `--no-link-panel` leaves it out. When it has no room, the chart leaves it out and says so in `warnings`.
 - Nothing about repeated ancestors stands in the centre, and their lines are not drawn stronger.
 

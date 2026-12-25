@@ -14,7 +14,7 @@ import math
 import os
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from .book_model import strings_for
@@ -41,7 +41,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
     "en": {
         "over_1": "Their ancestors, {n} generation", "over_5": "Their ancestors over {n} generations",
         "repeated": "Repeated ancestors", "same": "same number, same ancestors", "pair": "{a} and {b}",
-        "at": "generation {where}", "and": " and ", "link": "How {a} and {b} are related",
+        "at": "generation {where}", "a": "on the left", "b": "on the right", "and": " and ", "link": "How {a} and {b} are related",
         "link_noname": "Ancestors in common", "more": "and {n} more",
         "open": "Open dot: not known.", "numbers": "A circled number marks ancestors reached on several lines.",
         "generations": "Generations", "people": "{n} people", "names": "names from {pt} pt",
@@ -50,7 +50,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
     "cs": {
         "over_1": "Jejich předkové, {n} generace", "over_5": "Jejich předkové, počet generací: {n}",
         "repeated": "Opakovaní předkové", "same": "stejné číslo, stejní předkové", "pair": "{a} a {b}",
-        "at": "generace {where}", "and": " a ", "link": "Společní předkové: {a} a {b}",
+        "at": "generace {where}", "a": "vlevo", "b": "vpravo", "and": " a ", "link": "Společní předkové: {a} a {b}",
         "link_noname": "Společní předkové", "more": "a další: {n}",
         "open": "Prázdná tečka: osoba není známa.",
         "numbers": "Číslo v kroužku označuje předky, ke kterým vede více linií.",
@@ -60,7 +60,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
     "fr": {
         "over_1": "Leurs ancêtres connus sur {n} génération", "over_5": "Leurs ancêtres connus sur {n} générations",
         "repeated": "Implexes", "same": "même numéro, mêmes ancêtres", "pair": "{a} et {b}",
-        "at": "génération {where}", "and": " et ", "link": "Le lien entre {a} et {b}",
+        "at": "génération {where}", "a": "à gauche", "b": "à droite", "and": " et ", "link": "Le lien entre {a} et {b}",
         "link_noname": "Ancêtres communs", "more": "et {n} autres",
         "open": "Point vide\u00a0: personne inconnue.",
         "numbers": "Un numéro entouré marque des ancêtres atteints par plusieurs lignes.",
@@ -75,11 +75,10 @@ def strings(locale: str) -> Dict[str, str]:
 
 
 class _People(_Selection):
-    """The people of the organic couple chart, with notes for circled numbers."""
+    """The people of the organic couple chart. The sheet explains its circled numbers itself."""
 
     def repeat_notes(self, kinds: Set[str], build: Any) -> List[str]:
-        s = strings(self.locale)
-        return ([s["open"]] if "unknown" in kinds else []) + ([s["numbers"]] if "repeat" in kinds else [])
+        return [strings(self.locale)["open"]] if "unknown" in kinds else []
 
 
 # Ancestors reached on several lines ------------------------------------------------------------------------------
@@ -92,6 +91,13 @@ class Repeated:
     people: List[str]                       # the father first
     names: List[str]
     places: List[Tuple[str, int, int]]      # side, generation and chart position of each place, the nearest first
+
+
+def with_names(cards: Sequence[Card]) -> List[Card]:
+    """The cards by position. A repeat of a partner takes the name from the partner's card."""
+    first = {c.number: c for c in cards if c.kind == "partner" and c.number is not None}
+    return [replace(c, name=first[c.repeat_of].name) if c.kind == "repeat" and c.repeat_of in first else c
+            for c in cards if c.pos]
 
 
 def persons(cards: Sequence[Card]) -> Dict[int, str]:
@@ -108,14 +114,14 @@ def repeated_ancestors(cards: Sequence[Card], hidden: Callable[[Optional[str]], 
         if c.kind in ("person", "repeat") and c.pos in who and not hidden(who[c.pos]):
             by_person.setdefault(who[c.pos], []).append(c)
     several = {p: found for p, found in by_person.items() if len(found) > 1}
+    # Two parents share an entry only when they stand together everywhere: one of them may have married again.
+    children = {p: frozenset(c.pos // 2 for c in found) for p, found in several.items()}
     at = {c.pos: p for p, found in several.items() for c in found}
-    group: Dict[str, Set[str]] = {p: {p} for p in several}
+    group = {p: {p} for p in several}
     for pos, p in at.items():
         mate = at.get(pos ^ 1)
-        if mate and group[mate] is not group[p]:
-            merged = group[p] | group[mate]
-            for q in merged:
-                group[q] = merged
+        if mate and children[mate] == children[p]:
+            group[p].add(mate)
     out, done = [], set()
     for p in sorted(several, key=lambda q: min((c.gen, c.pos) for c in several[q])):
         if p in done:
@@ -134,10 +140,11 @@ def shared_by_both(repeated: Sequence[Repeated]) -> List[Repeated]:
     both = [r for r in repeated if {side for side, _, _ in r.places} == {"a", "b"}]
 
     def through_another(r: Repeated) -> bool:
-        others = {pos // 2 for o in both if o is not r for _, _, pos in o.places}
+        others = {at for o in both if o is not r for _, _, pos in o.places
+                  for at in ((pos, pos ^ 1) if len(o.people) == 2 else (pos,))}
         for side in ("a", "b"):
             lines = []
-            for at in (pos // 4 for s, _, pos in r.places if s == side):
+            for at in (pos // 2 for s, _, pos in r.places if s == side):
                 line = set()
                 while at > 1:
                     line.add(at)
@@ -292,7 +299,7 @@ class _Canvas:
         self.fonts = _fonts(theme)
         self.sans, self.serif = family_for(self.fonts["sans"]), family_for(self.fonts["serif"])
         self.paper = get_theme(theme).css_vars.get("--paper", "#FBF9F5")
-        self.cards = {c.pos: c for c in (people.couple.partner_a, people.couple.partner_b, *cards) if c.pos}
+        self.cards = {c.pos: c for c in with_names([people.couple.partner_a, people.couple.partner_b, *cards])}
         self.repeated = repeated_ancestors(cards, self.hidden)
         self.who = persons(list(self.cards.values()))
         self.numbered = {p: r.number for r in self.repeated for p in r.people}
@@ -310,21 +317,7 @@ class _Canvas:
         bottom = self.notes()
         self.area = Box(self.safe.x, self.safe.y, self.safe.w, bottom - self.safe.y)
         self.room = Room(Box(self.safe.x, self.safe.y, self.safe.w, bottom - self.safe.y), max(6.0, 14 * self.k))
-        # The corners decide how wide the descendants may be, so they come first.
-        corner, panel = self.list_rows(), self.panel_rows() if link_panel else None
-        if not link_panel and self.links():
-            self.link_panel = False
-        for shown in ((panel, None) if panel is not None else (None,)):
-            span = (self.area.x + (corner[0] + 8 * self.k if corner else 0),
-                    self.area.right - (shown[0] + 8 * self.k if shown else 0))
-            self.got = arrange(family.up, family.down, up, self.area, self.k, span)
-            if self.corners(corner, shown):
-                break
-            if shown is None:
-                raise _DoesNotFit
-            self.warnings.append("The panel that shows how the partners are related has no room on this sheet.")
-        if panel is not None:
-            self.link_panel = shown is not None
+        self.corners(link_panel)
         self.draw_branches()
         self.title()
         self.couple()
@@ -379,7 +372,8 @@ class _Canvas:
         """The notes at the foot; returns where the drawing ends."""
         size = max(self.floor, 11 * self.k)
         lines: List[str] = []
-        for note in (self.family.caption, *self.family.notes):
+        numbers = [self.s["numbers"]] if self.repeated else []
+        for note in (self.family.caption, *numbers, *self.family.notes):
             lines += wrap(note, self.sans, size, self.safe.w, max_lines=6) or [note]
         lh = line_height_mm(size)
         y = top = self.safe.bottom - lh * len(lines)
@@ -412,29 +406,21 @@ class _Canvas:
 
     def where(self, r: Repeated) -> str:
         out = []
-        for side, card in (("a", self.people.couple.partner_a), ("b", self.people.couple.partner_b)):
+        for side, pid in zip(("a", "b"), self.people.roots):
             gens = sorted({g for s, g, _ in r.places if s == side})
             if gens:
-                pid = self.people.roots[0 if side == "a" else 1]
-                name = self.people.given(pid) or card.name
-                out.append(f"{name} " + self.s["and"].join(map(str, gens)))
+                out.append(f"{self.people.given(pid) or self.s[side]} " + self.s["and"].join(map(str, gens)))
         return self.s["at"].format(where=" \u00b7 ".join(out))
 
-    def list_rows(self) -> Optional[Tuple[float, float, List[Any]]]:
-        """Width, height and rows of the list of repeated ancestors."""
-        if not self.repeated:
-            return None
+    def list_rows(self, most: int) -> Tuple[float, float, List[Any]]:
+        """Width, height and rows of the list of repeated ancestors, with at most `most` of them."""
         size, head = max(self.floor, 9.5 * self.k), max(self.floor * 1.3, 24 * self.k)
-        rows: List[Any] = [(None, [_Row(self.s["repeated"], head, _INK, font="serif"), _Row(self.s["same"], self.floor)])]
-        room = self.height * .27
-        lh = line_height_mm(size, 1.0) * 1.04 + line_height_mm(self.floor, 1.0) * 1.35
-        most = max(1, int((room - 2 * line_height_mm(head)) / lh))
-        shown = self.repeated if len(self.repeated) <= most else self.repeated[:most - 1]
-        rows += [(r.number, [_Row(self.pair(r), size, "ink"), _Row(self.where(r), self.floor)]) for r in shown]
-        if len(shown) < len(self.repeated):
-            left = len(self.repeated) - len(shown)
-            rows.append((None, [_Row(self.s["more"].format(n=left), size)]))
-            self.warnings.append(f"The list on the sheet leaves out {left} repeated ancestors. The report has them all.")
+        rows: List[Any] = [(None, [_Row(self.s["repeated"], head, _INK, font="serif"),
+                                   _Row(self.s["same"], self.floor)])]
+        rows += [(r.number, [_Row(self.pair(r), size, "ink"), _Row(self.where(r), self.floor)])
+                 for r in self.repeated[:most]]
+        if most < len(self.repeated):
+            rows.append((None, [_Row(self.s["more"].format(n=len(self.repeated) - most), size)]))
         width = max(self.measure(r.text, r.size, r.style, r.font) for _, found in rows for r in found)
         height = sum(sum(line_height_mm(r.size, 1.0) * 1.04 for r in found) + line_height_mm(self.floor, 1.0) * .35
                      for _, found in rows)
@@ -454,8 +440,7 @@ class _Canvas:
                     line, at = [], pos // 2
                     while at >= 2:
                         card = self.cards.get(at)
-                        if card is None or card.kind not in ("person", "partner", "withheld") or \
-                                self.people.shared and self.hidden(card.person_id):
+                        if card is None or card.kind not in ("person", "partner"):
                             break
                         line.append((card.name, self.group(at)))
                         at //= 2
@@ -493,25 +478,45 @@ class _Canvas:
         height = line_height_mm(head, 1.0) * 1.25 + line_height_mm(name, 1.0) * 1.04 * names + lh * (steps + .5)
         return width, height, (title, head, columns, name, size, steps, lh, names, gap)
 
-    def corners(self, listed: Any, panel: Any) -> bool:
-        """Draw the list and the panel into the bottom corners when both are free of branches."""
-        boxes = []
-        if listed:
-            boxes.append(Box(self.area.x, self.area.bottom - listed[1], listed[0], listed[1]))
+    def corners(self, link_panel: bool) -> None:
+        """Place everybody, with the list and the panel in the bottom corners. The corners decide how wide the
+        descendants may be. The panel goes first when there is no room, then the end of the list."""
+        area, gap = self.area, 8 * self.k
+        panel = self.panel_rows()
+        total = len(self.repeated)
+        sizes = sorted({total, *(n for n in (24, 16, 12, 9, 6, 4, 3, 2, 1) if n < total)}, reverse=True)
+        for most, shown in ((n, p) for n in sizes for p in ((panel, None) if panel and link_panel else (None,))):
+            listed = self.list_rows(most) if total else None
+            span = area.x + (listed[0] + gap if listed else 0), area.right - (shown[0] + gap if shown else 0)
+            self.got = arrange(self.family.up, self.family.down, self.up, area, self.k, span,
+                               self.mark() if total else 0.0)
+            left = Box(area.x, area.bottom - listed[1], listed[0], listed[1]) if listed else None
+            right = Box(area.right - shown[0], area.bottom - shown[1], shown[0], shown[1]) if shown else None
+            if self.open(left) and self.open(right) and not (left and right and right.x < left.right):
+                break
+        else:
+            raise _DoesNotFit
+        if left and listed:
+            self.draw_list(left, listed[2])
+        if right and shown:
+            self.draw_panel(right, shown[2])
         if panel:
-            boxes.append(Box(self.area.right - panel[0], self.area.bottom - panel[1], panel[0], panel[1]))
-        for n, b in enumerate(boxes):
-            if b.w > self.area.w * .45 or n and b.x < boxes[0].right:
-                return False
-            gap = 3 * self.k
-            for curve in self.got.curves:
-                if any(b.x - gap < x < b.right + gap and b.y - gap < y < b.bottom + gap for x, y in curve.sample(16)):
-                    return False
-        if listed:
-            self.draw_list(boxes[0], listed[2])
-        if panel:
-            self.draw_panel(boxes[-1], panel[2])
-        return True
+            self.link_panel = shown is not None
+            if link_panel and shown is None:
+                self.warnings.append("The panel that shows how the partners are related has no room on this sheet.")
+        if most < total:
+            self.warnings.append(f"The list on the sheet leaves out {total - most} repeated ancestors. The report has "
+                                 "them all.")
+
+    def open(self, box: Optional[Box]) -> bool:
+        """Whether a corner is free of branches."""
+        if box is None:
+            return True
+        if box.w > self.area.w * .45 or box.y < self.area.y:
+            return False
+        gap = 3 * self.k
+        return not any(box.x - gap < x < box.right + gap and box.y - gap < y < box.bottom + gap
+                       for curve in self.got.curves for x, y in curve.sample(16))
 
     def draw_list(self, box: Box, rows: Sequence[Any]) -> None:
         y, r = box.y, self.mark()
@@ -540,7 +545,9 @@ class _Canvas:
                     if i + 1 < len(line):
                         self.lines.append(Line([(left, cy), (left, cy + step)], self.tint(line[i][1]),
                                                .3 * r0 / PT_MM))
+                        self.room.take_line([(left, cy), (left, cy + step)], dot)
                     self.dots.append((left, cy, dot, _COLORS[group]))
+                    self.room.take_point(left, cy, dot, True)
                     h = line_height_mm(size, 1.0)
                     self.put(self.level([_Row(text, size, self.dark(group),
                                               "bold" if i + 1 == len(line) else "regular")], left + 1.1 * r0, cy - h / 2, 0))
@@ -655,26 +662,28 @@ class _Canvas:
                 cards.setdefault(f"d{card.number}", card)
         nodes = [n for n in down.walk() if n is not down]
         for factor in (1.0, .9, .8, .7, .6, .5):
-            plan: List[List[Tuple[_Row, Block]]] = []
+            plan: List[Tuple[Any, List[Tuple[_Row, Block]], bool]] = []
             taken = Room(self.room.area, self.room.cell)
             for node in sorted(nodes, key=lambda n: (n.gen, self.got.spots[n.id][0])):
                 entry = self.family.entries[node.id]
                 if entry.kind == "withheld" or not entry.texts:
                     continue
-                blocks = self.descendant(node, entry, cards.get(node.id), factor, taken)
-                if blocks is None:
+                found = self.descendant(node, entry, cards.get(node.id), factor, taken)
+                if found is None:
                     break
-                for _, b in blocks:
+                for _, b in found[0]:
                     taken.take(b)
-                plan.append(blocks)
+                plan.append((entry, *found))
             else:
-                for blocks in plan:
+                for entry, blocks, partner in plan:
+                    entry.printed = partner
                     self.put(blocks, halo=True)
                 return
         raise _DoesNotFit
 
     def descendant(self, node: Node, entry: Any, card: Optional[DCard], factor: float,
-                   taken: Room) -> Optional[List[Tuple[_Row, Block]]]:
+                   taken: Room) -> Optional[Tuple[List[Tuple[_Row, Block]], bool]]:
+        """The first free place for the name, and whether it says the partner's as well."""
         x, y = self.got.spots[node.id]
         r = self.radius[node.id] + 1.4 * self.k
         first = node.gen == 1
@@ -685,7 +694,7 @@ class _Canvas:
             given = name
         else:
             name, years = card.name, recorded(card.years, self.died)
-            years += f" \u00b7 {card.number}" if card.show_number else ""
+            years = " \u00b7 ".join(t for t in (years, card.number if card.show_number else "") if t)
             given, last = _split(name, card.surname)
         dates = [_Row(years, small)] if years else []
         found = []
@@ -711,9 +720,7 @@ class _Canvas:
         for branches in (True, False):
             for blocks, partner in found:
                 if self.fits(blocks, branches) and all(taken.free(b, False) for _, b in blocks):
-                    if partner:
-                        entry.printed = True
-                    return blocks
+                    return blocks, partner
         return None
 
     def parents(self) -> None:
@@ -746,6 +753,8 @@ class _Canvas:
                         if self.fits(blocks, branches):
                             self.put(blocks, halo=True)
                             self.parents_pt = min(self.parents_pt, size)
+                            if self.up == 1:
+                                self.least_pt = min(self.least_pt, size)
                             done = True
                             break
                     if done:
@@ -769,7 +778,7 @@ class _Canvas:
             if entry.kind in ("person", "repeat") and card is not None:
                 factor = {3: 1.4, 4: 1.2, 5: 1.08}.get(node.gen, 1.0)
                 if not self.along(node, card, curves[node.id],
-                                  min(max(top, self.floor), base * factor, max(self.floor, self.parents_pt))):
+                                  min(top, base * factor, max(self.floor, self.parents_pt))):
                     raise _DoesNotFit
             elif entry.kind == "unknown" and entry.texts:       # its open dot is explained, so the words may go
                 self.along(node, Card("unknown", "", 0, name=entry.texts[0][0]), curves[node.id], base, optional=True)
@@ -804,7 +813,7 @@ class _Canvas:
             whole, one, two = names
             for pt in sizes:
                 small = max(self.floor, pt * .88)
-                above, below = half + line_height_mm(pt, .86) / 2 + .12 * pt * PT_MM, 0.0
+                above = half + line_height_mm(pt, .86) / 2 + .12 * pt * PT_MM
                 below = -(half + line_height_mm(small, .86) / 2 + .12 * pt * PT_MM)
                 deep = -(half + line_height_mm(pt, .86) / 2 + .12 * pt * PT_MM)
                 kinds: List[Tuple[bool, List[Any]]] = []
@@ -1050,14 +1059,15 @@ def _render_preview(con: sqlite3.Connection, out_path: str, person: str, partner
             f.write(markup)
         return {"html": path, "pdf": None}
 
-    report_organic(con, opening, "canopy", audience, report, name_living, write)
+    report_organic(con, opening, "canopy", audience, report, name_living, write,
+                   [w for s, _ in sheets for w in s.descendants.withheld_people])
     opening.names = own
     report.update(_facts(opening))
     if name_living:                         # whoever opens the file sees every depth
         from .couple_chart import report_living
 
         report["warnings"] = [w for w in report["warnings"] if not w.endswith("Share it with the family only.")]
-        report_living(report, people.living({p for s, _ in sheets for p in s.shown}))
+        report_living(report, people.living({p for pair in sheets for s in pair if s is not None for p in s.shown}))
     report["previews"] = [{"generations": s.generations, "descendant_generations": s.descendant_generations,
                            "people_shown": len(s.shown), "repeated_ancestors": len(s.canvas.repeated),
                            "years_left_out": s.canvas.years_left_out, "names_pt": round(s.canvas.least_pt, 1),

@@ -124,6 +124,13 @@ def test_type_never_grows_outwards(tmp_path_factory, layout):
     assert max(along) <= max(sheet.canvas.parents_pt, sheet.canvas.floor) + 1e-6
 
 
+@pytest.mark.parametrize("layout,depth", [("a1", 7), ("poster", 7), ("a2", 6), ("a3", 5), ("page", 4)])
+def test_circled_numbers_at_the_edge_stay_on_the_sheet(wide, layout, depth):
+    sheet = layout_canopy(wide[1], wide[2], layout=layout, generations=depth, name_living=True)
+    assert sheet.canvas.repeated or depth < 4
+    assert_clean(sheet, PAPER[layout][1])
+
+
 def test_nine_generations_hold_six_hundred_people_quickly(wide):
     start = time.time()
     sheet = layout_canopy(wide[1], wide[2], layout="a0", generations=9, descendants=3, name_living=True)
@@ -197,13 +204,16 @@ def test_the_panel_names_everybody_between_the_partner_and_the_shared_couple(wid
 
 def test_a_couple_reached_through_another_shared_couple_comes_last():
     def couple(number, *places):
-        return Repeated(number, [], [], [(side, pos.bit_length() - 2, pos) for side, pos in places])
+        return Repeated(number, ["m", "f"], [], [(side, pos.bit_length() - 2, pos) for side, pos in places])
 
     near = couple(1, ("a", 0b10000), ("b", 0b11000))                        # the parents of 1000 and of 1100
     above = couple(2, ("a", 0b1011000), ("b", 0b1100000))                   # b reaches them through 110000's parents only
     far = couple(3, ("a", 0b10110100), ("b", 0b11110100))
     own = couple(4, ("a", 0b1011100), ("a", 0b1011010))
     assert [r.number for r in shared_by_both([near, above, far, own])] == [1, 3, 2]
+    father = Repeated(1, ["F"], ["Father"], [("a", 3, 0b10000), ("b", 3, 0b11000)])       # the mothers differ
+    mothers = Repeated(2, ["M", "N"], ["M", "N"], [("a", 4, 0b100010), ("b", 4, 0b110010)])
+    assert [r.number for r in shared_by_both([father, mothers, far])] == [1, 2, 3]
 
 
 def test_repeated_ancestors_are_not_drawn_stronger(wide):
@@ -212,6 +222,80 @@ def test_repeated_ancestors_are_not_drawn_stronger(wide):
     for curve, line in zip(sheet.canvas.got.curves, sheet.canvas.lines[-len(sheet.canvas.got.curves) - 1:]):
         by_group.setdefault(curve.group, set()).add(line.color)
     assert all(len(colors) == 1 for colors in by_group.values())
+
+
+def family(tmp_path, people, marriages):
+    """A small workspace. `people` maps a name to its sex and birth year, `marriages` lists (man, woman, children)."""
+    from engine.core.db import connect_db, default_db_path
+    from engine.core.import_gedcom import import_gedcom_to_workspace
+    from engine.core.scaffold import init_workspace
+
+    ids = {name: f"@I{i + 1}@" for i, name in enumerate(people)}
+    lines = ["0 HEAD", "1 GEDC", "2 VERS 5.5.1", "1 CHAR UTF-8"]
+    for name, (sex, born) in people.items():
+        given, _, surname = name.rpartition(" ")
+        lines += [f"0 {ids[name]} INDI", f"1 NAME {given} /{surname}/", f"1 SEX {sex}"]
+        lines += ["1 BIRT", f"2 DATE {born}", "1 DEAT", f"2 DATE {born + 60}"] if born else ["1 DEAT Y"]
+        lines += [f"1 FAMS @F{i}@" for i, m in enumerate(marriages, 1) if name in m[:2]]
+        lines += [f"1 FAMC @F{i}@" for i, m in enumerate(marriages, 1) if name in m[2]]
+    for i, (man, woman, children) in enumerate(marriages, 1):
+        lines += [f"0 @F{i}@ FAM", f"1 HUSB {ids[man]}", f"1 WIFE {ids[woman]}"] + [f"1 CHIL {ids[c]}" for c in children]
+    root, ged = tmp_path / "small", tmp_path / "small.ged"
+    init_workspace(str(root), project_id="small", name="Small", locale="en")
+    ged.write_text("\n".join(lines + ["0 TRLR"]) + "\n", encoding="utf-8")
+    import_gedcom_to_workspace(str(ged), str(root), root_person=next(iter(people)))
+    con = connect_db(default_db_path(str(root)))
+    return con, {n: con.execute("SELECT id FROM persons WHERE full_name = ?", (n,)).fetchone()[0] for n in people}
+
+
+def test_a_second_wife_is_not_credited_with_the_first_ones_children(tmp_path):
+    """Otto is an ancestor three times: twice with Ida, once with Vera."""
+    con, ids = family(tmp_path, {
+        "Paul Lind": ("M", 1880), "Anne Lind": ("F", 1882), "Karl Lind": ("M", 1850), "Rosa Lind": ("F", 1852),
+        "Emil Lind": ("M", 1855), "Mina Falk": ("F", 1857), "Otto Lind": ("M", 1820), "Ida Berg": ("F", 1822),
+        "Vera Dorn": ("F", 1828)},
+        [("Paul Lind", "Anne Lind", []), ("Karl Lind", "Rosa Lind", ["Paul Lind"]), ("Emil Lind", "Mina Falk", ["Anne Lind"]),
+         ("Otto Lind", "Ida Berg", ["Karl Lind", "Rosa Lind"]), ("Otto Lind", "Vera Dorn", ["Emil Lind"])])
+    sheet = layout_canopy(con, ids["Paul Lind"], ids["Anne Lind"], layout="a0")
+    con.close()
+    found = {tuple(r.names): {p[0] for p in r.places} for r in sheet.canvas.repeated}
+    assert found == {("Otto Lind",): {"a", "b"}, ("Ida Berg",): {"a"}}
+    assert [r.names for r, _ in sheet.canvas.links()] == [["Otto Lind"]]
+
+
+def test_a_partner_who_is_also_an_ancestor_keeps_the_name(tmp_path):
+    con, ids = family(tmp_path, {"Arthur Lind": ("M", 1800), "Clara Lind": ("F", 1830), "Mina Falk": ("F", 1805)},
+                      [("Arthur Lind", "Clara Lind", []), ("Arthur Lind", "Mina Falk", ["Clara Lind"])])
+    for audience in ("private", "shared"):
+        sheet = layout_canopy(con, ids["Arthur Lind"], ids["Clara Lind"], layout="a0", audience=audience)
+        assert words(sheet).count("Arthur") == 4 and "Protected" not in words(sheet)    # + footer
+        assert sheet.canvas.repeated == [] and STRINGS["en"]["numbers"] not in words(sheet)
+    con.close()
+
+
+def test_a_long_list_gives_way_before_the_depth_does(tmp_path):
+    """Sixteen couples repeat at the fifth generation and nobody stands below: the corner is low."""
+    people, marriages = {"Paul Lind": ("M", 1900), "Anne Lind": ("F", 1902)}, [("Paul Lind", "Anne Lind", [])]
+    row = ["Paul Lind", "Anne Lind"]
+    for level in range(1, 5):
+        above = []
+        for child in row:
+            n = len(people)
+            pair = f"Karl Num{n}", f"Rosa Num{n + 1}"
+            people[pair[0]], people[pair[1]] = ("M", 1900 - 28 * level), ("F", 1902 - 28 * level)
+            marriages.append((*pair, [child]))
+            above += pair
+        row = above
+    for i in range(16):
+        pair = f"Otto Top{i}", f"Ida Top{i}"
+        people[pair[0]], people[pair[1]] = ("M", 1750), ("F", 1752)
+        marriages.append((*pair, [row[i], row[i + 16]]))
+    con, ids = family(tmp_path, people, marriages)
+    sheet = layout_canopy(con, ids["Paul Lind"], ids["Anne Lind"], layout="a0", generations=5)
+    con.close()
+    assert_clean(sheet, 8.5)
+    assert len(sheet.canvas.repeated) == 16 and "and " in words(sheet)
+    assert any("leaves out" in w for w in sheet.warnings)
 
 
 # Dates and privacy -----------------------------------------------------------------------------------------------
@@ -256,6 +340,34 @@ def test_a_withheld_ancestor_takes_no_part_in_the_list_and_the_panel(tmp_path):
         assert after.canvas.link_panel is None
         assert not any(name in words(after) for name in shared.names)
     con.close()
+
+
+def test_withheld_people_are_in_neither_the_list_nor_the_panel_of_a_private_chart(wide):
+    sheet = layout_canopy(wide[1], wide[2], layout="a0", generations=7)        # both partners are living
+    texts = [t.text for t in sheet.pages[0].texts]
+    assert sheet.canvas.repeated and sheet.canvas.link_panel is None
+    assert "génération à gauche 6 · à droite 7" in texts
+    assert not any("vivante" in t for t in texts if t.startswith("génération"))
+
+
+def test_the_preview_counts_and_checks_everybody_at_every_depth(fr, tmp_path, monkeypatch):
+    """The check of a shared preview knows the people withheld at every depth, not only at the one it opens with."""
+    from engine.core import chart_plate
+
+    seen = []
+    real = chart_plate.clearance_check
+    monkeypatch.setattr(chart_plate, "clearance_check", lambda people, *a: seen.append(len(people)) or real(people, *a))
+    kw = dict(kind="couple", person=fr[2], variant="canopy", layout="a0", descendants=3, audience="shared")
+    render_chart(fr[1], fr[0], str(tmp_path / "p.html"), preview=True, **kw)
+    preview = seen.pop()
+    for depth in (3, 4):
+        render_chart(fr[1], fr[0], str(tmp_path / "o.html"), generations=depth, **kw)
+        assert seen.pop() <= preview
+
+
+def test_a_number_without_years_has_no_stray_dot(fr):
+    for sheet in (layout_canopy(fr[1], fr[2], layout="a0", descendants=3, name_living=True),):
+        assert not any(t.text.startswith("·") or t.text.startswith(" ·") for t in sheet.pages[0].texts)
 
 
 # Options and preview ---------------------------------------------------------------------------------------------

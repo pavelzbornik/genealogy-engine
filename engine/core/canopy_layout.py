@@ -70,9 +70,10 @@ def branch_width(ends: int, all_ends: int, k: float) -> float:
 
 
 def arrange(up: Node, down: Optional[Node], generations: int, area: Box, k: float,
-            span: Optional[Tuple[float, float]] = None) -> Canopy:
+            span: Optional[Tuple[float, float]] = None, dot: float = 0.0) -> Canopy:
     """Place everybody. `up` is the marriage without a dot, whose `kids` are the partners, and `down` holds the couple's
-    descendants. `k` is 1 on A0 and smaller on smaller paper. `span` limits the descendants to a part of the width."""
+    descendants. `k` is 1 on A0 and smaller on smaller paper. `span` limits the descendants to a part of the width,
+    and `dot` is the radius of the largest dot at the edge."""
     below = down is not None and bool(down.kids)
     sink = _sink(generations)
     share = .5 + .215 * sink if below else .72 + .1 * sink
@@ -86,8 +87,9 @@ def arrange(up: Node, down: Optional[Node], generations: int, area: Box, k: floa
     else:
         column, wide = 0.0, False
     sweep = math.radians((26 - 14 * sink) * (.3 if wide else 1.0))
-    low = min(430 * k, (area.bottom - cy - 4 * k) / math.sin(sweep))
-    got = Canopy(cx, cy, area.w / 2 - 3 * k, cy - area.y - 3 * k, low, column=column)
+    edge = max(3 * k, dot * 1.05)
+    low = min(430 * k, (area.bottom - cy - max(4 * k, edge)) / math.sin(sweep))
+    got = Canopy(cx, cy, area.w / 2 - edge, cy - area.y - edge, low, column=column)
 
     # Ancestors: an end near the centre needs a wider angle for the same room.
     need: Dict[str, float] = {}
