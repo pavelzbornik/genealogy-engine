@@ -1,7 +1,7 @@
 """Where everybody stands on the canopy, the couple chart for many generations.
 
 The couple sinks as generations are added, so that the ancestors get the room above it. They spread over the upper part
-of the sheet, one step outwards per generation, and each line gets its share of the outer edge by the number of its ends.
+of the sheet, one step outwards per generation. Each line gets its share of the outer edge by the number of its ends.
 Descendants stand in level rows below. Nothing here knows a name or reads the database.
 """
 from __future__ import annotations
@@ -80,10 +80,14 @@ def arrange(up: Node, down: Optional[Node], generations: int, area: Box, k: floa
     places = _places(down) if below and down is not None else {}
     start, end = span or (area.x, area.right)
     # A wide family below takes the room under the ancestors, who then stay higher.
-    wide = below and down is not None and min(max(COLUMN * k, _NARROW), (end - start) / places[down.id]) * places[down.id] > .55 * area.w
+    if below and down is not None:
+        column = min(max(COLUMN * k, _NARROW), (end - start) / places[down.id])
+        wide = column * places[down.id] > .55 * area.w
+    else:
+        column, wide = 0.0, False
     sweep = math.radians((26 - 14 * sink) * (.3 if wide else 1.0))
     low = min(430 * k, (area.bottom - cy - 4 * k) / math.sin(sweep))
-    got = Canopy(cx, cy, area.w / 2 - 3 * k, cy - area.y - 3 * k, low)
+    got = Canopy(cx, cy, area.w / 2 - 3 * k, cy - area.y - 3 * k, low, column=column)
 
     # Ancestors: an end near the centre needs a wider angle for the same room.
     need: Dict[str, float] = {}
@@ -159,7 +163,6 @@ def _rows(got: Canopy, down: Node, places: Dict[str, int], area: Box, k: float, 
     first = max(height * (.5 if depth == 1 else .36), under + 14 * k if under else 0.0)
     last = max(first, height * {1: .5, 2: .74, 3: .86}.get(depth, .88))
     levels = [0.0] + [first + (last - first) * i / max(1, depth - 1) for i in range(depth)]
-    got.column = min(max(COLUMN * k, _NARROW), (span[1] - span[0]) / places[down.id])
     width = got.column * places[down.id]
     left = min(max(got.cx - width / 2, span[0]), span[1] - width)
     todo = [(down, left, (got.cx, got.cy))]

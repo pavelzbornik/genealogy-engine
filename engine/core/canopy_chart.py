@@ -1,7 +1,7 @@
 """The canopy: a couple, up to nine generations of ancestors above them and rows of descendants below.
 
-`canopy_layout` places people. Selection, privacy and numbers come from `organic_chart`. Names run along the branches, so
-the sheet holds more people than the other organic variants. Everyone who may be named has a name: years give way
+`canopy_layout` places people. Selection, privacy and numbers come from `organic_chart`. Names run along the branches,
+so the sheet holds more people than the other organic variants. Everyone who may be named has a name: years give way
 first, then the size of the type, and at last the chart draws a generation less.
 
 An ancestor couple that the sheet reaches on several lines gets the same small number at every place, and a list in the
@@ -14,12 +14,12 @@ import math
 import os
 import re
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from .book_model import strings_for
 from .book_themes import get_theme
-from .canopy_layout import GAP, Canopy, arrange
+from .canopy_layout import arrange
 from .chart_plate import PLATE_FORMATS
 from .chart_text import PT_MM, family_for, line_height_mm, width_mm, wrap
 from .couple_chart import Card, ChartDoesNotFit
@@ -799,7 +799,8 @@ class _Canvas:
         while pt > self.floor:
             pt = max(self.floor, pt * .92)
             sizes.append(pt)
-        for names in ([(card.name, first, last)] + ([(f"{short} {last}", short, last)] if last and short != first else [])):
+        shorter = [(f"{short} {last}", short, last)] if last and short != first else []
+        for names in [(card.name, first, last), *shorter]:
             whole, one, two = names
             for pt in sizes:
                 small = max(self.floor, pt * .88)
@@ -812,7 +813,8 @@ class _Canvas:
                               (True, [row(f"{whole} {years}", pt, above, color, bold)]),
                               (True, [row(f"{whole} {years}", pt, deep, color, bold)])]
                     if two:
-                        kinds.append((True, [row(one, pt, above, color, bold), row(f"{two} {years}", pt, deep, color, bold)]))
+                        kinds.append((True, [row(one, pt, above, color, bold),
+                                             row(f"{two} {years}", pt, deep, color, bold)]))
                 bare = [[row(whole, pt, above, color, bold)], [row(whole, pt, deep, color, bold)]]
                 if two:
                     bare.append([row(one, pt, above, color, bold), row(two, pt, deep, color, bold)])
