@@ -13,7 +13,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .book_themes import get_theme
 from .chart_text import ellipsize, family_for, line_height_mm, width_mm, wrap
-from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings, children_label, generations_label
+from .couple_chart import (Card, ChartDoesNotFit, CoupleChart, chart_strings, children_label, generations_label,
+                           living_shown, privacy_notes)
 
 EPS = 0.01
 
@@ -463,8 +464,9 @@ class _Builder:
         out = [s["numbers_book"].format(prefix=chart.prefix) if chart.numbering == "book" else s["numbers_chart"]]
         if any(c.kind == "repeat" for c in chart.ancestors):
             out.append(s["repeat_note"])
-        if chart.privacy.get("withheld") and chart.audience != "shared":
-            out.append(s["privacy"])
+        if chart.audience != "shared":
+            out += privacy_notes(chart.locale, bool(chart.privacy.get("withheld")), chart.name_living,
+                                 bool(living_shown(chart, chart.cards()) or chart.living_spouses))
         cont = chart.continued
         if cont:
             refs = ", ".join(f"{self.ref(c['number'])} (+{c['more']})" for c in cont[:10])

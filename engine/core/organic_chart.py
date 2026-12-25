@@ -22,7 +22,7 @@ from .branch_names import Ask, Free
 from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, small_tree_warnings
 from .chart_text import PT_MM, family_for, line_height_mm, width_mm
 from .couple_chart import (Card, ChartDoesNotFit, _hidden_events, _Tree, build_couple_chart, chart_strings,
-                           children_label)
+                           children_label, privacy_notes, report_living)
 from .couple_layout import PAPER, Box, Line, Page, Sheet, _fonts
 from .couple_render import _mix
 from .descendant_layout import PlateChart, desc_strings
@@ -614,10 +614,13 @@ class _Selection:
     """Everybody the chart may draw, and the family it draws at a given depth."""
 
     def __init__(self, con: sqlite3.Connection, kind: str, person: str, partner: Optional[str], shape: str,
-                 generations: int, descendants: int, locale: Optional[str], audience: str, measure: bool = True):
-        self.con, self.kind, self.shape, self.measure = con, kind, shape, measure
+                 generations: int, descendants: int, locale: Optional[str], audience: str, measure: bool = True,
+                 name_living: bool = False):
+        self.con, self.kind, self.shape, self.measure, self.name_living = con, kind, shape, measure, name_living
         self.shared = audience == "shared"
-        self.tree = _Tree(con)
+        if self.shared and name_living:
+            raise ValueError("A shared chart never names living people.")
+        self.tree = _Tree(con, name_living)
         self.couple = None
         if kind != "bowtie" and partner is None:
             partner = choose_partner(self.tree, person, self.shared)
@@ -627,7 +630,7 @@ class _Selection:
         self.refuse_extremes(person, partner)
         if kind == "couple":
             chart: Any = build_couple_chart(con, person, partner, generations=generations, locale=locale,
-                                            audience=audience)
+                                            audience=audience, name_living=name_living)
             self.couple, self.roots = chart, list(chart.partner_ids)
             self.recorded: Dict[str, int] = dict(chart.recorded_generations)
         else:
@@ -661,8 +664,13 @@ class _Selection:
         if depth not in self.below:
             self.below[depth] = build_descendants(self.con, self.pair[0], self.pair[1], generations=depth,
                                                   locale=self.locale, audience=self.audience, keep_order=True,
-                                                  measure=self.measure)
+                                                  measure=self.measure, name_living=self.name_living)
         return self.below[depth]
+
+    def living(self, people: Set[str]) -> Set[str]:
+        """The living people among `people`, and the partners' other spouses, whom the sheet names."""
+        found = {p for p in people if self.tree.row(p) is not None} & self.tree.living
+        return found | (self.couple.living_spouses if self.couple is not None else set())
 
     def given(self, pid: Optional[str]) -> str:
         row = self.tree.row(pid)
@@ -789,8 +797,9 @@ class _Selection:
             if self.kind != "bowtie":
                 # Always, so that it does not tell whether anyone is.
                 out.append(branch_strings(self.locale)["shared"])
-        elif "withheld" in kinds:
-            out.append(cs["privacy"])
+        else:
+            named = {p.person_id for e in build.entries.values() for p in (e, *e.partners) if p.person_id}
+            out += privacy_notes(self.locale, "withheld" in kinds, self.name_living, bool(self.living(named)))
         beyond: Set[str] = set()
         # A shared sheet counts on from the people it draws at the edge. Counting through a slot it leaves out would tell
         # a living parent, whose ancestors may be named, from an unknown one.
@@ -815,14 +824,15 @@ def _depths(up: int, down: int, fixed: bool) -> List[Tuple[int, int]]:
 
 def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, partner: Optional[str] = None,
                    layout: str = "poster", generations: Optional[int] = None, descendants: Optional[int] = None,
-                   theme: Optional[str] = None, locale: Optional[str] = None, audience: str = "private") -> Sheet:
+                   theme: Optional[str] = None, locale: Optional[str] = None, audience: str = "private",
+                   name_living: bool = False) -> Sheet:
     """Lay one organic variant out at final size, as deep as every name has a place. An explicit `generations` that
     does not fit raises ChartDoesNotFit; the descendants then lose generations, as on the boxed charts."""
     want = generations or (5 if kind == "couple" and layout == "page" else _MOST[kind])
     want_down = descendants or (3 if kind == "family-bowtie" else 1)
     # The children alone say nothing about the depth below them, and measuring it walks the whole tree.
     selection = _Selection(con, kind, person, partner, shape, want, want_down, locale, audience,
-                           measure=kind != "couple" or descendants is not None)
+                           measure=kind != "couple" or descendants is not None, name_living=name_living)
     up, down = selection.depth_up, selection.depth_down
     fmt, scale = _format(layout)
     floor = f"{fmt.min_pt * scale:g}"
@@ -866,13 +876,15 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
 
 def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: str, partner: Optional[str],
                    layout: str, generations: Optional[int], descendants: Optional[int], shape: str, audience: str,
-                   theme: Optional[str], locale: Optional[str], report: Dict[str, Any]) -> Dict[str, Any]:
+                   theme: Optional[str], locale: Optional[str], report: Dict[str, Any],
+                   name_living: bool = False) -> Dict[str, Any]:
     """Lay out and write one organic variant, and fill in the catalogue's report."""
     from .chart_plate import clearance_check
     from .charts import _merge_people, _privacy
     from .couple_render import write_chart
 
-    sheet = layout_organic(con, kind, person, shape, partner, layout, generations, descendants, theme, locale, audience)
+    sheet = layout_organic(con, kind, person, shape, partner, layout, generations, descendants, theme, locale, audience,
+                           name_living)
     selection, dchart = sheet.selection, sheet.descendants
     chart = selection.chart
     withheld = _merge_people(chart.withheld_people, dchart.withheld_people if dchart is not None else [])
@@ -901,4 +913,6 @@ def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: st
                   "pdf": paths["pdf"]},
         "cycles": cycles,
     })
+    if name_living:
+        report_living(report, selection.living(sheet.shown))
     return report

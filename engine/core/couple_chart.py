@@ -205,6 +205,10 @@ class CoupleChart:
     withheld_people: List[Dict[str, Any]] = field(default_factory=list, repr=False)
     # The left and right partners' person ids, never printed (a withheld partner's card has no person_id).
     partner_ids: Tuple[str, str] = field(default=("", ""), repr=False)
+    # Living people the chart may name (`name_living`), and those among the partners' other spouses.
+    name_living: bool = False
+    living: Set[str] = field(default_factory=set, repr=False)
+    living_spouses: Set[str] = field(default_factory=set, repr=False)
 
     def cards(self) -> List[Card]:
         return [self.partner_a, self.partner_b] + self.ancestors + self.children
@@ -249,10 +253,12 @@ def _years(p: Dict[str, Any], t: Dict[str, str]) -> str:
 
 
 class _Tree:
-    """Relationships and person rows, read once."""
+    """Relationships and person rows, read once. With `name_living` a living person's row reads as publishable, and
+    `living` keeps their id; a restriction still withholds them."""
 
-    def __init__(self, con: sqlite3.Connection):
-        self.con = con
+    def __init__(self, con: sqlite3.Connection, name_living: bool = False):
+        self.con, self.name_living = con, name_living
+        self.living: Set[str] = set()
         self.parents: Dict[str, Dict[str, str]] = defaultdict(dict)
         self.children: Dict[str, Set[str]] = defaultdict(set)
         self.partners: Dict[str, Set[str]] = defaultdict(set)
@@ -292,7 +298,12 @@ class _Tree:
                 WHERE p.id = ?""", (pid,))
             cols = [d[0] for d in cur.description]
             r = cur.fetchone()
-            self._rows[pid] = dict(zip(cols, tuple(r))) if r else None
+            row = dict(zip(cols, tuple(r))) if r else None
+            if self.name_living and row is not None and row["is_living"]:
+                row["is_living"] = 0
+                if not is_restricted(row):
+                    self.living.add(pid)
+            self._rows[pid] = row
         return self._rows[pid]
 
     def ancestors(self, pid: str, skip_withheld: bool = False) -> Set[str]:
@@ -520,8 +531,11 @@ def walk_ancestors(tree: _Tree, seeds: Sequence[Tuple[int, str, str]], generatio
 
 
 def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optional[str] = None,
-                       generations: int = 6, locale: Optional[str] = None, audience: str = "private") -> CoupleChart:
+                       generations: int = 6, locale: Optional[str] = None, audience: str = "private",
+                       name_living: bool = False) -> CoupleChart:
     """Select the couple, their ancestors up to `generations` per side, and the children of their union."""
+    if name_living and audience == "shared":
+        raise ValueError("A shared chart never names living people.")
     if generations < 1:
         raise ValueError("generations must be at least 1")
     if audience not in AUDIENCES:
@@ -531,7 +545,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
     loc = (locale or str(cfg.get("locale") or "cs")).lower().split("-")[0]
     loc = loc if loc in LOCALE_STRINGS else "en"
     t, s = strings_for(loc), chart_strings(loc)
-    tree = _Tree(con)
+    tree = _Tree(con, name_living)
     if tree.row(partner_a) is None:
         raise ValueError(f"Unknown person {partner_a!r}")
     if partner_b is None:
@@ -618,6 +632,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
             continue
         children.append(person_card(r, "child", "", 0, 0))
     other_unions: Dict[str, List[Tuple[str, Optional[int], int]]] = {"a": [], "b": []}
+    living_spouses: Set[str] = set()
     for side, pid, other in (("a", partner_a, partner_b), ("b", partner_b, partner_a)):
         groups: Dict[Optional[str], int] = defaultdict(int)
         for kid in tree.children.get(pid, set()) - union_kids:
@@ -642,6 +657,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
                 entries.append((s["other_parent_unrecorded"], None, n))
                 continue
             count(prow)
+            living_spouses |= {prow["id"]} & tree.living
             hidden = is_withheld(prow) or is_withheld(rows[side])
             label = (t["living_person"] if prow["is_living"] else t.get("restricted_person", "")) \
                 if is_withheld(prow) else (_print_name(prow["full_name"]) or t["unknown_name"])
@@ -663,14 +679,15 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
         union_place=union_place, generations=generations,
         recorded_generations={"a": tree.depth(partner_a, shared), "b": tree.depth(partner_b, shared)},
         privacy=privacy, warnings=warnings, project_name=str(cfg.get("name") or ""), audience=audience,
-        withheld_people=withheld_people, partner_ids=(partner_a, partner_b),
+        withheld_people=withheld_people, partner_ids=(partner_a, partner_b), name_living=name_living,
+        living=tree.living, living_spouses=living_spouses,
     )
 
 
 def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, partner_a: str,
                         partner_b: Optional[str] = None, layout: str = "poster", generations: Optional[int] = None,
                         theme: Optional[str] = None, locale: Optional[str] = None,
-                        audience: str = "private") -> Dict[str, Any]:
+                        audience: str = "private", name_living: bool = False) -> Dict[str, Any]:
     """Build, lay out and write a couple chart. `out_path` ending in .pdf renders through WeasyPrint; anything
     else writes the HTML only. Returns a report for the author; an unsupported layout is reported, not raised."""
     report: Dict[str, Any] = {"report_version": REPORT_VERSION, "layout": layout, "unsupported": None, "path": None,
@@ -683,7 +700,8 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
     from .couple_render import write_chart
 
     requested = generations or {"spread": 4, "a1": 7, "a0": 7}.get(layout, 6)
-    chart = build_couple_chart(con, partner_a, partner_b, generations=requested, locale=locale, audience=audience)
+    chart = build_couple_chart(con, partner_a, partner_b, generations=requested, locale=locale, audience=audience,
+                               name_living=name_living)
     sheet = layout_chart(chart, layout, theme=theme, auto=generations is None)
     shown = sheet.chart
     check = None
@@ -711,7 +729,30 @@ def render_couple_chart(con: sqlite3.Connection, workspace_root: Any, out_path: 
         "print": {"trim_mm": list(sheet.trim_mm), "bleed_mm": sheet.bleed_mm, "pages": len(sheet.pages),
                   "pdf": paths["pdf"]},
     })
+    if name_living:
+        report_living(report, living_shown(shown, shown.cards()) | shown.living_spouses)
     return report
+
+
+def living_shown(chart: Any, cards: Iterable[Any]) -> Set[str]:
+    """The living people among `cards` whom a `name_living` chart names."""
+    return {c.person_id for c in cards if c is not None and c.person_id} & chart.living
+
+
+def report_living(report: Dict[str, Any], people: Set[str]) -> None:
+    report["living_named"] = n = len(people)
+    if n:
+        report["warnings"] = [*report["warnings"], f"The sheet names {n} living {'person' if n == 1 else 'people'}. "
+                                                   "Share it with the family only."]
+
+
+def privacy_notes(locale: str, withheld: bool, name_living: bool, living: bool) -> List[str]:
+    """What the footer of a private chart says about people without a name and about living people with one."""
+    from .branch_chart import strings as branch_strings
+
+    t = branch_strings(locale)
+    notes = [t["protected"] if name_living else chart_strings(locale)["privacy"]] if withheld else []
+    return notes + ([t["living"]] if living else [])
 
 
 def _clearance(chart: CoupleChart, loc_strings):

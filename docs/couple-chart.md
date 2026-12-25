@@ -65,6 +65,8 @@ An event the source restricted, such as a birth marked `RESN` in GEDCOM, reads a
 
 Withheld children are never drawn or counted on the artwork. The children's heading says "Children named on this chart", so readers don't take the list as complete. An unnamed-parent flag shows as a hatched "father not named" slot only under the fan chart's 100-year rule.
 
+`--name-living` names living people on a private couple chart, in every style and with or without `--descendants`. It works as on the [branch tree](#branch-tree): protected people stay unnamed, the footer says that the sheet is for the family only, and the option cannot be combined with `--shared`. The report then has `living_named`, the number of living people named.
+
 Review the chart before sharing it, as you would a book.
 
 ## Print files
@@ -76,7 +78,11 @@ Review the chart before sharing it, as you would a book.
 | `spread` | 210 × 297 mm per page | 3 mm | 2, a left and a right page | 13 mm outside, 14 mm each side of the fold |
 | `page` | 297 × 210 mm, landscape | 3 mm | 1, or one per continuation sheet | 10 mm |
 
-The A sizes of the couple chart are the poster drawn for other paper: the same composition, with type of at least 8 pt on A3, 9 on A2, 10 on A1 and 11 on A0. A larger sheet therefore holds more generations, up to seven on A1 and A0. The extended couple has no A sizes.
+The A sizes of the couple chart are the poster drawn for other paper: the same composition, with type of at least 8 pt on A3, 9 on A2, 10 on A1 and 11 on A0. A larger sheet therefore holds more generations, up to seven on A1 and A0. The boxed extended couple has no A sizes. For a couple with descendants on A3 to A0, use an [organic variant](#organic-variants):
+
+```sh
+python -I -X utf8 -m engine --root ./tree export chart couple I12 --variant wings --descendants 3 --layout a0 --name-living -o wall.pdf
+```
 
 The paper colour fills the bleed. Lines may cross the fold of a spread, but text stays out of the 14 mm zone on each side of it. Fonts are embedded in the PDF. The chart uses the book themes (`--theme heirloom`, `nocturne`, `atlas` or a custom theme file). The language follows the workspace locale unless you pass `--locale cs`, `fr` or `en`.
 

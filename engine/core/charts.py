@@ -6,7 +6,7 @@ plain reason, never raised. `CHART_KINDS` lists each kind's layouts and the opti
 
 * `couple`: the couple chart (`couple_chart.render_couple_chart`, poster or spread). With `descendants=N` (1 to 4)
   it becomes the extended couple: each partner's parents frame the couple and the union's descendants fill the
-  sheet below (poster or page).
+  sheet below (poster or page). `name_living` names living people, for the family only.
 * `descendants`: a top-down descendant tree from a couple, or from one person across all their unions
   (`variant="person"`), as a poster or one page; `continue_sheets` carries subtrees that do not fit onto further
   sheets of the same PDF.
@@ -33,7 +33,7 @@ import functools
 import sqlite3
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
-from .couple_chart import REPORT_VERSION, render_couple_chart
+from .couple_chart import REPORT_VERSION, living_shown, render_couple_chart, report_living
 
 # Variants drawn as dots on coloured branches (organic_chart), with a sentence for a program that offers the choice.
 ORGANIC = {
@@ -46,7 +46,7 @@ CHART_KINDS: Dict[str, Dict[str, Any]] = {
     "couple": {
         "summary": "Both partners' ancestors around one union; with descendants, the union's family below",
         "layouts": ("poster", "spread", "page", "a3", "a2", "a1", "a0"),
-        "options": ("partner", "generations", "descendants", "variant"),
+        "options": ("partner", "generations", "descendants", "variant", "name-living"),
         "variants": ("boxed", *ORGANIC),
         "variant_summaries": {"boxed": "Cards joined by lines", **ORGANIC},
     },
@@ -139,8 +139,9 @@ def _validate(kind: str, layout: str, descendants: Optional[int], variant: Optio
         if descendants is not None:
             if not 1 <= descendants <= 4:
                 return "--descendants takes 1 to 4 generations below the couple."
-            if layout not in ("poster", "page"):
-                return "The extended couple (--descendants) prints as a poster or one page only."
+            if layout not in ("poster", "page") and variant not in ORGANIC:
+                return ("The extended couple (--descendants) prints as a poster or one page. The variants "
+                        f"{', '.join(ORGANIC)} also print as a3 to a0.")
     if kind == "lifelines" and scope is not None and scope not in spec["scopes"]:
         return f"The lifelines chart has no {scope!r} scope. Its scopes: {', '.join(spec['scopes'])}."
     if kind == "lifelines" and generations is not None and scope is None:
@@ -200,7 +201,7 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
         from .organic_chart import render_organic
 
         return render_organic(con, out_path, kind, person, partner, layout, generations, descendants, variant,
-                              audience, theme, locale, report)
+                              audience, theme, locale, report, name_living=name_living)
     from .wing_charts import WING_KINDS, render_wing_chart
 
     if kind in WING_KINDS:
@@ -209,7 +210,7 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
     if kind == "couple" and descendants is None:
         result = render_couple_chart(con, workspace_root, out_path, partner_a=person, partner_b=partner,
                                      layout=layout, generations=generations, theme=theme, locale=locale,
-                                     audience=audience)
+                                     audience=audience, name_living=name_living)
         return {"report_version": result.pop("report_version"), "kind": kind, **result}
     if kind in ("lifelines", "hourglass"):
         from .time_charts import render_time_chart
@@ -229,7 +230,8 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
 
     if kind == "couple":
         sheet = layout_extended_couple(con, person, partner, layout, descendants=descendants or 1,
-                                       generations=generations or 1, theme=theme, locale=locale, audience=audience)
+                                       generations=generations or 1, theme=theme, locale=locale, audience=audience,
+                                       name_living=name_living)
         couple, chart = sheet.couple, sheet.descendants
         withheld = _merge_people(couple.withheld_people, chart.withheld_people)
         privacy = _privacy(con, withheld)
@@ -277,6 +279,9 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
         "cycles": chart.cycles,
         "merged_unions": chart.merged_unions,
     })
+    if name_living:
+        drawn = [s.card for p in sheet.pages for s in p.cards if hasattr(s.card, "person_id")]
+        report_living(report, living_shown(couple, drawn) | living_shown(chart, drawn))
     return report
 
 
