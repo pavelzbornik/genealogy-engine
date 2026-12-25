@@ -1188,9 +1188,14 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
 
 export function listResearchLog(limit = 300, dbPath?: string) {
   return withDb((db) => {
+    const cols = new Set(
+      (db.prepare('PRAGMA table_info(search_log)').all() as Array<{ name: string }>).map((c) => String(c.name)),
+    );
+    const where = cols.has('kind') ? "WHERE COALESCE(kind, '') <> 'removal'" : '';
     const rows = db.prepare(`
       SELECT id, log_date, volume_id, scans, result, text
       FROM search_log
+      ${where}
       ORDER BY COALESCE(log_date, '') DESC, id DESC
       LIMIT ?
     `).all(limit) as Array<Record<string, any>>;

@@ -7,7 +7,11 @@ const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
 const totalCount = withDb((db) => {
-  const row = db.prepare('SELECT COUNT(*) AS c FROM search_log').get() as { c: number };
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(search_log)').all() as Array<{ name: string }>).map((c) => String(c.name)),
+  );
+  const where = cols.has('kind') ? " WHERE COALESCE(kind, '') <> 'removal'" : '';
+  const row = db.prepare(`SELECT COUNT(*) AS c FROM search_log${where}`).get() as { c: number };
   return Number(row?.c ?? 0);
 });
 const logI18n = JSON.stringify({

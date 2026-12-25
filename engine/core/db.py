@@ -417,6 +417,7 @@ CREATE TABLE IF NOT EXISTS search_log (
     matches_complete INTEGER NOT NULL DEFAULT 0,
     census_json TEXT NOT NULL DEFAULT '{}',
     coverage_json TEXT NOT NULL DEFAULT '[]',
+    kind TEXT NOT NULL DEFAULT '',
     source_file TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_slog_vol ON search_log(volume_id);
@@ -695,7 +696,7 @@ def _split_private_records(con: sqlite3.Connection) -> bool:
 
 _LOG_COLUMNS = ("id", "log_date", "volume_id", "scans", "result", "person_ids_json", "record_ids_json", "text",
                 "outcome", "same_attempt", "persons_json", "matches_complete", "census_json", "coverage_json",
-                "source_file")
+                "kind", "source_file")
 # An upsert keeps the rowid, so entries of one file stay in the order they were written.
 _LOG_UPSERT = "INSERT INTO search_log({}) VALUES ({}) ON CONFLICT(id) DO UPDATE SET {}".format(
     ", ".join(_LOG_COLUMNS), ",".join("?" * len(_LOG_COLUMNS)),
@@ -713,7 +714,8 @@ def _log_values(rel_path, row):
         json.dumps(row.get("persons") or [], ensure_ascii=False),
         int(bool(row.get("matches_complete"))),
         json.dumps(row.get("census") or {}, ensure_ascii=False),
-        json.dumps(row.get("coverage") or [], ensure_ascii=False), rel_path,
+        json.dumps(row.get("coverage") or [], ensure_ascii=False),
+        row.get("kind") or "", rel_path,
     )
 
 

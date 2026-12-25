@@ -852,24 +852,32 @@ def test_organization_batch_ops_and_range_year_end(tmp_path):
 def test_removal_audit_log_entries_are_excluded_from_visitor_fts(tmp_path: Path):
     from engine.core.db import connect_db, default_db_path, sync_db
     from engine.core.organizations import add_organization, remove_organization
+    from engine.core.writer import append_search_log
 
     ws = _make_workspace(tmp_path)
+    append_search_log(str(ws), {"date": "2026-01-01", "text": "Checked regular parish index for Lindenfeld."})
     add_organization(str(ws), "org_removed_secret", {"name": "Hidden Clinic Assoc", "kind": "association"})
     remove_organization(str(ws), "org_removed_secret", force=True, reason="Sensitive living organisation removed.")
 
     db_path = default_db_path(str(ws))
     con = connect_db(db_path, read_only=True)
     try:
-        # Internal search_log and search_fts retain the immutable removal audit entry
+        # Internal search_log and search_fts retain the immutable removal audit entry with kind='removal'
+        row_kind = con.execute("SELECT kind FROM search_log WHERE text LIKE '%org_removed_secret%'").fetchone()
+        assert row_kind is not None and row_kind["kind"] == "removal"
         internal = con.execute(
             "SELECT entity_id FROM search_fts WHERE entity_type='log' AND search_fts MATCH 'org_removed_secret'"
         ).fetchall()
         assert len(internal) == 1
-        # Public visitor_fts must NOT index kind='removal' log lines
+        # Public visitor_fts must NOT index kind='removal' log lines, while keeping regular log entries
         vis = con.execute(
             "SELECT entity_id FROM visitor_fts WHERE entity_type='log' AND visitor_fts MATCH 'org_removed_secret'"
         ).fetchall()
         assert vis == []
+        vis_reg = con.execute(
+            "SELECT entity_id FROM visitor_fts WHERE entity_type='log' AND visitor_fts MATCH 'Lindenfeld'"
+        ).fetchall()
+        assert len(vis_reg) == 1
     finally:
         con.close()
 
