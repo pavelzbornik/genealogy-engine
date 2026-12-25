@@ -562,7 +562,8 @@ def _printed(page: Page, scale: float) -> Page:
         return replace(ln, points=[(x * scale, y * scale) for x, y in ln.points], width_pt=ln.width_pt * scale,
                        dash=(ln.dash[0] * scale, ln.dash[1] * scale) if ln.dash else None)
 
-    return replace(page, trim_w=round(page.trim_w * scale), trim_h=round(page.trim_h * scale), safe=_scale_box(page.safe, scale),
+    return replace(page, trim_w=round(page.trim_w * scale), trim_h=round(page.trim_h * scale),
+                   safe=_scale_box(page.safe, scale),
                    texts=[replace(t, x=t.x * scale, y=t.y * scale, w=t.w * scale, h=t.h * scale,
                                   size_pt=t.size_pt * scale, tracking=t.tracking * scale) for t in page.texts],
                    lines=[line(ln) for ln in page.lines], rules=[line(ln) for ln in page.rules],
