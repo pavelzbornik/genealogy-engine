@@ -294,8 +294,17 @@ def _search_sirene(
 
         for siren_s, cj, d_crea, sexe, p1, p_usuel, nom, nom_usage, denom, ape in parsed_ul:
             given = str(p_usuel or p1 or "").strip().title()
-            surname = str(nom_usage or nom or "").strip()
-            if norm_fr_surname(surname) not in wanted and norm_fr_surname(str(nom or "")) not in wanted:
+            nom_s = str(nom or "").strip()
+            nom_u = str(nom_usage or "").strip()
+            # Keep whichever surname actually matched the queried target set (so married usage names
+            # cannot bypass common-surname filtering under an unrelated maiden/usage surname).
+            if nom_u and norm_fr_surname(nom_u) in wanted:
+                surname = nom_u
+                maiden = nom_s if (nom_s and norm_fr_surname(nom_s) != norm_fr_surname(nom_u)) else None
+            elif nom_s and norm_fr_surname(nom_s) in wanted:
+                surname = nom_s
+                maiden = nom_u if (nom_u and norm_fr_surname(nom_u) != norm_fr_surname(nom_s)) else None
+            else:
                 continue
             from_iso, _ = _iso_from_any(d_crea)
             is_sole = cj.startswith(_SOLE_TRADER_CJ_PREFIX) or not str(denom or "").strip()
@@ -340,6 +349,7 @@ def _search_sirene(
                 "confidence": "prob",
                 "given_name": given,
                 "surname": surname,
+                **({"maiden_surname": maiden} if maiden else {}),
                 "sex": sex_code,
             })
     finally:
@@ -589,13 +599,14 @@ def search_fr_open_data(
             )
             sex_hint = str(r.get("sex") or "").strip().upper()
             sex = sex_hint if sex_hint in ("M", "F") else "U"
+            base_slug = re.sub(r"[^a-z0-9]+", "_", base_name.lower()).strip("_") or "base"
             entries.append({
                 "dataset": "mdh",
-                "source_id": _stable_fr_id("fr_mdh", base_name, r.get("surname"), r.get("given"), b_iso, d_iso, unit),
+                "source_id": _stable_fr_id(f"fr_mdh_{base_slug}", base_name, r.get("surname"), r.get("given"), b_iso, d_iso, unit),
                 "volume_id": FR_VOLUMES["mdh"]["id"],
                 "title": title,
                 "summary": summary,
-                "record_date": d_iso or b_iso,
+                "record_date": d_iso,
                 "date_from": d_iso,
                 "date_to": d_iso,
                 "url": str(r.get("link") or FR_VOLUMES["mdh"]["url"]),

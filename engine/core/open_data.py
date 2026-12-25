@@ -23,12 +23,11 @@ import json
 import os
 import re
 import unicodedata
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..adapters.common.open_data_validator import (
-    BulkImportBlockedError,
     DEFAULT_BULK_THRESHOLD,
     can_merge_undated_candidate,
     check_bulk_threshold,
@@ -41,7 +40,6 @@ from ..adapters.cz.open_data import (
     CZ_BIG_CITIES,
     CZ_VOLUMES,
     cz_cache_status,
-    expand_cz_surname_variants,
     search_cz_open_data,
     surname_stem_cz,
 )
@@ -78,16 +76,27 @@ def _norm_token(text: Any) -> str:
 
 
 _TITLE_TOKEN_RE = re.compile(
-    r"^(?:ing|mgr|bc|bca|mudr|mddr|mvdr|judr|phdr|rndr|pharmdr|thdr|paeddr|doc|prof|dr|dis|phd|csc|drsc|mba|msc|bba|llm)$"
+    r"^(?:ing|mgr|mga|bc|bca|mudr|mddr|mvdr|judr|phdr|rndr|pharmdr|thdr|paeddr|"
+    r"thlic|thmgr|phmr|rsdr|rcdr|doc|prof|dr|dis|phd|csc|drsc|mba|msc|bba|llm|"
+    r"arch|akad|dipl|pater|msgr|plk|pplk|mjr|kpt|por|npor|gen|brig|ml|st|jr|sr|"
+    r"ingarch|m|mme|mlle|mr|me)$"
 )
 
 
 def _first_given(given: str) -> str:
-    toks = [t for t in re.split(r"[\s,.-]+", _fold(given)) if t]
+    raw = str(given or "").strip()
+    if not raw:
+        return ""
+    # Split on whitespace/punctuation first, then hyphen if needed
+    toks = [t for t in re.split(r"[\s,.;]+", _fold(raw)) if t]
     for t in toks:
-        if not _TITLE_TOKEN_RE.match(t):
-            return t
-    return toks[0] if toks else ""
+        clean = t.strip("-")
+        if not clean or _TITLE_TOKEN_RE.match(clean):
+            continue
+        sub = [p for p in clean.split("-") if p and not _TITLE_TOKEN_RE.match(p)]
+        if sub:
+            return sub[0]
+    return toks[0].split("-")[0] if toks else ""
 
 
 def _surname_key(surname: str, country: str) -> str:
@@ -96,7 +105,75 @@ def _surname_key(surname: str, country: str) -> str:
     return norm_fr_surname(surname).lower()
 
 
-def _load_workspace_surnames(workspace_root: str) -> Tuple[List[str], Dict[str, int]]:
+_MAIDEN_SPLIT_RE = re.compile(r"\b(?:roz\.?|n[ée]e|geb\.?|b\.?)\s+(.+)$", re.I)
+_PAREN_RE = re.compile(r"\(([^)]+)\)")
+
+
+def _add_name_keys_from_full(
+    text: Any,
+    first_givens: Set[str],
+    surname_keys: Set[str],
+    country: str,
+) -> None:
+    s = str(text or "").strip()
+    if not s:
+        return
+    # Extract parenthetical maiden/alias names e.g. "Anna Nováková (roz. Svobodová)"
+    for pm in _PAREN_RE.findall(s):
+        mm = _MAIDEN_SPLIT_RE.search(pm)
+        target = mm.group(1) if mm else pm
+        sk = _surname_key(target, country)
+        if sk:
+            surname_keys.add(sk)
+    s_no_paren = _PAREN_RE.sub(" ", s).strip()
+    mm = _MAIDEN_SPLIT_RE.search(s_no_paren)
+    if mm:
+        sk_m = _surname_key(mm.group(1), country)
+        if sk_m:
+            surname_keys.add(sk_m)
+        s_no_paren = s_no_paren[: mm.start()].strip(" ,;")
+    raw_words = [w.strip(" ,;.") for w in re.split(r"\s+", s_no_paren) if w.strip(" ,;.")]
+    words = [w for w in raw_words if not _TITLE_TOKEN_RE.match(_fold(w).strip("."))]
+    if not words:
+        return
+    if len(words) == 1:
+        sk = _surname_key(words[0], country)
+        if sk:
+            surname_keys.add(sk)
+        return
+    # Handle ALL-CAPS surname first (e.g. "NOVÁK Jan" or "MARCHAND-LEBLANC André")
+    if words[0].isupper() and not words[-1].isupper():
+        sk = _surname_key(words[0], country)
+        fg = _first_given(" ".join(words[1:]))
+        if sk:
+            surname_keys.add(sk)
+        if fg:
+            first_givens.add(fg)
+        return
+    fg = _first_given(words[0])
+    if fg:
+        first_givens.add(fg)
+    sk_last = _surname_key(words[-1], country)
+    if sk_last:
+        surname_keys.add(sk_last)
+    if len(words) >= 3:
+        sk_tail = _surname_key(" ".join(words[-2:]), country)
+        if sk_tail:
+            surname_keys.add(sk_tail)
+
+
+def _is_bare_compound_fragment(form: str, lineage_name: str) -> bool:
+    """True when ``form`` is a single-word fragment of a compound/hyphenated lineage name."""
+    ln_parts = [p for p in re.split(r"[\s-]+", _fold(lineage_name)) if p and p != "dit"]
+    f_parts = [p for p in re.split(r"[\s-]+", _fold(form)) if p and p != "dit"]
+    return len(ln_parts) >= 2 and len(f_parts) == 1 and f_parts[0] in ln_parts
+
+
+def _load_workspace_surnames(
+    workspace_root: str,
+    *,
+    core_lineages: bool = False,
+) -> Tuple[List[str], Dict[str, int]]:
     """Read target surnames and any stored national counts from data/surnames.json and project.json."""
     root = Path(workspace_root)
     names: List[str] = []
@@ -110,28 +187,44 @@ def _load_workspace_surnames(workspace_root: str) -> Tuple[List[str], Dict[str, 
             seen.add(k)
             names.append(s)
 
+    proj = read_json(str(root / "project.json"), {}) or {}
+    lineage_name_by_slug: Dict[str, str] = {}
+    for line in proj.get("lineages") or []:
+        if isinstance(line, dict) and line.get("slug") and line.get("name"):
+            lineage_name_by_slug[str(line["slug"])] = str(line["name"]).strip()
+
     surnames_doc = read_json(str(root / "data" / "surnames.json"), {}) or {}
+    configured_slugs: Set[str] = set()
     if isinstance(surnames_doc, dict):
-        for entry in surnames_doc.values():
+        for slug, entry in surnames_doc.items():
             if not isinstance(entry, dict):
                 continue
+            slug_s = str(slug)
+            configured_slugs.add(slug_s)
             stats = entry.get("stats") if isinstance(entry.get("stats"), dict) else {}
             total = stats.get("total")
+            lname_s = lineage_name_by_slug.get(slug_s, "")
             for nm in entry.get("names") or []:
-                _add(nm)
+                nm_s = str(nm or "").strip()
+                if core_lineages and lname_s and _is_bare_compound_fragment(nm_s, lname_s):
+                    continue
+                _add(nm_s)
                 if isinstance(total, int) and not isinstance(total, bool) and total > 0:
-                    stored_counts[str(nm).strip()] = total
+                    stored_counts[nm_s] = total
 
-    proj = read_json(str(root / "project.json"), {}) or {}
     for line in proj.get("lineages") or []:
         if not isinstance(line, dict):
             continue
-        forms = [f for f in (line.get("forms") or []) if isinstance(f, str) and f.strip()]
+        slug = str(line.get("slug") or "")
+        lname = str(line.get("name") or "").strip()
+        forms = [f.strip() for f in (line.get("forms") or []) if isinstance(f, str) and f.strip()]
         if forms:
             for form in forms:
+                if core_lineages and _is_bare_compound_fragment(form, lname):
+                    continue
                 _add(form)
-        else:
-            _add(line.get("name"))
+        elif slug not in configured_slugs and lname:
+            _add(lname)
 
     if not names:
         store = CanonicalStore(str(root))
@@ -235,9 +328,31 @@ def _lifespan_allows_undated(
     return True, None
 
 
-_REC_ICO_RE = re.compile(r"[?&]ico=(\d{8})\b")
-_REC_SIREN_RE = re.compile(r"/entreprise/(\d{9})\b")
+_REC_ICO_QUERY_RE = re.compile(r"[?&]ico=(\d{1,8})\b")
+_REC_ICO_RES_RE = re.compile(r"/res/(\d{1,8})\b")
+_REC_ICO_ID_RE = re.compile(r"(?:^|_)(\d{8})$")
+_REC_SIREN_URL_RE = re.compile(r"/entreprise/(\d{9})\b")
+_REC_SIREN_ID_RE = re.compile(r"(?:^|_)(\d{9})$")
 _REC_LEONORE_RE = re.compile(r"/notice/(\d+)\b")
+_REC_PSP_URL_RE = re.compile(r"detail\.sqw\?id=(\d+)\b")
+_REC_PSP_ID_RE = re.compile(r"(?:^|_)psp_(\d+)$", re.I)
+_REC_ARK_RE = re.compile(r"(ark:/\d+/[A-Za-z0-9]+)", re.I)
+_REC_GR16P_RE = re.compile(r"\bgr[\s_-]*16[\s_-]*p[\s_-]*(\d+)\b", re.I)
+_REC_VOLBY_URL_YEAR_RE = re.compile(r"/(?:kv|kz|ps|ep|se)(\d{4})", re.I)
+_REC_VOLBY_XOBEC_RE = re.compile(r"[?&]xobec=(\d+)\b")
+_REC_RNE_COMMUNE_ID_RE = re.compile(r"^od_rne_.*_(\d{5})$", re.I)
+
+
+def _norm_ico(val: Any) -> Optional[str]:
+    digits = re.sub(r"[^0-9]", "", str(val or "").strip())
+    if not digits or len(digits) > 8:
+        return None
+    return digits.zfill(8)
+
+
+def _norm_siren(val: Any) -> Optional[str]:
+    digits = re.sub(r"[^0-9]", "", str(val or "").strip())
+    return digits if len(digits) == 9 else None
 
 
 def _extract_url_keys(url: str) -> Set[str]:
@@ -245,30 +360,200 @@ def _extract_url_keys(url: str) -> Set[str]:
     if not u:
         return set()
     keys: Set[str] = set()
-    m = _REC_ICO_RE.search(u)
-    if m:
-        keys.add(f"ico:{m.group(1)}")
-    m = _REC_SIREN_RE.search(u)
+    for pat in (_REC_ICO_QUERY_RE, _REC_ICO_RES_RE):
+        m = pat.search(u)
+        if m:
+            ico = _norm_ico(m.group(1))
+            if ico:
+                keys.add(f"ico:{ico}")
+    m = _REC_SIREN_URL_RE.search(u)
     if m:
         keys.add(f"siren:{m.group(1)}")
     m = _REC_LEONORE_RE.search(u)
     if m:
         keys.add(f"leonore:{m.group(1)}")
+    m = _REC_PSP_URL_RE.search(u)
+    if m:
+        keys.add(f"psp:{m.group(1)}")
     return keys
 
 
+def _load_sidecar_org_maps(workspace_root: str) -> Dict[str, Dict[str, Any]]:
+    """Load optional workspace open-data sidecar org maps (read-only) keyed by record_id."""
+    out: Dict[str, Dict[str, Any]] = {}
+    root = Path(workspace_root)
+    for rel in ("tools/opendata_org_map.json", "scripts/french_open_data_org_refs.json"):
+        p = root / rel
+        if not p.is_file():
+            continue
+        doc = read_json(str(p), None)
+        if isinstance(doc, dict):
+            for rid, val in doc.items():
+                if isinstance(val, dict):
+                    out.setdefault(str(rid), val)
+    return out
+
+
+def _extract_record_metadata(
+    rid: str,
+    rec: Dict[str, Any],
+    sidecar: Optional[Dict[str, Any]],
+) -> Tuple[Set[str], Set[str], Set[str], Set[str], List[str]]:
+    """Return ``(official_numbers, source_keys, places, muni_codes, extra_person_names)`` for one stored record."""
+    official: Set[str] = set()
+    sources: Set[str] = {f"rec_id:{rid}"}
+    places: Set[str] = set()
+    muni_codes: Set[str] = set()
+    extra_names: List[str] = []
+
+    url = str(rec.get("url") or "").strip()
+    vol_id = str(rec.get("volume_id") or "").strip()
+    extra = rec.get("extra") if isinstance(rec.get("extra"), dict) else {}
+    sc = sidecar if isinstance(sidecar, dict) else {}
+
+    official.update(_extract_url_keys(url))
+
+    # Official numbers from extra / sidecar / record id
+    for src_d in (extra, sc):
+        ico = _norm_ico(src_d.get("ico"))
+        if ico:
+            official.add(f"ico:{ico}")
+        siren = _norm_siren(src_d.get("siren"))
+        if siren:
+            official.add(f"siren:{siren}")
+        oid = str(src_d.get("official_id") or "").strip()
+        if len(oid) == 9 and oid.isdigit():
+            official.add(f"siren:{oid}")
+        elif len(oid) == 8 and oid.isdigit():
+            official.add(f"ico:{oid}")
+        psp = str(src_d.get("psp_person_id") or "").strip()
+        if psp and psp.isdigit():
+            official.add(f"psp:{psp}")
+        leo = str(src_d.get("id_legionnaire") or "").strip()
+        if leo and leo.isdigit():
+            official.add(f"leonore:{leo}")
+
+    if vol_id.startswith("od_cz_") or rid.startswith("rec_od_cz_"):
+        m_ico = _REC_ICO_ID_RE.search(rid)
+        if m_ico:
+            official.add(f"ico:{m_ico.group(1)}")
+        m_psp = _REC_PSP_ID_RE.search(rid)
+        if m_psp:
+            official.add(f"psp:{m_psp.group(1)}")
+    if vol_id in ("insee_sirene", "mi_rne_elus") or rid.startswith(("od_sirene_", "od_rne_")):
+        m_sir = _REC_SIREN_ID_RE.search(rid)
+        if m_sir:
+            official.add(f"siren:{m_sir.group(1)}")
+
+    # Source IDs: ARK, GR 16 P, volby (year + commune), udhpsh (year), RNE commune, INSEE death date
+    for txt in (url, str(sc.get("ark") or ""), str(extra.get("ark") or "")):
+        m_ark = _REC_ARK_RE.search(txt)
+        if m_ark:
+            sources.add(f"ark:{m_ark.group(1).lower()}")
+    for txt in (rid, url, str(rec.get("title") or ""), str(rec.get("summary") or "")):
+        m_gr = _REC_GR16P_RE.search(txt)
+        if m_gr:
+            sources.add(f"gr16p:{m_gr.group(1).lstrip('0') or '0'}")
+
+    # Places & municipality codes from extra / sidecar
+    for src_d in (extra, sc):
+        for pk in ("seat_municipality", "commune", "municipality"):
+            places.update(_place_tokens(src_d.get(pk)))
+        mc = re.sub(r"[^0-9]", "", str(src_d.get("municipality_code") or "").strip())
+        if mc:
+            muni_codes.add(mc)
+    m_xob = _REC_VOLBY_XOBEC_RE.search(url)
+    if m_xob:
+        muni_codes.add(m_xob.group(1))
+    m_rne_c = _REC_RNE_COMMUNE_ID_RE.match(rid)
+    if m_rne_c:
+        muni_codes.add(m_rne_c.group(1))
+        sources.add(f"rne:{m_rne_c.group(1)}")
+
+    rec_date = rec.get("date") if isinstance(rec.get("date"), dict) else {}
+    rec_iso = str(rec_date.get("iso") or "").strip()
+    from_str = str(extra.get("from") or sc.get("from") or rec_iso or "").strip()
+    to_str = str(extra.get("to") or sc.get("to") or "").strip()
+    from_yr = from_str[:4] if len(from_str) >= 4 and from_str[:4].isdigit() else ""
+    to_yr = to_str[:4] if len(to_str) >= 4 and to_str[:4].isdigit() else ""
+    if not from_yr:
+        m_vy = _REC_VOLBY_URL_YEAR_RE.search(url)
+        if m_vy:
+            from_yr = m_vy.group(1)
+
+    if vol_id == "od_cz_volby_2026" or str(extra.get("source_dataset") or "") == "volby":
+        if from_yr:
+            for mc in muni_codes:
+                sources.add(f"volby:{from_yr}:{mc}")
+            for pl in places:
+                sources.add(f"volby:{from_yr}:{pl}")
+    if vol_id == "od_cz_udhpsh_2026" or str(extra.get("source_dataset") or "") == "udhpsh":
+        if from_yr:
+            sources.add(f"udhpsh:{from_yr}")
+        if to_yr:
+            sources.add(f"udhpsh:{to_yr}")
+    if vol_id == "mi_rne_elus":
+        for mc in muni_codes:
+            sources.add(f"rne:{mc}")
+    if vol_id in ("insee_fichier_deces", "insee_deces") and len(rec_iso) == 10:
+        sources.add(f"insee_death:{rec_iso}")
+    if vol_id.startswith("mdh_"):
+        if sc.get("official_id"):
+            unit_f = _fold(sc.get("official_id"))
+            if unit_f and (from_yr or to_yr):
+                for yr in {from_yr, to_yr} - {""}:
+                    sources.add(f"mdh:{unit_f}:{yr}")
+        rid_low = rid.lower()
+        for base_tok in ("aeronautique", "sepulture", "registres_matricules", "resistance", "mpf"):
+            if base_tok in rid_low or base_tok in vol_id.lower():
+                sources.add(f"mdh_base:{base_tok}")
+
+    # Sole-trader official_name holds the person's full name as registered (incl. married/maiden forms)
+    kind_low = _fold(extra.get("kind"))
+    is_sole_rec = vol_id in ("od_cz_res_2026", "od_cz_eufondy_2026") or (
+        vol_id == "od_cz_ares_2026" and ("fyzicka osoba" in kind_low or "podnikajici" in kind_low)
+    )
+    if is_sole_rec and extra.get("official_name"):
+        extra_names.append(str(extra["official_name"]))
+
+    return official, sources, places, muni_codes, extra_names
+
+
 def _load_existing_persons(workspace_root: str, country: str) -> List[Dict[str, Any]]:
-    """Load existing workspace persons with birth/death years, dates, places, and source keys for deduplication."""
+    """Load ALL workspace persons (including merged/renamed people) with full name variants, official numbers, and source keys."""
     store = CanonicalStore(workspace_root)
     persons: Dict[str, Dict[str, Any]] = {}
     places = read_json(store.places_path(), {}) or {}
-    place_name_by_id = {
-        pid: _fold_place(pl.get("name"))
-        for pid, pl in (places.items() if isinstance(places, dict) else [])
-        if isinstance(pl, dict) and pl.get("name")
-    }
+    place_tokens_by_id: Dict[str, Set[str]] = {}
+    if isinstance(places, dict):
+        for pid, pl in places.items():
+            if not isinstance(pl, dict):
+                continue
+            toks: Set[str] = set()
+            for nm in [pl.get("name")] + list(pl.get("aliases") or []):
+                toks.update(_place_tokens(nm))
+            if toks:
+                place_tokens_by_id[pid] = toks
 
-    rec_keys_by_id: Dict[str, Set[str]] = {}
+    orgs = read_json(store.organizations_path(), {}) or {}
+    org_official_by_id: Dict[str, Set[str]] = {}
+    if isinstance(orgs, dict):
+        for oid, org in orgs.items():
+            if not isinstance(org, dict):
+                continue
+            ids = org.get("identifiers") if isinstance(org.get("identifiers"), dict) else {}
+            o_keys: Set[str] = set()
+            ico = _norm_ico(ids.get("cz_ico"))
+            if ico:
+                o_keys.add(f"ico:{ico}")
+            siren = _norm_siren(ids.get("fr_siren"))
+            if siren:
+                o_keys.add(f"siren:{siren}")
+            if o_keys:
+                org_official_by_id[oid] = o_keys
+
+    sidecar_maps = _load_sidecar_org_maps(workspace_root)
+    rec_meta_by_id: Dict[str, Tuple[Set[str], Set[str], Set[str], Set[str], List[str]]] = {}
     for _rel, path, kind in store.iter_canonical_files():
         if kind != "records":
             continue
@@ -278,9 +563,7 @@ def _load_existing_persons(workspace_root: str, country: str) -> List[Dict[str, 
         for rid, rec in shard.items():
             if not isinstance(rec, dict):
                 continue
-            rkeys = _extract_url_keys(str(rec.get("url") or ""))
-            if rkeys:
-                rec_keys_by_id[rid] = rkeys
+            rec_meta_by_id[rid] = _extract_record_metadata(rid, rec, sidecar_maps.get(rid))
 
     for _rel, path, kind in store.iter_canonical_files():
         if kind != "persons":
@@ -291,18 +574,39 @@ def _load_existing_persons(workspace_root: str, country: str) -> List[Dict[str, 
         for pid, p in shard.items():
             if not isinstance(p, dict):
                 continue
-            surnames = [s for s in (p.get("surname"), p.get("maiden_surname")) if s]
+            first_givens: Set[str] = set()
+            surname_keys: Set[str] = set()
+            given_s = str(p.get("given_name") or "").strip()
+            fg_primary = _first_given(given_s)
+            if fg_primary:
+                first_givens.add(fg_primary)
+            for s in (p.get("surname"), p.get("maiden_surname")):
+                if s:
+                    sk = _surname_key(str(s), country)
+                    if sk:
+                        surname_keys.add(sk)
+            if p.get("full_name"):
+                _add_name_keys_from_full(p.get("full_name"), first_givens, surname_keys, country)
+            for nv in p.get("name_variants") or []:
+                if isinstance(nv, dict):
+                    _add_name_keys_from_full(nv.get("name"), first_givens, surname_keys, country)
+                elif isinstance(nv, str):
+                    _add_name_keys_from_full(nv, first_givens, surname_keys, country)
+
             persons[pid] = {
                 "id": pid,
-                "given_name": str(p.get("given_name") or ""),
-                "first_given": _first_given(str(p.get("given_name") or "")),
+                "given_name": given_s,
+                "first_given": fg_primary,
+                "first_givens": first_givens,
                 "surname": str(p.get("surname") or ""),
-                "surname_keys": {_surname_key(s, country) for s in surnames if _surname_key(s, country)},
+                "surname_keys": surname_keys,
                 "birth_dates": set(),
                 "birth_years": set(),
                 "death_dates": set(),
                 "death_years": set(),
                 "places": set(),
+                "muni_codes": set(),
+                "official_numbers": set(),
                 "source_keys": set(),
             }
 
@@ -319,33 +623,71 @@ def _load_existing_persons(workspace_root: str, country: str) -> List[Dict[str, 
             d = ev.get("date") or {}
             iso = str(d.get("iso") or "").strip() if isinstance(d, dict) else ""
             yr = d.get("year") if isinstance(d, dict) and isinstance(d.get("year"), int) and not isinstance(d.get("year"), bool) else None
+            if (not iso or yr is None) and isinstance(d, dict) and d.get("raw"):
+                parsed_raw = parse_iso_date(d.get("raw"))
+                if parsed_raw:
+                    if yr is None:
+                        yr = parsed_raw[0]
+                    if not iso and parsed_raw[1] and parsed_raw[2]:
+                        iso = f"{parsed_raw[0]:04d}-{parsed_raw[1]:02d}-{parsed_raw[2]:02d}"
+
             pl_id = ev.get("place_id")
-            pl_fn = place_name_by_id.get(pl_id, "") if isinstance(pl_id, str) else ""
-            ev_skeys: Set[str] = set()
+            ev_places = set(place_tokens_by_id.get(pl_id, set())) if isinstance(pl_id, str) else set()
+            ev_muni_codes: Set[str] = set()
+            ev_official: Set[str] = set()
+            ev_sources: Set[str] = set()
+            ev_extra_names: List[str] = []
+
+            oid = ev.get("organization_id")
+            if isinstance(oid, str) and oid in org_official_by_id:
+                ev_official.update(org_official_by_id[oid])
+
             for evi in ev.get("evidence") or []:
-                if isinstance(evi, dict) and evi.get("record_id") in rec_keys_by_id:
-                    ev_skeys.update(rec_keys_by_id[evi["record_id"]])
+                if not isinstance(evi, dict):
+                    continue
+                rid = evi.get("record_id")
+                meta = rec_meta_by_id.get(rid) if isinstance(rid, str) else None
+                if meta:
+                    r_off, r_src, r_pl, r_mc, r_names = meta
+                    ev_official.update(r_off)
+                    ev_sources.update(r_src)
+                    ev_places.update(r_pl)
+                    ev_muni_codes.update(r_mc)
+                    ev_extra_names.extend(r_names)
+
             for part in ev.get("participants") or []:
-                if not isinstance(part, dict) or part.get("role") != "principal":
+                if not isinstance(part, dict):
                     continue
                 pid = part.get("person_id")
                 rec = persons.get(pid)
                 if not rec:
                     continue
-                if pl_fn:
-                    rec["places"].add(pl_fn)
-                if ev_skeys:
-                    rec["source_keys"].update(ev_skeys)
-                if ek in ("birth", "baptism"):
-                    if iso and len(iso) == 10:
-                        rec["birth_dates"].add(iso)
-                    if yr is not None:
-                        rec["birth_years"].add(yr)
-                elif ek in ("death", "burial"):
-                    if iso and len(iso) == 10:
-                        rec["death_dates"].add(iso)
-                    if yr is not None:
-                        rec["death_years"].add(yr)
+                role = str(part.get("role") or "")
+                # Collect recorded_as / alternate names from any participant role
+                if part.get("recorded_as"):
+                    _add_name_keys_from_full(part["recorded_as"], rec["first_givens"], rec["surname_keys"], country)
+                # Official numbers & source keys attach to every participant (name match still required at match time)
+                if ev_official:
+                    rec["official_numbers"].update(ev_official)
+                if ev_sources:
+                    rec["source_keys"].update(ev_sources)
+                if role == "principal":
+                    if ev_places:
+                        rec["places"].update(ev_places)
+                    if ev_muni_codes:
+                        rec["muni_codes"].update(ev_muni_codes)
+                    for nm in ev_extra_names:
+                        _add_name_keys_from_full(nm, rec["first_givens"], rec["surname_keys"], country)
+                    if ek in ("birth", "baptism"):
+                        if iso and len(iso) == 10:
+                            rec["birth_dates"].add(iso)
+                        if yr is not None:
+                            rec["birth_years"].add(yr)
+                    elif ek in ("death", "burial"):
+                        if iso and len(iso) == 10:
+                            rec["death_dates"].add(iso)
+                        if yr is not None:
+                            rec["death_years"].add(yr)
 
     return list(persons.values())
 
@@ -428,7 +770,7 @@ def classify_surnames(
         if median_km is not None and median_km > max_radius_km:
             is_common = True
             reasons.append(f"median_distance_km={median_km} > {max_radius_km}")
-        if len(muni_list) >= 4 and big_city_share >= big_city_share_threshold:
+        if len(muni_list) >= 20 and (nat_cnt is None or nat_cnt > 500) and big_city_share >= big_city_share_threshold:
             is_common = True
             reasons.append(f"big_city_share={big_city_share:.2f} >= {big_city_share_threshold}")
 
@@ -447,6 +789,7 @@ def _cluster_entries(entries: Sequence[Dict[str, Any]], country: str) -> Tuple[L
     """Cluster open-data entries into candidate persons, enforcing the undated <18 merge guard."""
     clusters: List[Dict[str, Any]] = []
     blocked_merges: List[Dict[str, Any]] = []
+    big_cities = CZ_BIG_CITIES if country.upper() == "CZ" else FR_BIG_CITIES
 
     # Process dated entries before undated ones so dated clusters are established first
     def _sort_key(e: Dict[str, Any]) -> Tuple[int, int, str, str]:
@@ -486,6 +829,19 @@ def _cluster_entries(entries: Sequence[Dict[str, Any]], country: str) -> Tuple[L
             e_dy = entry.get("death_year")
             if e_dy is not None and cl["death_year"] is not None and abs(e_dy - cl["death_year"]) > 1:
                 continue
+            # Never merge two entries carrying conflicting sole-trader official numbers (distinct IČO / SIREN)
+            e_sole_id = (
+                f"ico:{entry['ico']}" if entry.get("is_sole_trader") and entry.get("ico")
+                else (f"siren:{entry['siren']}" if entry.get("is_sole_trader") and entry.get("siren") else "")
+            )
+            if e_sole_id:
+                cl_sole_ids = {
+                    (f"ico:{s['ico']}" if s.get("is_sole_trader") and s.get("ico")
+                     else (f"siren:{s['siren']}" if s.get("is_sole_trader") and s.get("siren") else ""))
+                    for s in cl["sources"]
+                } - {""}
+                if cl_sole_ids and e_sole_id not in cl_sole_ids:
+                    continue
             # 1. Exact birth date match -> strong
             if b_date and cl["birth_date"] and b_date == cl["birth_date"]:
                 matched_cluster = cl
@@ -504,31 +860,40 @@ def _cluster_entries(entries: Sequence[Dict[str, Any]], country: str) -> Tuple[L
                     matched_cluster = cl
                     match_certainty = "probable"
                     break
-            # 4. Undated entry + dated cluster in same municipality -> check <18 & lifespan merge guard!
-            if b_date is None and b_year is None and (cl["birth_date"] or cl["birth_year"] is not None or cl["death_year"] is not None):
-                if muni and cl["municipality_fold"] and muni == cl["municipality_fold"]:
-                    ok, reason = _lifespan_allows_undated(
-                        [cl["birth_date"]] if cl["birth_date"] else [],
-                        [cl["birth_year"]] if cl["birth_year"] is not None else [],
-                        [cl["death_year"]] if cl["death_year"] is not None else [],
-                        [entry],
-                    )
-                    if not ok:
-                        blocked_merges.append({
-                            "source_id": entry.get("source_id"),
-                            "candidate_key": cl["person_key"],
-                            "reason": reason,
-                        })
-                        continue
-                    matched_cluster = cl
-                    match_certainty = "possible"
-                    break
-            # 5. Both undated, same municipality -> possible
-            if b_date is None and b_year is None and cl["birth_date"] is None and cl["birth_year"] is None:
-                if muni and cl["municipality_fold"] and muni == cl["municipality_fold"]:
-                    matched_cluster = cl
-                    match_certainty = "possible"
-                    break
+            # 4. Undated entry + dated cluster in same non-big-city municipality -> check <18 & lifespan merge guard!
+            # Do not merge undated entries in big cities or onto INSEE death-only clusters where homonyms are common.
+            if (
+                b_date is None and b_year is None
+                and (cl["birth_date"] or cl["birth_year"] is not None or cl["death_year"] is not None)
+                and muni and cl["municipality_fold"] and muni == cl["municipality_fold"]
+                and muni not in big_cities
+                and not (cl["death_date"] and entry.get("dataset") in ("sirene", "res"))
+            ):
+                ok, reason = _lifespan_allows_undated(
+                    [cl["birth_date"]] if cl["birth_date"] else [],
+                    [cl["birth_year"]] if cl["birth_year"] is not None else [],
+                    [cl["death_year"]] if cl["death_year"] is not None else [],
+                    [entry],
+                )
+                if not ok:
+                    blocked_merges.append({
+                        "source_id": entry.get("source_id"),
+                        "candidate_key": cl["person_key"],
+                        "reason": reason,
+                    })
+                    continue
+                matched_cluster = cl
+                match_certainty = "possible"
+                break
+            # 5. Both undated, same non-big-city municipality -> possible
+            if (
+                b_date is None and b_year is None and cl["birth_date"] is None and cl["birth_year"] is None
+                and muni and cl["municipality_fold"] and muni == cl["municipality_fold"]
+                and muni not in big_cities
+            ):
+                matched_cluster = cl
+                match_certainty = "possible"
+                break
 
         if matched_cluster is not None:
             matched_cluster["sources"].append(entry)
@@ -581,60 +946,244 @@ def _cluster_entries(entries: Sequence[Dict[str, Any]], country: str) -> Tuple[L
     return clusters, blocked_merges
 
 
+def _candidate_name_sets(candidate: Dict[str, Any], country: str) -> Tuple[Set[str], Set[str]]:
+    first_givens: Set[str] = set()
+    surname_keys: Set[str] = set()
+    fg = _first_given(str(candidate.get("given_name") or ""))
+    if fg:
+        first_givens.add(fg)
+    for s in (candidate.get("surname"), candidate.get("maiden_surname")):
+        if s:
+            sk = _surname_key(str(s), country)
+            if sk:
+                surname_keys.add(sk)
+    for src in candidate.get("sources") or []:
+        if not isinstance(src, dict):
+            continue
+        fg_s = _first_given(str(src.get("given_name") or ""))
+        if fg_s:
+            first_givens.add(fg_s)
+        for s in (src.get("surname"), src.get("maiden_surname")):
+            if s:
+                sk = _surname_key(str(s), country)
+                if sk:
+                    surname_keys.add(sk)
+    return first_givens, surname_keys
+
+
+def _names_match(
+    cand_givens: Set[str],
+    cand_surnames: Set[str],
+    ex: Dict[str, Any],
+) -> bool:
+    ex_givens: Set[str] = ex.get("first_givens") or ({ex["first_given"]} if ex.get("first_given") else set())
+    ex_surnames: Set[str] = ex.get("surname_keys") or set()
+    if (cand_surnames & ex_surnames) and (cand_givens & ex_givens):
+        return True
+    # Also tolerate reversed name order (e.g. "SURNAME Given" stored in opposite fields)
+    if (cand_givens & ex_surnames) and (cand_surnames & ex_givens):
+        return True
+    return False
+
+
+def _extract_candidate_keys(
+    candidate: Dict[str, Any],
+) -> Tuple[Set[str], Set[str], Set[str], Set[str]]:
+    """Return ``(official_numbers, source_keys, places, muni_codes)`` for a clustered candidate."""
+    official: Set[str] = set()
+    sources: Set[str] = set()
+    places: Set[str] = set()
+    muni_codes: Set[str] = set()
+
+    for pk in ("municipality", "birth_place", "death_place"):
+        places.update(_place_tokens(candidate.get(pk)))
+    for ck in ("municipality_code", "birth_place_code", "death_place_code"):
+        mc = re.sub(r"[^0-9]", "", str(candidate.get(ck) or "").strip())
+        if mc:
+            muni_codes.add(mc)
+
+    for src in candidate.get("sources") or []:
+        if not isinstance(src, dict):
+            continue
+        ds = str(src.get("dataset") or "").strip().lower()
+        sid = str(src.get("source_id") or "").strip()
+        url = str(src.get("url") or "").strip()
+        ico = _norm_ico(src.get("ico"))
+        if ico:
+            official.add(f"ico:{ico}")
+        siren = _norm_siren(src.get("siren"))
+        if siren:
+            official.add(f"siren:{siren}")
+        official.update(_extract_url_keys(url))
+        if sid.startswith("cz_psp_"):
+            pnum = sid[len("cz_psp_"):]
+            if pnum.isdigit():
+                official.add(f"psp:{pnum}")
+        if sid.startswith("fr_leonore_"):
+            lnum = sid[len("fr_leonore_"):]
+            if lnum.isdigit():
+                official.add(f"leonore:{lnum}")
+
+        if sid:
+            sources.add(f"rec_id:rec_{sid}")
+        m_ark = _REC_ARK_RE.search(url)
+        if m_ark:
+            sources.add(f"ark:{m_ark.group(1).lower()}")
+        for txt in (sid, url, str(src.get("title") or ""), str(src.get("summary") or "")):
+            m_gr = _REC_GR16P_RE.search(txt)
+            if m_gr:
+                sources.add(f"gr16p:{m_gr.group(1).lstrip('0') or '0'}")
+
+        src_places: Set[str] = set()
+        for pk in ("municipality", "birth_place", "death_place"):
+            src_places.update(_place_tokens(src.get(pk)))
+        places.update(src_places)
+        src_mc = re.sub(r"[^0-9]", "", str(src.get("municipality_code") or "").strip())
+        if src_mc:
+            muni_codes.add(src_mc)
+
+        from_str = str(src.get("date_from") or src.get("record_date") or "").strip()
+        to_str = str(src.get("date_to") or "").strip()
+        from_yr = from_str[:4] if len(from_str) >= 4 and from_str[:4].isdigit() else ""
+        to_yr = to_str[:4] if len(to_str) >= 4 and to_str[:4].isdigit() else ""
+
+        if ds == "volby" and from_yr:
+            if src_mc:
+                sources.add(f"volby:{from_yr}:{src_mc}")
+            for pl in src_places:
+                sources.add(f"volby:{from_yr}:{pl}")
+        elif ds == "udhpsh" and from_yr and not src.get("birth_date"):
+            sources.add(f"udhpsh:{from_yr}")
+        elif ds == "rne_elus" and src_mc:
+            sources.add(f"rne:{src_mc}")
+        elif ds == "insee_deces":
+            dd = str(src.get("death_date") or "").strip()
+            if len(dd) == 10:
+                sources.add(f"insee_death:{dd}")
+        elif ds == "mdh":
+            if src.get("organization_name"):
+                uf = _fold(src.get("organization_name"))
+                for yr in {from_yr, to_yr} - {""}:
+                    sources.add(f"mdh:{uf}:{yr}")
+            sid_low = sid.lower()
+            title_low = _fold(src.get("title"))
+            for base_tok in ("aeronautique", "sepulture", "registres_matricules", "resistance", "mpf"):
+                if base_tok in sid_low or base_tok in title_low:
+                    sources.add(f"mdh_base:{base_tok}")
+
+    return official, sources, places, muni_codes
+
+
 def _match_existing_person(
     candidate: Dict[str, Any],
     existing_persons: Sequence[Dict[str, Any]],
     country: str,
-) -> Optional[Tuple[str, str]]:
-    """Match a candidate against existing workspace persons (including Iod_cz_* and od_*).
+) -> Optional[Tuple[str, str, str]]:
+    """Match a candidate against ALL existing workspace persons in strict priority order:
 
-    Returns ``(existing_person_id, match_basis)`` or ``None``.
+      1. Official number + name (IČO, SIREN, PSP ID, Léonore ID)
+      2. Existing source record ID (record.extra, org_map/org_refs, ARK, GR16P, volby/udhpsh/rne) + name
+      3. Exact birth date + name (then exact death date + name)
+      4. Candidate list: birth/death year + municipality + name
+      5. Third bucket ``maybe``: undated same name in the same municipality (never imported into batch)
+
+    Returns ``(existing_person_id, match_basis, bucket)`` where ``bucket`` is ``'matched'`` or ``'maybe'``,
+    or ``None`` if genuinely new.
     """
-    sk = _surname_key(candidate["surname"], country)
-    fg = _first_given(candidate["given_name"])
+    cand_givens, cand_surnames = _candidate_name_sets(candidate, country)
+    if not cand_givens or not cand_surnames:
+        return None
     b_date = candidate.get("birth_date")
     b_year = candidate.get("birth_year")
     d_date = candidate.get("death_date")
     d_year = candidate.get("death_year")
-    muni = _fold_place(candidate.get("municipality"))
-    cand_places = {p for p in (muni, _fold_place(candidate.get("birth_place")), _fold_place(candidate.get("death_place"))) if p}
-    cand_skeys: Set[str] = set()
-    for src in candidate.get("sources") or []:
-        if not isinstance(src, dict):
-            continue
-        if src.get("ico"):
-            cand_skeys.add(f"ico:{src['ico']}")
-        if src.get("siren"):
-            cand_skeys.add(f"siren:{src['siren']}")
-        cand_skeys.update(_extract_url_keys(str(src.get("url") or "")))
+    cand_official, cand_sources, cand_places, cand_muni_codes = _extract_candidate_keys(candidate)
 
-    for ex in existing_persons:
-        if sk not in ex["surname_keys"] or fg != ex["first_given"]:
-            continue
-        if cand_skeys and ex.get("source_keys") and bool(cand_skeys & ex["source_keys"]):
-            return ex["id"], "existing_source_id"
-        # Track exact YYYY-MM-DD conflicts so conflicting exact dates never fall back to year-only matches
-        birth_exact_conflict = bool(
-            b_date and len(b_date) == 10 and ex["birth_dates"] and b_date not in ex["birth_dates"]
-        )
-        death_exact_conflict = bool(
-            d_date and len(d_date) == 10 and ex["death_dates"] and d_date not in ex["death_dates"]
-        )
-        if b_date and len(b_date) == 10 and b_date in ex["birth_dates"]:
-            return ex["id"], "exact_birth_date"
-        if not birth_exact_conflict and d_date and len(d_date) == 10 and d_date in ex["death_dates"]:
-            if b_year is None or not ex["birth_years"] or any(abs(b_year - y) <= 1 for y in ex["birth_years"]):
-                return ex["id"], "exact_death_date"
-        if not birth_exact_conflict and not death_exact_conflict and b_year is not None and ex["birth_years"]:
-            tol = 1 if candidate.get("birth_approx") else 0
-            if any(abs(b_year - y) <= tol for y in ex["birth_years"]):
-                if not cand_places or not ex["places"] or bool(cand_places & ex["places"]):
-                    return ex["id"], "birth_year_and_place"
-        if not birth_exact_conflict and not death_exact_conflict and d_year is not None and d_year in ex["death_years"]:
-            if not cand_places or not ex["places"] or bool(cand_places & ex["places"]):
-                return ex["id"], "death_year_and_place"
-        if b_date is None and b_year is None and d_date is None and d_year is None:
-            if cand_places and ex["places"] and bool(cand_places & ex["places"]):
+    name_matches = [ex for ex in existing_persons if _names_match(cand_givens, cand_surnames, ex)]
+    if not name_matches:
+        return None
+    # Prefer existing persons whose exact birth date matches the candidate over undated persons
+    if b_date and len(b_date) == 10:
+        name_matches.sort(key=lambda ex: (0 if b_date in ex["birth_dates"] else (1 if ex["birth_dates"] else 2)))
+
+    def _birth_conflict(ex: Dict[str, Any]) -> bool:
+        return bool(b_date and len(b_date) == 10 and ex["birth_dates"] and b_date not in ex["birth_dates"])
+
+    def _death_conflict(ex: Dict[str, Any]) -> bool:
+        return bool(d_date and len(d_date) == 10 and ex["death_dates"] and d_date not in ex["death_dates"])
+
+    # Priority 1: Official number + name
+    if cand_official:
+        for ex in name_matches:
+            if not _birth_conflict(ex) and not _death_conflict(ex) and (cand_official & ex.get("official_numbers", set())):
+                return ex["id"], "official_number_and_name", "matched"
+
+    # Priority 2: Existing source ID + name (checking birth-year and death-date/year compatibility)
+    if cand_sources:
+        tol_yr = 2 if candidate.get("birth_approx") else 0
+        for ex in name_matches:
+            if _birth_conflict(ex) or _death_conflict(ex):
+                continue
+            if b_year is not None and ex["birth_years"] and not any(abs(b_year - y) <= tol_yr for y in ex["birth_years"]):
+                continue
+            if (
+                b_date is None and d_year is not None and ex["death_years"]
+                and not any(abs(d_year - y) <= 1 for y in ex["death_years"])
+            ):
+                continue
+            if cand_sources & ex.get("source_keys", set()):
+                return ex["id"], "existing_source_id", "matched"
+
+    # Priority 3a: Exact birth date + name
+    if b_date and len(b_date) == 10:
+        for ex in name_matches:
+            if b_date in ex["birth_dates"]:
+                return ex["id"], "exact_birth_date_and_name", "matched"
+
+    # Priority 3b: Exact death date + name (when birth dates do not conflict)
+    if d_date and len(d_date) == 10:
+        for ex in name_matches:
+            if not _birth_conflict(ex) and d_date in ex["death_dates"]:
+                if b_year is None or not ex["birth_years"] or any(abs(b_year - y) <= 1 for y in ex["birth_years"]):
+                    return ex["id"], "exact_death_date_and_name", "matched"
+
+    # Priority 4: Birth/death year + municipality + name
+    def _place_compatible(ex: Dict[str, Any]) -> bool:
+        ex_places = ex.get("places") or set()
+        ex_codes = ex.get("muni_codes") or set()
+        if cand_muni_codes and ex_codes and bool(cand_muni_codes & ex_codes):
+            return True
+        if cand_places and ex_places and bool(cand_places & ex_places):
+            return True
+        if (not cand_places and not cand_muni_codes) or (not ex_places and not ex_codes):
+            return True
+        return False
+
+    if b_year is not None:
+        tol = 1 if candidate.get("birth_approx") else 0
+        for ex in name_matches:
+            if _birth_conflict(ex) or _death_conflict(ex):
+                continue
+            if ex["birth_years"] and any(abs(b_year - y) <= tol for y in ex["birth_years"]) and _place_compatible(ex):
+                return ex["id"], "birth_year_municipality_and_name", "matched"
+
+    if d_year is not None:
+        for ex in name_matches:
+            if _birth_conflict(ex) or _death_conflict(ex):
+                continue
+            if d_year in ex["death_years"] and _place_compatible(ex):
+                return ex["id"], "death_year_municipality_and_name", "matched"
+
+    # Priority 5 (third group 'maybe'): Undated candidate with same name in the same municipality
+    if b_date is None and b_year is None and d_date is None and d_year is None:
+        for ex in name_matches:
+            ex_places = ex.get("places") or set()
+            ex_codes = ex.get("muni_codes") or set()
+            same_muni = bool(
+                (cand_muni_codes and ex_codes and (cand_muni_codes & ex_codes))
+                or (cand_places and ex_places and (cand_places & ex_places))
+            )
+            if same_muni:
                 ok, _reason = _lifespan_allows_undated(
                     ex["birth_dates"],
                     ex["birth_years"],
@@ -642,7 +1191,7 @@ def _match_existing_person(
                     candidate.get("sources") or [],
                 )
                 if ok:
-                    return ex["id"], "name_and_municipality"
+                    return ex["id"], "undated_same_name_and_municipality", "maybe"
     return None
 
 
@@ -883,6 +1432,8 @@ def open_data_search(
     include_elus: bool = False,
     max_national_count: int = 2500,
     max_radius_km: float = 80.0,
+    common_radius_km: float = 15.0,
+    core_lineages: bool = False,
     bulk_threshold: int = DEFAULT_BULK_THRESHOLD,
     confirm_bulk: bool = False,
     out_dir: Optional[str] = None,
@@ -893,11 +1444,12 @@ def open_data_search(
     if cc not in ("CZ", "FR"):
         raise ValueError(f"Unsupported open-data country '{country}' (supported: cz, fr)")
 
-    ws_surnames, stored_counts = _load_workspace_surnames(workspace_root)
+    ws_surnames, stored_counts = _load_workspace_surnames(workspace_root, core_lineages=core_lineages)
     target_surnames = list(surnames) if surnames else ws_surnames
     ws_coords, ws_place_coords, _ws_place_ids = _load_workspace_places(workspace_root)
     existing_persons = _load_existing_persons(workspace_root, cc)
     place_provider = get_place_index_provider(cc)
+    big_cities = CZ_BIG_CITIES if cc == "CZ" else FR_BIG_CITIES
 
     proj = read_json(os.path.join(workspace_root, "project.json"), {}) or {}
     presumed_dead = int((proj.get("living_policy") or {}).get("presumed_dead_after_years", 100))
@@ -905,15 +1457,17 @@ def open_data_search(
     national_counts: Dict[str, int] = dict(stored_counts)
     with contextlib.ExitStack() as stack:
         if cc == "CZ":
+            active_place_provider = place_provider if (place_provider and place_provider.is_built()) else None
+            active_place_index = None
             raw_res = search_cz_open_data(
                 data_dir,
                 target_surnames,
                 datasets=datasets or ("justice", "volby", "res", "psp", "udhpsh"),
+                place_provider=active_place_provider,
+                place_index_path=active_place_index,
             )
             excluded_opposition = 0
             excluded_non_diffusible = 0
-            active_place_provider = place_provider if (place_provider and place_provider.is_built()) else None
-            active_place_index = None
         else:
             for k, v in load_fr_surname_counts(data_dir, target_surnames).items():
                 national_counts[k] = v
@@ -949,33 +1503,128 @@ def open_data_search(
             max_radius_km=max_radius_km,
         )
 
-    # Filter entries for 'common' surnames to workspace places only (avoids national noise)
-    common_keys = {
-        _surname_key(sn, cc)
-        for sn, info in surname_classification.items()
-        if info.get("classification") == "common"
-    }
-    filtered_entries: List[Dict[str, Any]] = []
-    common_filtered_out = 0
-    if common_keys and _ws_place_ids:
-        ws_place_keys = set(_ws_place_ids.keys())
-        for e in raw_entries:
-            sk = _surname_key(str(e.get("surname") or ""), cc)
-            if sk in common_keys:
-                places_e: Set[str] = set()
-                for k in ("municipality", "birth_place", "death_place"):
-                    places_e.update(_place_tokens(e.get(k)))
-                if not (places_e & ws_place_keys):
-                    common_filtered_out += 1
+        # Filter entries for 'common' surnames: nationwide for small_local, common_radius_km around
+        # non-big-city workspace places (excluding big cities) for common surnames.
+        common_keys = {
+            _surname_key(sn, cc)
+            for sn, info in surname_classification.items()
+            if info.get("classification") == "common"
+        }
+        filtered_entries: List[Dict[str, Any]] = []
+        common_filtered_out = 0
+        if common_keys and _ws_place_ids:
+            non_big_ws_places = {k for k in _ws_place_ids.keys() if k not in big_cities}
+            core_place_coords = [
+                ll for nm, ll in ws_place_coords.items() if nm not in big_cities
+            ]
+            # Scope common-surname 15 km centers to that surname's own tree/lineage places when available
+            # (falling back to all non-big-city workspace places when the surname has no own tree places).
+            place_names_by_id: Dict[str, Set[str]] = defaultdict(set)
+            for nm_f, pid_pl in _ws_place_ids.items():
+                if nm_f not in big_cities:
+                    place_names_by_id[pid_pl].add(nm_f)
+            surname_places: Dict[str, Set[str]] = defaultdict(set)
+            surnames_doc = read_json(str(Path(workspace_root) / "data" / "surnames.json"), {}) or {}
+            for line in proj.get("lineages") or []:
+                if not isinstance(line, dict):
                     continue
-            filtered_entries.append(e)
-    else:
-        filtered_entries = list(raw_entries)
+                origin = line.get("origin") if isinstance(line.get("origin"), dict) else {}
+                orig_pids: List[str] = []
+                if isinstance(origin.get("place_id"), str):
+                    orig_pids.append(origin["place_id"])
+                for op in origin.get("places") or []:
+                    if isinstance(op, str):
+                        orig_pids.append(op)
+                if not orig_pids:
+                    continue
+                line_skeys: Set[str] = set()
+                slug = str(line.get("slug") or "")
+                sn_entry = surnames_doc.get(slug) if isinstance(surnames_doc, dict) else None
+                for nm in (sn_entry.get("names") or []) if isinstance(sn_entry, dict) else []:
+                    sk_l = _surname_key(str(nm), cc)
+                    if sk_l:
+                        line_skeys.add(sk_l)
+                for fm in (line.get("forms") or []):
+                    sk_l = _surname_key(str(fm), cc)
+                    if sk_l:
+                        line_skeys.add(sk_l)
+                for sk_l in line_skeys:
+                    for opid in orig_pids:
+                        surname_places[sk_l].update(place_names_by_id.get(opid, set()))
+            for ex in existing_persons:
+                if str(ex.get("id") or "").startswith(("Iod_cz_", "od_")):
+                    continue
+                ex_non_big = {pl for pl in (ex.get("places") or set()) if pl not in big_cities}
+                if not ex_non_big:
+                    continue
+                for sk_e in ex.get("surname_keys") or set():
+                    surname_places[sk_e].update(ex_non_big)
+            surname_coords: Dict[str, List[Tuple[float, float]]] = {}
+            for sk_k, pl_set in surname_places.items():
+                coords_k = [ws_place_coords[p] for p in pl_set if p in ws_place_coords]
+                if coords_k:
+                    surname_coords[sk_k] = coords_k
+
+            entry_coord_cache: Dict[str, Optional[Tuple[float, float]]] = {}
+
+            def _resolve_entry_coord(muni: str, code: Optional[str]) -> Optional[Tuple[float, float]]:
+                ck = f"{code or ''}|{_fold_place(muni)}"
+                if ck in entry_coord_cache:
+                    return entry_coord_cache[ck]
+                ll = ws_place_coords.get(_fold_place(muni))
+                if ll is None and active_place_provider is not None:
+                    cands = []
+                    if code:
+                        cands = active_place_provider.lookup_by_code(code, index_path=active_place_index)
+                    if not cands and muni:
+                        cands = active_place_provider.lookup_by_name(muni, index_path=active_place_index)
+                    if len(cands) == 1 and (cands[0].lat != 0.0 or cands[0].lon != 0.0):
+                        ll = (cands[0].lat, cands[0].lon)
+                entry_coord_cache[ck] = ll
+                return ll
+
+            for e in raw_entries:
+                sk = _surname_key(str(e.get("surname") or ""), cc)
+                if sk in common_keys:
+                    target_places = surname_places.get(sk) or non_big_ws_places
+                    target_coords = surname_coords.get(sk) or core_place_coords
+                    places_e: Set[str] = set()
+                    for k in ("municipality", "birth_place", "death_place"):
+                        places_e.update(_place_tokens(e.get(k)))
+                    # Exclude big-city entries for common surnames
+                    non_big_places_e = {p for p in places_e if p not in big_cities}
+                    in_scope = bool(non_big_places_e & target_places)
+                    if not in_scope and common_radius_km > 0 and target_coords:
+                        for pk, ck_key in (
+                            ("municipality", "municipality_code"),
+                            ("birth_place", "birth_place_code"),
+                            ("death_place", "death_place_code"),
+                        ):
+                            m_val = str(e.get(pk) or "").strip()
+                            c_val = e.get(ck_key)
+                            if m_val and _fold_place(m_val) in big_cities:
+                                continue
+                            if not m_val and not c_val:
+                                continue
+                            ll = _resolve_entry_coord(m_val, c_val)
+                            if ll and any(
+                                _haversine_km(ll[0], ll[1], wl[0], wl[1]) <= common_radius_km
+                                for wl in target_coords
+                            ):
+                                in_scope = True
+                                break
+                    if not in_scope:
+                        common_filtered_out += 1
+                        continue
+                filtered_entries.append(e)
+        else:
+            filtered_entries = list(raw_entries)
 
     clusters, blocked_merges = _cluster_entries(filtered_entries, cc)
 
     new_candidates: List[Dict[str, Any]] = []
     matched_existing: List[Dict[str, Any]] = []
+    maybe_existing: List[Dict[str, Any]] = []
     rejected_candidates: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
     org_to_persons: Dict[str, Set[str]] = defaultdict(set)
@@ -1031,17 +1680,23 @@ def open_data_search(
 
         ex_match = _match_existing_person(person_payload, existing_persons, cc)
         if ex_match is not None:
-            ex_id, basis = ex_match
+            ex_id, basis, bucket = ex_match
             person_payload["existing_person_id"] = ex_id
-            matched_existing.append({
+            entry_summary = {
                 "existing_person_id": ex_id,
                 "match_basis": basis,
                 "person_key": cl["person_key"],
                 "name": f"{cl['given_name']} {cl['surname']}".strip(),
+                "municipality": cl["municipality"],
                 "source_count": len(vres.sanitized_entries),
                 "sources": vres.sanitized_entries,
-            })
-            person_ref = ex_id
+            }
+            if bucket == "maybe":
+                maybe_existing.append(entry_summary)
+                person_ref = f"maybe:{cl['person_key']}"
+            else:
+                matched_existing.append(entry_summary)
+                person_ref = ex_id
         else:
             new_candidates.append(person_payload)
             person_ref = f"new:{cl['person_key']}"
@@ -1073,6 +1728,8 @@ def open_data_search(
         "country": cc,
         "data_dir": str(Path(data_dir).expanduser().resolve()),
         "surnames_queried": target_surnames,
+        "core_lineages": bool(core_lineages),
+        "common_radius_km": common_radius_km,
         "surname_classification": surname_classification,
         "datasets_searched": raw_res["datasets_searched"],
         "datasets_missing": raw_res["datasets_missing"],
@@ -1081,6 +1738,7 @@ def open_data_search(
         "common_surname_filtered_out": common_filtered_out,
         "clusters_count": len(clusters),
         "matched_existing_count": len(matched_existing),
+        "maybe_existing_count": len(maybe_existing),
         "new_candidates_count": len(new_candidates),
         "rejected_count": len(rejected_candidates),
         "blocked_undated_merges": blocked_merges,
@@ -1092,21 +1750,14 @@ def open_data_search(
         "matched_existing": [
             {k: v for k, v in m.items() if k != "sources"} for m in matched_existing
         ],
+        "maybe_existing": [
+            {k: v for k, v in m.items() if k != "sources"} for m in maybe_existing
+        ],
         "new_candidates": new_candidates,
         "rejected": rejected_candidates,
     }
 
     if out_dir is not None:
-        imported_existing = sum(
-            1 for ex in existing_persons
-            if str(ex.get("id") or "").startswith(("Iod_cz_", "od_"))
-        )
-        if imported_existing > 0:
-            raise BulkImportBlockedError(
-                f"Refusing to write batch.json for a workspace with {imported_existing} existing imported open-data "
-                f"persons (Iod_cz_*/od_*): cross-matching against merged tree persons, official numbers, and existing "
-                f"source records is pending acceptance verification to prevent duplicates."
-            )
         check_bulk_threshold(
             len(new_candidates), confirm_bulk=confirm_bulk, threshold=bulk_threshold,
         )
