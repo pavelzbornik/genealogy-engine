@@ -355,3 +355,157 @@ export function isUsefulBirthWindow(
 ): boolean {
   return min != null && max != null && max >= min && (max - min) <= maxSpan;
 }
+
+export interface ElectionPartyInfo {
+  list_name: string;
+  title_list_label: string;
+  party_code: number | null;
+  party_name: string | null;
+  nomination_code: number | null;
+  nomination_name: string | null;
+  affiliation: 'member' | 'nominated' | 'independent_list';
+  no_party_affiliation: boolean;
+  election_year: number | null;
+  sex: 'M' | 'F' | '';
+}
+
+const VALID_ELECTION_AFFILIATIONS = new Set(['member', 'nominated', 'independent_list']);
+const TRAILING_PAREN_RE = /\s*(\([^()]+\))\s*$/;
+const PORTAL_HINT_RE = /\s+(Na portálu volby\.gov\.cz\b|Na stránce vyhledejte\b)/;
+
+function cleanEpStr(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const s = val.replace(/\s+/g, ' ').trim();
+  return s || null;
+}
+
+function cleanEpInt(val: unknown): number | null {
+  if (typeof val === 'boolean' || val == null) return null;
+  if (typeof val === 'number') return Number.isInteger(val) ? val : null;
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if (!s || !/^-?\d+$/.test(s)) return null;
+    const n = Number(s);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  return null;
+}
+
+export function extractElectionParty(extra: Record<string, any> | null | undefined): ElectionPartyInfo | null {
+  if (!extra || typeof extra !== 'object') return null;
+  const raw = extra.election_party;
+  if (!raw || typeof raw !== 'object') return null;
+  const list_name = cleanEpStr(raw.list_name);
+  const aff = String(raw.affiliation || '').trim().toLowerCase();
+  if (!list_name || !VALID_ELECTION_AFFILIATIONS.has(aff)) return null;
+  const title_list_label = cleanEpStr(raw.title_list_label) ?? list_name;
+  const party_name = cleanEpStr(raw.party_name);
+  const nomination_name = cleanEpStr(raw.nomination_name);
+  const party_code = cleanEpInt(raw.party_code);
+  const nomination_code = cleanEpInt(raw.nomination_code);
+  const election_year = cleanEpInt(raw.election_year);
+  const rawSex = String(raw.sex || '').trim().toUpperCase();
+  const sex: 'M' | 'F' | '' = rawSex === 'M' || rawSex === 'F' ? rawSex : '';
+  return {
+    list_name,
+    title_list_label,
+    party_code,
+    party_name,
+    nomination_code,
+    nomination_name,
+    affiliation: aff as ElectionPartyInfo['affiliation'],
+    no_party_affiliation: raw.no_party_affiliation === true,
+    election_year,
+    sex,
+  };
+}
+
+function truncateEpLabel(label: string, maxChars: number): string {
+  if (maxChars <= 1) return '…';
+  if (label.length <= maxChars) return label;
+  let cut = label.slice(0, maxChars - 1).replace(/[ ,;\-–]+$/, '');
+  if (cut.includes(' ') && cut.length > 12) {
+    const idx = cut.lastIndexOf(' ');
+    const wordCut = cut.slice(0, idx).replace(/[ ,;\-–]+$/, '');
+    if (wordCut.length >= 8) cut = wordCut;
+  }
+  return `${cut}…`;
+}
+
+export function formatElectionPartyTitle(
+  baseTitle: string,
+  ep: ElectionPartyInfo | null | undefined,
+  maxLen = 110,
+): string {
+  const base = String(baseTitle || '').trim();
+  if (!base || !ep) return base;
+  const label = cleanEpStr(ep.title_list_label) ?? cleanEpStr(ep.list_name);
+  if (!label) return base;
+  if (base.toLowerCase().includes(label.toLowerCase())) return base;
+  const m = TRAILING_PAREN_RE.exec(base);
+  if (m) {
+    const prefix = base.slice(0, m.index).replace(/[, ]+$/, '');
+    const suffix = ` ${m[1]}`;
+    const budget = maxLen - prefix.length - 2 - suffix.length;
+    if (budget >= 8) {
+      return `${prefix}, ${truncateEpLabel(label, budget)}${suffix}`;
+    }
+    return base;
+  }
+  const budget = maxLen - base.length - 2;
+  if (budget >= 8) {
+    return `${base}, ${truncateEpLabel(label, budget)}`;
+  }
+  return base;
+}
+
+function electionPartyClause(ep: ElectionPartyInfo, includeIndependentNoParty: boolean): string {
+  const isFem = ep.sex === 'F';
+  const yrPrefix = ep.election_year != null ? `v roce ${ep.election_year} ` : '';
+  if (ep.affiliation === 'member' && ep.party_name) {
+    const role = isFem ? 'členka' : 'člen';
+    return `na kandidátce: ${ep.list_name}; ${yrPrefix}${role}: ${ep.party_name}`;
+  }
+  if (ep.affiliation === 'nominated' && ep.nomination_name) {
+    const role = isFem ? 'navržena' : 'navržen';
+    const tail = ep.no_party_affiliation ? ', bez politické příslušnosti' : '';
+    return `na kandidátce: ${ep.list_name}; ${yrPrefix}${role}: ${ep.nomination_name}${tail}`;
+  }
+  if (includeIndependentNoParty && ep.no_party_affiliation) {
+    return `na kandidátce: ${ep.list_name} (bez politické příslušnosti)`;
+  }
+  return `na kandidátce: ${ep.list_name}`;
+}
+
+export function formatElectionPartySummary(
+  baseSummary: string,
+  ep: ElectionPartyInfo | null | undefined,
+): string {
+  const base = String(baseSummary || '').trim();
+  if (!ep) return base;
+  const body = electionPartyClause(ep, true);
+  const sentence = `${body[0].toUpperCase()}${body.slice(1)}.`;
+  if (base.includes(sentence)) return base;
+  if (!base) return sentence;
+  const m = PORTAL_HINT_RE.exec(base);
+  if (m) {
+    const before = base.slice(0, m.index).trimEnd();
+    const after = base.slice(m.index).trimStart();
+    const sep = before.endsWith('.') ? '' : '.';
+    return `${before}${sep} ${sentence} ${after}`;
+  }
+  const sep = base.endsWith('.') ? '' : '.';
+  return `${base}${sep} ${sentence}`;
+}
+
+export function formatElectionPartyEventDetail(
+  baseDetail: string,
+  ep: ElectionPartyInfo | null | undefined,
+): string {
+  const base = String(baseDetail || '').trim();
+  if (!ep) return base;
+  const clause = electionPartyClause(ep, false);
+  if (base.includes(clause)) return base;
+  if (!base) return clause;
+  return `${base}, ${clause}`;
+}

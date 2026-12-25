@@ -27,19 +27,19 @@ _STATIC_WEB_ROUTES = {
     # Czech
     "/predci/", "/prehled/", "/rody/", "/velka-rodina/", "/vejir/", "/mapa/",
     "/domy/", "/obce/", "/hledame/", "/hledat/", "/denik/", "/novinky/",
-    "/pribehy/", "/zajimavosti/", "/zapisy/", "/kniha/",
+    "/pribehy/", "/zajimavosti/", "/zapisy/", "/kniha/", "/organizace/",
     "/rodokmen.ged", "/plakat-vejir.svg", "/plakat-vejir.png",
     "/velka-rodina.json", "/denik-index.json",
     # English (canonical)
     "/ancestors/", "/overview/", "/lineages/", "/family-tree/", "/fan/", "/map/",
     "/houses/", "/places/", "/research/", "/search/", "/log/", "/news/",
-    "/stories/", "/highlights/", "/records/", "/book/",
+    "/stories/", "/highlights/", "/records/", "/book/", "/organizations/",
     "/tree.ged", "/fan-poster.svg", "/fan-poster.png",
     "/family-tree.json", "/log-index.json",
     # French
     "/ancetres/", "/apercu/", "/lignees/", "/grande-famille/", "/eventail/", "/carte/",
     "/maisons/", "/communes/", "/recherches/", "/rechercher/", "/journal/", "/actualites/",
-    "/recits/", "/curiosites/", "/actes/", "/livre/",
+    "/recits/", "/curiosites/", "/actes/", "/livre/", "/organisations/",
     "/arbre.ged", "/poster-eventail.svg", "/poster-eventail.png",
     "/grande-famille.json", "/journal-index.json",
 }
@@ -1129,6 +1129,16 @@ def check_links(con, root: Any) -> List[AuditFinding]:
         except ValueError:
             pass
 
+    valid_orgs: Set[str] = set()
+    if _table_exists(con, "organizations"):
+        for oid, oslug in con.execute("SELECT id, slug FROM organizations"):
+            oid_s = str(oid)
+            valid_orgs.add(oid_s)
+            if oid_s.startswith("org_"):
+                valid_orgs.add(oid_s[4:])
+            if oslug:
+                valid_orgs.add(str(oslug))
+
     # Resolve house URLs the way the web does (db.ts getAddressPage): an id or a stored slug first,
     # then the slug derived from the id.
     addr_rows: List[Tuple[str, Dict[str, Any]]] = []
@@ -1208,6 +1218,7 @@ def check_links(con, root: Any) -> List[AuditFinding]:
     house_heads = _pref_token("house_prefix", ("dum", "house", "maison"))
     place_heads = _pref_token("place_prefix", ("obec", "place", "commune"))
     record_heads = _pref_token("record_prefix", ("zdroj", "zapis", "record", "acte"))
+    org_heads = _pref_token("organization_prefix", ("organizace", "organization", "organisation"))
     story_heads = {"pribehy", "stories", "recits", "histoires"}
     source_heads = set(media_heads("sources"))
 
@@ -1244,6 +1255,8 @@ def check_links(con, root: Any) -> List[AuditFinding]:
             return None if parts[1] in valid_places else f"unknown place '{parts[1]}'"
         if head in record_heads and len(parts) == 2:
             return None if parts[1] in valid_records else f"unknown record '{parts[1]}'"
+        if head in org_heads and len(parts) == 2:
+            return None if parts[1] in valid_orgs else f"unknown organization '{parts[1]}'"
         if head in story_heads and len(parts) >= 2:
             stem = "/".join(parts[1:])
             return None if stem in valid_stories else f"unknown story '{stem}'"

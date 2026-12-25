@@ -21,7 +21,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.29"
+SCHEMA_VERSION = "1.3.30"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -1700,7 +1700,24 @@ def _refresh_visitor_search(con, kinds):
             if hidden_cats else "0"
         )
         # Refresh records: omit records that back any hidden living sensitive-org event
-        # and have no deceased participant on any non-superseded event citing them.
+        # and have no deceased participant on any non-superseded event citing them,
+        # EXCEPT election candidacy records whose party facts live in structured extra_json
+        # (their stored title/body is neutral, so the candidacy itself stays searchable).
+        from .election_party import (
+            extract_election_party,
+            format_election_party_summary,
+            format_election_party_title,
+        )
+        ep_records: Dict[str, Dict[str, Any]] = {}
+        for rid_ep, exj_ep in con.execute("SELECT id, extra_json FROM records WHERE extra_json LIKE '%election_party%'"):
+            ep_obj = extract_election_party(exj_ep)
+            if ep_obj is not None:
+                ep_records[rid_ep] = ep_obj
+
+        ep_id_sql = (
+            "f.entity_id IN (" + ",".join("?" for _ in ep_records) + ")"
+            if ep_records else "0"
+        )
         con.execute("DELETE FROM visitor_fts WHERE entity_type = 'record'")
         con.execute(
             f"""INSERT INTO visitor_fts
@@ -1714,6 +1731,7 @@ def _refresh_visitor_search(con, kinds):
                       JOIN organizations o ON o.id = e.organization_id
                       WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
                         AND ({hidden_cat_sql})
+                        AND NOT (({ep_id_sql}) AND lower(trim(COALESCE(o.sensitive_category, ''))) = 'party')
                         AND EXISTS (
                           SELECT 1 FROM event_participants ep
                           LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
@@ -1734,8 +1752,39 @@ def _refresh_visitor_search(con, kinds):
                         AND COALESCE(pc.is_living, 1) = 0
                     )
                   )""",
-            hidden_cats,
+            hidden_cats + list(ep_records.keys()),
         )
+        # Enrich visitor_fts for visible election_party records (when party is shown, or a participant is deceased).
+        party_hidden = "party" in hidden_cats
+        for rid_ep, ep_obj in ep_records.items():
+            if party_hidden:
+                has_dead = con.execute(
+                    """SELECT 1 FROM event_evidence ee
+                       JOIN events e ON e.id = ee.event_id
+                       JOIN event_participants ep ON ep.event_id = e.id
+                       LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                       WHERE ee.record_id = ? AND e.status <> 'superseded'
+                         AND COALESCE(pc.is_living, 1) = 0
+                       LIMIT 1""",
+                    (rid_ep,),
+                ).fetchone()
+                if not has_dead:
+                    continue
+            row_fts = con.execute(
+                "SELECT title, body, original FROM visitor_fts WHERE entity_type='record' AND entity_id=?",
+                (rid_ep,),
+            ).fetchone()
+            if not row_fts:
+                continue
+            new_title = format_election_party_title(row_fts[0] or "", ep_obj)
+            orig_body = row_fts[2] if row_fts[2] is not None else (row_fts[1] or "")
+            new_body = format_election_party_summary(orig_body, ep_obj)
+            folded_body = _fold_search(new_body)
+            con.execute("DELETE FROM visitor_fts WHERE entity_type='record' AND entity_id=?", (rid_ep,))
+            con.execute(
+                "INSERT INTO visitor_fts VALUES ('record', ?, ?, ?, ?, ?)",
+                (rid_ep, new_title, folded_body, new_body if folded_body != new_body else None, _fold_search(new_title)),
+            )
 
         # Refresh organizations: omit organisations referenced exclusively by hidden living/private roles.
         con.execute("DELETE FROM visitor_fts WHERE entity_type = 'organization'")
