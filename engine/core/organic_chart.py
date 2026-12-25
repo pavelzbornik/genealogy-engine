@@ -38,7 +38,8 @@ _WITHHELD, _UNKNOWN = "#B9AB97", "#9E958A"
 _TINT = .62                     # how strong a branch is against the paper
 # How much larger than usual a small family is drawn, tried one after the other while everyone keeps a name.
 _GROWTH = (1.0, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0)
-_MOST = {"bowtie": 6, "family-bowtie": 5, "couple": 5}          # ancestor generations tried first
+# Ancestor generations tried first. The couple goes back as far as on its boxed poster when the line is thin enough.
+_MOST = {"bowtie": 6, "family-bowtie": 5, "couple": 7}
 
 STRINGS: Dict[str, Dict[str, str]] = {
     "en": {
@@ -796,7 +797,7 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
                    theme: Optional[str] = None, locale: Optional[str] = None, audience: str = "private") -> Sheet:
     """Lay one organic variant out at final size, as deep as every name has a place. An explicit `generations` that
     does not fit raises ChartDoesNotFit; the descendants then lose generations, as on the boxed charts."""
-    want = generations or _MOST[kind]
+    want = generations or (5 if kind == "couple" and layout == "page" else _MOST[kind])
     want_down = descendants or (3 if kind == "family-bowtie" else 1)
     selection = _Selection(con, kind, person, partner, shape, want, want_down, locale, audience)
     up, down = selection.depth_up, selection.depth_down
@@ -871,7 +872,7 @@ def render_organic(con: sqlite3.Connection, out_path: str, kind: str, person: st
         "recorded_generations": recorded, "numbering": chart.numbering, **extra,
         "audience": audience, "clearance": [] if audience == "shared" else None,
         "people_shown": len(sheet.shown), "continued": sheet.continued, "withheld": privacy["withheld"],
-        "privacy": privacy, "warnings": list(sheet.warnings), "min_pt": sheet.min_pt,
+        "privacy": privacy, "warnings": list(sheet.warnings), "min_pt": round(sheet.min_pt, 2),
         "print": {"trim_mm": list(sheet.trim_mm), "bleed_mm": sheet.bleed_mm, "pages": len(sheet.pages),
                   "pdf": paths["pdf"]},
         "cycles": cycles,

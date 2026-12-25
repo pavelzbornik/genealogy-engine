@@ -52,6 +52,34 @@ def test_a_full_tree_fits_every_size(full, shape, layout, least):
     assert sheet.generations >= least
 
 
+@pytest.mark.parametrize("shape", STYLES)
+def test_a_long_line_goes_as_far_back_as_on_the_cards(tmp_path, shape):
+    """Eight generations of one line: few people, so nothing keeps them off the sheet."""
+    from engine.core.db import connect_db, default_db_path
+    from engine.core.import_gedcom import import_gedcom_to_workspace
+    from engine.core.scaffold import init_workspace
+
+    people = [f"0 @I{n}@ INDI\n1 NAME Adam{'abcdefghi'[n]} /Pradel/\n1 SEX M\n1 BIRT\n2 DATE {1900 - 30 * n}\n"
+              f"1 DEAT\n2 DATE {1960 - 30 * n}\n1 FAMS @F{n}@\n" + (f"1 FAMC @F{n + 1}@\n" if n < 8 else "")
+              for n in range(9)]
+    wife = "0 @W@ INDI\n1 NAME Berthe /Vialle/\n1 SEX F\n1 BIRT\n2 DATE 1902\n1 DEAT\n2 DATE 1970\n1 FAMS @F0@\n"
+    families = ["0 @F0@ FAM\n1 HUSB @I0@\n1 WIFE @W@\n"] + \
+        [f"0 @F{n}@ FAM\n1 HUSB @I{n}@\n1 CHIL @I{n - 1}@\n" for n in range(1, 9)]
+    ged, root = tmp_path / "t.ged", tmp_path / "w"
+    ged.write_text("0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n" + "".join(people) + wife + "".join(families)
+                   + "0 TRLR\n", encoding="utf-8")
+    init_workspace(str(root), project_id="line", name="Pradel", locale="en")
+    import_gedcom_to_workspace(str(ged), str(root), root_person="Adama Pradel")
+    con = connect_db(default_db_path(str(root)))
+    person = con.execute("SELECT id FROM persons WHERE given_name = 'Adama'").fetchone()[0]
+    for layout in PAPER:
+        cards = render_chart(con, str(root), str(tmp_path / "c.html"), "couple", person, layout=layout, audience="shared")
+        sheet = couple(con, person, shape, layout)
+        assert_fits(sheet, layout)
+        assert sheet.generations >= cards["generations"] >= 6, layout
+    con.close()
+
+
 def name_size(sheet, text):
     return next(t.size_pt for t in sheet.pages[0].texts if t.text.startswith(text))
 
