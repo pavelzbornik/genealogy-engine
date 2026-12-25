@@ -116,7 +116,7 @@ def _family(tmp_path, people=(), relationships=(), events=(), policy=None):
         "new_persons": [{"id": pid, "full_name": f"{pid} Dupont", "sex": sex} for pid, sex in people],
         "relationships": [{"id": f"rel_{a}_{b}", "kind": kind, "from_person_id": a, "to_person_id": b, "role": role}
                           for kind, a, b, role in relationships],
-        "events": [{"id": f"ev_{n}", "kind": kind, "date": str(year), "place_id": "pl_x",
+        "events": [{"id": f"ev_{n}", "kind": kind, "date": year if isinstance(year, dict) else str(year), "place_id": "pl_x",
                     "participants": [{"person_id": pid, "role": role},
                                     *({"person_id": other, "role": "mentioned"} for other in mentioned)]}
                    for n, (kind, year, pid, role, *mentioned) in enumerate(events)],
@@ -136,7 +136,7 @@ def test_undated_child_of_a_distant_mother_is_dead(tmp_path):
     assert _is_living(root, "KID") == 0
 
 
-def test_undated_grandchild_and_parent_are_deduced_through_undated_links(tmp_path):
+def test_undated_mother_and_grandmother_of_a_recent_child_are_living(tmp_path):
     root = _family(tmp_path, [("GRAN", "F"), ("MUM", "F"), ("KID", "M")],
                    [("parent_child", "GRAN", "MUM", "mother"), ("parent_child", "MUM", "KID", "mother")],
                    [("birth", YEAR - 20, "KID", "principal")])
@@ -155,6 +155,53 @@ def test_undated_person_in_a_recent_record_is_living(tmp_path):
         ("residence", YEAR - 5, "A", "principal"), ("residence", YEAR - 5, "NEW", "principal", "B"),
         ("residence", YEAR - 150, "OLD", "principal", "C")])
     assert [_is_living(root, p) for p in "ABC"] == [1, 1, 0]
+
+
+def test_a_birth_known_only_as_after_a_recent_year_reaches_the_relatives(tmp_path):
+    after = {"year": YEAR - 60, "precision": "after"}
+    root = _family(tmp_path, [("MUM", "F"), ("KID", "F"), ("MATE", "M")],
+                   [("parent_child", "MUM", "KID", "mother"), ("couple", "KID", "MATE", "partner")],
+                   [("birth", after, "MUM", "principal")])
+    assert [_is_living(root, p) for p in ("KID", "MATE")] == [1, 1]
+
+
+def test_the_deduction_passes_down_and_across_undated_people(tmp_path):
+    root = _family(tmp_path, [("NEW", "F"), ("DAD", "M"), ("WIFE", "F"), ("KID", "F"), ("GRANDKID", "M"),
+                              ("A", "F"), ("B", "M"), ("STEP", "M"), ("ADOPTED", "F")],
+                   [("couple", "DAD", "WIFE", "partner"), ("parent_child", "DAD", "KID", "father"),
+                    ("parent_child", "KID", "GRANDKID", "mother"), ("couple", "A", "B", "partner"),
+                    ("parent_child", "B", "STEP", "father"), ("parent_child", "A", "ADOPTED", "adoptive_mother")],
+                   [("residence", YEAR - 30, "NEW", "principal", "DAD"), ("birth", YEAR - 60, "A", "principal")])
+    assert [_is_living(root, p) for p in ("DAD", "WIFE", "KID", "GRANDKID")] == [1, 1, 1, 1]
+    assert [_is_living(root, p) for p in ("B", "STEP", "ADOPTED")] == [1, 1, 1]
+
+
+def test_a_dead_partner_still_places_the_other_one(tmp_path):
+    root = _family(tmp_path, [("A", "F"), ("B", "M")], [("couple", "A", "B", "partner")],
+                   [("birth", YEAR - 60, "A", "principal"), ("death", YEAR - 5, "A", "principal")])
+    assert (_is_living(root, "A"), _is_living(root, "B")) == (0, 1)
+
+
+def test_a_new_link_alone_refreshes_the_visitor_search(tmp_path):
+    """is_living decides what the search may show, and a relationship can change it."""
+    from engine.core import db
+
+    root = _family(tmp_path, [("MUM", "F"), ("KID", "M")], events=[("birth", YEAR - 60, "MUM", "principal")])
+    path = Path(root) / "data" / "relationships" / "zz.json"
+    path.write_text(json.dumps({"rel_new": {
+        "id": "rel_new", "kind": "parent_child", "from_person_id": "MUM", "to_person_id": "KID", "role": "mother",
+        "status": "accepted", "evidence": []}}), encoding="utf-8")
+    con = sqlite3.connect(default_db_path(root))
+    con.execute("DELETE FROM visitor_fts")
+    con.commit()
+    con.close()
+    db.sync_db(root)
+    assert _is_living(root, "KID") == 1
+    con = sqlite3.connect(default_db_path(root))
+    try:
+        assert con.execute("SELECT count(*) FROM visitor_fts WHERE entity_type='record'").fetchone()[0] > 0
+    finally:
+        con.close()
 
 
 def test_a_recorded_death_a_mark_and_no_evidence_beat_the_deduction(tmp_path):

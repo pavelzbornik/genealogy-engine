@@ -1343,10 +1343,12 @@ def _possibly_living(
     parents_by_child: Dict[str, List[Tuple[str, str]]],
     spouses: Dict[str, Set[str]],
     cutoff: int,
+    today_year: int,
 ) -> Set[str]:
     """People whose family and records allow a birth after `cutoff`, for those without a birth year of their own.
 
-    Someone whose latest possible birth is unknown follows a partner, or a record that names them after the cutoff.
+    Someone whose latest possible birth is unknown follows a record that names them after the cutoff, a parent or a
+    partner.
     Without any such evidence nobody is included."""
     from .reasoner import INF, life_bounds
 
@@ -1359,23 +1361,33 @@ def _possibly_living(
         if row["person_id"] in persons:
             events[row["person_id"]].append((dict(row), row["role"]))
     parents: Dict[str, Dict[str, List[str]]] = {"father": defaultdict(list), "mother": defaultdict(list)}
-    for child, found in parents_by_child.items():
-        for parent, role in found:
+    for child, links in parents_by_child.items():
+        for parent, role in links:
             if role in parents:
                 parents[role][child].append(parent)
     bounds = life_bounds(persons, events, parents["father"], parents["mother"], ont)
 
-    def recent(pid: str) -> bool:
-        return cutoff < bounds.b_max[pid] < INF
+    def unlimited(pid: str) -> bool:
+        return bounds.b_max[pid] >= INF
 
-    today = datetime.date.today().year
-    return {
+    found = {
         pid for pid in persons
-        if bounds.d_max[pid] >= today and (
-            recent(pid) or bounds.b_max[pid] >= INF and (
-                any(recent(other) for other in spouses.get(pid, ()))
-                or any((ev["year_end"] or ev["year"] or 0) > cutoff for ev, _ in events.get(pid, ()))))
+        if bounds.b_min[pid] > cutoff or cutoff < bounds.b_max[pid] < INF
+        or unlimited(pid) and any((ev["year_end"] or ev["year"] or 0) > cutoff for ev, _ in events.get(pid, ()))
     }
+    # On to children and partners who have no limit of their own. Never up: parents could then follow without end.
+    children: Dict[str, List[str]] = defaultdict(list)
+    for child, links in parents_by_child.items():
+        for parent, _ in links:
+            children[parent].append(child)
+    queue = deque(found)
+    while queue:
+        pid = queue.popleft()
+        for other in (*children.get(pid, ()), *spouses.get(pid, ())):
+            if other not in found and unlimited(other):
+                found.add(other)
+                queue.append(other)
+    return {pid for pid in found if bounds.d_max[pid] >= today_year}
 
 
 def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
@@ -1579,7 +1591,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         return year, top["date_iso"] if top else None, place, conflict, ranked[0]["year"], derived
 
     cutoff = today_year - presumed_dead_years
-    maybe_living = _possibly_living(con, ont, persons, parents_by_child, spouses, cutoff)
+    maybe_living = _possibly_living(con, ont, persons, parents_by_child, spouses, cutoff, today_year)
 
     con.execute("DELETE FROM person_computed")
     rows_to_insert = []
@@ -1739,7 +1751,8 @@ def _refresh_visitor_search(con, kinds):
             "FROM search_fts WHERE entity_type = 'person'",
         )
 
-    if kinds & {"organizations", "events", "persons", "records", "volumes", "project"}:
+    # A relationship can change who counts as living.
+    if kinds & {"organizations", "events", "persons", "relationships", "records", "volumes", "project"}:
         hidden_cat_sql = (
             "o.sensitive_category IN (" + ",".join("?" for _ in hidden_cats) + ")"
             if hidden_cats else "0"
@@ -1896,7 +1909,7 @@ def _refresh_visitor_search(con, kinds):
                        )
                      )"""
             )
-    if kinds & {"story", "organizations", "events", "persons", "records", "volumes", "project"}:
+    if kinds & {"story", "organizations", "events", "persons", "relationships", "records", "volumes", "project"}:
         con.execute("DELETE FROM visitor_fts WHERE entity_type = 'story'")
         con.execute(
             "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
