@@ -339,6 +339,14 @@ def _norm_insee_date(val: Any) -> str:
     return s[:8] if len(s) >= 8 else s
 
 
+def _norm_insee_act(val: Any) -> str:
+    """Normalize an INSEE death act number (strip leading zeros when purely numeric)."""
+    s = str(val or "").strip()
+    if s.isdigit():
+        return s.lstrip("0") or "0"
+    return s
+
+
 def _iso_from_insee_date(stamp: str) -> Tuple[Optional[str], Optional[int]]:
     s = _norm_insee_date(stamp)
     if len(s) != 8 or not s.isdigit():
@@ -379,7 +387,7 @@ def load_opposition_set(csv_path: Path | str) -> Set[Tuple[str, str, str]]:
                 continue
             d_stamp = _norm_insee_date(row[0])
             code = str(row[1] or "").strip().upper()
-            act = str(row[2] or "").strip()
+            act = _norm_insee_act(row[2])
             if d_stamp and code and act:
                 opposed.add((d_stamp, code, act))
     return opposed
@@ -442,20 +450,24 @@ def search_parquet(
     """Search an INSEE Fichier des décès Parquet file with mandatory opposition filtering.
 
     Returns ``{"rows": [...], "excluded_opposition": int}``.
+    Refuses to run when ``opposition_path`` is missing so opt-out filtering is never silently bypassed.
     When ``cog_provider`` (e.g. :class:`FrCogProvider`) is supplied, birth and death
     commune codes are resolved to canonical municipality names and coordinates.
     """
     pq_path = Path(parquet_path)
     if not pq_path.is_file():
         raise FileNotFoundError(f"INSEE Parquet file not found: {pq_path}")
+    if opposition_path is None:
+        raise FileNotFoundError(
+            "Mandatory INSEE opposition list CSV (fichier-opposition-deces-*.csv) is required "
+            "before searching INSEE deaths Parquet."
+        )
 
     wanted = {key(s).upper() for s in surnames if key(s)}
     if not wanted:
         return {"rows": [], "excluded_opposition": 0}
 
-    opposed: Set[Tuple[str, str, str]] = set()
-    if opposition_path is not None:
-        opposed = load_opposition_set(opposition_path)
+    opposed: Set[Tuple[str, str, str]] = load_opposition_set(opposition_path)
 
     rows_out: List[Dict[str, Any]] = []
     excluded_opposition = 0
@@ -477,7 +489,7 @@ def search_parquet(
             continue
         d_stamp = _norm_insee_date(raw.get("date_deces"))
         d_code = str(raw.get("code_insee_deces") or "").strip().upper()
-        act = str(raw.get("numero_acte_deces") or "").strip()
+        act = _norm_insee_act(raw.get("numero_acte_deces"))
         if opposed and (d_stamp, d_code, act) in opposed:
             excluded_opposition += 1
             continue

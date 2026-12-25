@@ -17,6 +17,7 @@ Connects the Czech (`engine/adapters/cz/open_data.py`) and French
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -31,6 +32,8 @@ from ..adapters.common.open_data_validator import (
     can_merge_undated_candidate,
     check_bulk_threshold,
     compute_default_living,
+    is_adult_role_entry,
+    parse_iso_date,
     validate_open_data_person,
 )
 from ..adapters.cz.open_data import (
@@ -53,6 +56,7 @@ from ..adapters.fr.open_data import (
 from .place_index import get_place_index_provider
 from .reasoner import _haversine_km
 from .storage import CanonicalStore, read_json
+from .writer import ascii_id
 
 
 def _fold(text: Any) -> str:
@@ -160,12 +164,74 @@ def _load_workspace_places(workspace_root: str) -> Tuple[List[Tuple[float, float
         if ll:
             all_coords.append(ll)
         for nm in [pl.get("name")] + list(pl.get("aliases") or []):
-            fn = _fold(nm)
-            if fn:
-                id_by_name.setdefault(fn, pid)
-                if ll:
-                    coords_by_name.setdefault(fn, ll)
+            for fn in (_fold(nm), _fold_place(nm)):
+                if fn:
+                    id_by_name.setdefault(fn, pid)
+                    if ll:
+                        coords_by_name.setdefault(fn, ll)
     return all_coords, coords_by_name, id_by_name
+
+
+def _place_tokens(raw: Any) -> Set[str]:
+    """Return folded place tokens including commune part of 'Dept, Commune' strings."""
+    s = str(raw or "").strip()
+    if not s:
+        return set()
+    out: Set[str] = set()
+    for part in [s] + [p.strip() for p in s.split(",") if p.strip()]:
+        fp = _fold_place(part)
+        if fp:
+            out.add(fp)
+    return out
+
+
+def _entry_years(entries: Sequence[Dict[str, Any]]) -> List[int]:
+    years: List[int] = []
+    for e in entries:
+        for k in ("date_from", "record_date"):
+            p = parse_iso_date(e.get(k))
+            if p:
+                years.append(p[0])
+                break
+    return years
+
+
+def _lifespan_allows_undated(
+    birth_dates: Iterable[str],
+    birth_years: Iterable[int],
+    death_years: Iterable[int],
+    entries: Sequence[Dict[str, Any]],
+) -> Tuple[bool, Optional[str]]:
+    """Verify an undated candidate's dates are compatible with a dated person's birth/death."""
+    b_dates = [b for b in birth_dates if b]
+    b_years = [y for y in birth_years if isinstance(y, int) and not isinstance(y, bool)]
+    d_years = [y for y in death_years if isinstance(y, int) and not isinstance(y, bool)]
+
+    for bd in b_dates:
+        ok, reason = can_merge_undated_candidate(bd, None, entries)
+        if not ok:
+            return False, reason
+    if not b_dates:
+        for by in b_years:
+            ok, reason = can_merge_undated_candidate(None, by, entries)
+            if not ok:
+                return False, reason
+
+    ev_years = _entry_years(entries)
+    if ev_years and b_years:
+        min_by = min(b_years)
+        if any(ey - min_by > 110 for ey in ev_years):
+            return False, "lifespan_exceeded"
+    if ev_years and d_years:
+        max_dy = max(d_years)
+        for e in entries:
+            if not is_adult_role_entry(e):
+                continue
+            for k in ("date_from", "record_date"):
+                p = parse_iso_date(e.get(k))
+                if p and p[0] > max_dy:
+                    return False, "record_after_death"
+    return True, None
 
 
 _REC_ICO_RE = re.compile(r"[?&]ico=(\d{8})\b")
@@ -403,6 +469,22 @@ def _cluster_entries(entries: Sequence[Dict[str, Any]], country: str) -> Tuple[L
         for cl in clusters:
             if cl["surname_key"] != sk or cl["first_given"] != fg:
                 continue
+            # Never merge conflicting exact YYYY-MM-DD birth or death dates
+            if (
+                b_date and len(b_date) == 10
+                and cl["birth_date"] and len(cl["birth_date"]) == 10
+                and b_date != cl["birth_date"]
+            ):
+                continue
+            if (
+                d_date and len(d_date) == 10
+                and cl["death_date"] and len(cl["death_date"]) == 10
+                and d_date != cl["death_date"]
+            ):
+                continue
+            e_dy = entry.get("death_year")
+            if e_dy is not None and cl["death_year"] is not None and abs(e_dy - cl["death_year"]) > 1:
+                continue
             # 1. Exact birth date match -> strong
             if b_date and cl["birth_date"] and b_date == cl["birth_date"]:
                 matched_cluster = cl
@@ -421,10 +503,15 @@ def _cluster_entries(entries: Sequence[Dict[str, Any]], country: str) -> Tuple[L
                     matched_cluster = cl
                     match_certainty = "probable"
                     break
-            # 4. Undated entry + dated cluster in same municipality -> check <18 merge guard!
-            if b_date is None and b_year is None and (cl["birth_date"] or cl["birth_year"] is not None):
+            # 4. Undated entry + dated cluster in same municipality -> check <18 & lifespan merge guard!
+            if b_date is None and b_year is None and (cl["birth_date"] or cl["birth_year"] is not None or cl["death_year"] is not None):
                 if muni and cl["municipality_fold"] and muni == cl["municipality_fold"]:
-                    ok, reason = can_merge_undated_candidate(cl["birth_date"], cl["birth_year"], [entry])
+                    ok, reason = _lifespan_allows_undated(
+                        [cl["birth_date"]] if cl["birth_date"] else [],
+                        [cl["birth_year"]] if cl["birth_year"] is not None else [],
+                        [cl["death_year"]] if cl["death_year"] is not None else [],
+                        [entry],
+                    )
                     if not ok:
                         blocked_merges.append({
                             "source_id": entry.get("source_id"),
@@ -460,9 +547,12 @@ def _cluster_entries(entries: Sequence[Dict[str, Any]], country: str) -> Tuple[L
             if match_certainty == "strong" or (match_certainty == "probable" and matched_cluster["certainty"] == "possible"):
                 matched_cluster["certainty"] = match_certainty
         else:
-            key_raw = "|".join([
+            key_parts = [
                 sk, fg, str(b_date or b_year or ""), str(d_date or ""), muni,
-            ])
+            ]
+            if b_date is None and b_year is None and not d_date and not muni:
+                key_parts.append(str(entry.get("source_id") or ""))
+            key_raw = "|".join(key_parts)
             pkey = hashlib.sha1(key_raw.encode("utf-8")).hexdigest()[:10]
             clusters.append({
                 "person_key": pkey,
@@ -522,23 +612,88 @@ def _match_existing_person(
             continue
         if cand_skeys and ex.get("source_keys") and bool(cand_skeys & ex["source_keys"]):
             return ex["id"], "existing_source_id"
+        # Track exact YYYY-MM-DD conflicts so conflicting exact dates never fall back to year-only matches
+        birth_exact_conflict = bool(
+            b_date and len(b_date) == 10 and ex["birth_dates"] and b_date not in ex["birth_dates"]
+        )
+        death_exact_conflict = bool(
+            d_date and len(d_date) == 10 and ex["death_dates"] and d_date not in ex["death_dates"]
+        )
         if b_date and len(b_date) == 10 and b_date in ex["birth_dates"]:
             return ex["id"], "exact_birth_date"
-        if d_date and len(d_date) == 10 and d_date in ex["death_dates"]:
+        if not birth_exact_conflict and d_date and len(d_date) == 10 and d_date in ex["death_dates"]:
             if b_year is None or not ex["birth_years"] or any(abs(b_year - y) <= 1 for y in ex["birth_years"]):
                 return ex["id"], "exact_death_date"
-        if b_year is not None and ex["birth_years"]:
+        if not birth_exact_conflict and not death_exact_conflict and b_year is not None and ex["birth_years"]:
             tol = 1 if candidate.get("birth_approx") else 0
             if any(abs(b_year - y) <= tol for y in ex["birth_years"]):
                 if not cand_places or not ex["places"] or bool(cand_places & ex["places"]):
                     return ex["id"], "birth_year_and_place"
-        if d_year is not None and d_year in ex["death_years"]:
+        if not birth_exact_conflict and not death_exact_conflict and d_year is not None and d_year in ex["death_years"]:
             if not cand_places or not ex["places"] or bool(cand_places & ex["places"]):
                 return ex["id"], "death_year_and_place"
         if b_date is None and b_year is None and d_date is None and d_year is None:
             if cand_places and ex["places"] and bool(cand_places & ex["places"]):
-                return ex["id"], "name_and_municipality"
+                ok, _reason = _lifespan_allows_undated(
+                    ex["birth_dates"],
+                    ex["birth_years"],
+                    ex["death_years"],
+                    candidate.get("sources") or [],
+                )
+                if ok:
+                    return ex["id"], "name_and_municipality"
     return None
+
+
+def _build_date_dict(
+    date_from: Any,
+    date_to: Any = None,
+    *,
+    approx: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Build a canonical engine date object accepted by `validate_record_bundle`."""
+    p = parse_iso_date(date_from)
+    if p is None:
+        return None
+    y, mo, dy = p
+    if mo is not None and dy is not None:
+        d: Dict[str, Any] = {
+            "iso": f"{y:04d}-{mo:02d}-{dy:02d}",
+            "year": y,
+            "month": mo,
+            "day": dy,
+            "precision": "exact",
+        }
+    elif mo is not None:
+        d = {
+            "iso": f"{y:04d}-{mo:02d}",
+            "year": y,
+            "month": mo,
+            "precision": "month",
+        }
+    else:
+        d = {
+            "iso": f"{y:04d}",
+            "year": y,
+            "precision": "about" if approx else "year",
+        }
+    p_to = parse_iso_date(date_to)
+    if p_to is not None and p_to[0] >= y:
+        d["year_end"] = p_to[0]
+    return d
+
+
+def _safe_id(prefix: str, raw: str, seen: Set[str]) -> str:
+    base = ascii_id(f"{prefix}{raw}")
+    if not base:
+        base = f"{prefix}{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:10]}"
+    cand = base
+    n = 2
+    while cand in seen:
+        cand = f"{base}_{n}"
+        n += 1
+    seen.add(cand)
+    return cand
 
 
 def _build_batch_and_org_refs(
@@ -547,81 +702,146 @@ def _build_batch_and_org_refs(
     *,
     country: str,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Build per-person `engine batch` steps and Phase 3 `org_refs.json`."""
+    """Build valid per-person `engine batch` steps and Phase 3 `org_refs.json`."""
     cc = country.upper()
     vol_defs = CZ_VOLUMES if cc == "CZ" else FR_VOLUMES
     steps: List[Dict[str, Any]] = []
     org_refs: Dict[str, Dict[str, Any]] = {}
     used_volumes: Set[str] = set()
+    seen_rids: Set[str] = set()
+    seen_eids: Set[str] = set()
+    seen_pids: Set[str] = set()
 
-    for cand in list(new_candidates) + list(matched_candidates):
+    # Only upsert volumes actually referenced by emitted new_candidates steps
+    for cand in new_candidates:
         for e in cand.get("sources") or []:
             ds = str(e.get("dataset") or "")
             if ds in vol_defs and ds not in used_volumes:
                 used_volumes.add(ds)
                 vd = vol_defs[ds]
+                vol_entry: Dict[str, Any] = {
+                    "id": vd["id"],
+                    "archive": vd["archive"],
+                    "portal": vd["portal"],
+                    "title": vd["title"],
+                    "url": vd["url"],
+                    "kind": "database",
+                }
+                if vd.get("private"):
+                    vol_entry["private"] = True
                 steps.append({
                     "op": "registry upsert",
                     "kind": "volumes",
                     "id": vd["id"],
-                    "entry": {
-                        "id": vd["id"],
-                        "archive": vd["archive"],
-                        "portal": vd["portal"],
-                        "title": vd["title"],
-                        "url": vd["url"],
-                        "kind": "database",
-                    },
+                    "entry": vol_entry,
                 })
 
     for cand in new_candidates:
         prefix = "Iod_cz_" if cc == "CZ" else "od_fr_"
-        pid = f"{prefix}{cand['person_key']}"
+        pid = _safe_id(prefix, str(cand["person_key"]), seen_pids)
         note = (
             "Náhodný nález z českých otevřených dat (vztah k naší rodině nedoložen)."
             if cc == "CZ"
             else "Mention issue de données publiques (aucun lien de parenté établi)."
         )
+        sex = cand.get("sex") if cand.get("sex") in ("M", "F", "U") else "U"
+        full_name = " ".join(p for p in (cand["given_name"], cand["surname"]) if p).strip()
+
         for idx, e in enumerate(cand.get("sources") or [], 1):
-            rid = f"rec_{e['source_id']}"
+            rid = _safe_id("rec_", str(e["source_id"]), seen_rids)
+            eid = _safe_id("ev_", str(e["source_id"]), seen_eids)
+            ev_kind = str(e.get("event_kind") or "other")
+            rec_date = _build_date_dict(e.get("record_date"))
+            ev_date = _build_date_dict(e.get("date_from") or e.get("record_date"), e.get("date_to"))
+            conf = str(e.get("confidence") or "prob")
+
+            rec_obj: Dict[str, Any] = {
+                "id": rid,
+                "volume_id": e["volume_id"],
+                "kind": ev_kind,
+                "title": e["title"],
+                "summary": e["summary"],
+                "url": e.get("url") or "",
+                "private": bool(e.get("private")),
+            }
+            if rec_date:
+                rec_obj["date"] = rec_date
+
+            ev_obj: Dict[str, Any] = {
+                "id": eid,
+                "kind": ev_kind,
+                "status": "accepted",
+                "detail": e.get("summary") or "",
+                "participants": [{"person_id": pid, "role": "principal"}],
+                "evidence": [{"record_id": rid, "confidence": conf}],
+            }
+            if ev_date:
+                ev_obj["date"] = ev_date
+
+            events: List[Dict[str, Any]] = [ev_obj]
+            if idx == 1 and ev_kind != "birth":
+                b_raw = cand.get("birth_date") or (
+                    str(cand["birth_year"]) if cand.get("birth_year") is not None else None
+                )
+                b_date_obj = _build_date_dict(b_raw, approx=bool(cand.get("birth_approx")))
+                if b_date_obj:
+                    birth_ev: Dict[str, Any] = {
+                        "id": _safe_id("ev_birth_", pid, seen_eids),
+                        "kind": "birth",
+                        "status": "accepted",
+                        "date": b_date_obj,
+                        "participants": [{"person_id": pid, "role": "principal"}],
+                        "evidence": [{"record_id": rid, "confidence": conf}],
+                    }
+                    if rec_date:
+                        birth_ev["date_mismatch_note"] = (
+                            "Birth date stated in a later public register record."
+                        )
+                    events.append(birth_ev)
+
+            bundle: Dict[str, Any] = {
+                "record": rec_obj,
+                "events": events,
+            }
+            if idx == 1:
+                bundle["new_persons"] = [{
+                    "id": pid,
+                    "given_name": cand["given_name"],
+                    "surname": cand["surname"],
+                    "full_name": full_name,
+                    "sex": sex,
+                    "living_override": bool(cand["is_living"]),
+                    "notes": note,
+                }]
+
             steps.append({
                 "op": "record apply",
-                "record": {
-                    "id": rid,
-                    "volume_id": e["volume_id"],
-                    "kind": e.get("event_kind") or "other",
-                    "title": e["title"],
-                    "summary": e["summary"],
-                    "url": e.get("url") or "",
-                    "private": bool(e.get("private")),
-                    **({"date": e["record_date"]} if e.get("record_date") else {}),
-                },
-                "persons": [
-                    {
-                        "id": pid,
-                        "given_name": cand["given_name"],
-                        "surname": cand["surname"],
-                        "sex": cand["sex"],
-                        "living_override": bool(cand["is_living"]),
-                        "notes": note,
-                    }
-                ] if idx == 1 else [],
-                "events": [
-                    {
-                        "id": f"ev_{e['source_id']}",
-                        "kind": e.get("event_kind") or "other",
-                        "date": e.get("date_from") or e.get("record_date"),
-                        "detail": e.get("summary") or "",
-                        "participants": [{"person_id": pid, "role": "principal"}],
-                        "evidence": [{"record_id": rid, "confidence": "prob"}],
-                    }
-                ],
+                "bundle": bundle,
             })
-            if not e.get("private") and (e.get("ico") or e.get("siren") or e.get("organization_kind") == "military_unit"):
+
+            has_org_ref = (
+                bool(e.get("ico"))
+                or bool(e.get("siren"))
+                or e.get("organization_kind") == "military_unit"
+                or (
+                    e.get("organization_kind") == "municipality"
+                    and bool(e.get("municipality_code"))
+                    and bool(e.get("organization_name"))
+                )
+            )
+            if not e.get("private") and has_org_ref:
                 org_refs[rid] = {
                     "ico": e.get("ico"),
                     "siren": e.get("siren"),
-                    "official_id": e.get("ico") or e.get("siren") or e.get("organization_name"),
+                    "official_id": (
+                        e.get("ico")
+                        or e.get("siren")
+                        or (
+                            f"commune:{e['municipality_code']}"
+                            if e.get("organization_kind") == "municipality" and e.get("municipality_code")
+                            else e.get("organization_name")
+                        )
+                    ),
                     "official_name": e.get("organization_name"),
                     "kind": "sole_trader" if e.get("is_sole_trader") else (e.get("organization_kind") or "other"),
                     "seat_municipality": e.get("municipality") or "",
@@ -682,42 +902,51 @@ def open_data_search(
     presumed_dead = int((proj.get("living_policy") or {}).get("presumed_dead_after_years", 100))
 
     national_counts: Dict[str, int] = dict(stored_counts)
-    if cc == "CZ":
-        raw_res = search_cz_open_data(
-            data_dir,
-            target_surnames,
-            datasets=datasets or ("justice", "volby", "res", "psp", "udhpsh"),
-        )
-        excluded_opposition = 0
-        excluded_non_diffusible = 0
-    else:
-        for k, v in load_fr_surname_counts(data_dir, target_surnames).items():
-            national_counts[k] = v
-        cog_prov = FrCogProvider() if (cog_index_path or (place_provider and place_provider.is_built())) else None
-        raw_res = search_fr_open_data(
-            data_dir,
-            target_surnames,
-            include_sirene=include_sirene,
-            include_elus=include_elus,
-            cog_provider=cog_prov,
-            cog_index_path=cog_index_path,
-        )
-        excluded_opposition = raw_res.get("excluded_opposition", 0)
-        excluded_non_diffusible = raw_res.get("excluded_non_diffusible", 0)
+    with contextlib.ExitStack() as stack:
+        if cc == "CZ":
+            raw_res = search_cz_open_data(
+                data_dir,
+                target_surnames,
+                datasets=datasets or ("justice", "volby", "res", "psp", "udhpsh"),
+            )
+            excluded_opposition = 0
+            excluded_non_diffusible = 0
+            active_place_provider = place_provider if (place_provider and place_provider.is_built()) else None
+            active_place_index = None
+        else:
+            for k, v in load_fr_surname_counts(data_dir, target_surnames).items():
+                national_counts[k] = v
+            cog_prov = FrCogProvider() if (cog_index_path or (place_provider and place_provider.is_built())) else None
+            if cog_prov is not None and cog_prov.is_built(cog_index_path):
+                stack.enter_context(cog_prov.session(cog_index_path))
+            else:
+                cog_prov = None
+            raw_res = search_fr_open_data(
+                data_dir,
+                target_surnames,
+                include_sirene=include_sirene,
+                include_elus=include_elus,
+                cog_provider=cog_prov,
+                cog_index_path=cog_index_path,
+            )
+            excluded_opposition = raw_res.get("excluded_opposition", 0)
+            excluded_non_diffusible = raw_res.get("excluded_non_diffusible", 0)
+            active_place_provider = cog_prov
+            active_place_index = cog_index_path
 
-    raw_entries = raw_res["entries"]
-    surname_classification = classify_surnames(
-        target_surnames,
-        raw_entries,
-        country=cc,
-        national_counts=national_counts,
-        workspace_coords=ws_coords,
-        workspace_place_coords=ws_place_coords,
-        place_provider=place_provider if (place_provider and place_provider.is_built(cog_index_path)) else None,
-        place_index_path=cog_index_path,
-        max_national_count=max_national_count,
-        max_radius_km=max_radius_km,
-    )
+        raw_entries = raw_res["entries"]
+        surname_classification = classify_surnames(
+            target_surnames,
+            raw_entries,
+            country=cc,
+            national_counts=national_counts,
+            workspace_coords=ws_coords,
+            workspace_place_coords=ws_place_coords,
+            place_provider=active_place_provider,
+            place_index_path=active_place_index,
+            max_national_count=max_national_count,
+            max_radius_km=max_radius_km,
+        )
 
     # Filter entries for 'common' surnames to workspace places only (avoids national noise)
     common_keys = {
@@ -728,11 +957,14 @@ def open_data_search(
     filtered_entries: List[Dict[str, Any]] = []
     common_filtered_out = 0
     if common_keys and _ws_place_ids:
+        ws_place_keys = set(_ws_place_ids.keys())
         for e in raw_entries:
             sk = _surname_key(str(e.get("surname") or ""), cc)
             if sk in common_keys:
-                places_e = {_fold(e.get(k)) for k in ("municipality", "birth_place", "death_place") if _fold(e.get(k))}
-                if not (places_e & set(_ws_place_ids.keys())):
+                places_e: Set[str] = set()
+                for k in ("municipality", "birth_place", "death_place"):
+                    places_e.update(_place_tokens(e.get(k)))
+                if not (places_e & ws_place_keys):
                     common_filtered_out += 1
                     continue
             filtered_entries.append(e)

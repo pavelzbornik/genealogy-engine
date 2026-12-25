@@ -7,6 +7,7 @@ Licence Ouverte / Etalab 2.0). Columns:
 from __future__ import annotations
 
 import csv
+import datetime
 import re
 import unicodedata
 from pathlib import Path
@@ -27,16 +28,28 @@ def _clean_date(raw: Optional[str]) -> Tuple[Optional[str], Optional[int]]:
     if m:
         y = int(m.group(1))
         if 1600 <= y <= 2100:
-            if m.group(2) and m.group(3):
-                return f"{y:04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}", y
-            if m.group(2):
-                return f"{y:04d}-{int(m.group(2)):02d}", y
+            mo = int(m.group(2)) if m.group(2) else 0
+            dy = int(m.group(3)) if m.group(3) else 0
+            if 1 <= mo <= 12 and 1 <= dy <= 31:
+                try:
+                    datetime.date(y, mo, dy)
+                    return f"{y:04d}-{mo:02d}-{dy:02d}", y
+                except ValueError:
+                    return f"{y:04d}-{mo:02d}", y
+            if 1 <= mo <= 12:
+                return f"{y:04d}-{mo:02d}", y
             return f"{y:04d}", y
     m2 = re.match(r"^(\d{2})/(\d{2})/(\d{4})$", s)
     if m2:
         d, mo, y = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
-        if 1600 <= y <= 2100 and 1 <= mo <= 12 and 1 <= d <= 31:
-            return f"{y:04d}-{mo:02d}-{d:02d}", y
+        if 1600 <= y <= 2100 and 1 <= mo <= 12:
+            if 1 <= d <= 31:
+                try:
+                    datetime.date(y, mo, d)
+                    return f"{y:04d}-{mo:02d}-{d:02d}", y
+                except ValueError:
+                    return f"{y:04d}-{mo:02d}", y
+            return f"{y:04d}-{mo:02d}", y
     return None, None
 
 

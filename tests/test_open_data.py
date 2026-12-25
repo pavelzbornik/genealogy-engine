@@ -21,9 +21,20 @@ from engine.adapters.common.open_data_validator import (
     validate_open_data_entry,
     validate_open_data_person,
 )
+from engine.adapters.cz.open_data import (
+    _clean_date_iso as cz_clean_date_iso,
+    _clean_municipality as cz_clean_municipality,
+    search_cz_open_data,
+    surname_stem_cz,
+)
 from engine.adapters.fr.cog import FrCogProvider
 from engine.adapters.fr import insee as fr_insee
 from engine.adapters.fr import leonore as fr_leonore
+from engine.adapters.fr.open_data import (
+    _iso_from_any as fr_iso_from_any,
+    search_fr_open_data,
+)
+from engine.core.batch import check_manifest, run_manifest
 from engine.core.open_data import open_data_search, open_data_status
 from engine.core.place_index import get_place_index_provider
 from engine.core.storage import write_json_atomic
@@ -359,6 +370,11 @@ def test_open_data_search_cz_dedup_clustering_shared_orgs_and_bulk_guard(tmp_pat
     assert (out_dir / "batch.json").is_file()
     assert (out_dir / "org_refs.json").is_file()
     assert rep_out["emitted_files"]["batch_steps"] >= 3
+    batch_doc = json.loads((out_dir / "batch.json").read_text("utf-8"))
+    # C1: emitted batch.json must pass check_manifest AND dry-run rehearsal via engine.core.batch
+    check_manifest(str(ws), batch_doc)
+    rehearsal = run_manifest(str(ws), batch_doc, dry_run=True)
+    assert rehearsal["ok"] is True
     org_refs = json.loads((out_dir / "org_refs.json").read_text("utf-8"))
     assert any(r["ico"] == "12345678" for r in org_refs.values())
     assert not any(r.get("ico") == "42345678" for r in org_refs.values())
@@ -451,4 +467,230 @@ def test_open_data_fr_elus_opt_in_and_existing_source_id_dedup(tmp_path: Path):
     claire = rep_on["new_candidates"][0]
     assert claire["given_name"] == "Claire" and claire["is_living"] is True
     assert "party" not in claire["sources"][0] and "nuance" not in claire["sources"][0]
+
+    # M5: emitting batch + org_refs includes non-EPCI municipality ref and passes batch dry-run
+    out_dir = tmp_path / "fr_out"
+    open_data_search(str(ws), country="fr", data_dir=str(od_dir), include_elus=True, out_dir=str(out_dir))
+    batch_doc = json.loads((out_dir / "batch.json").read_text("utf-8"))
+    check_manifest(str(ws), batch_doc)
+    rehearsal = run_manifest(str(ws), batch_doc, dry_run=True)
+    assert rehearsal["ok"] is True
+    org_refs = json.loads((out_dir / "org_refs.json").read_text("utf-8"))
+    assert any(r.get("kind") == "municipality" and r.get("municipality_code") == "38500" for r in org_refs.values())
+
+
+def test_validator_fail_closed_sirene_urls_month_age_and_calendar_dates():
+    # I2: blank/missing statut_diffusion on Sirene fails closed
+    ok_blank, errs_blank, _ = validate_open_data_entry({
+        "dataset": "sirene", "source_id": "s_blank", "statut_diffusion": "",
+    })
+    assert not ok_blank and any(e.code == "sirene_non_diffusible" for e in errs_blank)
+    ok_missing, errs_missing, _ = validate_open_data_entry({
+        "dataset": "sirene", "source_id": "s_none",
+    })
+    assert not ok_missing and any(e.code == "sirene_non_diffusible" for e in errs_missing)
+
+    # I2: javascript: and whitespace URLs rejected
+    ok_js, errs_js, _ = validate_open_data_entry({
+        "dataset": "justice", "source_id": "s_js", "url": "javascript:alert(1)",
+    })
+    assert not ok_js and any(e.code == "invalid_url" for e in errs_js)
+    ok_ws, errs_ws, _ = validate_open_data_entry({
+        "dataset": "justice", "source_id": "s_ws", "url": "https://example.org/foo bar",
+    })
+    assert not ok_ws and any(e.code == "invalid_url" for e in errs_ws)
+
+    # I8: month-level under-18 rejected; year-only same birth year allowed for non-adult role
+    ok_m17, errs_m17, _ = validate_open_data_entry(
+        {"dataset": "justice", "source_id": "s_m17", "record_date": "2022-01", "role": "jednatel"},
+        birth_date="2004-12-01", birth_year=2004,
+    )
+    assert not ok_m17 and any(e.code == "under_18_adult_role" for e in errs_m17)
+    ok_inf, errs_inf, _ = validate_open_data_entry(
+        {"dataset": "insee_deces", "source_id": "s_inf", "record_date": "1990", "is_adult_role": False},
+        birth_date="1990-01-10", birth_year=1990,
+    )
+    assert ok_inf and not errs_inf
+
+    # M3: invalid calendar dates rejected by CZ and FR date cleaners
+    assert cz_clean_date_iso("2020-02-30") == (None, None)
+    assert cz_clean_date_iso("2020-13-01") == (None, None)
+    assert fr_iso_from_any("2020-02-30") == (None, None)
+    assert fr_iso_from_any("31/02/1920") == (None, None)
+
+
+def test_cz_dataset_allowlist_political_party_stems_and_municipality_cleaning(tmp_path: Path):
+    # I1: unknown/traversal dataset name rejected
+    with pytest.raises(ValueError):
+        search_cz_open_data(tmp_path, ["Kovář"], datasets=["../etc/passwd"])
+    with pytest.raises(ValueError):
+        search_cz_open_data(tmp_path, ["Kovář"], datasets=["unknown_ds"])
+
+    # I5: surname_stem_cz unifies -a/-ová and -ek/-ková variants
+    assert surname_stem_cz("Svoboda") == surname_stem_cz("Svobodová")
+    assert surname_stem_cz("Nováček") == surname_stem_cz("Nováčková")
+    assert surname_stem_cz("Procházka") == surname_stem_cz("Procházková")
+
+    # I7: street/house numbers never leak and Praha districts normalize cleanly
+    assert cz_clean_municipality("Lípa, Hlavní 42") == "Lípa"
+    assert cz_clean_municipality("Hlavní 12, 110 00 Praha 1") == "Praha"
+    assert cz_clean_municipality("110 00 Praha 1, Hlavní 12") == "Praha"
+    assert cz_clean_municipality("Praha 4 - Nusle, Na Návsi 10/2") == "Praha"
+    assert cz_clean_municipality("Lípa 42") == "Lípa"
+
+    # I3: political party is hard-rejected (never turned into a private record); udhpsh volume is private
+    ws = _make_workspace(tmp_path, country="CZ", locale="cs")
+    od_dir = tmp_path / "cz_i3"
+    od_dir.mkdir()
+    (od_dir / "justice.jsonl").write_text(json.dumps({
+        "source_id": "j_party", "given_name": "Karel", "surname": "Kovář",
+        "birth_date": "1970-03-05", "municipality": "Lípa",
+        "role": "předseda", "organization_name": "Občanská politická strana",
+        "organization_kind": "political_party", "ico": "62345678",
+        "date_from": "2018-01-01",
+    }) + "\n", encoding="utf-8")
+    (od_dir / "udhpsh.jsonl").write_text(json.dumps({
+        "source_id": "u_donor", "given_name": "Milan", "surname": "Kovář",
+        "birth_date": "1972-08-12", "municipality": "Lípa",
+        "role": "donor", "event_kind": "other", "record_date": "2020-04-01",
+    }) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "cz_i3_out"
+    rep = open_data_search(str(ws), country="cz", data_dir=str(od_dir), out_dir=str(out_dir))
+    assert rep["rejected_count"] == 1
+    assert any(
+        "forbidden_political_party" in e.get("reasons", [])
+        for r in rep["rejected"] for e in r.get("rejected_entries", [])
+    )
+    assert rep["new_candidates_count"] == 1
+    batch_doc = json.loads((out_dir / "batch.json").read_text("utf-8"))
+    vol_steps = [s for s in batch_doc["steps"] if s["op"] == "registry upsert"]
+    assert len(vol_steps) == 1
+    assert vol_steps[0]["id"] == "od_cz_udhpsh_2026"
+    assert vol_steps[0]["entry"]["private"] is True
+    check_manifest(str(ws), batch_doc)
+    assert run_manifest(str(ws), batch_doc, dry_run=True)["ok"] is True
+
+
+def test_dedup_guards_conflicting_exact_dates_and_undated_lifespan(tmp_path: Path):
+    # I4: conflicting exact YYYY-MM-DD birth dates never merge; undated adult role never merges onto child or deceased ancestor
+    ws = _make_workspace(tmp_path, country="CZ", locale="cs")
+    # Add a child (born 2012) and a deceased historical ancestor (born 1880, died 1950) in Lípa
+    persons = json.loads((ws / "data" / "persons" / "0.json").read_text("utf-8"))
+    persons["I_child"] = {"id": "I_child", "slug": "jakub-kovar-2012", "given_name": "Jakub", "surname": "Kovář", "full_name": "Jakub Kovář", "sex": "M"}
+    persons["I_hist"] = {"id": "I_hist", "slug": "josef-kovar-1880", "given_name": "Josef", "surname": "Kovář", "full_name": "Josef Kovář", "sex": "M"}
+    write_json_atomic(ws / "data" / "persons" / "0.json", persons)
+    events = json.loads((ws / "data" / "events" / "by-volume" / "base.json").read_text("utf-8"))
+    events["ev_child_b"] = {
+        "id": "ev_child_b", "kind": "birth", "status": "accepted",
+        "date": {"iso": "2012-03-01", "year": 2012, "month": 3, "day": 1, "precision": "exact"},
+        "place_id": "pl_lindenfeld", "participants": [{"person_id": "I_child", "role": "principal"}], "evidence": [],
+    }
+    events["ev_hist_b"] = {
+        "id": "ev_hist_b", "kind": "birth", "status": "accepted",
+        "date": {"iso": "1880-02-01", "year": 1880, "month": 2, "day": 1, "precision": "exact"},
+        "place_id": "pl_lindenfeld", "participants": [{"person_id": "I_hist", "role": "principal"}], "evidence": [],
+    }
+    events["ev_hist_d"] = {
+        "id": "ev_hist_d", "kind": "death", "status": "accepted",
+        "date": {"iso": "1950-11-10", "year": 1950, "month": 11, "day": 10, "precision": "exact"},
+        "place_id": "pl_lindenfeld", "participants": [{"person_id": "I_hist", "role": "principal"}], "evidence": [],
+    }
+    write_json_atomic(ws / "data" / "events" / "by-volume" / "base.json", events)
+
+    od_dir = tmp_path / "cz_i4"
+    od_dir.mkdir()
+    (od_dir / "justice.jsonl").write_text("\n".join([
+        # Same name/year/place as existing Petr Kovář (1975-06-15) but different exact day -> must NOT merge!
+        json.dumps({
+            "source_id": "j_petr_diff_day", "given_name": "Petr", "surname": "Kovář",
+            "birth_date": "1975-06-16", "municipality": "Lípa",
+            "role": "jednatel", "organization_name": "Gama Lípa s.r.o.",
+            "organization_kind": "Společnost s ručením omezeným", "ico": "72345678",
+            "date_from": "2015-01-01",
+        }),
+        # Undated sole trader Jakub in Lípa -> must NOT match I_child (age 10 in 2022)
+        json.dumps({
+            "source_id": "r_jakub_undated", "given_name": "Jakub", "surname": "Kovář",
+            "municipality": "Lípa", "role": "živnostník", "ico": "82345678",
+            "is_sole_trader": True, "date_from": "2022-05-01",
+        }),
+        # Undated sole trader Josef in Lípa -> must NOT match I_hist (died 1950)
+        json.dumps({
+            "source_id": "r_josef_undated", "given_name": "Josef", "surname": "Kovář",
+            "municipality": "Lípa", "role": "živnostník", "ico": "92345678",
+            "is_sole_trader": True, "date_from": "2022-05-01",
+        }),
+    ]), encoding="utf-8")
+
+    rep = open_data_search(str(ws), country="cz", data_dir=str(od_dir))
+    assert rep["matched_existing_count"] == 0
+    assert rep["new_candidates_count"] == 3
+
+
+def test_fr_cog_com_precedence_split_filter_and_corrupt_status(tmp_path: Path):
+    # I6: COM is not overwritten by COMD with same code; MOD=21 split is ignored; corrupt SQLite returns built=False
+    cog_dir = tmp_path / "cog_i6"
+    cog_dir.mkdir()
+    (cog_dir / "v_commune_2026.csv").write_text(
+        '"TYPECOM","COM","REG","DEP","CTCD","ARR","TNCC","NCC","NCCENR","LIBELLE","CAN","COMPARENT"\n'
+        '"COM","38500","84","38","38D","381","0","VALBOURG","Valbourg","Valbourg","3801",""\n'
+        '"COMD","38500","84","38","38D","381","0","VALBOURG DELEGUEE","Valbourg-Déléguée","Valbourg-Déléguée","3801","38500"\n'
+        '"COM","38600","84","38","38D","381","0","SPLIT VILLE","Split-Ville","Split-Ville","3801",""\n',
+        encoding="utf-8",
+    )
+    (cog_dir / "v_mvt_commune_2026.csv").write_text(
+        '"MOD","DATE_EFF","TYPECOM_AV","COM_AV","TNCC_AV","NCC_AV","NCCENR_AV","LIBELLE_AV","TYPECOM_AP","COM_AP","TNCC_AP","NCC_AP","NCCENR_AP","LIBELLE_AP"\n'
+        '"21","1980-01-01","COM","38500","0","VALBOURG","Valbourg","Valbourg","COM","38600","0","SPLIT VILLE","Split-Ville","Split-Ville"\n',
+        encoding="utf-8",
+    )
+    prov = FrCogProvider()
+    idx_path = str(tmp_path / "cog_i6.sqlite")
+    prov.build(index_path=idx_path, source=str(cog_dir))
+    c = prov.lookup_by_code("38500", index_path=idx_path)
+    assert len(c) == 1
+    assert c[0].name == "Valbourg"
+    assert c[0].municipality_code == "38500"
+
+    bad_db = tmp_path / "corrupt.sqlite"
+    bad_db.write_text("not a sqlite file", encoding="utf-8")
+    assert prov.status(str(bad_db))["built"] is False
+
+
+def test_insee_parquet_requires_opposition_and_normalizes_act_zeros(tmp_path: Path):
+    # C2: search_parquet refuses missing opposition CSV, and leading-zero act numbers match opposition
+    duckdb = pytest.importorskip("duckdb")
+    od_dir = tmp_path / "fr_insee_c2"
+    insee_dir = od_dir / "insee_deces"
+    insee_dir.mkdir(parents=True)
+    pq_path = insee_dir / "deces.parquet"
+
+    con = duckdb.connect(":memory:")
+    con.execute("""
+        COPY (
+            SELECT 'MARCHAND' AS nom, 'Henri' AS prenoms, '1' AS sexe,
+                   '19300510' AS date_naissance, '38500' AS code_insee_naissance, 'VALBOURG' AS commune_naissance,
+                   '20160121' AS date_deces, '38500' AS code_insee_deces, '00170' AS numero_acte_deces
+            UNION ALL
+            SELECT 'MARCHAND', 'Luc', '1', '19320401', '38500', 'VALBOURG', '20160122', '38500', '00171'
+        ) TO ? (FORMAT PARQUET)
+    """, [str(pq_path)])
+    con.close()
+
+    with pytest.raises(FileNotFoundError):
+        fr_insee.search_parquet(pq_path, ["Marchand"], opposition_path=None)
+
+    with pytest.raises(FileNotFoundError):
+        search_fr_open_data(od_dir, ["Marchand"])
+
+    opp_csv = insee_dir / "fichier-opposition-deces-261209.csv"
+    opp_csv.write_text(
+        "\ufeffDate de décès;Code du lieu de décès;Numéro d'acte de décès\n"
+        "20160121;38500;170\n",
+        encoding="utf-8",
+    )
+    res = fr_insee.search_parquet(pq_path, ["Marchand"], opposition_path=opp_csv)
+    assert res["excluded_opposition"] == 1
+    assert len(res["rows"]) == 1
+    assert res["rows"][0]["given_name"] == "Luc"
 

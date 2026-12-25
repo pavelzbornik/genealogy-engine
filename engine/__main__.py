@@ -492,7 +492,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_od_search.add_argument("--country", required=True, choices=["cz", "fr", "CZ", "FR"], help="Country adapter (cz or fr)")
     p_od_search.add_argument("--data-dir", required=True, help="Path to local open-data cache directory (read-only)")
     p_od_search.add_argument("--surname", action="append", default=[], help="Target surname to search (repeatable; defaults to workspace surnames)")
-    p_od_search.add_argument("--dataset", action="append", default=[], help="Limit CZ datasets (repeatable: justice, volby, res, psp, udhpsh)")
+    p_od_search.add_argument("--dataset", action="append", default=[], choices=["justice", "volby", "res", "psp", "udhpsh"], help="Limit CZ datasets (repeatable: justice, volby, res, psp, udhpsh)")
     p_od_search.add_argument("--include-sirene", action="store_true", help="FR opt-in: include INSEE Sirene (statutDiffusion=='O' only)")
     p_od_search.add_argument("--include-elus", action="store_true", help="FR opt-in: include RNE Élus")
     p_od_search.add_argument("--max-national", type=int, default=2500, help="Surname national count cutoff for small_local vs common")

@@ -14,6 +14,8 @@ Optional opt-in sources (OFF by default):
 from __future__ import annotations
 
 import csv
+import datetime
+import hashlib
 import re
 import unicodedata
 from pathlib import Path
@@ -93,21 +95,57 @@ def _iso_from_any(raw: Any) -> Tuple[Optional[str], Optional[int]]:
         if 1700 <= y <= 2100:
             mo = int(m.group(2)) if m.group(2) else 0
             dy = int(m.group(3)) if m.group(3) else 0
-            if 1 <= mo <= 12 and 1 <= dy <= 31:
+            if mo and dy:
+                try:
+                    datetime.date(y, mo, dy)
+                except ValueError:
+                    return None, None
                 return f"{y:04d}-{mo:02d}-{dy:02d}", y
-            if 1 <= mo <= 12:
-                return f"{y:04d}-{mo:02d}", y
+            if m.group(2):
+                if 1 <= mo <= 12:
+                    return f"{y:04d}-{mo:02d}", y
+                return None, None
             return f"{y:04d}", y
     m2 = re.match(r"^(\d{2})/(\d{2})/(\d{4})$", s)
     if m2:
         d, mo, y = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
         if 1700 <= y <= 2100:
-            if 1 <= mo <= 12 and 1 <= d <= 31:
+            if mo and d:
+                try:
+                    datetime.date(y, mo, d)
+                except ValueError:
+                    return None, None
                 return f"{y:04d}-{mo:02d}-{d:02d}", y
             if 1 <= mo <= 12:
                 return f"{y:04d}-{mo:02d}", y
             return f"{y:04d}", y
     return None, None
+
+
+def _stable_fr_id(prefix: str, *parts: Any) -> str:
+    key = "|".join(str(p or "").strip() for p in parts)
+    return f"{prefix}_{hashlib.sha1(key.encode('utf-8')).hexdigest()[:12]}"
+
+
+def _default_rne_role(filename: str) -> str:
+    low = filename.lower()
+    if "maires" in low:
+        return "Maire"
+    if "epci" in low:
+        return "Conseiller communautaire"
+    if "departement" in low:
+        return "Conseiller départemental"
+    if "region" in low:
+        return "Conseiller régional"
+    if "depute" in low:
+        return "Député"
+    if "senat" in low:
+        return "Sénateur"
+    if "europe" in low:
+        return "Député européen"
+    if "municip" in low:
+        return "Conseiller municipal"
+    return "Élu"
 
 
 def fr_cache_status(data_dir: Path | str) -> Dict[str, Any]:
@@ -314,17 +352,15 @@ def _search_rne_elus(rne_dir: Path, wanted: Set[str]) -> List[Dict[str, Any]]:
     if not rne_dir.is_dir():
         return []
     entries: List[Dict[str, Any]] = []
-    idx = 0
     for csv_path in sorted(rne_dir.glob("elus-*.csv")):
         is_epci = "epci" in csv_path.name.lower()
-        is_maire = "maires" in csv_path.name.lower()
+        fallback_role = _default_rne_role(csv_path.name)
         with csv_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
             reader = csv.DictReader(fh, delimiter=";")
             for row in reader:
                 surname = str(row.get("Nom de l'élu") or "").strip()
                 if norm_fr_surname(surname) not in wanted:
                     continue
-                idx += 1
                 given = str(row.get("Prénom de l'élu") or "").strip()
                 sex_raw = str(row.get("Code sexe") or "").strip().upper()
                 sex = sex_raw if sex_raw in ("M", "F") else "U"
@@ -334,9 +370,7 @@ def _search_rne_elus(rne_dir: Path, wanted: Set[str]) -> List[Dict[str, Any]]:
                 commune_code = str(row.get("Code de la commune") or "").strip()
                 epci_name = str(row.get("Libellé de l'EPCI") or "").strip()
                 epci_siren = re.sub(r"[^0-9]", "", str(row.get("N° SIREN") or "").strip())
-                role = str(row.get("Libellé de la fonction") or "").strip() or (
-                    "Maire" if is_maire else ("Conseiller communautaire" if is_epci else "Conseiller municipal")
-                )
+                role = str(row.get("Libellé de la fonction") or "").strip() or fallback_role
                 org_name = epci_name if is_epci and epci_name else (f"Commune de {commune}" if commune else "")
                 full_name = " ".join(p for p in (given, surname) if p).strip()
                 year_lbl = f"depuis {from_iso[:4]}" if from_iso else ""
@@ -354,7 +388,9 @@ def _search_rne_elus(rne_dir: Path, wanted: Set[str]) -> List[Dict[str, Any]]:
                 )
                 entries.append({
                     "dataset": "rne_elus",
-                    "source_id": f"fr_rne_{csv_path.stem}_{idx}",
+                    "source_id": _stable_fr_id(
+                        "fr_rne", csv_path.stem, surname, given, b_iso, commune_code or epci_siren, role, from_iso,
+                    ),
                     "volume_id": FR_VOLUMES["rne_elus"]["id"],
                     "title": title,
                     "summary": summary,
@@ -414,6 +450,11 @@ def search_fr_open_data(
     deces_pq = base / "insee_deces" / "deces.parquet"
     opp_csv = _pick_first(base / "insee_deces", "fichier-opposition-deces-*.csv")
     if deces_pq.is_file():
+        if opp_csv is None:
+            raise FileNotFoundError(
+                f"Mandatory INSEE opposition CSV (fichier-opposition-deces-*.csv) missing next to {deces_pq}. "
+                "Download the INSEE opposition file before querying insee_deces."
+            )
         res_insee = fr_insee.search_parquet(
             deces_pq,
             surnames,
@@ -424,7 +465,7 @@ def search_fr_open_data(
         excluded_opposition += res_insee["excluded_opposition"]
         searched.append("insee_deces")
         ds_cnt = 0
-        for idx, r in enumerate(res_insee["rows"], 1):
+        for r in res_insee["rows"]:
             full_name = " ".join(p for p in (r["given_name"], r["surname"]) if p).strip()
             d_yr = str(r["death_year"]) if r.get("death_year") else ""
             d_place = r.get("death_place") or r.get("death_code") or ""
@@ -440,7 +481,9 @@ def search_fr_open_data(
             )
             entries.append({
                 "dataset": "insee_deces",
-                "source_id": f"fr_insee_{r['death_code']}_{r['death_date'] or idx}_{r['act_number'] or idx}",
+                "source_id": _stable_fr_id(
+                    "fr_insee", r["surname"], r["given_name"], r.get("birth_date"), r.get("death_code"), r.get("death_date"), r.get("act_number"),
+                ),
                 "volume_id": FR_VOLUMES["insee_deces"]["id"],
                 "title": title,
                 "summary": summary,
@@ -518,13 +561,11 @@ def search_fr_open_data(
         mdh_cnt = 0
         seen_mdh: Set[Tuple[str, str, str, str]] = set()
         sn_list = sorted({s.strip() for s in surnames if s and s.strip()})
-        try:
-            m_res = fr_mdh.search(str(mdh_dir), sn_list)
-            m_hits = m_res.get("hits") or [] if isinstance(m_res, dict) else []
-        except Exception:
-            m_hits = []
+        m_res = fr_mdh.search(str(mdh_dir), sn_list)
+        m_hits = m_res.get("hits") or [] if isinstance(m_res, dict) else []
         for r in m_hits:
-            dedup_k = (str(r.get("base") or ""), str(r.get("surname") or ""), str(r.get("given") or ""), str(r.get("birth_date") or "") + "|" + str(r.get("death_date") or ""))
+            base_name = str(r.get("base") or "")
+            dedup_k = (base_name, str(r.get("surname") or ""), str(r.get("given") or ""), str(r.get("birth_date") or "") + "|" + str(r.get("death_date") or ""))
             if dedup_k in seen_mdh:
                 continue
             seen_mdh.add(dedup_k)
@@ -538,17 +579,19 @@ def search_fr_open_data(
             full_name = " ".join(p for p in (str(r.get("given") or "").strip(), str(r.get("surname") or "").strip()) if p).strip()
             unit = str(r.get("unit") or "").strip()
             conflict = str(r.get("conflict") or "").strip()
-            title = ", ".join(p for p in (full_name, unit or conflict or "fiche militaire", str(d_year or b_year or "")) if p)
+            title = ", ".join(p for p in (full_name, unit or conflict or "fiche Mémoire des hommes", str(d_year or b_year or "")) if p)
             summary = (
-                f"Fiche militaire de {full_name}"
+                f"Fiche Mémoire des hommes de {full_name}"
                 + (f", unité : {unit}" if unit else "")
-                + (f", décédé le {d_iso}" if d_iso else "")
+                + (f", décédé(e) le {d_iso}" if d_iso else "")
                 + (f" ({r.get('death_place')})" if r.get("death_place") else "")
                 + "."
             )
+            sex_hint = str(r.get("sex") or "").strip().upper()
+            sex = sex_hint if sex_hint in ("M", "F") else "U"
             entries.append({
                 "dataset": "mdh",
-                "source_id": f"fr_mdh_{r.get('base')}_{mdh_cnt + 1}",
+                "source_id": _stable_fr_id("fr_mdh", base_name, r.get("surname"), r.get("given"), b_iso, d_iso, unit),
                 "volume_id": FR_VOLUMES["mdh"]["id"],
                 "title": title,
                 "summary": summary,
@@ -565,7 +608,7 @@ def search_fr_open_data(
                 "confidence": "prob",
                 "given_name": str(r.get("given") or "").strip(),
                 "surname": str(r.get("surname") or "").strip(),
-                "sex": "M",
+                "sex": sex,
                 "birth_date": b_iso,
                 "birth_year": b_year,
                 "birth_place": str(r.get("birth_place") or "").strip(),

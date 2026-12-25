@@ -9,6 +9,7 @@ references for Phase 3 linking.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import re
 import unicodedata
@@ -54,6 +55,7 @@ CZ_VOLUMES = {
         "portal": "udh.gov.cz",
         "title": "Veřejná evidence fyzických osob (ÚDHPSH)",
         "url": "https://www.udh.gov.cz/",
+        "private": True,
     },
 }
 
@@ -72,13 +74,17 @@ def fold_cz(text: Any) -> str:
 
 
 def surname_stem_cz(surname: str) -> str:
-    """Fold Czech masculine/feminine surname variants (-ová -> stem) for lookup."""
+    """Fold Czech masculine/feminine surname variants to a common stem for lookup."""
     f = fold_cz(surname)
     f = re.sub(r"[^a-z0-9]", "", f)
     if len(f) > 4 and f.endswith("ova"):
-        return f[:-3]
+        f = f[:-3]
     if len(f) > 4 and f.endswith("a") and f[:-1].endswith(("sk", "ck")):
         return f[:-1] + "y"
+    if len(f) > 4 and f.endswith("ek"):
+        return f[:-2] + "k"
+    if len(f) > 3 and f.endswith("a"):
+        return f[:-1]
     return f
 
 
@@ -123,11 +129,36 @@ def _clean_date_iso(val: Any) -> Tuple[Optional[str], Optional[int]]:
         y = int(m.group(1))
         if 1800 <= y <= 2100:
             if m.group(2) and m.group(3):
-                return f"{y:04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}", y
+                mo, dy = int(m.group(2)), int(m.group(3))
+                try:
+                    datetime.date(y, mo, dy)
+                except ValueError:
+                    return None, None
+                return f"{y:04d}-{mo:02d}-{dy:02d}", y
             if m.group(2):
-                return f"{y:04d}-{int(m.group(2)):02d}", y
+                mo = int(m.group(2))
+                if not (1 <= mo <= 12):
+                    return None, None
+                return f"{y:04d}-{mo:02d}", y
             return f"{y:04d}", y
     return None, None
+
+
+_CZ_PSC_RE = re.compile(r"\b\d{3}\s?\d{2}\b")
+_CZ_PRAHA_DISTRICT_RE = re.compile(r"^Praha\s+(?:[0-9]{1,2}|[IVX]+)(?:\s*[-–].*)?$", re.I)
+_CZ_STREET_PART_RE = re.compile(
+    r"(?:\bč\.?\s*[peo]\.?|\bul\.|\bnám\.|\btř\.|\d+[a-z]?/\d+|\b\d+[a-z]?\s*$)",
+    re.I,
+)
+_CZ_TRAILING_HOUSE_RE = re.compile(r"\s+(?:č\.?\s*[peo]\.?\s*)?\d+[a-z]?(?:/\d+[a-z]?)?$", re.I)
+
+
+def _normalize_muni_segment(seg: str) -> str:
+    s = _CZ_PSC_RE.sub("", seg)
+    s = re.sub(r"\s+", " ", s).strip(" ,;.-")
+    if _CZ_PRAHA_DISTRICT_RE.match(s):
+        return "Praha"
+    return s
 
 
 def _clean_municipality(raw: Any) -> str:
@@ -149,13 +180,32 @@ def _clean_municipality(raw: Any) -> str:
                 return _clean_municipality(obj)
         except Exception:
             pass
-    s = re.sub(r"\b\d{3}\s?\d{2}\b", "", s)
-    s = re.sub(r"\s+", " ", s).strip(" ,;.-")
-    if re.match(r"^Praha\s+[0-9lIO]+$", s, re.I):
+    parts = [p.strip() for p in s.split(",") if p.strip()]
+    if len(parts) > 1:
+        # Prefer segment carrying a Czech postal code (e.g. '110 00 Praha 1')
+        for part in parts:
+            if _CZ_PSC_RE.search(part):
+                cleaned = _normalize_muni_segment(part)
+                if cleaned and not _CZ_STREET_PART_RE.search(cleaned):
+                    return cleaned
+        # Otherwise pick first segment that does not look like a street/house fragment
+        for part in parts:
+            cleaned = _normalize_muni_segment(part)
+            if cleaned and (_CZ_PRAHA_DISTRICT_RE.match(part.strip()) or not _CZ_STREET_PART_RE.search(cleaned)):
+                return cleaned
+        return ""
+    cleaned = _normalize_muni_segment(parts[0])
+    if cleaned == "Praha":
         return "Praha"
-    if "," in s:
-        s = s.rsplit(",", 1)[-1].strip(" ,;.-")
-    return s
+    cleaned = _CZ_TRAILING_HOUSE_RE.sub("", cleaned).strip(" ,;.-")
+    if not cleaned or _CZ_STREET_PART_RE.search(cleaned):
+        return ""
+    return cleaned
+
+
+def _stable_cz_id(prefix: str, *parts: Any) -> str:
+    key = "|".join(str(p or "").strip() for p in parts)
+    return f"{prefix}_{hashlib.sha1(key.encode('utf-8')).hexdigest()[:12]}"
 
 
 _CZ_TITLE_RE = re.compile(
@@ -287,13 +337,15 @@ def _build_cz_entry(
     years_lbl = _format_cz_years(date_from or record_date, date_to)
     org_clean = str(organization_name or "").strip()
 
-    # Neutralize sensitive living orgs and UDHPSH entries (no org name, no direct URL, marked private)
+    # Neutralize sensitive non-party living orgs and UDHPSH entries (no org name, no direct URL, marked private).
+    # Political parties stay un-neutralized so the validator hard-rejects them with 'forbidden_political_party'.
     is_sensitive = False
     if dataset == "udhpsh":
         private = True
         is_sensitive = True
     elif org_clean and not death_date and not death_year:
-        if sensitive_organization_category(org_clean, activity, str(organization_kind or "")) is not None:
+        cat = sensitive_organization_category(org_clean, activity, str(organization_kind or ""))
+        if cat is not None and cat != "political_party":
             private = True
             is_sensitive = True
 
@@ -466,13 +518,14 @@ def _search_cz_duckdb_justice(db_path: Path, wanted_variants: Set[str]) -> List[
                    s.nazev AS org_name
             FROM justice.angazovane_osoby a
             LEFT JOIN (
-                SELECT ico, ANY_VALUE(nazev) AS nazev
+                SELECT ico, MIN(nazev) AS nazev
                 FROM justice.subjekty
                 GROUP BY ico
             ) s ON s.ico = a.ico
             WHERE a.jmeno_prijmeni IS NOT NULL AND ({like_clauses})
+            ORDER BY a.ico, a.jmeno_prijmeni, a.datum_narozeni, a.funkce, a.funkce_od, a.clenstvi_od, a.datum_zapis
         """
-        for idx, row in enumerate(con.execute(sql, params).fetchall(), 1):
+        for row in con.execute(sql, params).fetchall():
             ico_raw, jp, dob, funkce, f_od, f_do, c_od, c_do, d_zap, d_vym, bydl, org_name = row
             given, surname = _split_cz_name(str(jp or ""))
             if not _match_surname_variants(surname, wanted_variants):
@@ -486,7 +539,7 @@ def _search_cz_duckdb_justice(db_path: Path, wanted_variants: Set[str]) -> List[
             url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY" if ico else ""
             out.append(_build_cz_entry(
                 dataset="justice",
-                source_id=f"cz_justice_{ico or idx}_{idx}",
+                source_id=_stable_cz_id("cz_justice", ico, jp, b_iso, funkce, from_iso, to_iso, rec_iso),
                 given_name=given,
                 surname=surname,
                 sex=_infer_sex(given, surname),
@@ -528,7 +581,6 @@ def _search_cz_duckdb_volby(db_path: Path, wanted_variants: Set[str]) -> List[Di
         }
         like_clauses = " OR ".join("lower(strip_accents(coalesce(jmeno_prijmeni, ''))) LIKE ?" for _ in wanted_variants)
         params = [f"%{v}%" for v in sorted(wanted_variants)]
-        idx = 0
         for tbl, role_lbl in tables:
             if tbl not in existing:
                 continue
@@ -537,9 +589,9 @@ def _search_cz_duckdb_volby(db_path: Path, wanted_variants: Set[str]) -> List[Di
                 SELECT datum, jmeno_prijmeni, vek, povolani, bydlisten
                 FROM volby."{tbl}"
                 WHERE jmeno_prijmeni IS NOT NULL AND ({like_clauses})
+                ORDER BY datum, jmeno_prijmeni, vek, bydlisten, povolani
             """
             for row in con.execute(sql, params).fetchall():
-                idx += 1
                 datum, jp, vek, povolani, bydl = row
                 given, surname = _split_cz_name(str(jp or ""))
                 if not _match_surname_variants(surname, wanted_variants):
@@ -555,7 +607,7 @@ def _search_cz_duckdb_volby(db_path: Path, wanted_variants: Set[str]) -> List[Di
                         pass
                 out.append(_build_cz_entry(
                     dataset="volby",
-                    source_id=f"cz_volby_{tbl}_{idx}",
+                    source_id=_stable_cz_id(f"cz_volby_{tbl}", rec_iso, jp, vek, bydl, povolani),
                     given_name=given,
                     surname=surname,
                     sex=_infer_sex(given, surname),
@@ -592,8 +644,9 @@ def _search_cz_duckdb_res(db_path: Path, wanted_variants: Set[str]) -> List[Dict
                 OR lower(strip_accents(coalesce(CAST(pravni_forma AS VARCHAR), ''))) LIKE '%podnikajici%'
             )
               AND firma IS NOT NULL AND ({like_clauses})
+            ORDER BY ico, firma, datum_vznik
         """
-        for idx, row in enumerate(con.execute(sql, params).fetchall(), 1):
+        for row in con.execute(sql, params).fetchall():
             ico_raw, firma, pforma, d_vzn, d_zan, ic_zuj = row
             # Sole trader 'firma' is usually 'Jméno Příjmení' (strip academic titles)
             cleaned_name = re.sub(r"\b(?:Ing|Mgr|Bc|MUDr|JUDr|PhDr|RNDr|DiS|Ph\.D|CSc)\.?\,?\s*", "", str(firma or ""), flags=re.I).strip()
@@ -606,7 +659,7 @@ def _search_cz_duckdb_res(db_path: Path, wanted_variants: Set[str]) -> List[Dict
             url = f"https://ares.gov.cz/ekonomicke-subjekty?ico={ico}" if ico else ""
             out.append(_build_cz_entry(
                 dataset="res",
-                source_id=f"cz_res_{ico or idx}",
+                source_id=f"cz_res_{ico}" if ico else _stable_cz_id("cz_res", firma, from_iso, to_iso, ic_zuj),
                 given_name=given,
                 surname=surname,
                 sex=_infer_sex(given, surname),
@@ -639,6 +692,7 @@ def _search_cz_duckdb_psp(db_path: Path, wanted_variants: Set[str]) -> List[Dict
             SELECT id_osoba, jmeno_prijmeni, narozeni, pohlavi, umrti
             FROM psp.poslanci_osoby
             WHERE jmeno_prijmeni IS NOT NULL AND ({like_clauses})
+            ORDER BY id_osoba, jmeno_prijmeni
         """
         for row in con.execute(sql, params).fetchall():
             oid, jp, nar, pohl, umrti = row
@@ -679,8 +733,9 @@ def _search_cz_duckdb_udhpsh(db_path: Path, wanted_variants: Set[str]) -> List[D
             SELECT rok, datum, jmeno_prijmeni, datum_narozeni, adresa_mesto
             FROM udhpsh.penizefo
             WHERE jmeno_prijmeni IS NOT NULL AND ({like_clauses})
+            ORDER BY rok, datum, jmeno_prijmeni, datum_narozeni, adresa_mesto
         """
-        for idx, row in enumerate(con.execute(sql, params).fetchall(), 1):
+        for row in con.execute(sql, params).fetchall():
             rok, datum, jp, dob, mesto = row
             given, surname = _split_cz_name(str(jp or ""))
             if not _match_surname_variants(surname, wanted_variants):
@@ -689,7 +744,7 @@ def _search_cz_duckdb_udhpsh(db_path: Path, wanted_variants: Set[str]) -> List[D
             rec_iso, _ = _clean_date_iso(datum or (str(rok) if rok else None))
             out.append(_build_cz_entry(
                 dataset="udhpsh",
-                source_id=f"cz_udhpsh_{idx}",
+                source_id=_stable_cz_id("cz_udhpsh", rok, rec_iso, jp, b_iso, mesto),
                 given_name=given,
                 surname=surname,
                 sex=_infer_sex(given, surname),
@@ -714,6 +769,12 @@ def search_cz_open_data(
     datasets: Sequence[str] = DEFAULT_CZ_DATASETS,
 ) -> Dict[str, Any]:
     """Search local Czech open-data extracts read-only for ``surnames``."""
+    allowed = set(DEFAULT_CZ_DATASETS)
+    for ds in datasets:
+        if ds not in allowed:
+            raise ValueError(
+                f"Unknown Czech open-data dataset {ds!r} (expected one of {', '.join(DEFAULT_CZ_DATASETS)})"
+            )
     base = Path(data_dir).expanduser().resolve()
     db_dir = base / "db" if (base / "db").is_dir() else base
     wanted = expand_cz_surname_variants(surnames)

@@ -7,10 +7,14 @@ from __future__ import annotations
 
 import datetime
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ...core.organizations import is_modern_official_role, sensitive_organization_category
+
+ALLOWED_OPEN_DATA_CONFIDENCES = frozenset({"prob", "fam", "mh", "unk"})
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 DEFAULT_BULK_THRESHOLD = 25
 DEFAULT_PRESUMED_DEAD_YEARS = 100
@@ -269,10 +273,17 @@ def _compare_birth_and_record(
 
     if by > ry:
         return True, 0
-    if bm and rm and by == ry and bm >= rm:
-        return True, 0
-    if by == ry and (bm is None or rm is None):
-        return True, 0
+    if bm and rm:
+        if by == ry and bm > rm:
+            return True, 0
+        if by == ry and bm == rm:
+            return (True, 0) if (bd and rd and bd >= rd) else (False, 0)
+        age = ry - by - (1 if rm < bm else 0)
+        return False, age
+    if by == ry:
+        # Year-only record in birth year (e.g. infant death 1990 for birth 1990-01-10):
+        # valid non-adult event (age 0), still rejected by age < 18 on adult roles.
+        return False, 0
     return False, ry - by
 
 
@@ -412,22 +423,58 @@ def validate_open_data_entry(
             message="Excluded by INSEE death opposition list.",
             source_id=sid,
         ))
+    ds_low = str(entry.get("dataset") or "").strip().lower()
     statut = entry.get("statut_diffusion")
-    if statut is not None and str(statut).strip() != "" and str(statut).strip().upper() != "O":
+    if ds_low == "sirene":
+        if str(statut or "").strip().upper() != "O":
+            errors.append(ValidationIssue(
+                code="sirene_non_diffusible",
+                severity="error",
+                message=f"Excluded Sirene entry with statutDiffusion={statut!r} (must be 'O').",
+                source_id=sid,
+            ))
+    elif statut is not None and str(statut).strip() != "" and str(statut).strip().upper() != "O":
         errors.append(ValidationIssue(
             code="sirene_non_diffusible",
             severity="error",
-            message=f"Excluded Sirene entry with statutDiffusion='{statut}' (must be 'O').",
+            message=f"Excluded entry with statutDiffusion={statut!r} (must be 'O').",
             source_id=sid,
         ))
 
-    # Confidence cap: open data is never 'doc'
+    # Strict URL scheme validation (http/https only, no whitespace/control chars)
+    raw_url = entry.get("url")
+    if raw_url not in (None, ""):
+        if not isinstance(raw_url, str) or any(ch.isspace() for ch in raw_url) or _CONTROL_CHAR_RE.search(raw_url):
+            errors.append(ValidationIssue(
+                code="invalid_url",
+                severity="error",
+                message="Entry URL must be a string without whitespace or control characters.",
+                source_id=sid,
+            ))
+        else:
+            parsed_u = urllib.parse.urlsplit(raw_url)
+            if parsed_u.scheme.lower() not in ("http", "https") or not parsed_u.netloc:
+                errors.append(ValidationIssue(
+                    code="invalid_url",
+                    severity="error",
+                    message=f"Entry URL must use http:// or https:// with a host (got {parsed_u.scheme!r}).",
+                    source_id=sid,
+                ))
+
+    # Confidence cap: open data is never 'doc' and must be a known engine confidence value
     conf = str(entry.get("confidence") or "prob").strip().lower()
     if conf == "doc":
         errors.append(ValidationIssue(
             code="confidence_exceeds_prob",
             severity="error",
             message="Open-data entries must not claim 'doc' confidence (max 'prob').",
+            source_id=sid,
+        ))
+    elif conf not in ALLOWED_OPEN_DATA_CONFIDENCES:
+        errors.append(ValidationIssue(
+            code="invalid_confidence",
+            severity="error",
+            message=f"Unknown confidence value {conf!r} (expected one of {sorted(ALLOWED_OPEN_DATA_CONFIDENCES)}).",
             source_id=sid,
         ))
 
@@ -518,8 +565,9 @@ def validate_open_data_person(
             if w.code == "possible_filler_birth_date":
                 seen_filler = True
         if ok:
-            clean = dict(raw_entry)
-            clean["confidence"] = "prob"
+            clean = {k: v for k, v in raw_entry.items() if k in ALLOWED_ENTRY_FIELDS}
+            cur_conf = str(clean.get("confidence") or "prob").strip().lower()
+            clean["confidence"] = cur_conf if cur_conf in ALLOWED_OPEN_DATA_CONFIDENCES else "prob"
             accepted.append(clean)
         else:
             rejected.append({

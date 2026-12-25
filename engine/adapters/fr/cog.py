@@ -81,12 +81,15 @@ CREATE TABLE places (
     lon REAL NOT NULL DEFAULT 0.0,
     has_coords INTEGER NOT NULL DEFAULT 0,
     is_current INTEGER NOT NULL DEFAULT 1,
+    date_fin TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (code, is_current, name)
 );
 CREATE INDEX idx_places_code ON places(code);
 CREATE INDEX idx_places_folded ON places(folded_name);
 CREATE INDEX idx_places_muni ON places(municipality_code);
 """
+
+_MERGER_MODS = frozenset({"31", "32", "33", "34"})
 
 
 def _dept_from_code(code: str) -> str:
@@ -165,7 +168,7 @@ class FrCogProvider(PlaceIndexProvider):
         if not os.path.isfile(path):
             yield self
             return
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        con = sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True)
         con.row_factory = sqlite3.Row
         prev_con, prev_path = self._active_con, self._active_path
         self._active_con, self._active_path = con, path
@@ -184,7 +187,7 @@ class FrCogProvider(PlaceIndexProvider):
         if not os.path.isfile(path):
             yield None
             return
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        con = sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True)
         con.row_factory = sqlite3.Row
         try:
             yield con
@@ -201,8 +204,18 @@ class FrCogProvider(PlaceIndexProvider):
                 "path": path,
                 "size_bytes": 0,
             }
-        with self._open_ro(path) as con:
-            meta = dict(con.execute("SELECT key, value FROM meta").fetchall()) if con else {}
+        try:
+            with self._open_ro(path) as con:
+                meta = dict(con.execute("SELECT key, value FROM meta").fetchall()) if con else {}
+        except sqlite3.DatabaseError:
+            return {
+                "built": False,
+                "country": self.country,
+                "provider": self.provider_name,
+                "path": path,
+                "size_bytes": os.path.getsize(path),
+                "error": "corrupt_index",
+            }
         return {
             "built": True,
             "country": self.country,
@@ -242,16 +255,22 @@ class FrCogProvider(PlaceIndexProvider):
         mvt_csv = _pick_latest(src_dir, "v_mvt_commune_*.csv")
         gps_map = _load_gps_map(src_dir)
 
-        # Map old commune code -> successor commune code from movements file
+        # Map defunct commune code -> successor commune code strictly for merger MODs (31-34),
+        # ordered chronologically so later mergers supersede earlier ones without following splits (20/21).
         mvt_map: Dict[str, str] = {}
         if mvt_csv and mvt_csv.is_file():
-            for row in _read_csv_rows(mvt_csv):
+            mvt_rows = _read_csv_rows(mvt_csv)
+            mvt_rows.sort(key=lambda r: str(r.get("DATE_EFF") or ""))
+            for row in mvt_rows:
+                mod = str(row.get("MOD") or "").strip()
+                if mod not in _MERGER_MODS:
+                    continue
                 av = str(row.get("COM_AV") or "").strip().upper()
                 ap = str(row.get("COM_AP") or "").strip().upper()
                 if av and ap and av != ap:
                     mvt_map[av] = ap
 
-        # Current communes
+        # Current communes: keep COM ahead of COMD/COMA rows sharing the same code
         current_by_code: Dict[str, Dict[str, Any]] = {}
         rows_to_insert: List[Tuple[Any, ...]] = []
         muni_codes = set()
@@ -266,6 +285,11 @@ class FrCogProvider(PlaceIndexProvider):
             dep = str(row.get("DEP") or "").strip().upper() or _dept_from_code(muni_code)
             reg = str(row.get("REG") or "").strip()
             kind = "municipality" if tcom == "COM" else ("district_part" if tcom == "ARM" else "part")
+            if tcom == "COM":
+                muni_codes.add(code)
+            existing = current_by_code.get(code)
+            if existing is not None and existing["kind"] == "municipality" and kind != "municipality":
+                continue
             current_by_code[code] = {
                 "code": code,
                 "name": name,
@@ -274,8 +298,6 @@ class FrCogProvider(PlaceIndexProvider):
                 "dep": dep,
                 "reg": reg,
             }
-            if tcom == "COM":
-                muni_codes.add(code)
 
         for code, info in current_by_code.items():
             muni_code = info["muni_code"]
@@ -287,7 +309,7 @@ class FrCogProvider(PlaceIndexProvider):
             has_coords = 1 if coords else 0
             rows_to_insert.append((
                 code, info["name"], fold_place_name(info["name"]), info["kind"],
-                muni_code, muni_name, dep, dep_name, info["reg"], lat, lon, has_coords, 1,
+                muni_code, muni_name, dep, dep_name, info["reg"], lat, lon, has_coords, 1, "9999-12-31",
             ))
 
         # Historical communes since 1943 (adds defunct codes and earlier spellings)
@@ -300,8 +322,13 @@ class FrCogProvider(PlaceIndexProvider):
                 cur_info = current_by_code.get(code)
                 if cur_info and cur_info["name"] == name:
                     continue
-                target_code = _resolve_movement_target(code, mvt_map)
-                target_info = current_by_code.get(target_code) or cur_info
+                # Only follow merger movements when the code is no longer a current commune
+                if cur_info is not None:
+                    target_info = cur_info
+                    target_code = code
+                else:
+                    target_code = _resolve_movement_target(code, mvt_map)
+                    target_info = current_by_code.get(target_code)
                 muni_code = target_info["muni_code"] if target_info else target_code
                 muni_name = (current_by_code.get(muni_code) or {}).get("name") or name
                 dep = (target_info["dep"] if target_info else "") or _dept_from_code(muni_code)
@@ -310,9 +337,10 @@ class FrCogProvider(PlaceIndexProvider):
                 coords = gps_map.get(code) or gps_map.get(muni_code)
                 lat, lon = coords if coords else (0.0, 0.0)
                 has_coords = 1 if coords else 0
+                date_fin = str(row.get("DATE_FIN") or "").strip()
                 rows_to_insert.append((
                     code, name, fold_place_name(name), "part" if muni_code != code else "municipality",
-                    muni_code, muni_name, dep, dep_name, reg, lat, lon, has_coords, 0,
+                    muni_code, muni_name, dep, dep_name, reg, lat, lon, has_coords, 0, date_fin,
                 ))
 
         out_path = os.path.abspath(index_path or self.default_index_path())
@@ -327,7 +355,7 @@ class FrCogProvider(PlaceIndexProvider):
             try:
                 con.executescript(_SCHEMA)
                 con.executemany(
-                    "INSERT OR IGNORE INTO places VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO places VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     rows_to_insert,
                 )
                 entry_count = con.execute("SELECT COUNT(*) FROM places").fetchone()[0]
@@ -415,7 +443,7 @@ class FrCogProvider(PlaceIndexProvider):
             if con is None:
                 return []
             rows = con.execute(
-                "SELECT * FROM places WHERE code = ? ORDER BY is_current DESC, has_coords DESC, name",
+                "SELECT * FROM places WHERE code = ? ORDER BY is_current DESC, date_fin DESC, has_coords DESC, name",
                 (c,),
             ).fetchall()
             if not rows:
