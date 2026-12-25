@@ -71,32 +71,36 @@ LINE = [("Henri /La Vergne/", 1897, 1967, "Marguerite /Faucher/", 1899, 1965),
         ("Pierre /Lavergne/", 1702, 1768, "Yvonne /Teyssier/", 1707, 1773)]
 
 
-@pytest.fixture(scope="module")
-def line(tmp_path_factory):
-    """Eight generations of one line with few people beside it."""
+def line_workspace(base, children=(("Lucien /La Vergne/", 1924, 2004), ("Marie /La Vergne/", 1927, 1989)), rename=None):
+    """Eight generations of one line with few people beside it, imported; returns (root, connection, Henri's id)."""
     from engine.core.db import connect_db, default_db_path
     from engine.core.import_gedcom import import_gedcom_to_workspace
     from engine.core.scaffold import init_workspace
 
     def person(key, sex, name, born, died, links):
+        name = (rename or {}).get(key, name)
         return (f"0 @{key}@ INDI\n1 NAME {name}\n1 SEX {sex}\n1 BIRT\n2 DATE {born}\n1 DEAT\n2 DATE {died}\n"
                 + "".join(f"1 {link}\n" for link in links))
 
     out = ["0 HEAD\n1 GEDC\n2 VERS 5.5.1\n1 CHAR UTF-8\n"]
     for n, (man, born, died, wife, wife_born, wife_died) in enumerate(LINE):
         parents = [f"FAMC @F{n + 1}@"] if n + 1 < len(LINE) else []
+        kids = [f"H{n - 1}"] if n else [f"C{k}" for k in range(len(children))]
         out += [person(f"H{n}", "M", man, born, died, [f"FAMS @F{n}@", *parents]),
                 person(f"W{n}", "F", wife, wife_born, wife_died, [f"FAMS @F{n}@"]),
-                f"0 @F{n}@ FAM\n1 HUSB @H{n}@\n1 WIFE @W{n}@\n"
-                + (f"1 CHIL @H{n - 1}@\n" if n else "1 CHIL @C1@\n1 CHIL @C2@\n")]
-    out += [person("C1", "M", "Lucien /La Vergne/", 1924, 2004, ["FAMC @F0@"]),
-            person("C2", "F", "Marie /La Vergne/", 1927, 1989, ["FAMC @F0@"]), "0 TRLR\n"]
-    base = tmp_path_factory.mktemp("line")
+                f"0 @F{n}@ FAM\n1 HUSB @H{n}@\n1 WIFE @W{n}@\n" + "".join(f"1 CHIL @{k}@\n" for k in kids)]
+    out += [person(f"C{k}", "M", *child, ["FAMC @F0@"]) for k, child in enumerate(children)] + ["0 TRLR\n"]
     (base / "t.ged").write_text("".join(out), encoding="utf-8")
     init_workspace(str(base / "w"), project_id="line", name="La Vergne", locale="en")
     import_gedcom_to_workspace(str(base / "t.ged"), str(base / "w"), root_person="Henri La Vergne")
     con = connect_db(default_db_path(str(base / "w")))
-    yield base / "w", con, con.execute("SELECT id FROM persons WHERE given_name = 'Henri'").fetchone()[0]
+    return base / "w", con, con.execute("SELECT id FROM persons WHERE given_name = 'Henri'").fetchone()[0]
+
+
+@pytest.fixture(scope="module")
+def line(tmp_path_factory):
+    root, con, person = line_workspace(tmp_path_factory.mktemp("line"))
+    yield root, con, person
     con.close()
 
 
@@ -154,6 +158,31 @@ def test_a_line_with_one_known_ancestor_has_no_count(tmp_path):
     text = words(couple(con, ids["Jean"], "wings", "poster"))
     con.close()
     assert "Paul" in text and "1 known ancestor" not in text and "1 ancêtre connu" not in text
+
+
+def test_more_children_than_any_sheet_holds_are_not_tried(tmp_path, monkeypatch):
+    """A crafted file could otherwise keep the renderer busy for half an hour."""
+    children = [(f"Kid{'abcdefghij'[n // 10]}{'abcdefghij'[n % 10]} /La Vergne/", 1920, 1990) for n in range(61)]
+    _, con, person = line_workspace(tmp_path, children)
+    tried, attempt = [], organic_chart._Attempt
+    monkeypatch.setattr(organic_chart, "_Attempt", lambda family, *a, **k: tried.append(family) or attempt(family, *a, **k))
+    sheet = couple(con, person, "wings", "a0")
+    con.close()
+    assert tried and all(family.down is None for family in tried)
+    assert sheet.descendant_generations == 0 and "61 more recorded relatives are not on this sheet" in words(sheet)
+
+
+@pytest.mark.parametrize("key", ["C0", "W3"])
+def test_an_endless_name_takes_no_memory_and_is_not_laid_out(tmp_path, key):
+    import tracemalloc
+
+    _, con, person = line_workspace(tmp_path, rename={key: "Anna " * 4000 + "/Long/"})
+    tracemalloc.start()
+    sheet = couple(con, person, "tree", "poster")
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    con.close()
+    assert peak < 20_000_000 and max(len(name) for name in sheet.names) <= 300
 
 
 def test_a_depth_that_does_not_fit_names_the_real_type_size(full, monkeypatch):

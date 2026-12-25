@@ -36,6 +36,8 @@ _COLORS = {"line": COLORS["line"], "desc": BRANCH_COLORS[4],
            **{f"g{i}": BRANCH_COLORS[c] for i, c in enumerate((1, 0, 2, 5))}}
 _WITHHELD, _UNKNOWN = "#B9AB97", "#9E958A"
 _TINT = .62                     # how strong a branch is against the paper
+# More than any sheet can hold. The file may come from a stranger, and trying such a tree takes very long.
+_MAX_NAME, _MAX_KIDS = 300, 60
 # How much larger than usual a small family is drawn, tried one after the other while everyone keeps a name.
 _GROWTH = (1.0, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0)
 # Ancestor generations tried first. The couple goes back as far as on its boxed poster when the line is thin enough.
@@ -159,7 +161,7 @@ def _short(years: str) -> str:
 def _two_lines(name: str) -> Optional[Tuple[str, str]]:
     """The name broken where the longer half is shortest."""
     parts = name.split(" ")
-    if len(parts) < 2:
+    if len(parts) < 2 or len(name) > _MAX_NAME:
         return None
     halves = [(" ".join(parts[:i]), " ".join(parts[i:])) for i in range(1, len(parts))]
     return min(halves, key=lambda h: max(len(h[0]), len(h[1])))
@@ -590,6 +592,9 @@ def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, pa
          attempts: Optional[int] = None) -> Optional[_Attempt]:
     """The first attempt with every name, or None. Unless `patient`, a depth far from fitting is given up at once.
     Whoever found no place most often chooses first in the next one."""
+    if any(len(e.name) > _MAX_NAME for e in family.entries.values()) or \
+            family.down is not None and any(len(n.kids) > _MAX_KIDS for n in family.down.walk()):
+        return None
     left_out: Counter = Counter()
     for n, tune in enumerate(tunes(bool(family.down and family.down.kids))[:attempts]):
         try:
