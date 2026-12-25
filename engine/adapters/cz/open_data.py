@@ -593,6 +593,42 @@ def _resolve_cz_muni_code(
     return name
 
 
+def _resolve_cz_muni_name(
+    raw_muni: str,
+    place_provider: Any,
+    place_index_path: Optional[str],
+    cache: Dict[str, Tuple[Optional[str], str]],
+) -> Tuple[Optional[str], str]:
+    muni = _clean_municipality(raw_muni)
+    if not muni or place_provider is None:
+        return None, muni
+    if muni in cache:
+        return cache[muni]
+    result: Tuple[Optional[str], str] = (None, muni)
+    queries = [muni]
+    stripped_paren = re.sub(r"\s*\([^)]*\)\s*$", "", muni).strip()
+    if stripped_paren and stripped_paren != muni:
+        queries.append(stripped_paren)
+    try:
+        for q in queries:
+            cands = place_provider.lookup_by_name(q, index_path=place_index_path)
+            if not cands:
+                continue
+            munis = {
+                (str(c.municipality_code or "").strip() or None, str(c.municipality_name or "").strip())
+                for c in cands
+                if str(c.municipality_name or "").strip()
+            }
+            if len(munis) == 1:
+                cand_code, cand_name = next(iter(munis))
+                result = (cand_code, _clean_municipality(cand_name))
+                break
+    except Exception:
+        result = (None, muni)
+    cache[muni] = result
+    return result
+
+
 def _search_cz_duckdb_volby(
     db_path: Path,
     wanted_variants: Set[str],
@@ -684,6 +720,7 @@ def _search_cz_duckdb_res(
     con = duckdb.connect(str(db_path), read_only=True)
     out: List[Dict[str, Any]] = []
     muni_cache: Dict[str, str] = {}
+    muni_name_cache: Dict[str, Tuple[Optional[str], str]] = {}
     try:
         like_clauses = " OR ".join("lower(strip_accents(coalesce(firma, ''))) LIKE ?" for _ in wanted_variants)
         params = [f"%{v}%" for v in sorted(wanted_variants)]
@@ -711,10 +748,9 @@ def _search_cz_duckdb_res(
             raw_zuj = str(ic_zuj or "").strip()
             if raw_zuj and raw_zuj.isdigit():
                 mcode = raw_zuj
-                muni = _resolve_cz_muni_code(mcode, place_provider, place_index_path, muni_cache)
+                muni = _clean_municipality(_resolve_cz_muni_code(mcode, place_provider, place_index_path, muni_cache))
             else:
-                mcode = None
-                muni = _clean_municipality(raw_zuj)
+                mcode, muni = _resolve_cz_muni_name(raw_zuj, place_provider, place_index_path, muni_name_cache)
             url = f"https://ares.gov.cz/ekonomicke-subjekty?ico={ico}" if ico else ""
             out.append(_build_cz_entry(
                 dataset="res",

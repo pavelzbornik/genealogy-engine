@@ -927,3 +927,50 @@ def test_volby_kodzastup_resolution_and_mdh_death_conflict_guard(tmp_path: Path)
     }
     assert _match_existing_person(cand, ex, "FR") is None
 
+
+def test_res_text_ic_zuj_subpart_resolves_canonical_municipality(tmp_path: Path):
+    """RES text ic_zuj sub-parts ('Lípa I', 'Lípa (Předměstí)') canonicalize via lookup_by_name; ambiguous names stay untouched."""
+    duckdb = pytest.importorskip("duckdb")
+    from engine.core.place_index import PlaceCandidate
+
+    class _StubProvider:
+        def lookup_by_code(self, code, index_path=None):
+            return []
+
+        def lookup_by_name(self, name, index_path=None):
+            if name in ("Lípa I", "Lípa"):
+                return [PlaceCandidate(country="CZ", code="599901", name=name, kind="part",
+                                       municipality_code="599901", municipality_name="Lípa", lat=49.3, lon=14.15, source="stub")]
+            if name == "Lhota":
+                return [
+                    PlaceCandidate(country="CZ", code="500001", name="Lhota", kind="municipality",
+                                   municipality_code="500001", municipality_name="Lhota", lat=49.1, lon=14.1, source="stub"),
+                    PlaceCandidate(country="CZ", code="500002", name="Lhota", kind="municipality",
+                                   municipality_code="500002", municipality_name="Lhota", lat=50.1, lon=15.1, source="stub"),
+                ]
+            return []
+
+    od_dir = tmp_path / "cz_res_subpart"
+    (od_dir / "db").mkdir(parents=True)
+    con = duckdb.connect(str(od_dir / "db" / "od_res.duckdb"))
+    con.execute("CREATE SCHEMA res")
+    con.execute("""
+        CREATE TABLE res.subjekty (
+            ico VARCHAR, firma VARCHAR, pravni_forma VARCHAR,
+            datum_vznik DATE, datum_zanik DATE, ic_zuj VARCHAR
+        )
+    """)
+    con.execute("INSERT INTO res.subjekty VALUES ('10101011', 'Jan Kovář', '101', '2012-03-01', NULL, 'Lípa I')")
+    con.execute("INSERT INTO res.subjekty VALUES ('10101012', 'Petr Kovář', '101', '2014-06-01', NULL, 'Lípa (Předměstí)')")
+    con.execute("INSERT INTO res.subjekty VALUES ('10101013', 'Pavel Kovář', '101', '2016-09-01', NULL, 'Lhota')")
+    con.close()
+
+    res = search_cz_open_data(od_dir, ["Kovář"], datasets=["res"], place_provider=_StubProvider())
+    by_ico = {e["ico"]: e for e in res["entries"]}
+    assert by_ico["10101011"]["municipality"] == "Lípa"
+    assert by_ico["10101011"]["municipality_code"] == "599901"
+    assert by_ico["10101012"]["municipality"] == "Lípa"
+    assert by_ico["10101012"]["municipality_code"] == "599901"
+    assert by_ico["10101013"]["municipality"] == "Lhota"
+    assert by_ico["10101013"]["municipality_code"] is None
+

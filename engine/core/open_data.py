@@ -83,11 +83,6 @@ _TITLE_TOKEN_RE = re.compile(
 )
 
 
-def _strip_titles_tokens(text: Any) -> List[str]:
-    toks = [t for t in re.split(r"[\s,.;:/()]+", _fold(text)) if t]
-    return [t for t in toks if not _TITLE_TOKEN_RE.match(t)]
-
-
 def _first_given(given: str) -> str:
     raw = str(given or "").strip()
     if not raw:
