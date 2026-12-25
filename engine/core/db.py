@@ -20,7 +20,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.26"
+SCHEMA_VERSION = "1.3.27"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -767,6 +767,28 @@ def _sync_logs(con, root):
     return removed | {values[0] for values in written}
 
 
+def _iso_ymd(d: Dict[str, Any]) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+    """Return (year, month, day) from a canonical date dict, falling back to parsing `iso`."""
+    yr = d.get("year")
+    mo = d.get("month")
+    dy = d.get("day")
+    iso = d.get("iso")
+    if isinstance(iso, str) and (yr is None or mo is None or dy is None):
+        m = re.match(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$", iso.strip())
+        if m:
+            if yr is None:
+                yr = int(m.group(1))
+            if mo is None and m.group(2):
+                parsed_mo = int(m.group(2))
+                if 1 <= parsed_mo <= 12:
+                    mo = parsed_mo
+            if dy is None and m.group(3):
+                parsed_dy = int(m.group(3))
+                if 1 <= parsed_dy <= 31:
+                    dy = parsed_dy
+    return yr, mo, dy
+
+
 def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, kind: str) -> None:
     if kind == "project":
         cfg = read_json(abs_path, {})
@@ -847,6 +869,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
         data = read_json(abs_path, {})
         for eid, ev in data.items():
             d = ev.get("date") or {}
+            ev_yr, ev_mo, ev_dy = _iso_ymd(d)
             ev_extra = {
                 k: val for k, val in ev.items()
                 if k not in (
@@ -865,7 +888,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     eid, ev.get("kind", "other"), ev.get("status", "accepted"),
-                    d.get("iso"), d.get("year"), d.get("year_end"), d.get("month"), d.get("day"),
+                    d.get("iso"), ev_yr, d.get("year_end"), ev_mo, ev_dy,
                     d.get("precision", "unknown"), d.get("orig_calendar", "gregorian"),
                     d.get("orig_text") or "", ev.get("place_id"), ev.get("address_id"),
                     ev.get("address_unresolved") or "", ev.get("organization_id"),
@@ -896,6 +919,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
         data = read_json(abs_path, {})
         for rec_id, rec in data.items():
             d = rec.get("date") or {}
+            rec_yr, _, _ = _iso_ymd(d)
             raw_tr = rec.get("transcription")
             if isinstance(raw_tr, str):
                 tr: Dict[str, Any] = {"orig": raw_tr}
@@ -916,7 +940,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     rec_id, rec.get("volume_id") or "", str(rec.get("scan") or ""),
-                    rec.get("kind") or "other", d.get("iso"), d.get("year"),
+                    rec.get("kind") or "other", d.get("iso"), rec_yr,
                     d.get("orig_text") or "", title, summary, rec.get("url") or "",
                     tr.get("orig_lang") or "", orig_t, trans_t,
                     json.dumps(rec.get("boxes") or [], ensure_ascii=False),
@@ -1390,11 +1414,16 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             bucket = "birth" if row["kind"] in ("birth", "baptism") else "death"
             if bucket == "death" and row["status"] == "accepted":
                 has_death_event.add(pid)
+            ev_year = row["year"]
+            if ev_year is None and isinstance(row["date_iso"], str):
+                m_yr = re.match(r"^(\d{4})(?:-|$)", row["date_iso"].strip())
+                if m_yr:
+                    ev_year = int(m_yr.group(1))
             vitals[pid][bucket].append({
                 "kind": row["kind"],
                 "status": row["status"],
                 "date_iso": row["date_iso"],
-                "year": row["year"],
+                "year": ev_year,
                 "place_id": row["place_id"],
                 "conf": conf,
                 "rank": ont.confidence_rank.get(conf, 99),

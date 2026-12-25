@@ -12,7 +12,7 @@ import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { readingBadge } from '../lib/readingBadge.ts';
-import { formatRecordDate, isDatabaseVolume, personRelationLabel, personStatusBadge } from '../lib/personLabels.ts';
+import { formatPersonEventDate, formatRecordDate, isDatabaseVolume, isUsefulBirthWindow, personRelationLabel, personStatusBadge } from '../lib/personLabels.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../i18n/index.ts';
 
 const { data } = Astro.props;
@@ -51,15 +51,7 @@ const fmtPersonYrs = (x: any) => {
   if (x.death_year) return `† ${x.death_year}`;
   return '';
 };
-const formatEventDate = (ev: any) => {
-  if (ev.year != null && ev.year_end != null && ev.year !== ev.year_end) {
-    return `${ev.year}–${ev.year_end}`;
-  }
-  if (ev.kind === 'membership' && ev.year != null && ev.year_end == null && p.is_living && ev.organization_to_year == null) {
-    return t.organization.sinceYear.replace('{year}', String(ev.year));
-  }
-  return formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—';
-};
+const formatEventDate = (ev: any) => formatPersonEventDate(ev, Boolean(p.is_living), t);
 const activeEvents = data.events.filter((e: any) => e.status !== 'superseded');
 const supersededEvents = data.events.filter((e: any) => e.status === 'superseded');
 // Other people's events that name this person (father, witness, godparent, spouse…)
@@ -91,7 +83,7 @@ const gapRows = (data.gaps ?? []).map((g: any) => {
   const d = g.data ?? {};
   switch (g.kind) {
     case 'birth':
-      return { mismatch: false, title: t.gaps.birthTitle, details: [d.min != null ? fill(t.gaps.birthWindow, d) : t.gaps.birthNoWindow] };
+      return { mismatch: false, title: t.gaps.birthTitle, details: [isUsefulBirthWindow(d.min, d.max) ? fill(t.gaps.birthWindow, d) : t.gaps.birthNoWindow] };
     case 'parents': {
       const both = d.missing.length > 1;
       const father = d.missing.includes('father');
@@ -270,7 +262,7 @@ function fmtAge(ageText: string | null | undefined): string {
     <p class="note">{t.person.unverifiedBanner}</p>
   )}
 
-  {!hasBirthGap && !p.birth_year && p.est_birth_min && p.est_birth_max && (
+  {!hasBirthGap && !p.birth_year && isUsefulBirthWindow(p.est_birth_min, p.est_birth_max) && (
     <p class="note">{t.person.inferredWindow}: <b>{p.est_birth_min}–{p.est_birth_max}</b></p>
   )}
 

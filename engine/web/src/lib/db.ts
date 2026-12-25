@@ -13,7 +13,7 @@ import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
 import { foldSearchLetters } from './searchLetters.js';
-import { personRelationLabel } from './personLabels.ts';
+import { isoDateYear, isSingleElectionEvent, personRelationLabel } from './personLabels.ts';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -1148,7 +1148,14 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
             entry.maxYear = entry.maxYear == null ? y : Math.max(entry.maxYear, y);
           }
         }
-        if (ev.kind === 'membership' && ev.year != null && ev.year_end == null && personIsLiving && entry.toYear == null) {
+        if (
+          ev.kind === 'membership'
+          && ev.year != null
+          && ev.year_end == null
+          && personIsLiving
+          && entry.toYear == null
+          && !isSingleElectionEvent(ev)
+        ) {
           entry.hasOpenMembership = true;
         }
       }
@@ -1695,9 +1702,9 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         is_living: Boolean(pRow.is_living),
         derived_status: String(pRow.derived_status || 'unk'),
         has_vital_register_doc: hasVitalRegisterDoc,
-        birth_year: pRow.birth_year != null ? Number(pRow.birth_year) : null,
+        birth_year: pRow.birth_year != null ? Number(pRow.birth_year) : isoDateYear(pRow.birth_date),
         birth_date: pRow.birth_date ? String(pRow.birth_date) : null,
-        death_year: pRow.death_year != null ? Number(pRow.death_year) : null,
+        death_year: pRow.death_year != null ? Number(pRow.death_year) : isoDateYear(pRow.death_date),
         death_date: pRow.death_date ? String(pRow.death_date) : null,
         est_birth_min: pRow.est_birth_min != null ? Number(pRow.est_birth_min) : null,
         est_birth_max: pRow.est_birth_max != null ? Number(pRow.est_birth_max) : null,
@@ -2652,7 +2659,14 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
             card.maxYear = card.maxYear == null ? y : Math.max(card.maxYear, y);
           }
         }
-        if (String(ev.kind) === 'membership' && evStartY != null && evEndY == null && card.is_living && orgToYear == null) {
+        if (
+          String(ev.kind) === 'membership'
+          && evStartY != null
+          && evEndY == null
+          && card.is_living
+          && orgToYear == null
+          && !isSingleElectionEvent({ organization_role: ev.organization_role, detail: ev.detail })
+        ) {
           card.hasOpenMembership = true;
         }
         card.confs.push(...evConfs);

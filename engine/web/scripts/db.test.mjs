@@ -2429,3 +2429,137 @@ test('getRecordPage never falls back to volume portal home page and labels INSEE
   assert.equal(getRecordPage('rec_insee', dbPath).record.url, 'https://www.data.gouv.fr/datasets/fichier-des-personnes-decedees');
   assert.equal(getRecordPage('rec_insee', dbPath).record.url_kind, 'national_list');
 });
+
+test('person page display fixes: single-event LifeLine anchor, election candidacies, wide birth window, iso-date years fallback, and Czech -ští lineage stems', async (t) => {
+  const {
+    lifeLineAnchor,
+    lifeLineTextX,
+    formatPersonEventDate,
+    isUsefulBirthWindow,
+    personRelationLabel,
+    isoDateYear,
+  } = await import('../src/lib/personLabels.ts');
+  const { getPersonProfile, getOrganizationPage } = await import('../src/lib/db.ts');
+  const { getDictionary } = await import('../src/i18n/index.ts');
+  const tCs = getDictionary('cs');
+  const tFr = getDictionary('fr');
+
+  // 1. LifeLine single-event anchor starts rightwards instead of centering at x=40 and clipping left
+  assert.equal(lifeLineAnchor(0, 1, false), 'start');
+  assert.equal(lifeLineAnchor(0, 1, true), 'start');
+  assert.equal(lifeLineTextX(40, 'start'), 30);
+  assert.equal(lifeLineAnchor(1, 2, false), 'end');
+  assert.equal(lifeLineAnchor(1, 3, false), 'middle');
+
+  // 2. Single-election candidacy renders its date/year, never "od roku YYYY"; ongoing org membership keeps "od roku YYYY"
+  assert.equal(
+    formatPersonEventDate(
+      { kind: 'membership', date_iso: '2004-06-10', year: 2004, year_end: null, organization_id: null, detail: 'kandidát do zastupitelstva obce Lípa (2004)' },
+      true,
+      tCs,
+    ),
+    '10. 6. 2004',
+  );
+  assert.equal(
+    formatPersonEventDate(
+      { kind: 'membership', date_iso: '2012-09-05', year: 2012, year_end: null, organization_id: 'org_muni', organization_role: 'kandidát', detail: 'kandidát do zastupitelstva (2012)' },
+      true,
+      tCs,
+    ),
+    '5. 9. 2012',
+  );
+  assert.equal(
+    formatPersonEventDate(
+      { kind: 'membership', date_iso: '2014-03-23', year: 2014, year_end: null, organization_id: 'org_commune', detail: 'Élections municipales de Valbourg' },
+      true,
+      tFr,
+    ),
+    '23/03/2014',
+  );
+  assert.equal(
+    formatPersonEventDate(
+      { kind: 'membership', date_iso: '2020-01-10', year: 2020, year_end: null, organization_id: 'org_spolek', organization_to_year: null, detail: 'Spolek: členka výboru' },
+      true,
+      tCs,
+    ),
+    'od roku 2020',
+  );
+  assert.equal(
+    formatPersonEventDate(
+      { kind: 'membership', date_iso: '2022-04-01', year: 2022, year_end: null, organization_id: 'org_epci', organization_to_year: null, detail: 'Conseiller municipal' },
+      true,
+      tFr,
+    ),
+    'depuis 2022',
+  );
+
+  // 3. Derived birth window hidden when span > 40 years
+  assert.equal(isUsefulBirthWindow(1800, 1920), false);
+  assert.equal(isUsefulBirthWindow(1810, 1930), false);
+  assert.equal(isUsefulBirthWindow(1900, 1941), false);
+  assert.equal(isUsefulBirthWindow(1900, 1940), true);
+  assert.equal(isUsefulBirthWindow(1950, 1970), true);
+  assert.equal(isUsefulBirthWindow(null, 1970), false);
+
+  // 4. Dead person with birth_date/death_date and NULL birth_year/death_year still gets birth_year & death_year;
+  //    plus person-page org strip & org page do not show "od roku" on a single-election candidacy
+  assert.equal(isoDateYear('1920-01-15'), 1920);
+  assert.equal(isoDateYear('1980-06-15'), 1980);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-years-fallback-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE persons (id TEXT PRIMARY KEY, slug TEXT, full_name TEXT, given_name TEXT, surname TEXT, birth_surname TEXT, sex TEXT DEFAULT 'M', privacy TEXT DEFAULT 'default', familysearch_id TEXT, notes TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 0, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT);
+      CREATE TABLE person_legacy_ids (person_id TEXT, legacy_id TEXT);
+      CREATE TABLE person_records (person_id TEXT, record_id TEXT, role TEXT DEFAULT 'principal', confidence TEXT DEFAULT 'prob');
+      CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, country TEXT DEFAULT 'FR', lat REAL, lon REAL, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE addresses (id TEXT PRIMARY KEY, place_id TEXT, label TEXT, house_number TEXT, lat REAL, lon REAL, precision TEXT DEFAULT 'obec', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE volumes (id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE records (id TEXT PRIMARY KEY, volume_id TEXT, scan TEXT DEFAULT '', kind TEXT DEFAULT 'death', date_iso TEXT, year INTEGER, date_text TEXT DEFAULT '', title TEXT, summary TEXT DEFAULT '', url TEXT DEFAULT '', orig_text TEXT DEFAULT '', translation_text TEXT DEFAULT '', boxes_json TEXT DEFAULT '[]', diffs_json TEXT DEFAULT '[]', extraction_state TEXT DEFAULT 'complete', reading_confidence TEXT DEFAULT '', reading_review TEXT DEFAULT '', reading_note TEXT DEFAULT '', cause_of_death_json TEXT DEFAULT '', private INTEGER DEFAULT 0);
+      CREATE TABLE organizations (id TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'other', seat_place_id TEXT, seat_address_id TEXT, from_year INTEGER, to_year INTEGER, url TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', former_names_json TEXT NOT NULL DEFAULT '[]', identifiers_json TEXT NOT NULL DEFAULT '{}', sources_json TEXT NOT NULL DEFAULT '[]', sensitive_category TEXT NOT NULL DEFAULT '', extra_json TEXT NOT NULL DEFAULT '{}', source_file TEXT NOT NULL DEFAULT 'data/organizations.json');
+      CREATE TABLE organization_identifiers (organization_id TEXT NOT NULL, scheme TEXT NOT NULL, code TEXT NOT NULL, source_file TEXT NOT NULL DEFAULT '');
+      CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT DEFAULT 'accepted', date_iso TEXT, year INTEGER, year_end INTEGER, precision TEXT DEFAULT 'exact', orig_calendar TEXT DEFAULT 'gregorian', orig_date TEXT DEFAULT '', place_id TEXT, address_id TEXT, organization_id TEXT, organization_role TEXT, occupation TEXT, detail TEXT DEFAULT '', conflict_note TEXT DEFAULT '');
+      CREATE TABLE event_participants (event_id TEXT, person_id TEXT, role TEXT, occupation TEXT, age_text TEXT);
+      CREATE TABLE event_evidence (event_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob');
+      CREATE TABLE relationships (id TEXT PRIMARY KEY, from_person_id TEXT, to_person_id TEXT, kind TEXT, role TEXT, status TEXT DEFAULT 'accepted', proof_json TEXT DEFAULT '{}');
+      CREATE TABLE relationship_evidence (relationship_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob');
+      CREATE TABLE findings (id TEXT PRIMARY KEY, severity TEXT, code TEXT, entity_ids_json TEXT, message TEXT, status TEXT DEFAULT 'open');
+      CREATE TABLE documents (id TEXT PRIMARY KEY, caption TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE document_persons (document_id TEXT, person_id TEXT);
+      CREATE TABLE research_items (id TEXT PRIMARY KEY, public_flag INTEGER DEFAULT 0, public_title TEXT DEFAULT '', title TEXT DEFAULT '', status TEXT DEFAULT 'open', next_step TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
+      CREATE TABLE research_item_persons (item_id TEXT, person_id TEXT);
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"fr","living_policy":{"show_on_web":true},"url_policy":{"ancestor_prefix":"/personne/","relative_prefix":"/parent/","record_prefix":"/acte/","place_prefix":"/lieu/","house_prefix":"/maison/","line_prefix":"/lignee/","organization_prefix":"/organisation/"}}');
+      INSERT INTO persons (id, slug, full_name, given_name, surname) VALUES
+        ('I_DEC', 'jean-martin-1920', 'Jean Martin', 'Jean', 'Martin'),
+        ('I_CAND', 'paul-martin-1980', 'Paul Martin', 'Paul', 'Martin');
+      INSERT INTO person_computed (person_id, is_living, birth_year, birth_date, death_year, death_date) VALUES
+        ('I_DEC', 0, NULL, '1920-01-15', NULL, '1980-06-15'),
+        ('I_CAND', 1, 1980, '1980-05-01', NULL, NULL);
+      INSERT INTO organizations (id, slug, name, kind) VALUES ('org_commune', 'commune-valbourg', 'Commune de Valbourg', 'municipality');
+      INSERT INTO events (id, kind, date_iso, year, organization_id, organization_role, detail) VALUES
+        ('ev_elec', 'membership', '2014-03-23', 2014, 'org_commune', 'candidat', 'Élections municipales de Valbourg');
+      INSERT INTO event_participants (event_id, person_id, role) VALUES ('ev_elec', 'I_CAND', 'principal');
+    `);
+  } finally {
+    db.close();
+  }
+  const prof = getPersonProfile('jean-martin-1920', dbPath);
+  assert.equal(prof.person.birth_year, 1920);
+  assert.equal(prof.person.death_year, 1980);
+  const candProf = getPersonProfile('paul-martin-1980', dbPath);
+  assert.equal(candProf.organizations[0].years, '2014');
+  const orgPage = getOrganizationPage('commune-valbourg', dbPath);
+  assert.equal(orgPage.people[0].years, '2014');
+
+  // 5. Czech adjectival plural lineage names (-ští / -čtí / -ských) match unconnected namesakes (-ský / -ská / -cký / -cká)
+  const czCfg = { locale: 'cs', lineages: [{ name: 'Novovští', forms: [] }, { name: 'Králečtí', forms: [] }, { name: 'Horských', forms: [] }] };
+  assert.equal(personRelationLabel({ in_main_component: false, surname: 'Novovský', full_name: 'Vladimír Novovský' }, czCfg, tCs), tCs.person.sameSurname);
+  assert.equal(personRelationLabel({ in_main_component: false, surname: 'Novovská', full_name: 'Kateřina Novovská' }, czCfg, tCs), tCs.person.sameSurname);
+  assert.equal(personRelationLabel({ in_main_component: false, surname: 'Králecký', full_name: 'Petr Králecký' }, czCfg, tCs), tCs.person.sameSurname);
+  assert.equal(personRelationLabel({ in_main_component: false, surname: 'Horský', full_name: 'Tomáš Horský' }, czCfg, tCs), tCs.person.sameSurname);
+  assert.equal(personRelationLabel({ in_main_component: false, surname: 'Kovář', full_name: 'Jan Kovář' }, czCfg, tCs), tCs.person.noProvenLink);
+});
