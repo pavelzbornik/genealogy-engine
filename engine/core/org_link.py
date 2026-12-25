@@ -4,12 +4,14 @@ from __future__ import annotations
 import copy
 import datetime
 import glob
+import json
 import os
 import re
 import unicodedata
 from collections import Counter, defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from .db import _volume_is_published
 from .organizations import (
     IDENTIFIER_FORMATS,
     ORGANIZATION_KINDS,
@@ -29,7 +31,39 @@ _SKIP_DECORATION_KINDS = frozenset({"decoration", "award", "order"})
 _SKIP_ARCHIVE_KINDS = frozenset({"resistance_file", "war_victim_file", "archive", "file", "dossier"})
 _KIND_ALIASES: Dict[str, str] = {
     "epci": "municipality",
+    "spolecnost s rucenim omezenym": "company",
+    "akciova spolecnost": "company",
+    "verejna obchodni spolecnost": "company",
+    "komanditni spolecnost": "company",
+    "evropska spolecnost": "company",
+    "spolecenstvi vlastniku jednotek": "owners_association",
+    "spolek": "association",
+    "pobocny spolek": "association",
+    "nadacni fond": "association",
+    "nadace": "association",
+    "obecne prospesna spolecnost": "association",
+    "ustav": "association",
+    "odborova organizace": "association",
+    "druzstvo": "cooperative",
 }
+_CZ_SOLE_TRADER_RE = re.compile(
+    r"(?:fyzicka\s+osoba\s+podnikajici|podnikajici\s+fyzicka\s+osoba|"
+    r"zemedelsky\s+podnikatel|zahranicni\s+fyzicka\s+osoba)",
+    re.I,
+)
+_ELECTION_KIND_RE = re.compile(
+    r"(?:^(?:komunalni|krajske|senatni|prezidentske)\s+volby\b|^volby\s+do\b|"
+    r"^evidence\s+osob\s+poslanecke\s+snemovny$|^(?:election|candidacy)$)",
+    re.I,
+)
+_CZ_COMPANY_NAME_RE = re.compile(
+    r"(?:(?<!\w)(?:spol\.\s*s\s*r\.\s*o\.|s\.\s*r\.\s*o\.|a\.\s*s\.|v\.\s*o\.\s*s\.|k\.\s*s\.)(?=\W|$)"
+    r"|\b(?:spolecnost\s+s\s+rucenim\s+omezenym|akciova\s+spolecnost)\b)",
+    re.I,
+)
+_CZ_ASSOC_NAME_RE = re.compile(r"(?:(?<!\w)z\.\s*s\.(?=\W|$)|\b(?:spolek|nadac\w*)\b)", re.I)
+_CZ_SCHOOL_NAME_RE = re.compile(r"\b(?:skol[a-z]*|gymnazi[a-z]*|ucilist[a-z]*)\b", re.I)
+_POLITICAL_KIND_RE = re.compile(r"\b(?:political[\s_]+part(?:y|ies)|politicka\s+strana|politicke\s+hnuti)\b", re.I)
 _CONF_RANK: Dict[str, int] = {"doc": 0, "prob": 1, "fam": 2, "mh": 3, "unk": 4}
 
 # Trailing parenthetical military unit abbreviations like "(101e RI)", "(9e GAC)", "(BA 901)"
@@ -152,8 +186,71 @@ def _extract_identifiers(
     return out
 
 
+def _classify_ref_kind(raw_kind: str, official_name: str = "") -> Tuple[str, str]:
+    """Return `("ok", canonical_org_kind)` or `("skip", skip_reason)`."""
+    folded = _fold_ascii(raw_kind)
+    if not folded:
+        return "skip", "unsupported_kind"
+    if "soukromy zaznam" in folded:
+        return "skip", "private_record"
+    if folded in _SKIP_SOLE_TRADER_KINDS or _CZ_SOLE_TRADER_RE.search(folded):
+        return "skip", "sole_trader"
+    if folded in _SKIP_DECORATION_KINDS:
+        return "skip", "decoration"
+    if folded in _SKIP_ARCHIVE_KINDS:
+        return "skip", "archive_or_file"
+    if _ELECTION_KIND_RE.search(folded):
+        return "skip", "election_or_candidacy"
+    if folded in ("political_party", "party") or _POLITICAL_KIND_RE.search(folded):
+        return "skip", "political_party"
+    if folded in ORGANIZATION_KINDS:
+        return "ok", folded
+    if folded in _KIND_ALIASES:
+        return "ok", _KIND_ALIASES[folded]
+    name_f = _fold_ascii(official_name)
+    if folded == "prispevkova organizace":
+        return "ok", "school" if _CZ_SCHOOL_NAME_RE.search(name_f) else "other"
+    if folded == "organizace":
+        if "spolecenstvi vlastniku" in name_f:
+            return "ok", "owners_association"
+        if "druzstvo" in name_f:
+            return "ok", "cooperative"
+        if _CZ_COMPANY_NAME_RE.search(name_f):
+            return "ok", "company"
+        if _CZ_ASSOC_NAME_RE.search(name_f):
+            return "ok", "association"
+        if _CZ_SCHOOL_NAME_RE.search(name_f):
+            return "ok", "school"
+        return "ok", "other"
+    return "skip", "unsupported_kind"
+
+
+def _record_is_private(rec_obj: Dict[str, Any], volumes: Any) -> bool:
+    """Match engine/core/db.py canonical privacy rules (record.private, volume.private,
+    volume.extra.private, unpublished family/gedcom portal, or missing volume)."""
+    if bool(rec_obj.get("private")):
+        return True
+    vid = rec_obj.get("volume_id")
+    vol_obj = volumes.get(vid) if isinstance(volumes, dict) and isinstance(vid, str) else None
+    if not isinstance(vol_obj, dict):
+        return True
+    portal = str(vol_obj.get("portal") or "")
+    return not _volume_is_published(portal, json.dumps(vol_obj, ensure_ascii=False))
+
+
+def _shorten_summary(summary: str, max_len: int = 160) -> str:
+    s = re.sub(r"\s+", " ", str(summary or "")).strip()
+    if len(s) <= max_len:
+        return s
+    for sep in ("; ", ". "):
+        idx = s.find(sep, 20)
+        if 20 <= idx <= max_len:
+            return s[:idx].rstrip(" ,;.")
+    return s[: max_len - 1].rsplit(" ", 1)[0].rstrip(" ,;.") + "…"
+
+
 def _match_seat_place(ref: Dict[str, Any], places: Dict[str, Any]) -> Optional[str]:
-    commune_code = str(ref.get("commune_code") or "").strip()
+    commune_code = str(ref.get("commune_code") or ref.get("municipality_code") or "").strip()
     if commune_code:
         code_matches: List[str] = []
         for pid, p in places.items():
@@ -169,7 +266,7 @@ def _match_seat_place(ref: Dict[str, Any], places: Dict[str, Any]) -> Optional[s
         if len(code_matches) == 1:
             return code_matches[0]
 
-    seat_name = str(ref.get("commune") or ref.get("seat_place") or "").strip()
+    seat_name = str(ref.get("commune") or ref.get("seat_municipality") or ref.get("seat_place") or "").strip()
     if seat_name:
         target = _fold_ascii(seat_name)
         name_matches = [
@@ -377,6 +474,7 @@ def link_open_data_organizations(
         orgs = copy.deepcopy(orgs_orig)
         places = read_json(store.places_path(), {})
         addresses = read_json(store.addresses_path(), {})
+        volumes = read_json(store.volumes_path(), {})
         records = _all_records(store)
 
         # Load all canonical event shards and index events by record_id and existing (person_id, org_id) links
@@ -435,29 +533,29 @@ def link_open_data_organizations(
         resolved_refs: List[Tuple[str, Dict[str, Any], str, Any, Any]] = []
 
         for rid, ref in ref_items:
-            raw_kind = str(ref.get("kind") or "").strip().lower()
-            if raw_kind in _SKIP_SOLE_TRADER_KINDS:
-                skipped["sole_trader"] += 1
-                continue
-            if raw_kind in _SKIP_DECORATION_KINDS:
-                skipped["decoration"] += 1
-                continue
-            if raw_kind in _SKIP_ARCHIVE_KINDS:
-                skipped["archive_or_file"] += 1
-                continue
-            if raw_kind in ("political_party", "party"):
-                skipped["sensitive_living"] += 1
-                sensitive_living_details.append({
-                    "record_id": rid,
-                    "org_name": str(ref.get("official_name") or ""),
-                    "category": "political_party",
-                })
+            raw_kind = str(ref.get("kind") or "").strip()
+            raw_name = str(ref.get("official_name") or ref.get("name") or "").strip()
+
+            # Private records (or records in unpublished/private/missing volumes) get no organisation entry and no link.
+            rec_obj = records.get(rid)
+            if isinstance(rec_obj, dict) and _record_is_private(rec_obj, volumes):
+                skipped["private_record"] += 1
                 continue
 
-            kind = _KIND_ALIASES.get(raw_kind, raw_kind)
-            if kind not in ORGANIZATION_KINDS:
-                skipped["unsupported_kind"] += 1
+            status, mapped_kind = _classify_ref_kind(raw_kind, raw_name)
+            if status == "skip":
+                if mapped_kind == "political_party":
+                    skipped["sensitive_living"] += 1
+                    sensitive_living_details.append({
+                        "record_id": rid,
+                        "org_name": raw_name,
+                        "category": "political_party",
+                    })
+                else:
+                    skipped[mapped_kind] += 1
                 continue
+
+            kind = mapped_kind
 
             if rid not in records or rid not in events_by_record:
                 skipped["no_record_in_workspace"] += 1
@@ -477,16 +575,18 @@ def link_open_data_organizations(
                     "lookup_key": ("mil", _fold_ascii(canon_name)),
                     "name": canon_name,
                     "kind": "military_unit",
+                    "raw_kind": raw_kind,
                     "identifiers": {},
                     "seat_place_id": None,  # never copy soldier's recruitment/birth commune
                     "summary": "",
+                    "raw_summary": "",
                 }
             else:
                 identifiers = _extract_identifiers(ref, kind, siren_map)
                 if not identifiers:
                     skipped["missing_official_id"] += 1
                     continue
-                name = str(ref.get("official_name") or ref.get("name") or "").strip()
+                name = raw_name
                 if not name:
                     skipped["missing_name"] += 1
                     continue
@@ -494,13 +594,20 @@ def link_open_data_organizations(
                     name = _FR_COMMUNE_ELISION_RE.sub(r"\1 d'\2", name)
                 first_pair = next(iter(sorted(identifiers.items())))
                 seat_place_id = _match_seat_place(ref, places)
+                raw_summary = str(ref.get("summary") or "").strip()
+                short_summary = _shorten_summary(raw_summary)
+                # Preserve trade-union legal form in persisted summary so downstream checks keep the sensitivity signal.
+                if not short_summary and _fold_ascii(raw_kind) == "odborova organizace":
+                    short_summary = raw_kind
                 org_spec = {
                     "lookup_key": ("id", first_pair[0], first_pair[1]),
                     "name": name,
                     "kind": kind,
+                    "raw_kind": raw_kind,
                     "identifiers": identifiers,
                     "seat_place_id": seat_place_id,
-                    "summary": str(ref.get("summary") or "").strip(),
+                    "summary": short_summary,
+                    "raw_summary": raw_summary,
                 }
 
             resolved_refs.append((rid, org_spec, role, from_val, to_val))
@@ -585,7 +692,11 @@ def link_open_data_organizations(
 
         def _is_blocked_for_participants(spec: Dict[str, Any], person_ids: Iterable[str], rid: str) -> bool:
             cats: List[str] = []
-            c_spec = sensitive_organization_category(spec["name"], spec["summary"], spec["kind"])
+            c_spec = sensitive_organization_category(
+                spec["name"],
+                f"{spec.get('raw_summary', spec['summary'])} {spec.get('raw_kind', '')}".strip(),
+                spec["kind"],
+            )
             if c_spec is not None:
                 cats.append(c_spec)
             existing_oid = _find_existing_org(spec)

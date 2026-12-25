@@ -886,7 +886,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     };
     for (const ev of allEvents) {
       if (ev.status === 'superseded') continue;
-      if (ev.kind === 'occupation') addOcc(ev.occupation || ev.detail);
+      if (ev.kind === 'occupation') addOcc(isOwnRole(ev.role) ? (ev.occupation || ev.detail) : ev.occupation);
       else if (ev.kind !== 'membership' && ev.occupation) addOcc(ev.occupation);
     }
 

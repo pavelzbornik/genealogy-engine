@@ -1689,10 +1689,12 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
     dbPriv.exec(`
       INSERT INTO persons (id, slug, given_name, surname, full_name, sex, privacy, source_file) VALUES
         ('I5', 'private-deceased', 'Emil', 'Skryty', 'Emil Skryty', 'M', 'private', 'x'),
-        ('I6', 'witness-only', 'Tomas', 'Svedek', 'Tomas Svedek', 'M', 'default', 'x');
+        ('I6', 'witness-only', 'Tomas', 'Svedek', 'Tomas Svedek', 'M', 'default', 'x'),
+        ('I7', 'mentioned-with-occ', 'Martin', 'Uvedeny', 'Martin Uvedeny', 'M', 'default', 'x');
       INSERT INTO person_computed (person_id, in_main_component, is_direct_ancestor, is_living, derived_status, birth_year, death_year) VALUES
         ('I5', 0, 0, 0, 'doc', 1880, 1940),
-        ('I6', 0, 0, 0, 'doc', 1880, 1940);
+        ('I6', 0, 0, 0, 'doc', 1880, 1940),
+        ('I7', 0, 0, 0, 'doc', 1880, 1940);
       INSERT INTO organizations (id, slug, name, kind, seat_place_id, sources_json, extra_json, source_file) VALUES
         ('org_priv_only', 'priv-only-org', 'Private Person Only Org', 'company', 'pl_lindenfeld', '[]', '{}', 'data/organizations.json');
       INSERT INTO records (id, volume_id, kind, title, private, source_file) VALUES
@@ -1703,13 +1705,14 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
         ('ev_same_day_a', 'occupation', 'accepted', '1905-05-01', 1905, 'exact', 'pl_lindenfeld', NULL, NULL, 'Machinist note', 'x'),
         ('ev_same_day_b', 'occupation', 'accepted', '1905-05-01', 1905, 'exact', 'pl_lindenfeld', 'org_lindenfeld_mill', 'Senior machinist', '', 'x'),
         ('ev_same_day_other_org', 'occupation', 'accepted', '1905-05-01', 1905, 'exact', 'pl_lindenfeld', 'org_28_regiment', 'Armourer', '', 'x');
-      INSERT INTO event_participants (event_id, person_id, role, source_file) VALUES
-        ('ev_priv_p', 'I5', 'principal', 'x'),
-        ('ev_priv_on_mill', 'I3', 'principal', 'x'),
-        ('ev_j_mill', 'I6', 'witness', 'x'),
-        ('ev_same_day_a', 'I1', 'principal', 'x'),
-        ('ev_same_day_b', 'I1', 'principal', 'x'),
-        ('ev_same_day_other_org', 'I1', 'principal', 'x');
+      INSERT INTO event_participants (event_id, person_id, role, occupation, source_file) VALUES
+        ('ev_priv_p', 'I5', 'principal', NULL, 'x'),
+        ('ev_priv_on_mill', 'I3', 'principal', NULL, 'x'),
+        ('ev_j_mill', 'I6', 'witness', NULL, 'x'),
+        ('ev_j_mill', 'I7', 'mentioned', 'Notary clerk', 'x'),
+        ('ev_same_day_a', 'I1', 'principal', NULL, 'x'),
+        ('ev_same_day_b', 'I1', 'principal', NULL, 'x'),
+        ('ev_same_day_other_org', 'I1', 'principal', NULL, 'x');
       INSERT INTO event_evidence (event_id, record_id, confidence, source_file) VALUES
         ('ev_priv_p', 'rec_priv_only', 'doc', 'x'),
         ('ev_priv_on_mill', 'rec_priv_only', 'doc', 'x'),
@@ -1732,6 +1735,12 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
   const millPriv = getOrganizationPage('lindenfeld-mill', dbPath);
   assert.ok(millPriv);
   assert.equal(millPriv.people.some((p) => p.id === 'I6'), false);
+  // Witness on another person's occupation event must NOT inherit the principal's occupation/detail as an occupation chip,
+  // while a mentioned participant with an explicit ep.occupation keeps only their own occupation chip.
+  const witnessProf = getPersonProfile('witness-only', dbPath);
+  assert.deepEqual(witnessProf.occupations, []);
+  const mentionedProf = getPersonProfile('mentioned-with-occ', dbPath);
+  assert.deepEqual(mentionedProf.occupations, ['Notary clerk']);
   const mariePriv = millPriv.people.find((p) => p.id === 'I3');
   assert.ok(mariePriv);
   assert.equal(mariePriv.confidence, 'prob');
