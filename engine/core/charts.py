@@ -280,7 +280,8 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
         "merged_unions": chart.merged_unions,
     })
     if name_living:
-        report_living(report, living_shown(couple, couple.cards()) | living_shown(chart, chart.cards()))
+        drawn = [s.card for p in sheet.pages for s in p.cards if hasattr(s.card, "person_id")]
+        report_living(report, living_shown(couple, drawn) | living_shown(chart, drawn))
     return report
 
 

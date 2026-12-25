@@ -618,6 +618,8 @@ class _Selection:
                  name_living: bool = False):
         self.con, self.kind, self.shape, self.measure, self.name_living = con, kind, shape, measure, name_living
         self.shared = audience == "shared"
+        if self.shared and name_living:
+            raise ValueError("A shared chart never names living people.")
         self.tree = _Tree(con, name_living)
         self.couple = None
         if kind != "bowtie" and partner is None:
