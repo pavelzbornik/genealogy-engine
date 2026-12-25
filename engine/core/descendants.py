@@ -95,6 +95,7 @@ class DescendantChart:
     merged_unions: List[List[str]] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     withheld_people: List[Dict[str, Any]] = field(default_factory=list, repr=False)
+    living: Set[str] = field(default_factory=set, repr=False)      # living people a `name_living` chart may name
 
     def cards(self) -> List[DCard]:
         out = []
@@ -133,7 +134,7 @@ def _marriages(con: sqlite3.Connection) -> Dict[frozenset, List[Tuple[Optional[i
 def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[str] = None,
                       generations: Optional[int] = None, locale: Optional[str] = None, audience: str = "private",
                       all_unions: bool = False, keep_order: bool = False,
-                      measure: bool = True) -> DescendantChart:
+                      measure: bool = True, name_living: bool = False) -> DescendantChart:
     """Select the descendants of `person` and `partner` (default: the partner with the most shared children), or of
     `person` across all their unions with `all_unions`. `generations` limits the depth below the root (default:
     everything recorded). `keep_order` keeps `person` as the left partner, as the couple chart chose them.
@@ -145,11 +146,13 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
     if limit < 1:
         raise ValueError("generations must be at least 1")
     shared = audience == "shared"
+    if shared and name_living:
+        raise ValueError("A shared chart never names living people.")
     cfg = _load_project_config(con)
     loc = (locale or str(cfg.get("locale") or "cs")).lower().split("-")[0]
     loc = loc if loc in LOCALE_STRINGS else "en"
     t, s = strings_for(loc), chart_strings(loc)
-    tree = _Tree(con)
+    tree = _Tree(con, name_living)
     if tree.row(person) is None:
         raise ValueError(f"Unknown person {person!r}")
     if not all_unions:
@@ -358,12 +361,13 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
     recorded = drawn_depth
     if measure and limit < MAX_GENERATIONS and any(n.hidden for n in root.walk()):
         recorded = build_descendants(con, person, None if all_unions else partner, locale=loc, audience=audience,
-                                     all_unions=all_unions, keep_order=True).recorded_generations
+                                     all_unions=all_unions, keep_order=True,
+                                     name_living=name_living).recorded_generations
     return DescendantChart(
         locale=loc, title=title, root=root, root_partner=root_partner, union_year=union_year,
         union_place=union_place, generations=drawn_depth, recorded_generations=recorded,
         privacy=privacy, audience=audience, project_name=str(cfg.get("name") or ""), cycles=cycles,
-        merged_unions=merged, withheld_people=withheld_people,
+        merged_unions=merged, withheld_people=withheld_people, living=tree.living,
     )
 
 

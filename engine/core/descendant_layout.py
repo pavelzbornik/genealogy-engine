@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from .chart_plate import (PLATE_FORMATS, WIDTH_FACTORS, Fit, Plate, PlateFormat, Row, branch_color, branch_side,
                           detail_pt, em, small_tree_warnings)
 from .chart_text import line_height_mm
-from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings, generations_label
+from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings, generations_label, living_shown, privacy_notes
 from .couple_layout import EPS, Box, Line, Page, Sheet, _fonts, drawn_depth
 from .descendants import DCard, DescendantChart, DNode
 
@@ -657,8 +657,9 @@ def _notes(ctx: _Ctx, cut_refs: List[str], see_tree: bool) -> List[str]:
     if any(c.kind == "repeat" for c in cards) or (ext is not None and any(c.kind == "repeat" for c in ext.ancestors)):
         out.append(cs["repeat_note"])
     withheld = chart.privacy.get("withheld") or (ext is not None and ext.privacy.get("withheld"))
-    if withheld and chart.audience != "shared":
-        out.append(cs["privacy"])
+    if chart.audience != "shared":
+        living = living_shown(chart, cards) or ext is not None and living_shown(ext, ext.cards())
+        out += privacy_notes(chart.locale, bool(withheld), ext is not None and ext.name_living, bool(living))
     if cut_refs:
         refs = ", ".join(cut_refs[:12]) + (", \u2026" if len(cut_refs) > 12 else "")
         out.append((s["see_tree"] if see_tree else s["cut"]).format(refs=refs))
@@ -821,7 +822,8 @@ def layout_descendants(chart: DescendantChart, layout: str = "poster", theme: Op
 
 def layout_extended_couple(con: Any, partner_a: str, partner_b: Optional[str], layout: str = "poster",
                            descendants: int = 2, generations: int = 1, theme: Optional[str] = None,
-                           locale: Optional[str] = None, audience: str = "private") -> Sheet:
+                           locale: Optional[str] = None, audience: str = "private",
+                           name_living: bool = False) -> Sheet:
     """The couple framed by each partner's parents (or `generations` of ancestors), with the union's descendants
     below for up to `descendants` generations. Keeps fewer descendant generations when they do not fit."""
     from .couple_chart import _Tree, build_couple_chart
@@ -835,10 +837,10 @@ def layout_extended_couple(con: Any, partner_a: str, partner_b: Optional[str], l
         if partner_b is None:
             raise ValueError(f"{partner_a} has no publishable partner. Pass the partner explicitly.")
     couple = build_couple_chart(con, partner_a, partner_b, generations=generations, locale=locale,
-                                audience=audience)
+                                audience=audience, name_living=name_living)
     left, right = couple.partner_ids
     chart = build_descendants(con, left, right, generations=descendants, locale=couple.locale, audience=audience,
-                              keep_order=True)
+                              keep_order=True, name_living=name_living)
     ctx = _Ctx(chart, PLATE_FORMATS[layout], _fonts(theme), extended=couple)
     s, cs = desc_strings(couple.locale), chart_strings(couple.locale)
     # The union's date and place come from the descendant selection, which reads a restricted marriage as unknown.
@@ -850,7 +852,7 @@ def layout_extended_couple(con: Any, partner_a: str, partner_b: Optional[str], l
         if 1 <= d < want:
             # Select again at the depth drawn, so repeat cards point to full cards on the sheet.
             chart = build_descendants(con, left, right, generations=d, locale=couple.locale, audience=audience,
-                                      keep_order=True)
+                                      keep_order=True, name_living=name_living)
             ctx.chart = chart
         ctx.marks, ctx.numbered = {}, set()
         cuts = _cut_nodes([chart.root], d)

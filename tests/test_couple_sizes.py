@@ -95,3 +95,12 @@ def test_the_extended_couple_has_no_paper_sizes(couple, tmp_path):
     root, con, person = couple
     report = render_chart(con, root, str(tmp_path / "c.html"), kind="couple", person=person, layout="a1", descendants=1)
     assert "--descendants" in report["unsupported"] and report["path"] is None
+
+
+@pytest.mark.parametrize("layout,trim", [("a3", [420, 297]), ("a0", [1189, 841])])
+def test_an_organic_couple_with_descendants_prints_on_the_paper_sizes(couple, tmp_path, layout, trim):
+    root, con, person = couple
+    report = render_chart(con, root, str(tmp_path / "c.html"), kind="couple", person=person, layout=layout,
+                          variant="wings", descendants=2)
+    assert report["unsupported"] is None and report["print"]["trim_mm"] == trim
+    assert report["requested_descendant_generations"] == 2 and report["descendant_generations"] >= 1
