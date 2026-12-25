@@ -20,7 +20,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.24"
+SCHEMA_VERSION = "1.3.25"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -736,19 +736,31 @@ def _sync_logs(con, root):
 
     A correction in one month can change or hide a row of any other file, so the comparison covers every entry.
     """
-    current = {values[0]: values for values in (_log_values(rel, row) for rel, row in current_logs(root))}
+    rows_by_id = {str(row["id"]): (rel, row) for rel, row in current_logs(root)}
+    current = {lid: _log_values(rel, row) for lid, (rel, row) in rows_by_id.items()}
+    removal_ids = {lid for lid, (_rel, row) in rows_by_id.items() if row.get("kind") == "removal"}
     stored = {row[0]: tuple(row) for row in con.execute(f"SELECT {', '.join(_LOG_COLUMNS)} FROM search_log")}
     removed = stored.keys() - current.keys()
     written = [values for lid, values in current.items() if stored.get(lid) != values]
     replaced = removed | {values[0] for values in written if values[0] in stored}
     _delete_log_text(con, "search_fts", replaced)
-    _delete_log_text(con, "visitor_fts", replaced)
+    # Always exclude internal removal audit entries from public visitor_fts (including incremental scrub).
+    _delete_log_text(con, "visitor_fts", replaced | removal_ids)
     con.executemany("DELETE FROM search_log WHERE id=?", [(lid,) for lid in removed])
     last = con.execute("SELECT COALESCE(MAX(rowid), 0) FROM search_fts").fetchone()[0]
     for values in written:
         _insert_log(con, values)
-    con.execute("INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
-                "FROM search_fts WHERE rowid > ? ORDER BY rowid", (last,))
+    public_written = {values[0] for values in written if values[0] not in removal_ids}
+    if public_written:
+        rows_to_copy = [
+            row for row in con.execute(
+                "SELECT entity_type, entity_id, title, body, original, title_terms "
+                "FROM search_fts WHERE rowid > ? ORDER BY rowid", (last,),
+            ).fetchall()
+            if row[1] in public_written
+        ]
+        if rows_to_copy:
+            con.executemany("INSERT INTO visitor_fts VALUES (?,?,?,?,?,?)", rows_to_copy)
     return removed | {values[0] for values in written}
 
 

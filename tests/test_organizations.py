@@ -849,3 +849,50 @@ def test_organization_batch_ops_and_range_year_end(tmp_path):
     )
 
 
+def test_removal_audit_log_entries_are_excluded_from_visitor_fts(tmp_path: Path):
+    from engine.core.db import connect_db, default_db_path, sync_db
+    from engine.core.organizations import add_organization, remove_organization
+
+    ws = _make_workspace(tmp_path)
+    add_organization(str(ws), "org_removed_secret", {"name": "Hidden Clinic Assoc", "kind": "association"})
+    remove_organization(str(ws), "org_removed_secret", force=True, reason="Sensitive living organisation removed.")
+
+    db_path = default_db_path(str(ws))
+    con = connect_db(db_path, read_only=True)
+    try:
+        # Internal search_log and search_fts retain the immutable removal audit entry
+        internal = con.execute(
+            "SELECT entity_id FROM search_fts WHERE entity_type='log' AND search_fts MATCH 'org_removed_secret'"
+        ).fetchall()
+        assert len(internal) == 1
+        # Public visitor_fts must NOT index kind='removal' log lines
+        vis = con.execute(
+            "SELECT entity_id FROM visitor_fts WHERE entity_type='log' AND visitor_fts MATCH 'org_removed_secret'"
+        ).fetchall()
+        assert vis == []
+    finally:
+        con.close()
+
+    # Upgrading a pre-fix DB (older schema_version with stale removal log row in visitor_fts) must scrub it on sync_db
+    con_rw = connect_db(db_path, read_only=False)
+    try:
+        con_rw.execute(
+            "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+            "FROM search_fts WHERE entity_type='log' AND search_fts MATCH 'org_removed_secret'"
+        )
+        con_rw.execute("UPDATE _meta SET value = '1.3.24' WHERE key = 'schema_version'")
+        con_rw.commit()
+    finally:
+        con_rw.close()
+
+    sync_db(str(ws), db_path=db_path)
+    con2 = connect_db(db_path, read_only=True)
+    try:
+        vis_after = con2.execute(
+            "SELECT entity_id FROM visitor_fts WHERE entity_type='log' AND visitor_fts MATCH 'org_removed_secret'"
+        ).fetchall()
+        assert vis_after == []
+    finally:
+        con2.close()
+
+
