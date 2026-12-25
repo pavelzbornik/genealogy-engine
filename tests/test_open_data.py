@@ -974,3 +974,129 @@ def test_res_text_ic_zuj_subpart_resolves_canonical_municipality(tmp_path: Path)
     assert by_ico["10101013"]["municipality"] == "Lhota"
     assert by_ico["10101013"]["municipality_code"] is None
 
+
+def test_cz_list_prefix_stripping_and_max_national_default():
+    """Leading list prefixes ('4)Marie Nováková') strip cleanly, --dataset ares parses, and default --max-national is 800."""
+    from engine.__main__ import build_parser
+    from engine.adapters.cz.open_data import _split_cz_name
+    from engine.core.open_data import classify_surnames
+
+    assert _split_cz_name("4)Marie Nováková") == ("Marie", "Nováková")
+    assert _split_cz_name("3) Ing. Jan Novák") == ("Jan", "Novák")
+    # Default max_national_count is 800: 950 -> common, 750 -> small_local
+    cls = classify_surnames(["Novotný", "Kovář"], [], national_counts={"Novotný": 950, "Kovář": 750}, country="CZ")
+    assert cls["Novotný"]["classification"] == "common"
+    assert cls["Kovář"]["classification"] == "small_local"
+    args = build_parser().parse_args(["open-data", "search", "--country", "cz", "--data-dir", "/tmp/od", "--dataset", "ares"])
+    assert args.max_national == 800
+    assert args.dataset == ["ares"]
+
+
+def test_cz_ares_duckdb_adapter_and_same_ico_clustering(tmp_path: Path):
+    """ares DuckDB dataset joins ares.fosoby + ares.firmy, normalizes ALL-CAPS, strips streets, and guards same-IČO clustering."""
+    duckdb = pytest.importorskip("duckdb")
+    from engine.core.open_data import _cluster_entries
+
+    od_dir = tmp_path / "cz_ares_test"
+    (od_dir / "db").mkdir(parents=True)
+
+    # 1. od_ares.duckdb with ares.firmy + ares.fosoby (including ALL-CAPS names)
+    con_a = duckdb.connect(str(od_dir / "db" / "od_ares.duckdb"))
+    con_a.execute("CREATE SCHEMA ares")
+    con_a.execute("""
+        CREATE TABLE ares.firmy (
+            ico BIGINT, obchodni_firma VARCHAR, datum_zapisu DATE, datum_vymazu DATE, sidlo JSON
+        )
+    """)
+    con_a.execute("""
+        CREATE TABLE ares.fosoby (
+            ico BIGINT, nazev_organu VARCHAR, datum_zapisu DATE, datum_vymazu DATE,
+            nazev_funkce VARCHAR, jmeno VARCHAR, prijmeni VARCHAR,
+            titul_pred VARCHAR, titul_za VARCHAR, adresa JSON, bydliste JSON
+        )
+    """)
+    con_a.execute(
+        "INSERT INTO ares.firmy VALUES (10203040, 'Lípa Stroje s.r.o.', '1995-04-01', NULL, '{\"obec\": \"Praha\", \"ulice\": \"Secret Street 99\"}')"
+    )
+    con_a.execute(
+        "INSERT INTO ares.firmy VALUES (10203041, 'Družstvo Lípa', '1991-02-01', '1998-06-30', '{\"obec\": \"Lípa\", \"ulice\": \"Tajná 12\"}')"
+    )
+    con_a.execute(
+        "INSERT INTO ares.fosoby VALUES (10203040, 'Statutární orgán', '1995-04-01', NULL, 'jednatel', 'JAN', 'NOVÁK', 'Ing.', NULL, '{\"obec\": \"Praha 4\", \"ulice\": \"Soukromá 42\"}', NULL)"
+    )
+    con_a.execute(
+        "INSERT INTO ares.fosoby VALUES (10203041, 'Představenstvo', '1991-02-01', '1998-06-30', 'předseda', 'KAREL', 'NOVÁK', NULL, NULL, NULL, '{\"obec\": \"Lípa\", \"ulice\": \"Hlavní 5\"}')"
+    )
+    con_a.close()
+
+    # 2. od_justice.duckdb with dated Jan Novák at the exact same company (Praha) + numbered duplicate prefix
+    con_j = duckdb.connect(str(od_dir / "db" / "od_justice.duckdb"))
+    con_j.execute("CREATE SCHEMA justice")
+    con_j.execute("CREATE TABLE justice.subjekty (ico BIGINT, nazev VARCHAR)")
+    con_j.execute("""
+        CREATE TABLE justice.angazovane_osoby (
+            ico BIGINT, jmeno_prijmeni VARCHAR, datum_narozeni DATE, funkce VARCHAR,
+            funkce_od DATE, funkce_do DATE, clenstvi_od DATE, clenstvi_do DATE,
+            datum_zapis DATE, datum_vymaz DATE, bydliste JSON, adresa JSON
+        )
+    """)
+    con_j.execute("INSERT INTO justice.subjekty VALUES (10203040, 'Lípa Stroje s.r.o.')")
+    con_j.execute(
+        "INSERT INTO justice.angazovane_osoby VALUES (10203040, 'Jan Novák', '1965-03-15', 'jednatel', '1995-04-01', NULL, NULL, NULL, '1995-04-01', NULL, '{\"obec\": \"Praha\"}', NULL)"
+    )
+    con_j.execute(
+        "INSERT INTO justice.angazovane_osoby VALUES (10203040, '4)Jan Novák', NULL, NULL, NULL, NULL, NULL, NULL, '1994-06-15', NULL, NULL, NULL)"
+    )
+    con_j.close()
+
+    res = search_cz_open_data(od_dir, ["Novák"], datasets=["justice", "ares"])
+    assert "ares" in res["datasets_searched"]
+    ares_entries = [e for e in res["entries"] if e["dataset"] == "ares"]
+    assert len(ares_entries) == 2
+    for e in ares_entries:
+        assert "Soukromá" not in (e["municipality"] + e["summary"])
+        assert "Hlavní" not in (e["municipality"] + e["summary"])
+        assert "Secret" not in (e["municipality"] + e["summary"])
+        assert e["organization_kind"] == "organizace"
+        assert not e["surname"].isupper()
+        assert not e["given_name"].isupper()
+    clusters, _ = _cluster_entries(res["entries"], "CZ")
+    jan_clusters = [c for c in clusters if c["given_name"] == "Jan"]
+    karel_clusters = [c for c in clusters if c["given_name"] == "Karel"]
+    assert len(jan_clusters) == 1
+    assert len(jan_clusters[0]["sources"]) == 3
+    assert len(karel_clusters) == 1
+    assert karel_clusters[0]["sources"][0]["ico"] == "10203041"
+
+    # 3. Edge cases in step 2b: conflicting birth_year, father+son homonyms (ambiguous vs date_from vs <18 guard), and undated+undated certainty
+    edge_entries = [
+        # Father (1950-05-01) and son (year-only 1980) on same IČO 20304050 -> MUST stay separate!
+        {"dataset": "justice", "source_id": "j_f", "given_name": "Josef", "surname": "Kovář", "birth_date": "1950-05-01", "birth_year": 1950, "ico": "20304050", "date_from": "1995-01-10", "is_adult_role": True, "municipality": "Praha"},
+        {"dataset": "justice", "source_id": "j_s", "given_name": "Josef", "surname": "Kovář", "birth_date": None, "birth_year": 1980, "ico": "20304050", "date_from": "2010-03-01", "is_adult_role": True, "municipality": "Praha"},
+        # Ambiguous undated entry in 2015 (both father age 65 and son age 35 eligible, date_from matches neither) -> creates undated cluster C3
+        {"dataset": "ares", "source_id": "a_ambig", "given_name": "Josef", "surname": "Kovář", "birth_date": None, "birth_year": None, "ico": "20304050", "date_from": "2015-05-01", "is_adult_role": True, "municipality": "Praha"},
+        # Uniquely disambiguated by date_from='2010-03-01' -> merges with son despite C3 existing
+        {"dataset": "ares", "source_id": "a_son_df", "given_name": "Josef", "surname": "Kovář", "birth_date": None, "birth_year": None, "ico": "20304050", "date_from": "2010-03-01", "is_adult_role": True, "municipality": "Praha"},
+        # Undated entry in 1994 (son age 14 < 18 rejected, only father age 44 eligible) -> merges with father despite C3 existing!
+        {"dataset": "ares", "source_id": "a_father_only", "given_name": "Josef", "surname": "Kovář", "birth_date": None, "birth_year": None, "ico": "20304050", "date_from": "1994-06-01", "is_adult_role": True, "municipality": "Praha"},
+        # Too-young (<18) undated entry on a single dated person's IČO -> blocked & logged in blocked_merges!
+        {"dataset": "justice", "source_id": "j_young", "given_name": "Lukáš", "surname": "Kovář", "birth_date": "1985-05-01", "birth_year": 1985, "ico": "20304052", "date_from": "2010-01-01", "is_adult_role": True, "municipality": "Praha"},
+        {"dataset": "ares", "source_id": "a_too_young", "given_name": "Lukáš", "surname": "Kovář", "birth_date": None, "birth_year": None, "ico": "20304052", "date_from": "1999-01-01", "is_adult_role": True, "municipality": "Praha"},
+        # Two undated entries on a distinct IČO -> merge with certainty='probable' (not 'strong')
+        {"dataset": "ares", "source_id": "a_u1", "given_name": "Petr", "surname": "Kovář", "birth_date": None, "birth_year": None, "ico": "20304051", "date_from": "2001-01-01", "is_adult_role": True, "municipality": "Lípa"},
+        {"dataset": "ares", "source_id": "a_u2", "given_name": "Petr", "surname": "Kovář", "birth_date": None, "birth_year": None, "ico": "20304051", "date_from": "2005-01-01", "is_adult_role": True, "municipality": "Lípa"},
+    ]
+    e_clusters, e_blocked = _cluster_entries(edge_entries, "CZ")
+    josef_cls = [c for c in e_clusters if c["given_name"] == "Josef"]
+    assert len(josef_cls) == 3  # father, son, ambiguous undated
+    by_by = {c["birth_year"]: {s["source_id"] for s in c["sources"]} for c in josef_cls}
+    assert by_by[1950] == {"j_f", "a_father_only"}
+    assert by_by[1980] == {"j_s", "a_son_df"}
+    assert by_by[None] == {"a_ambig"}
+    lukas_cls = [c for c in e_clusters if c["given_name"] == "Lukáš"]
+    assert len(lukas_cls) == 2
+    assert any(b["source_id"] == "a_too_young" for b in e_blocked)
+    petr_cls = [c for c in e_clusters if c["given_name"] == "Petr"]
+    assert len(petr_cls) == 1
+    assert petr_cls[0]["certainty"] == "probable"
+
