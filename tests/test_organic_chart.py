@@ -388,7 +388,6 @@ def test_registry_describes_the_variants():
     ({"kind": "family-bowtie", "variant": "rect"}, "boxed, wings, time, tree"),
     ({"kind": "couple", "variant": "curved"}, "boxed, wings, time, tree"),
     ({"kind": "couple", "variant": "time", "layout": "spread"}, "poster, page"),
-    ({"kind": "couple", "variant": "time", "layout": "a2"}, "poster, page"),
     ({"kind": "couple", "variant": "time", "descendants": 5}, "1 to 4"),
 ])
 def test_what_does_not_apply_is_reported(fr, tmp_path, kwargs, needle):
