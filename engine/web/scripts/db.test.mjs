@@ -2860,7 +2860,11 @@ test('election candidacy structured party/list display keeps neutral candidacy v
     listVisibleRecordsForPage,
     listStaticSlugs,
     getPlacePage,
+    getAddressPage,
+    searchFts,
+    isRecordHiddenBySensitiveOrg,
   } = await import('../src/lib/db.ts');
+  const { getRecordsByIds } = await import('../src/lib/views.ts');
   const {
     extractElectionParty,
     formatElectionPartyTitle,
@@ -2918,6 +2922,24 @@ test('election candidacy structured party/list display keeps neutral candidacy v
   });
   assert.equal(formatElectionPartySummary('Základ.', epIndNoP99), 'Základ. Na kandidátce: Občané Lípy.');
 
+  // Numeric parsing rejects empty/whitespace strings and booleans (never coerces to 0)
+  const epBadNums = extractElectionParty({
+    election_party: {
+      list_name: 'Občané Lípy',
+      affiliation: 'member',
+      party_code: false,
+      party_name: 'Strana Sever',
+      nomination_code: '',
+      election_year: ' ',
+      sex: 'F',
+    },
+  });
+  assert.ok(epBadNums);
+  assert.equal(epBadNums.party_code, null);
+  assert.equal(epBadNums.nomination_code, null);
+  assert.equal(epBadNums.election_year, null);
+  assert.equal(formatElectionPartySummary('Základ.', epBadNums).includes('v roce 0'), false);
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-election-party-'));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const dbPath = path.join(tmpDir, 'test.sqlite');
@@ -2948,9 +2970,11 @@ test('election candidacy structured party/list display keeps neutral candidacy v
       CREATE TABLE research_item_persons (item_id TEXT, person_id TEXT);
       CREATE TABLE branches (id TEXT PRIMARY KEY, line_slug TEXT, slug TEXT, name TEXT, founder_ids_json TEXT DEFAULT '[]', relation_type TEXT DEFAULT '', description TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
       CREATE TABLE person_records (person_id TEXT, record_id TEXT, role TEXT DEFAULT 'principal', confidence TEXT DEFAULT 'prob');
+      CREATE VIRTUAL TABLE visitor_fts USING fts5(entity_type, entity_id, title, body, original, title_terms);
 
-      INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","site":{"features":{"organizations":true}},"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"hide"}},"url_policy":{"ancestor_prefix":"/osoba/","relative_prefix":"/pribuzny/","record_prefix":"/zdroj/","place_prefix":"/obec/","house_prefix":"/dum/","line_prefix":"/rod/","organization_prefix":"/organizace/"}}');
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","site":{"features":{"organizations":true}},"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"hide","religion":"show","union":"show","party":"hide"}},"url_policy":{"ancestor_prefix":"/osoba/","relative_prefix":"/pribuzny/","record_prefix":"/zdroj/","place_prefix":"/obec/","house_prefix":"/dum/","line_prefix":"/rod/","organization_prefix":"/organizace/"}}');
       INSERT INTO places (id, name) VALUES ('pl_lipa', 'Lípa');
+      INSERT INTO addresses (id, place_id, label, house_number) VALUES ('addr_lipa_1', 'pl_lipa', 'č.p. 1', '1');
       INSERT INTO volumes VALUES ('od_cz_volby_2026', 'ČSÚ', 'volby.gov.cz', 'Volební přehledy', '', '{"kind":"database"}');
       INSERT INTO persons (id, slug, given_name, surname, full_name, sex) VALUES
         ('I_LIV', 'jana-novakova', 'Jana', 'Nováková', 'Jana Nováková', 'F'),
@@ -2960,9 +2984,10 @@ test('election candidacy structured party/list display keeps neutral candidacy v
         ('I_LIV', 1, 1982, NULL),
         ('I_IND', 1, 1985, NULL),
         ('I_DEAD', 0, 1940, 2015);
-      INSERT INTO organizations (id, slug, name, kind, url, summary, sensitive_category) VALUES
-        ('org_strana-sever', 'strana-sever', 'Strana Sever', 'political_party', '', 'Politická strana.', 'party'),
-        ('org_liv_only', 'strana-jih', 'Strana Jih', 'political_party', '', 'Politická strana.', 'party');
+      INSERT INTO organizations (id, slug, name, kind, url, summary, sources_json, sensitive_category) VALUES
+        ('org_strana-sever', 'strana-sever', 'Strana Sever', 'political_party', '', 'Politická strana.', '["rec_dead","rec_liv"]', 'party'),
+        ('org_liv_only', 'strana-jih', 'Strana Jih', 'political_party', '', 'Politická strana.', '["rec_liv"]', 'party'),
+        ('org_health', 'spolek-zdravi', 'Spolek zdraví Lípa', 'association', '', 'Pacientský spolek.', '[]', 'health');
       INSERT INTO records (id, volume_id, kind, date_iso, date_text, year, title, summary, url, extra_json) VALUES
         ('rec_liv', 'od_cz_volby_2026', 'other', '2022-09-23', '2022', 2022,
          'Jana Nováková, kandidátka do zastupitelstva obce Lípa (2022)',
@@ -2978,23 +3003,35 @@ test('election candidacy structured party/list display keeps neutral candidacy v
          'Karel Dvořák, kandidát do zastupitelstva obce Lípa (2006)',
          'Volební přehled uvádí osobu Karel Dvořák (66 let, bydliště Lípa) na kandidátní listině.',
          'https://volby.gov.cz/pls/kv2006/kv21111?xobec=599901',
-         '{"source_dataset":"volby","election_party":{"list_name":"Strana Sever","title_list_label":"Strana Sever","party_code":501,"party_name":"Strana Sever","affiliation":"member","no_party_affiliation":false,"election_year":2006,"sex":"M"}}');
-      INSERT INTO events (id, kind, date_iso, year, place_id, detail, organization_id, organization_role) VALUES
-        ('ev_liv', 'membership', '2022-09-23', 2022, 'pl_lipa', 'kandidátka do zastupitelstva obce Lípa (2022)', 'org_liv_only', 'členka a kandidátka'),
-        ('ev_ind', 'membership', '2018-10-05', 2018, 'pl_lipa', 'kandidátka do zastupitelstva obce Lípa (2018)', NULL, NULL),
-        ('ev_dead', 'membership', '2006-10-20', 2006, 'pl_lipa', 'kandidát do zastupitelstva obce Lípa (2006)', 'org_strana-sever', 'člen a kandidát');
+         '{"source_dataset":"volby","election_party":{"list_name":"Strana Sever","title_list_label":"Strana Sever","party_code":501,"party_name":"Strana Sever","affiliation":"member","no_party_affiliation":false,"election_year":2006,"sex":"M"}}'),
+        ('rec_health_ep', 'od_cz_volby_2026', 'other', '2021-06-01', '2021', 2021,
+         'Jana Nováková, zdravotní záznam (2021)',
+         'Záznam se skrytou zdravotní organizací.',
+         '',
+         '{"election_party":{"list_name":"Lípa společně","title_list_label":"Lípa společně","affiliation":"independent_list","no_party_affiliation":true,"election_year":2021,"sex":"F"}}');
+      INSERT INTO events (id, kind, date_iso, year, place_id, address_id, detail, organization_id, organization_role) VALUES
+        ('ev_liv', 'membership', '2022-09-23', 2022, 'pl_lipa', 'addr_lipa_1', 'kandidátka do zastupitelstva obce Lípa (2022)', 'org_liv_only', 'členka a kandidátka'),
+        ('ev_ind', 'membership', '2018-10-05', 2018, 'pl_lipa', NULL, 'kandidátka do zastupitelstva obce Lípa (2018)', NULL, NULL),
+        ('ev_dead', 'membership', '2006-10-20', 2006, 'pl_lipa', NULL, 'kandidát do zastupitelstva obce Lípa (2006)', 'org_strana-sever', 'člen a kandidát'),
+        ('ev_health_ep', 'membership', '2021-06-01', 2021, 'pl_lipa', NULL, 'členka výboru', 'org_health', 'členka');
+      INSERT INTO address_events (address_id, event_id) VALUES ('addr_lipa_1', 'ev_liv');
       INSERT INTO event_participants (event_id, person_id, role) VALUES
         ('ev_liv', 'I_LIV', 'principal'),
         ('ev_ind', 'I_IND', 'principal'),
-        ('ev_dead', 'I_DEAD', 'principal');
+        ('ev_dead', 'I_DEAD', 'principal'),
+        ('ev_health_ep', 'I_LIV', 'principal');
       INSERT INTO event_evidence (event_id, record_id, confidence) VALUES
         ('ev_liv', 'rec_liv', 'prob'),
         ('ev_ind', 'rec_ind', 'prob'),
-        ('ev_dead', 'rec_dead', 'prob');
+        ('ev_dead', 'rec_dead', 'prob'),
+        ('ev_health_ep', 'rec_health_ep', 'prob');
       INSERT INTO person_records (person_id, record_id, role, confidence) VALUES
         ('I_LIV', 'rec_liv', 'principal', 'prob'),
         ('I_IND', 'rec_ind', 'principal', 'prob'),
-        ('I_DEAD', 'rec_dead', 'principal', 'prob');
+        ('I_DEAD', 'rec_dead', 'principal', 'prob'),
+        ('I_LIV', 'rec_health_ep', 'principal', 'prob');
+      INSERT INTO visitor_fts (entity_type, entity_id, title, body, original, title_terms) VALUES
+        ('record', 'rec_liv', 'Jana Nováková, kandidátka do zastupitelstva obce Lípa (2022)', 'jana novakova kandidat lipa', NULL, 'jana novakova lipa');
     `);
   } finally {
     db.close();
@@ -3027,9 +3064,27 @@ test('election candidacy structured party/list display keeps neutral candidacy v
   assert.equal(getOrganizationPage('strana-jih', dbPath), null);
   assert.equal(listOrganizations(dbPath).some((o) => o.id === 'org_liv_only'), false);
   assert.equal(listStaticSlugs(dbPath).organizations.includes('strana-jih'), false);
+  // Visible party page (Strana Sever, has deceased member) must NOT leak living candidate's election record from sources_json
+  const orgSeverHide = getOrganizationPage('strana-sever', dbPath);
+  assert.ok(orgSeverHide);
+  assert.deepEqual(orgSeverHide.sources.map((s) => s.id), ['rec_dead']);
+  assert.equal(orgSeverHide.sources[0].title, 'Karel Dvořák, kandidát do zastupitelstva obce Lípa, Strana Sever (2006)');
+  // Non-party sensitive category (health='hide') stays hidden even with extra.election_party
+  assert.equal(listRecords(50, 0, dbPath).some((r) => r.id === 'rec_health_ep'), false);
+  assert.equal(listVisibleRecordsForPage(dbPath).some((r) => r.id === 'rec_health_ep'), false);
+  // listVisibleRecordsForPage must not leak raw rec_extra_json on returned objects
+  const visRecLiv = listVisibleRecordsForPage(dbPath).find((r) => r.id === 'rec_liv');
+  assert.equal(visRecLiv?.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa (2022)');
+  assert.equal('rec_extra_json' in visRecLiv, false);
   assert.equal(listRecords(50, 0, dbPath).find((r) => r.id === 'rec_liv')?.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa (2022)');
-  assert.equal(listVisibleRecordsForPage(dbPath).find((r) => r.id === 'rec_liv')?.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa (2022)');
-  assert.equal(getPlacePage('lipa', dbPath).otherPeople.some((p) => p.id === 'I_LIV'), true);
+  // getPlacePage houses[].people keeps living candidate whose address event is a party-linked election candidacy
+  const placeHide = getPlacePage('lipa', dbPath);
+  assert.equal(placeHide.houses[0].people.some((p) => p.id === 'I_LIV'), true);
+  // searchFts keeps neutral title under party=hide
+  assert.equal(searchFts('Novakova', 'record', 10, dbPath)[0]?.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa (2022)');
+  // getAddressPage & getRecordsByIds stay neutral under party=hide
+  assert.equal(getAddressPage('lipa-1', dbPath)?.events[0]?.records[0]?.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa (2022)');
+  assert.equal(getRecordsByIds(['rec_liv'], dbPath).rec_liv.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa (2022)');
 
   // Deceased member STILL shows party & list under party=hide
   const recDeadHide = getRecordPage('rec_dead', dbPath);
@@ -3043,7 +3098,7 @@ test('election candidacy structured party/list display keeps neutral candidacy v
     dbShow.prepare("UPDATE _meta SET value = ? WHERE key = 'project_json'").run(JSON.stringify({
       locale: 'cs',
       site: { features: { organizations: true } },
-      living_policy: { show_on_web: true, sensitive_organizations: { health: 'show', religion: 'show', union: 'show', party: 'show' } },
+      living_policy: { show_on_web: true, sensitive_organizations: { health: 'hide', religion: 'show', union: 'show', party: 'show' } },
       url_policy: { ancestor_prefix: '/osoba/', relative_prefix: '/pribuzny/', record_prefix: '/zdroj/', place_prefix: '/obec/', house_prefix: '/dum/', line_prefix: '/rod/', organization_prefix: '/organizace/' },
     }));
   } finally {
@@ -3053,7 +3108,7 @@ test('election candidacy structured party/list display keeps neutral candidacy v
   assert.equal(recLivShow.record.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa, Lípa společně (2022)');
   assert.equal(recLivShow.record.summary.includes('Na kandidátce: Lípa společně; v roce 2022 členka: Strana Jih.'), true);
   assert.equal(recLivShow.events[0].detail, 'kandidátka do zastupitelstva obce Lípa (2022), na kandidátce: Lípa společně; v roce 2022 členka: Strana Jih');
-  assert.equal(recLivShow.organizations.length, 1);
+  assert.deepEqual(recLivShow.organizations.map((o) => o.id).sort(), ['org_liv_only', 'org_strana-sever']);
 
   const profLivShow = getPersonProfile('jana-novakova', dbPath);
   assert.equal(profLivShow.events[0].detail, 'kandidátka do zastupitelstva obce Lípa (2022), na kandidátce: Lípa společně; v roce 2022 členka: Strana Jih');
@@ -3063,4 +3118,26 @@ test('election candidacy structured party/list display keeps neutral candidacy v
   const orgJihShow = getOrganizationPage('strana-jih', dbPath);
   assert.ok(orgJihShow);
   assert.equal(orgJihShow.people[0].records[0].title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa, Lípa společně (2022)');
+  assert.equal(orgJihShow.sources[0].title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa, Lípa společně (2022)');
+  // searchFts, getAddressPage, and getRecordsByIds also format title under party=show
+  assert.equal(searchFts('Novakova', 'record', 10, dbPath)[0]?.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa, Lípa společně (2022)');
+  assert.equal(getAddressPage('lipa-1', dbPath)?.events[0]?.records[0]?.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa, Lípa společně (2022)');
+  assert.equal(getRecordsByIds(['rec_liv'], dbPath).rec_liv.title, 'Jana Nováková, kandidátka do zastupitelstva obce Lípa, Lípa společně (2022)');
+  // Legacy SQLite without records.extra_json column works cleanly without crashing
+  const legacyDbPath = path.join(tmpDir, 'legacy.sqlite');
+  const legacyDb = new DatabaseSync(legacyDbPath);
+  try {
+    legacyDb.exec(`
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE volumes (id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}');
+      CREATE TABLE records (id TEXT PRIMARY KEY, volume_id TEXT, scan TEXT DEFAULT '', kind TEXT DEFAULT 'other', date_iso TEXT, date_text TEXT DEFAULT '', year INTEGER, title TEXT, summary TEXT DEFAULT '', url TEXT DEFAULT '', orig_lang TEXT DEFAULT '', orig_text TEXT DEFAULT '', translation_text TEXT DEFAULT '', boxes_json TEXT DEFAULT '[]', diffs_json TEXT DEFAULT '[]', extraction_state TEXT DEFAULT 'complete', reading_confidence TEXT DEFAULT '', reading_review TEXT DEFAULT '', reading_note TEXT DEFAULT '', cause_of_death_json TEXT DEFAULT '', private INTEGER DEFAULT 0);
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","url_policy":{"record_prefix":"/zdroj/"}}');
+      INSERT INTO volumes VALUES ('v1', 'A', 'p', 'Vol', '', '{}');
+      INSERT INTO records (id, volume_id, title) VALUES ('r_old', 'v1', 'Starý záznam');
+    `);
+    assert.equal(isRecordHiddenBySensitiveOrg(legacyDb, 'r_old', { locale: 'cs' }), false);
+  } finally {
+    legacyDb.close();
+  }
+  assert.equal(listRecords(10, 0, legacyDbPath)[0]?.title, 'Starý záznam');
 });

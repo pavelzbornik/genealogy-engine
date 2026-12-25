@@ -24,6 +24,22 @@ def _clean_str(val: Any) -> Optional[str]:
     return s or None
 
 
+def _clean_int(val: Any) -> Optional[int]:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return None
+        try:
+            return int(s)
+        except ValueError:
+            return None
+    return None
+
+
 def extract_election_party(extra_or_json: Any) -> Optional[Dict[str, Any]]:
     """Parse and validate `extra.election_party` from a dict or JSON string."""
     extra = extra_or_json
@@ -44,18 +60,9 @@ def extract_election_party(extra_or_json: Any) -> Optional[Dict[str, Any]]:
     title_list_label = _clean_str(raw.get("title_list_label")) or list_name
     party_name = _clean_str(raw.get("party_name"))
     nomination_name = _clean_str(raw.get("nomination_name"))
-    try:
-        party_code = int(raw["party_code"]) if raw.get("party_code") is not None else None
-    except (TypeError, ValueError):
-        party_code = None
-    try:
-        nomination_code = int(raw["nomination_code"]) if raw.get("nomination_code") is not None else None
-    except (TypeError, ValueError):
-        nomination_code = None
-    try:
-        election_year = int(raw["election_year"]) if raw.get("election_year") is not None else None
-    except (TypeError, ValueError):
-        election_year = None
+    party_code = _clean_int(raw.get("party_code"))
+    nomination_code = _clean_int(raw.get("nomination_code"))
+    election_year = _clean_int(raw.get("election_year"))
     sex = str(raw.get("sex") or "").strip().upper()
     if sex not in ("M", "F"):
         sex = ""

@@ -36,7 +36,7 @@ def _make_ws(tmp_path: Path, party_policy: str = "show") -> Path:
             "show_on_web": True,
             "presumed_dead_after_years": 100,
             "sensitive_organizations": {
-                "health": "show",
+                "health": "hide",
                 "religion": "show",
                 "union": "show",
                 "party": party_policy,
@@ -112,6 +112,13 @@ def _make_ws(tmp_path: Path, party_policy: str = "show") -> Path:
         "sensitive_category": "party",
         "identifiers": {"cz_ico": "12345678", "cz_party_code": "501"},
         "summary": "Politická strana.",
+    })
+    add_organization(str(ws), "org_spolek-zdravi", {
+        "name": "Spolek podpory zdraví Lípa",
+        "kind": "association",
+        "sensitive_category": "health",
+        "identifiers": {"cz_ico": "23456789"},
+        "summary": "Pacientský spolek.",
     })
 
     # 1. Living member on coalition list (list name != party name)
@@ -271,6 +278,61 @@ def _make_ws(tmp_path: Path, party_policy: str = "show") -> Path:
             "participants": [{"person_id": "I_DEAD_MEM", "role": "principal"}],
         }],
     })
+
+    # 5. Non-election donor record (UDHPSH): must stay completely hidden under party='hide'
+    apply_record_bundle(str(ws), {
+        "record": {
+            "id": "rec_liv_donor",
+            "volume_id": "od_cz_udhpsh_2026",
+            "kind": "other",
+            "title": "Jana Nováková, dar politické straně Strana Sever (2023)",
+            "summary": "Evidence dárců uvádí osobu Jana Nováková jako dárkyni politické straně Strana Sever.",
+            "extra": {"source_dataset": "udhpsh"},
+        },
+        "events": [{
+            "id": "ev_liv_donor",
+            "kind": "membership",
+            "status": "accepted",
+            "date": {"iso": "2023-05-10", "year": 2023, "month": 5, "day": 10, "precision": "exact"},
+            "place_id": "pl_lipa",
+            "organization_id": "org_strana-sever",
+            "organization_role": "dárkyně",
+            "detail": "dar politické straně Strana Sever (2023)",
+            "participants": [{"person_id": "I_LIV_MEM", "role": "principal"}],
+        }],
+    })
+
+    # 6. Non-party sensitive org (health='hide') with extra.election_party must NOT bypass health redaction
+    apply_record_bundle(str(ws), {
+        "record": {
+            "id": "rec_liv_health_ep",
+            "volume_id": "od_cz_volby_2026",
+            "kind": "other",
+            "title": "Jana Nováková, zdravotní spolek Lípa (2021)",
+            "summary": "Záznam se skrytou zdravotní organizací.",
+            "extra": {
+                "election_party": {
+                    "list_name": "Lípa společně",
+                    "title_list_label": "Lípa společně",
+                    "affiliation": "independent_list",
+                    "no_party_affiliation": True,
+                    "election_year": 2021,
+                    "sex": "F",
+                },
+            },
+        },
+        "events": [{
+            "id": "ev_liv_health_ep",
+            "kind": "membership",
+            "status": "accepted",
+            "date": {"iso": "2021-06-01", "year": 2021, "month": 6, "day": 1, "precision": "exact"},
+            "place_id": "pl_lipa",
+            "organization_id": "org_spolek-zdravi",
+            "organization_role": "členka výboru",
+            "detail": "členka výboru zdravotního spolku",
+            "participants": [{"person_id": "I_LIV_MEM", "role": "principal"}],
+        }],
+    })
     return ws
 
 
@@ -341,6 +403,24 @@ def test_election_party_formatters_and_cz_party_code():
     assert "bez politické příslušnosti" not in format_election_party_summary("Základní shrnutí.", ep_ind_no)
     assert format_election_party_summary("Základní shrnutí.", ep_ind_no) == "Základní shrnutí. Na kandidátce: Občané Lípy."
 
+    # 4. Numeric parsing rejects empty/whitespace strings and booleans (parity with TS)
+    ep_bad_nums = extract_election_party({
+        "election_party": {
+            "list_name": "Občané Lípy",
+            "affiliation": "member",
+            "party_code": False,
+            "party_name": "Strana Sever",
+            "nomination_code": "",
+            "election_year": " ",
+            "sex": "F",
+        },
+    })
+    assert ep_bad_nums is not None
+    assert ep_bad_nums["party_code"] is None
+    assert ep_bad_nums["nomination_code"] is None
+    assert ep_bad_nums["election_year"] is None
+    assert "v roce 0" not in format_election_party_summary("Základ.", ep_bad_nums)
+
 
 def test_election_party_hide_keeps_candidacy_and_strips_party_in_fts_and_gedcom(tmp_path: Path):
     # party = 'show': visitor_fts indexes list & party terms; GEDCOM includes AGNC Strana Sever
@@ -376,6 +456,10 @@ def test_election_party_hide_keeps_candidacy_and_strips_party_in_fts_and_gedcom(
             assert "Strana Sever" not in combined
             assert "Nezávislí s podporou Severu" not in combined
             assert "členka" not in combined and "navržen" not in combined
+        # Non-election UDHPSH donor record stays completely hidden under party='hide'
+        assert con_hide.execute("SELECT 1 FROM visitor_fts WHERE entity_type='record' AND entity_id='rec_liv_donor'").fetchone() is None
+        # Non-party sensitive category (health='hide') stays hidden even if extra.election_party is present
+        assert con_hide.execute("SELECT 1 FROM visitor_fts WHERE entity_type='record' AND entity_id='rec_liv_health_ep'").fetchone() is None
         # Deceased member still keeps party & list in visitor_fts
         dead_row = con_hide.execute("SELECT title, body FROM visitor_fts WHERE entity_type='record' AND entity_id='rec_dead_mem'").fetchone()
         assert dead_row is not None and "Strana Sever" in f"{dead_row[0]} {dead_row[1]}"
@@ -383,12 +467,16 @@ def test_election_party_hide_keeps_candidacy_and_strips_party_in_fts_and_gedcom(
     finally:
         con_hide.close()
     # Living people's candidacies stay in GEDCOM (their SOUR records & neutral candidacy survive),
-    # while party name / list name / membership role for living people do not leak!
+    # while party name / list name / membership role / UDHPSH donor / hidden health org do not leak!
     assert "Jana Nováková, kandidátka do zastupitelstva obce Lípa (2022)" in ged_hide
     assert "Lípa společně" not in ged_hide
     assert "Nezávislí s podporou Severu" not in ged_hide
     assert "členka a kandidátka" not in ged_hide
     assert "navržen, bez politické příslušnosti" not in ged_hide
+    assert "dárkyně" not in ged_hide
+    assert "rec_liv_donor" not in ged_hide and "Evidence dárců" not in ged_hide
+    assert "Spolek podpory zdraví Lípa" not in ged_hide
+    assert "zdravotní spolek" not in ged_hide
     # Deceased Karel Dvořák still retains his party membership in GEDCOM
     assert "Strana Sever" in ged_hide
 

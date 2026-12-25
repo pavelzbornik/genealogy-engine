@@ -379,6 +379,18 @@ function cleanEpStr(val: unknown): string | null {
   return s || null;
 }
 
+function cleanEpInt(val: unknown): number | null {
+  if (typeof val === 'boolean' || val == null) return null;
+  if (typeof val === 'number') return Number.isInteger(val) ? val : null;
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if (!s || !/^-?\d+$/.test(s)) return null;
+    const n = Number(s);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  return null;
+}
+
 export function extractElectionParty(extra: Record<string, any> | null | undefined): ElectionPartyInfo | null {
   if (!extra || typeof extra !== 'object') return null;
   const raw = extra.election_party;
@@ -389,9 +401,9 @@ export function extractElectionParty(extra: Record<string, any> | null | undefin
   const title_list_label = cleanEpStr(raw.title_list_label) ?? list_name;
   const party_name = cleanEpStr(raw.party_name);
   const nomination_name = cleanEpStr(raw.nomination_name);
-  const party_code = raw.party_code != null && Number.isFinite(Number(raw.party_code)) ? Number(raw.party_code) : null;
-  const nomination_code = raw.nomination_code != null && Number.isFinite(Number(raw.nomination_code)) ? Number(raw.nomination_code) : null;
-  const election_year = raw.election_year != null && Number.isFinite(Number(raw.election_year)) ? Number(raw.election_year) : null;
+  const party_code = cleanEpInt(raw.party_code);
+  const nomination_code = cleanEpInt(raw.nomination_code);
+  const election_year = cleanEpInt(raw.election_year);
   const rawSex = String(raw.sex || '').trim().toUpperCase();
   const sex: 'M' | 'F' | '' = rawSex === 'M' || rawSex === 'F' ? rawSex : '';
   return {

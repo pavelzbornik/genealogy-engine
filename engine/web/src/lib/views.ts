@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl } from './db.ts';
+import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl, formatRecordTitleAndSummary } from './db.ts';
 import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
@@ -320,22 +320,26 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
       `).all(...rids) as Array<Record<string, any>>;
       records = rRows
         .filter((r) => !isRecordHiddenBySensitiveOrg(db, String(r.id), cfg))
-        .map((r) => ({
-          id: String(r.id),
-          title: String(r.title || r.id),
-          kind: String(r.kind || 'other'),
-          date_iso: r.date_iso ? String(r.date_iso) : null,
-          date_text: String(r.date_text || ''),
-          summary: String(r.summary || ''),
-          volume_title: String(r.volume_title || ''),
-          scan: String(r.scan || ''),
-          url: sanitizeRecordUrl(r.url),
-          boxes: parseJson<number[][]>(r.boxes_json, []),
-          orig_text: String(r.orig_text || ''),
-          translation_text: String(r.translation_text || ''),
-          ...recordMediaFlags(mediaRoot, String(r.id), r.private),
-          href: `${cfg.url_policy.record_prefix}${r.id}/`,
-        }));
+        .map((r) => {
+          const rid = String(r.id);
+          const fmt = formatRecordTitleAndSummary(db, rid, String(r.title || rid), String(r.summary || ''), cfg);
+          return {
+            id: rid,
+            title: fmt.title,
+            kind: String(r.kind || 'other'),
+            date_iso: r.date_iso ? String(r.date_iso) : null,
+            date_text: String(r.date_text || ''),
+            summary: fmt.summary,
+            volume_title: String(r.volume_title || ''),
+            scan: String(r.scan || ''),
+            url: sanitizeRecordUrl(r.url),
+            boxes: parseJson<number[][]>(r.boxes_json, []),
+            orig_text: String(r.orig_text || ''),
+            translation_text: String(r.translation_text || ''),
+            ...recordMediaFlags(mediaRoot, rid, r.private),
+            href: `${cfg.url_policy.record_prefix}${rid}/`,
+          };
+        });
     }
 
     return {
@@ -1068,13 +1072,14 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
     for (const r of rows) {
       const rid = String(r.id);
       if (isRecordHiddenBySensitiveOrg(db, rid, cfg)) continue;
+      const fmt = formatRecordTitleAndSummary(db, rid, String(r.title || rid), String(r.summary || ''), cfg);
       out[rid] = {
         id: rid,
-        title: String(r.title || rid),
+        title: fmt.title,
         kind: String(r.kind || 'other'),
         date_iso: r.date_iso ? String(r.date_iso) : null,
         date_text: String(r.date_text || ''),
-        summary: String(r.summary || ''),
+        summary: fmt.summary,
         volume_title: String(r.volume_title || ''),
         volume_kind: String(parseJson<Record<string, any>>(r.volume_extra_json, {}).kind || ''),
         scan: String(r.scan || ''),

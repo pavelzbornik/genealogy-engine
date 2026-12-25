@@ -1724,37 +1724,35 @@ def _refresh_visitor_search(con, kinds):
                 SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
                 FROM search_fts f
                 WHERE f.entity_type = 'record'
-                  AND (
-                    ({ep_id_sql})
-                    OR NOT (
-                      EXISTS (
-                        SELECT 1 FROM event_evidence ee
-                        JOIN events e ON e.id = ee.event_id
-                        JOIN organizations o ON o.id = e.organization_id
-                        WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
-                          AND ({hidden_cat_sql})
-                          AND EXISTS (
-                            SELECT 1 FROM event_participants ep
-                            LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
-                            WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 1
-                          )
-                          AND NOT EXISTS (
-                            SELECT 1 FROM event_participants ep
-                            LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
-                            WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 0
-                          )
-                      )
-                      AND NOT EXISTS (
-                        SELECT 1 FROM event_evidence ee
-                        JOIN events e ON e.id = ee.event_id
-                        JOIN event_participants ep ON ep.event_id = e.id
-                        LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
-                        WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
-                          AND COALESCE(pc.is_living, 1) = 0
-                      )
+                  AND NOT (
+                    EXISTS (
+                      SELECT 1 FROM event_evidence ee
+                      JOIN events e ON e.id = ee.event_id
+                      JOIN organizations o ON o.id = e.organization_id
+                      WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
+                        AND ({hidden_cat_sql})
+                        AND NOT (({ep_id_sql}) AND lower(trim(COALESCE(o.sensitive_category, ''))) = 'party')
+                        AND EXISTS (
+                          SELECT 1 FROM event_participants ep
+                          LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                          WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 1
+                        )
+                        AND NOT EXISTS (
+                          SELECT 1 FROM event_participants ep
+                          LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                          WHERE ep.event_id = e.id AND COALESCE(pc.is_living, 1) = 0
+                        )
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM event_evidence ee
+                      JOIN events e ON e.id = ee.event_id
+                      JOIN event_participants ep ON ep.event_id = e.id
+                      LEFT JOIN person_computed pc ON pc.person_id = ep.person_id
+                      WHERE ee.record_id = f.entity_id AND e.status <> 'superseded'
+                        AND COALESCE(pc.is_living, 1) = 0
                     )
                   )""",
-            list(ep_records.keys()) + hidden_cats,
+            hidden_cats + list(ep_records.keys()),
         )
         # Enrich visitor_fts for visible election_party records (when party is shown, or a participant is deceased).
         party_hidden = "party" in hidden_cats

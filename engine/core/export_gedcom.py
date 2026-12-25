@@ -405,7 +405,12 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             if has_dead:
                 rec_has_dead_part.add(rid)
             is_ep_rec = rid in election_party_by_rec
-            is_sens_org_hidden = (not is_ep_rec) and org_row is not None and _org_hidden_for_living(org_row)
+            org_cat = str((org_row or {}).get("sensitive_category") or "").strip().lower()
+            is_sens_org_hidden = (
+                org_row is not None
+                and _org_hidden_for_living(org_row)
+                and not (is_ep_rec and org_cat == "party")
+            )
             if is_sens_org_hidden and has_liv and not has_dead:
                 rec_has_hidden_sens.add(rid)
             for p_id in ep_pids:
@@ -518,7 +523,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                 org = organizations.get(org_id) if org_id else None
                 if org is not None:
                     if is_living and _org_hidden_for_living(org):
-                        if ev_ep is not None:
+                        org_cat = str(org.get("sensitive_category") or "").strip().lower()
+                        if ev_ep is not None and org_cat == "party":
                             # Keep the neutral candidacy event without party/list info.
                             lines.append("1 EVEN")
                             lines.extend(_ged_lines(2, "TYPE", "Membership"))

@@ -523,13 +523,33 @@ function getOrgSensitiveCategory(db: DatabaseSync, orgId: string): string {
   return normalizeSensitiveCategory(row?.sensitive_category);
 }
 
+export function formatRecordTitleAndSummary(
+  db: DatabaseSync,
+  recordId: string,
+  title: string,
+  summary: string,
+  cfg: ProjectConfig,
+  extraJson?: string | null,
+): { title: string; summary: string } {
+  const ep = extraJson !== undefined
+    ? extractElectionParty(parseJson<Record<string, any>>(extraJson, {}))
+    : recordElectionParty(db, recordId);
+  if (!ep || !isElectionPartyVisibleForRecord(db, recordId, cfg)) {
+    return { title, summary };
+  }
+  return {
+    title: formatElectionPartyTitle(title, ep),
+    summary: formatElectionPartySummary(summary, ep),
+  };
+}
+
 export function isRecordHiddenBySensitiveOrg(db: DatabaseSync, recordId: string, cfg: ProjectConfig): boolean {
   if (!hasOrganizationsTable(db) || !hasOrgSensitiveCategoryColumn(db)) return false;
   const hiddenCats = hiddenSensitiveOrgCategories(cfg);
   if (hiddenCats.size === 0) return false;
   // Election candidacy records keep neutral stored text (place, year, occupation);
-  // party/nomination/list facts live in structured extra.election_party and are suppressed separately.
-  if (recordElectionParty(db, recordId) !== null) return false;
+  // only party-category org links are exempted so health/religion/union links stay hidden.
+  const isElectionPartyRec = recordElectionParty(db, recordId) !== null;
   const evRows = db.prepare(`
     SELECT DISTINCT e.id, e.organization_id, o.sensitive_category
     FROM event_evidence ee
@@ -551,6 +571,7 @@ export function isRecordHiddenBySensitiveOrg(db: DatabaseSync, recordId: string,
     if (hasDead) return false;
     const cat = normalizeSensitiveCategory(ev.sensitive_category);
     if (ev.organization_id && cat && hiddenCats.has(cat) && hasLiving) {
+      if (cat === 'party' && isElectionPartyRec) continue;
       hasHiddenLivingSensEv = true;
     }
   }
@@ -655,7 +676,11 @@ function isOrganizationVisible(
   if (srcIds.length > 0) {
     const ph = srcIds.map(() => '?').join(',');
     const pubSrcs = db.prepare(`SELECT id FROM records WHERE id IN (${ph}) AND COALESCE(private, 0) = 0`).all(...srcIds) as Array<{ id: string }>;
-    if (pubSrcs.some((s) => !isRecordHiddenBySensitiveOrg(db, String(s.id), cfg))) return true;
+    const isPartySourceHidden = (sid: string) =>
+      sensCat === 'party' && hiddenCats.has('party')
+      && recordElectionParty(db, sid) !== null
+      && !isElectionPartyVisibleForRecord(db, sid, cfg);
+    if (pubSrcs.some((s) => !isRecordHiddenBySensitiveOrg(db, String(s.id), cfg) && !isPartySourceHidden(String(s.id)))) return true;
   }
   const hasAnyLink = Boolean(db.prepare(`
     SELECT 1 FROM events e WHERE e.organization_id = ? AND e.status <> 'superseded' LIMIT 1
@@ -1899,8 +1924,10 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
     const evRecMap = new Map<string, Array<{ id: string; title: string; summary: string; date_text: string; href: string }>>();
     if (evIdsAddr.length > 0) {
       const phE = evIdsAddr.map(() => '?').join(',');
+      const hasRecExAddr = hasRecordExtraJsonColumn(db);
       const erows = db.prepare(`
-        SELECT DISTINCT ee.event_id, r.id, r.title, r.summary, r.date_text
+        SELECT DISTINCT ee.event_id, r.id, r.title, r.summary, r.date_text,
+               ${hasRecExAddr ? 'r.extra_json' : "'{}'"} AS rec_extra_json
         FROM event_evidence ee
         JOIN records r ON r.id = ee.record_id
         WHERE ee.event_id IN (${phE}) AND ee.record_id IS NOT NULL
@@ -1911,10 +1938,11 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
         if (isRecordHiddenBySensitiveOrg(db, rid, cfg)) continue;
         const list = evRecMap.get(eid) ?? [];
         if (!list.some((x) => x.id === rid)) {
+          const fmt = formatRecordTitleAndSummary(db, rid, String(er.title || rid), String(er.summary || ''), cfg, String(er.rec_extra_json || '{}'));
           list.push({
             id: rid,
-            title: String(er.title || rid),
-            summary: String(er.summary || ''),
+            title: fmt.title,
+            summary: fmt.summary,
             date_text: String(er.date_text || ''),
             href: `${cfg.url_policy.record_prefix}${rid}/`,
           });
@@ -2070,7 +2098,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
     const housePeopleRaw = (hasOrgsPlace
       ? db.prepare(`
         SELECT DISTINCT ae.address_id, p.id, p.full_name, pc.birth_year, pc.is_living,
-               e.organization_id, ${hasSensPlace ? 'o.sensitive_category' : "''"} AS org_sensitive_category
+               e.id AS event_id, e.organization_id, ${hasSensPlace ? 'o.sensitive_category' : "''"} AS org_sensitive_category
         FROM addresses a
         JOIN address_events ae ON ae.address_id = a.id
         JOIN events e ON e.id = ae.event_id AND e.status <> 'superseded'
@@ -2083,7 +2111,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
       `).all(placeId)
       : db.prepare(`
         SELECT DISTINCT ae.address_id, p.id, p.full_name, pc.birth_year, pc.is_living,
-               NULL AS organization_id, '' AS org_sensitive_category
+               e.id AS event_id, NULL AS organization_id, '' AS org_sensitive_category
         FROM addresses a
         JOIN address_events ae ON ae.address_id = a.id
         JOIN events e ON e.id = ae.event_id AND e.status <> 'superseded'
@@ -2471,7 +2499,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       const eid = String(e.id);
       const rawOid = e.organization_id && !strippedPartyOrgEvIds.has(eid) ? String(e.organization_id) : null;
       const keepOid = rawOid && visibleOrgIdsOnRec.has(rawOid) ? rawOid : null;
-      const evDetail = electionParty && showElectionParty && String(e.kind) === 'membership'
+      const evDetail = electionParty && showElectionParty && !strippedPartyOrgEvIds.has(eid) && String(e.kind) === 'membership'
         ? formatElectionPartyEventDetail(String(e.detail || ''), electionParty)
         : String(e.detail || '');
       return {
@@ -2846,18 +2874,23 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
     const sources: Array<{ id: string; title: string; summary: string; date_iso: string | null; date_text: string; href: string }> = [];
     if (srcIds.length > 0) {
       const phS = srcIds.map(() => '?').join(',');
+      const hasRecExOrg = hasRecordExtraJsonColumn(db);
       const sRows = db.prepare(`
-        SELECT id, title, summary, date_iso, date_text, private
+        SELECT id, title, summary, date_iso, date_text, private,
+               ${hasRecExOrg ? 'extra_json' : "'{}'"} AS rec_extra_json
         FROM records WHERE id IN (${phS})
         ORDER BY COALESCE(year, 9999), id
       `).all(...srcIds) as Array<Record<string, any>>;
       for (const s of sRows) {
         const sid = String(s.id);
         if ((hideLiving && Number(s.private)) || isRecordHiddenBySensitiveOrg(db, sid, cfg)) continue;
+        const epSrc = extractElectionParty(parseJson<Record<string, any>>(s.rec_extra_json, {}));
+        const epSrcVis = epSrc ? isElectionPartyVisibleForRecord(db, sid, cfg) : true;
+        if (orgSensCat === 'party' && hiddenCats.has('party') && epSrc && !epSrcVis) continue;
         sources.push({
           id: sid,
-          title: String(s.title || sid),
-          summary: String(s.summary || ''),
+          title: epSrc && epSrcVis ? formatElectionPartyTitle(String(s.title || sid), epSrc) : String(s.title || sid),
+          summary: epSrc && epSrcVis ? formatElectionPartySummary(String(s.summary || ''), epSrc) : String(s.summary || ''),
           date_iso: s.date_iso ? String(s.date_iso) : null,
           date_text: String(s.date_text || ''),
           href: `${cfg.url_policy.record_prefix}${sid}/`,
@@ -3045,14 +3078,15 @@ export function listVisibleRecordsForPage(dbPath?: string) {
     return rows
       .filter((r) => !isRecordHiddenBySensitiveOrg(db, String(r.id), cfg))
       .map((r) => {
-        const rid = String(r.id);
-        const ep = extractElectionParty(parseJson<Record<string, any>>(r.rec_extra_json, {}));
+        const { rec_extra_json, ...rest } = r;
+        const rid = String(rest.id);
+        const ep = extractElectionParty(parseJson<Record<string, any>>(rec_extra_json, {}));
         const showEp = Boolean(ep) && isElectionPartyVisibleForRecord(db, rid, cfg);
-        if (!ep || !showEp) return r;
+        if (!ep || !showEp) return rest;
         return {
-          ...r,
-          title: formatElectionPartyTitle(String(r.title || rid), ep),
-          summary: formatElectionPartySummary(String(r.summary || ''), ep),
+          ...rest,
+          title: formatElectionPartyTitle(String(rest.title || rid), ep),
+          summary: formatElectionPartySummary(String(rest.summary || ''), ep),
         };
       });
   }, dbPath);
@@ -3130,8 +3164,11 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
         }
       } else if (et === 'record') {
         if (isRecordHiddenBySensitiveOrg(db, eid, cfg)) continue;
-        const rec = db.prepare('SELECT title FROM records WHERE id = ?').get(eid) as { title?: string } | undefined;
-        if (rec?.title) displayTitle = rec.title;
+        const hasRecExFts = hasRecordExtraJsonColumn(db);
+        const rec = db.prepare(`SELECT title, ${hasRecExFts ? 'extra_json' : "'{}'"} AS rec_extra_json FROM records WHERE id = ?`).get(eid) as { title?: string; rec_extra_json?: string } | undefined;
+        if (rec?.title) {
+          displayTitle = formatRecordTitleAndSummary(db, eid, rec.title, '', cfg, rec.rec_extra_json ?? '{}').title;
+        }
         url = `${cfg.url_policy.record_prefix}${eid}/`;
       } else if (et === 'organization') {
         if (!orgsEnabled) continue;
