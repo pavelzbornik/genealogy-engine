@@ -23,8 +23,8 @@
     .small { font-size: 0.88rem; margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--line); }
     a { color: var(--accent); text-underline-offset: 2px; }
     a:focus-visible { outline: 2px solid #efb45f; outline-offset: 2px; border-radius: 2px; }
-    .invalid, .is-invalid .plain { display: none; }
-    .is-invalid .invalid { display: block; }
+    .invalid, .nocookie, .is-invalid .plain, .is-nocookie .plain { display: none; }
+    .is-invalid .invalid, .is-nocookie .nocookie { display: block; }
   </style>
 </head>
 <body>
@@ -33,19 +33,26 @@
     <p>{{INTRO}}</p>
     <div class="plain">
       <p class="how">{{HOW}}</p>
+      <p>{{PER_BROWSER}}</p>
       <p class="small">{{HINT}}</p>
     </div>
     <div class="invalid">
       <div class="err" role="alert"><strong>{{INVALID}}</strong> {{INVALID_WHY}}</div>
       <p class="small">{{HINT}}</p>
     </div>
+    <div class="nocookie">
+      <div class="err" role="alert"><strong>{{NO_COOKIE}}</strong> {{NO_COOKIE_WHY}}</div>
+      <p class="small">{{HINT}}</p>
+    </div>
   </main>
   <script>
-    // The gate serves this page instead of the site, also for an invalid /?k=… link; the key then leaves the address.
+    // The gate serves this page instead of the site, also for an invalid /?k=… link and, marked _gate, after a valid
+    // link whose cookie the browser did not keep. Both parameters then leave the address.
     var q = new URLSearchParams(location.search);
-    if (q.has('k')) {
-      document.querySelector('main').classList.add('is-invalid');
+    if (q.has('k') || q.has('_gate')) {
+      document.querySelector('main').classList.add(q.has('k') ? 'is-invalid' : 'is-nocookie');
       q.delete('k');
+      q.delete('_gate');
       history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : ''));
     }
   </script>
