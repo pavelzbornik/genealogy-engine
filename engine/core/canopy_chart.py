@@ -1060,7 +1060,7 @@ def _render_preview(con: sqlite3.Connection, out_path: str, person: str, partner
         return {"html": path, "pdf": None}
 
     report_organic(con, opening, "canopy", audience, report, name_living, write,
-                   [w for s, _ in sheets for w in s.descendants.withheld_people])
+                   [w for pair in sheets for s in pair if s is not None for w in s.descendants.withheld_people])
     opening.names = own
     report.update(_facts(opening))
     if name_living:                         # whoever opens the file sees every depth

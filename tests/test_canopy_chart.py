@@ -225,7 +225,8 @@ def test_repeated_ancestors_are_not_drawn_stronger(wide):
 
 
 def family(tmp_path, people, marriages):
-    """A small workspace. `people` maps a name to its sex and birth year, `marriages` lists (man, woman, children)."""
+    """A small workspace. `people` maps a name to its sex and birth year, `marriages` lists (man, woman, children).
+    Whoever was born from 1960 on is living."""
     from engine.core.db import connect_db, default_db_path
     from engine.core.import_gedcom import import_gedcom_to_workspace
     from engine.core.scaffold import init_workspace
@@ -235,7 +236,8 @@ def family(tmp_path, people, marriages):
     for name, (sex, born) in people.items():
         given, _, surname = name.rpartition(" ")
         lines += [f"0 {ids[name]} INDI", f"1 NAME {given} /{surname}/", f"1 SEX {sex}"]
-        lines += ["1 BIRT", f"2 DATE {born}", "1 DEAT", f"2 DATE {born + 60}"] if born else ["1 DEAT Y"]
+        lines += ["1 BIRT", f"2 DATE {born}", *(["1 DEAT", f"2 DATE {born + 60}"] if born < 1960 else [])] \
+            if born else ["1 DEAT Y"]
         lines += [f"1 FAMS @F{i}@" for i, m in enumerate(marriages, 1) if name in m[:2]]
         lines += [f"1 FAMC @F{i}@" for i, m in enumerate(marriages, 1) if name in m[2]]
     for i, (man, woman, children) in enumerate(marriages, 1):
@@ -350,24 +352,48 @@ def test_withheld_people_are_in_neither_the_list_nor_the_panel_of_a_private_char
     assert not any("vivante" in t for t in texts if t.startswith("génération"))
 
 
-def test_the_preview_counts_and_checks_everybody_at_every_depth(fr, tmp_path, monkeypatch):
-    """The check of a shared preview knows the people withheld at every depth, not only at the one it opens with."""
-    from engine.core import chart_plate
+def test_the_check_of_a_preview_knows_who_is_withheld_on_every_sheet(tmp_path, monkeypatch):
+    """First cousins on A4: only the sheet without the panel has room for the grandchildren, one with a living wife."""
+    from engine.core import canopy_chart, chart_plate
 
-    seen = []
-    real = chart_plate.clearance_check
-    monkeypatch.setattr(chart_plate, "clearance_check", lambda people, *a: seen.append(len(people)) or real(people, *a))
-    kw = dict(kind="couple", person=fr[2], variant="canopy", layout="a0", descendants=3, audience="shared")
-    render_chart(fr[1], fr[0], str(tmp_path / "p.html"), preview=True, **kw)
-    preview = seen.pop()
-    for depth in (3, 4):
-        render_chart(fr[1], fr[0], str(tmp_path / "o.html"), generations=depth, **kw)
-        assert seen.pop() <= preview
+    people = {"Paul Lind": ("M", 1905), "Anne Berg": ("F", 1907), "Karl Lind": ("M", 1875), "Mina Falk": ("F", 1877),
+              "Emil Berg": ("M", 1874), "Rosa Lind": ("F", 1878), "Otto Lind": ("M", 1845), "Ida Dorn": ("F", 1847)}
+    marriages = [("Paul Lind", "Anne Berg", []), ("Karl Lind", "Mina Falk", ["Paul Lind"]),
+                 ("Emil Berg", "Rosa Lind", ["Anne Berg"]), ("Otto Lind", "Ida Dorn", ["Karl Lind", "Rosa Lind"])]
+    for i in range(3):
+        child, spouse, below = f"Hugo{i} Lind", f"Vera{i} Sund", [f"Tim{i}{n} Lind" for n in range(6)]
+        people.update({child: ("M", 1930 + i), spouse: ("F", 1932), **{k: ("M", 1956) for k in below}})
+        marriages[0][2].append(child)
+        marriages.append((child, spouse, below))
+    people["Lena Sund"] = ("F", 1961)
+    marriages.append(("Tim00 Lind", "Lena Sund", []))
+    con, ids = family(tmp_path, people, marriages)
+    checked, sheets = [], []
+    real_check, real_layout = chart_plate.clearance_check, canopy_chart.layout_canopy
+    monkeypatch.setattr(chart_plate, "clearance_check",
+                        lambda withheld, *a: checked.append({p["id"] for p in withheld}) or real_check(withheld, *a))
+    monkeypatch.setattr(canopy_chart, "layout_canopy", lambda *a, **k: sheets.append(real_layout(*a, **k)) or sheets[-1])
+    render_chart(con, tmp_path, str(tmp_path / "p.html"), kind="couple", person=ids["Paul Lind"],
+                 partner=ids["Anne Berg"], variant="canopy", layout="page", descendants=2, audience="shared", preview=True)
+    con.close()
+    withheld = [{p["id"] for p in s.descendants.withheld_people} for s in sheets]
+    assert len(sheets) == 2 and not withheld[0] and withheld[1]     # the case this test is about
+    assert withheld[1] <= checked[0]
 
 
-def test_a_number_without_years_has_no_stray_dot(fr):
-    for sheet in (layout_canopy(fr[1], fr[2], layout="a0", descendants=3, name_living=True),):
-        assert not any(t.text.startswith("·") or t.text.startswith(" ·") for t in sheet.pages[0].texts)
+def test_a_number_without_years_has_no_stray_dot(tmp_path):
+    """Two grandchildren without dates marry each other, so their children carry numbers."""
+    people = {"Paul Lind": ("M", 1800), "Anne Berg": ("F", 1802), "Hugo Lind": ("M", 1830), "Vera Sund": ("F", 1831),
+              "Rosa Lind": ("F", 1832), "Emil Falk": ("M", 1829), "Tim Lind": ("M", None), "Ada Falk": ("F", None),
+              "Nils Lind": ("M", 1885)}
+    con, ids = family(tmp_path, people, [
+        ("Paul Lind", "Anne Berg", ["Hugo Lind", "Rosa Lind"]), ("Hugo Lind", "Vera Sund", ["Tim Lind"]),
+        ("Emil Falk", "Rosa Lind", ["Ada Falk"]), ("Tim Lind", "Ada Falk", ["Nils Lind"])])
+    sheet = layout_canopy(con, ids["Paul Lind"], ids["Anne Berg"], layout="a0", descendants=3)
+    con.close()
+    texts = [t.text for t in sheet.pages[0].texts]
+    assert any(re.fullmatch(r"1\.1\.1", t) for t in texts), texts
+    assert not any(t.strip().startswith("\u00b7") for t in texts)
 
 
 # Options and preview ---------------------------------------------------------------------------------------------
