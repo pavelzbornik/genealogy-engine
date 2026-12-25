@@ -70,6 +70,7 @@ test('an older set stays up after ordinary edits and hides when something it sho
     'personal edition switched off': [false, `UPDATE _meta SET value='{"living_policy":{"show_on_web":false}}'`],
     'living policy removed': [false, `UPDATE _meta SET value='{}'`],
     'sensitive orgs relaxed from default hide to show': [true, `UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"hide"}}}'`],
+    'sensitive orgs party relaxed from default hide to show': [true, `UPDATE _meta SET value='{"living_policy":{"show_on_web":true,"sensitive_organizations":{"health":"show","religion":"show","union":"show","party":"show"}}}'`],
   };
   for (const [name, [shown, sql]] of Object.entries(cases)) {
     const path = join(root, 'test.sqlite');

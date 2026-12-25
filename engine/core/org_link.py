@@ -203,7 +203,7 @@ def _classify_ref_kind(raw_kind: str, official_name: str = "") -> Tuple[str, str
     if _ELECTION_KIND_RE.search(folded):
         return "skip", "election_or_candidacy"
     if folded in ("political_party", "party") or _POLITICAL_KIND_RE.search(folded):
-        return "skip", "political_party"
+        return "ok", "political_party"
     if folded in ORGANIZATION_KINDS:
         return "ok", folded
     if folded in _KIND_ALIASES:
@@ -348,61 +348,6 @@ def _load_refs(refs_path: str) -> List[Tuple[str, Dict[str, Any]]]:
     raise ValueError(f"Expected JSON object or list in {refs_path}")
 
 
-def _compute_living_map(store: CanonicalStore, ev_shards: Dict[str, Dict[str, Any]]) -> Dict[str, bool]:
-    """Compute living status directly from canonical persons + events using the engine's unified rule."""
-    proj = read_json(store.project_path, {})
-    living_policy = proj.get("living_policy") if isinstance(proj, dict) else {}
-    presumed_dead_years = 100
-    if isinstance(living_policy, dict) and living_policy.get("presumed_dead_after_years") is not None:
-        try:
-            presumed_dead_years = int(living_policy["presumed_dead_after_years"])
-        except (TypeError, ValueError):
-            presumed_dead_years = 100
-    cutoff_year = datetime.date.today().year - presumed_dead_years
-
-    has_death: Set[str] = set()
-    birth_years: Dict[str, List[int]] = defaultdict(list)
-    for data in ev_shards.values():
-        for ev in data.values():
-            if not isinstance(ev, dict) or ev.get("status") == "superseded":
-                continue
-            ekind = ev.get("kind")
-            if ekind not in ("birth", "baptism", "death", "burial"):
-                continue
-            d = ev.get("date")
-            yr: Optional[int] = None
-            if isinstance(d, dict):
-                if isinstance(d.get("year"), int):
-                    yr = d["year"]
-                elif isinstance(d.get("iso"), str) and len(d["iso"]) >= 4 and d["iso"][:4].isdigit():
-                    yr = int(d["iso"][:4])
-            for part in ev.get("participants") or []:
-                if not isinstance(part, dict) or part.get("role") != "principal" or not part.get("person_id"):
-                    continue
-                pid = str(part["person_id"])
-                if ekind in ("death", "burial") and ev.get("status") == "accepted":
-                    has_death.add(pid)
-                elif ekind in ("birth", "baptism") and yr is not None:
-                    birth_years[pid].append(yr)
-
-    living: Dict[str, bool] = {}
-    for pfile in sorted(glob.glob(os.path.join(store.data_dir, "persons", "*.json"))):
-        pdata = read_json(pfile, {})
-        if not isinstance(pdata, dict):
-            continue
-        for pid, p in pdata.items():
-            if not isinstance(p, dict):
-                continue
-            ov = p.get("living_override")
-            if ov is not None:
-                living[pid] = bool(ov)
-            elif pid in has_death:
-                living[pid] = False
-            else:
-                living[pid] = any(y > cutoff_year for y in birth_years.get(pid, ()))
-    return living
-
-
 def _write_orgs_first_with_rollback(changes: Dict[str, Any], org_path: str) -> None:
     """Write organizations.json before referencing event shards, restoring prior bytes on failure."""
     ordered = sorted(changes.keys(), key=lambda p: (p != org_path, p))
@@ -435,9 +380,14 @@ def _write_orgs_first_with_rollback(changes: Dict[str, Any], org_path: str) -> N
         raise
 
 
-def _default_event_kind_for_org(org_kind: str) -> str:
+def _default_event_kind_for_org(org_kind: str, role: str = "") -> str:
     if org_kind == "military_unit":
         return "military"
+    if org_kind == "political_party":
+        role_f = _fold_ascii(role)
+        if any(tok in role_f for tok in ("darce", "donor", "donateur")):
+            return "other"
+        return "membership"
     if org_kind in ("municipality", "association", "owners_association", "cooperative"):
         return "membership"
     return "occupation"
@@ -508,8 +458,6 @@ def link_open_data_organizations(
                         if isinstance(part, dict) and part.get("person_id"):
                             linked_person_orgs.add((str(part["person_id"]), oid))
 
-        living_map = _compute_living_map(store, ev_shards)
-
         # Index existing orgs by (scheme, code) and by normalized military_unit name
         org_by_identifier: Dict[Tuple[str, str], str] = {}
         org_by_mil_key: Dict[str, str] = {}
@@ -546,15 +494,7 @@ def link_open_data_organizations(
 
             status, mapped_kind = _classify_ref_kind(raw_kind, raw_name)
             if status == "skip":
-                if mapped_kind == "political_party":
-                    skipped["sensitive_living"] += 1
-                    sensitive_living_details.append({
-                        "record_id": rid,
-                        "org_name": raw_name,
-                        "category": "political_party",
-                    })
-                else:
-                    skipped[mapped_kind] += 1
+                skipped[mapped_kind] += 1
                 continue
 
             kind = mapped_kind
@@ -696,64 +636,18 @@ def link_open_data_organizations(
                 (ep, eid) for (ep, eid) in ev_locs
                 if ev_shards[ep][eid].get("kind") in _LINKABLE_EVENT_KINDS
             ]
+            if not linkable_locs and spec["kind"] == "political_party":
+                linkable_locs = [
+                    (ep, eid) for (ep, eid) in ev_locs
+                    if ev_shards[ep][eid].get("kind") == "other"
+                ]
             if linkable_locs:
                 pass1.append((rid, spec, role, from_val, to_val, linkable_locs))
             else:
                 pass2.append((rid, spec, role, from_val, to_val, ev_locs))
 
-        def _is_blocked_for_participants(spec: Dict[str, Any], person_ids: Iterable[str], rid: str) -> bool:
-            cats: List[str] = []
-            c_spec = sensitive_organization_category(
-                spec["name"],
-                f"{spec.get('raw_summary', spec['summary'])} {spec.get('raw_kind', '')}".strip(),
-                spec["kind"],
-            )
-            if c_spec is not None:
-                cats.append(c_spec)
-            existing_oid = _find_existing_org(spec)
-            if existing_oid and isinstance(orgs.get(existing_oid), dict):
-                ex = orgs[existing_oid]
-                c_ex = sensitive_organization_category(
-                    str(ex.get("name") or ""),
-                    str(ex.get("summary") or ""),
-                    str(ex.get("kind") or ""),
-                    ex.get("former_names") or (),
-                )
-                if c_ex is not None:
-                    cats.append(c_ex)
-            planned_oid = key_to_org_id.get(spec["lookup_key"])
-            if planned_oid is None:
-                for scheme, code in spec["identifiers"].items():
-                    if (scheme, code) in planned_by_identifier:
-                        planned_oid = planned_by_identifier[(scheme, code)]
-                        break
-            if planned_oid and isinstance(new_org_entries.get(planned_oid), dict):
-                pl = new_org_entries[planned_oid]
-                c_pl = sensitive_organization_category(
-                    str(pl.get("name") or ""),
-                    str(pl.get("summary") or ""),
-                    str(pl.get("kind") or ""),
-                    pl.get("former_names") or (),
-                )
-                if c_pl is not None:
-                    cats.append(c_pl)
-            if "political_party" in cats:
-                skipped["sensitive_living"] += 1
-                sensitive_living_details.append({"record_id": rid, "org_name": spec["name"], "category": "political_party"})
-                return True
-            return False
-
-        # Pass 1: patch existing occupation / military / membership events
+        # Pass 1: patch existing occupation / military / membership (or political-party 'other') events
         for rid, spec, role, _from_val, to_val, locs in pass1:
-            pids_all = [
-                str(p["person_id"])
-                for (ep, eid) in locs
-                for p in (ev_shards[ep][eid].get("participants") or [])
-                if isinstance(p, dict) and p.get("person_id")
-            ]
-            if _is_blocked_for_participants(spec, pids_all, rid):
-                continue
-
             p_to = _parse_iso_parts(to_val)
             ref_end_year = p_to[1] if p_to is not None else None
 
@@ -823,8 +717,6 @@ def link_open_data_organizations(
             if not principals:
                 skipped["no_principal_on_record"] += 1
                 continue
-            if _is_blocked_for_participants(spec, principals, rid):
-                continue
 
             best_conf = min(confs_found, key=lambda c: _CONF_RANK.get(c, 99)) if confs_found else "prob"
             oid, is_new = _get_or_plan_org(spec)
@@ -837,7 +729,7 @@ def link_open_data_organizations(
                     reused_org_ids.add(oid)
                 continue
 
-            ev_kind = _default_event_kind_for_org(spec["kind"])
+            ev_kind = _default_event_kind_for_org(spec["kind"], role)
             ev_date = _parse_date_obj(from_val, to_val, fallback_date=fallback_date)
             for pid in unlinked_principals:
                 base_eid = f"ev_orglink_{rid}"
@@ -881,7 +773,7 @@ def link_open_data_organizations(
                 "name": entry["name"],
                 "kind": entry["kind"],
                 "identifiers": entry.get("identifiers", {}),
-                "url": derive_register_url(entry.get("identifiers")),
+                "url": derive_register_url(entry.get("identifiers"), kind=str(entry.get("kind") or "")),
                 "seat_place_id": entry.get("seat_place_id"),
                 "people_count": len(org_people.get(oid, ())),
             })

@@ -1135,16 +1135,6 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
                 orgs = read_json(store.organizations_path(), {})
                 if org_id not in orgs:
                     raise ValueError("Unknown organization: " + org_id)
-                from .organizations import sensitive_organization_category
-                org_row = orgs[org_id]
-                cat = sensitive_organization_category(
-                    org_row.get("name", ""),
-                    org_row.get("summary", ""),
-                    org_row.get("kind", ""),
-                    org_row.get("former_names") or (),
-                )
-                if cat == "political_party":
-                    raise ValueError(f"Organization {org_id} is a political party and cannot be linked")
         events[event_id] = ev
         changed = sorted(k for k in changes if (k in old) != (k in ev) or old.get(k) != ev.get(k))
         result = {"id": event_id, "file": os.path.relpath(path, root).replace(os.sep, "/"),

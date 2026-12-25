@@ -455,15 +455,15 @@ def test_org_link_edge_cases_stale_db_dates_admin_code_reuse_and_conflicts(tmp_p
     }, ensure_ascii=False), encoding="utf-8")
 
     res = link_open_data_organizations(str(root), str(refs_path), siren_map_path=str(siren_map_path), apply=True)
-    # 1. Political party skipped even for deceased; living trade union and reused org are tagged & linked (not blocked)
-    assert res["skipped"]["sensitive_living"] == 1
+    # 1. Political party, trade union, and reused sensitive org are tagged & linked (governed by living_policy)
+    assert res["skipped"].get("sensitive_living", 0) == 0
     assert res["skipped"]["conflict_other_org"] == 1
     orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
-    # Commune de Saint-Loup + Cross Border s.r.o. + Syndicat Général created; Never Created Corp and Parti politique NOT created
-    assert res["organizations_created"] == 3
+    # Commune de Saint-Loup + Cross Border s.r.o. + Syndicat Général + Parti politique local created; Never Created Corp NOT created
+    assert res["organizations_created"] == 4
     assert not any("Never Created" in o["name"] for o in orgs.values())
     assert any("Syndicat" in o["name"] and o.get("sensitive_category") == "union" for o in orgs.values())
-    assert not any("Parti politique" in o["name"] for o in orgs.values())
+    assert any("Parti politique" in o["name"] and o.get("sensitive_category") == "party" for o in orgs.values())
     # 2. admin_code disambiguated Saint-Loup homonym cleanly
     sl_org = next(o for o in orgs.values() if o["name"] == "Commune de Saint-Loup")
     assert sl_org["seat_place_id"] == "pl_saint_loup_a"
@@ -561,15 +561,17 @@ def test_org_link_czech_legal_forms_private_records_and_elections(tmp_path: Path
     }, ensure_ascii=False), encoding="utf-8")
 
     res = link_open_data_organizations(str(root), str(refs_path), apply=True)
-    # Dotted Czech suffixes under 'organizace' classify cleanly; trade unions & health orgs are tagged & linked (only political party skipped)
-    assert res["counts_by_kind"] == {"association": 4, "company": 3, "cooperative": 1, "owners_association": 1, "school": 1}
+    # Dotted Czech suffixes under 'organizace' classify cleanly; political party, trade unions & health orgs are tagged & linked
+    assert res["counts_by_kind"] == {"association": 4, "company": 3, "cooperative": 1, "owners_association": 1, "political_party": 1, "school": 1}
     assert res["skipped"]["sole_trader"] == 1
     assert res["skipped"]["election_or_candidacy"] == 1
     assert res["skipped"]["private_record"] == 4
-    # Political party legal form remains skipped; living union & long-tail health are tagged
-    assert res["skipped"]["sensitive_living"] == 1
+    assert res["skipped"].get("sensitive_living", 0) == 0
     orgs = json.loads((root / "data" / "organizations.json").read_text("utf-8"))
-    assert len(orgs) == 10
+    assert len(orgs) == 11
+    party_org = next(o for o in orgs.values() if o["name"] == "Místní hnutí")
+    assert party_org["kind"] == "political_party"
+    assert party_org.get("sensitive_category") == "party"
     assert all(o["seat_place_id"] == "pl_lipa" for o in orgs.values())
     sro_org = next(o for o in orgs.values() if o["name"] == "Lípa Strojírna s.r.o.")
     assert sro_org["summary"] == "Mgr. Jan Novák založil strojírenský závod v obci Lípa"

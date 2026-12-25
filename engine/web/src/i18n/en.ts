@@ -91,6 +91,7 @@ export const en: Dictionary = {
     parish: 'Parish office',
     municipality: 'Municipality',
     estate: 'Estate',
+    political_party: 'Political party',
     other: 'Organisation',
   },
   roles: {

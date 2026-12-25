@@ -1059,7 +1059,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
             name = str(org.get("name") or oid)
             slug = str(org.get("slug") or organization_slug(oid))
             identifiers = org.get("identifiers") if isinstance(org.get("identifiers"), dict) else {}
-            url = str(org.get("url") or derive_register_url(identifiers) or "")
+            url = str(org.get("url") or derive_register_url(identifiers, kind=str(org.get("kind") or "")) or "")
             former_names = org.get("former_names") if isinstance(org.get("former_names"), list) else []
             sources = org.get("sources") if isinstance(org.get("sources"), list) else []
             summary = str(org.get("summary") or "")

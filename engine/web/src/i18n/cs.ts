@@ -91,6 +91,7 @@ export const cs: Dictionary = {
     parish: 'Farní úřad',
     municipality: 'Obecní úřad',
     estate: 'Velkostatek / panství',
+    political_party: 'Politická strana / hnutí',
     other: 'Organizace',
   },
   roles: {

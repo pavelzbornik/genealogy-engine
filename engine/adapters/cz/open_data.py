@@ -60,9 +60,8 @@ CZ_VOLUMES = {
         "id": "od_cz_udhpsh_2026",
         "archive": "Úřad pro dohled nad hospodařením politických stran a hnutí",
         "portal": "udh.gov.cz",
-        "title": "Veřejná evidence fyzických osob (ÚDHPSH)",
-        "url": "https://www.udh.gov.cz/",
-        "private": True,
+        "title": "Evidence dárců politických stran a hnutí (ÚDHPSH)",
+        "url": "",
     },
 }
 
@@ -356,24 +355,33 @@ def _build_cz_entry(
     years_lbl = _format_cz_years(date_from or record_date, date_to)
     org_clean = str(organization_name or "").strip()
 
-    # Keep UDHPSH neutralized/private (party stays hidden). For health/religion/union, tag rather than neutralize:
-    # site-level `living_policy.sensitive_organizations` decides display. Political parties stay un-neutralized
-    # so the validator rejects them with 'forbidden_political_party'.
-    is_sensitive_udhpsh = dataset == "udhpsh"
-    if is_sensitive_udhpsh:
-        private = True
-    sens_cat = ""
-    if org_clean:
+    # Tag sensitive categories (health, religion, union, party) rather than neutralizing:
+    # site-level `living_policy.sensitive_organizations` decides display.
+    if dataset == "udhpsh" and not organization_kind:
+        organization_kind = "political_party"
+    sens_cat = "party" if dataset == "udhpsh" else ""
+    if not sens_cat and (org_clean or organization_kind):
         sens_cat = normalize_sensitive_category(
             sensitive_organization_category(org_clean, activity, str(organization_kind or ""))
         )
 
-    if is_sensitive_udhpsh:
-        title = f"Údaj z veřejné evidence ({years_lbl})" if years_lbl else "Údaj z veřejné evidence"
-        summary = f"Veřejná evidence uvádí osobu {full_name}" + (f" (obec {municipality})" if municipality else "") + "."
-        url = ""
-        org_clean = ""
-        ico = None
+    if dataset == "udhpsh":
+        role_txt = role or "dárce"
+        if role_txt.strip().lower() == "donor":
+            role_txt = "dárce"
+        role = role_txt
+        title = (
+            f"{full_name}, {role_txt} – {org_clean}" + (f" ({years_lbl})" if years_lbl else "")
+            if org_clean
+            else (f"{full_name}, {role_txt}" + (f" ({years_lbl})" if years_lbl else ""))
+        )
+        summary = (
+            f"Evidence dárců politických stran a hnutí (ÚDHPSH) uvádí osobu {full_name} jako dárce"
+            + (f" subjektu {org_clean}" if org_clean else "")
+            + (f" (obec {municipality})" if municipality else "")
+            + (f" ({years_lbl})" if years_lbl else "")
+            + "."
+        )
     elif dataset == "volby":
         role_txt = role or "kandidát"
         title = ", ".join(p for p in (full_name, role_txt, municipality, years_lbl) if p)
@@ -479,10 +487,11 @@ def _read_jsonl_fixture(path: Path, dataset: str, wanted_variants: Set[str]) -> 
                 or bool(_CZ_SOLE_TRADER_LEGAL_RE.search(str(raw.get("organization_kind") or "")))
             )
             url = str(raw.get("url") or "").strip()
+            raw_org_kind = str(raw.get("organization_kind") or "").strip()
             if not url and ico:
                 if dataset == "res" and is_sole:
                     url = f"https://ares.gov.cz/ekonomicke-subjekty?ico={ico}"
-                elif dataset in ("justice", "ares", "res"):
+                elif dataset in ("justice", "ares", "res") and raw_org_kind.lower() != "political_party":
                     url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY"
             out.append(_build_cz_entry(
                 dataset=dataset,
@@ -896,36 +905,41 @@ def _search_cz_duckdb_udhpsh(db_path: Path, wanted_variants: Set[str]) -> List[D
     con = duckdb.connect(str(db_path), read_only=True)
     out: List[Dict[str, Any]] = []
     try:
-        # Strictly omit castka (money), ico_prijemce, nazev_prijemce (party name)
+        # Strictly omit castka (money); party visibility is governed by living_policy.sensitive_organizations.party
         like_clauses = " OR ".join("lower(strip_accents(coalesce(jmeno_prijmeni, ''))) LIKE ?" for _ in wanted_variants)
         params = [f"%{v}%" for v in sorted(wanted_variants)]
         sql = f"""
-            SELECT rok, datum, jmeno_prijmeni, datum_narozeni, adresa_mesto
+            SELECT rok, ico_prijemce, nazev_prijemce, datum, jmeno_prijmeni, datum_narozeni, adresa_mesto
             FROM udhpsh.penizefo
             WHERE jmeno_prijmeni IS NOT NULL AND ({like_clauses})
-            ORDER BY rok, datum, jmeno_prijmeni, datum_narozeni, adresa_mesto
+            ORDER BY rok, datum, jmeno_prijmeni, datum_narozeni, adresa_mesto, ico_prijemce
         """
         for row in con.execute(sql, params).fetchall():
-            rok, datum, jp, dob, mesto = row
+            rok, ico_raw, party_raw, datum, jp, dob, mesto = row
             given, surname = _split_cz_name(str(jp or ""))
             if not _match_surname_variants(surname, wanted_variants):
                 continue
             b_iso, b_year = _clean_date_iso(dob)
             rec_iso, _ = _clean_date_iso(datum or (str(rok) if rok else None))
+            ico_str = _format_ico(ico_raw)
+            party_name = str(party_raw or "").strip() or None
             out.append(_build_cz_entry(
                 dataset="udhpsh",
-                source_id=_stable_cz_id("cz_udhpsh", rok, rec_iso, jp, b_iso, mesto),
+                source_id=_stable_cz_id("cz_udhpsh", rok, rec_iso, jp, b_iso, mesto, ico_str or party_name or ""),
                 given_name=given,
                 surname=surname,
                 sex=_infer_sex(given, surname),
                 birth_date=b_iso,
                 birth_year=b_year,
                 municipality=_clean_municipality(mesto),
-                role="donor",
+                role="dárce",
                 event_kind="other",
                 record_date=rec_iso,
                 date_from=rec_iso,
-                private=True,
+                organization_name=party_name,
+                organization_kind="political_party",
+                ico=ico_str,
+                private=False,
             ))
     finally:
         con.close()

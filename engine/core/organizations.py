@@ -25,6 +25,7 @@ ORGANIZATION_KINDS = frozenset({
     "parish",
     "municipality",
     "estate",
+    "political_party",
     "other",
 })
 
@@ -159,11 +160,15 @@ def organization_slug(org_id: str) -> str:
     return s[4:] if s.startswith("org_") and len(s) > 4 else s
 
 
-def derive_register_url(identifiers: Optional[Dict[str, Any]]) -> str:
+def derive_register_url(identifiers: Optional[Dict[str, Any]], kind: str = "") -> str:
     """Derive official register URL from structured `identifiers` when no explicit URL is set."""
     if not isinstance(identifiers, dict):
         return ""
+    k = str(kind or "").strip().lower()
     for scheme, template in REGISTER_URL_TEMPLATES.items():
+        if scheme == "cz_ico" and k == "political_party":
+            # Czech political parties are not listed in the commercial register (or.justice.cz).
+            continue
         code = identifiers.get(scheme)
         if isinstance(code, str) and code.strip():
             encoded = urllib.parse.quote(code.strip(), safe="")
@@ -286,8 +291,6 @@ def validate_organization_entry(
     kind = "other" if raw_kind is None else raw_kind
     if not isinstance(kind, str):
         raise ValueError(f"Organization {org_id}.kind must be a string")
-    if kind == "political_party" or _POLITICAL_PARTY_RE.search(f"{name} {summary or ''}"):
-        raise ValueError(f"Political parties are forbidden as organization entries ({org_id})")
     if kind not in ORGANIZATION_KINDS:
         raise ValueError(f"Unknown organization kind '{kind}'. Choose from: {', '.join(sorted(ORGANIZATION_KINDS))}")
 
@@ -338,8 +341,6 @@ def validate_organization_entry(
         for idx, item in enumerate(former):
             if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
                 raise ValueError(f"Organization {org_id}.former_names[{idx}] requires a non-empty name")
-            if _POLITICAL_PARTY_RE.search(item["name"]):
-                raise ValueError(f"Political parties are forbidden in {org_id}.former_names[{idx}]")
             fy = _validate_year(item.get("from_year"), f"{org_id}.former_names[{idx}].from_year")
             ty = _validate_year(item.get("to_year"), f"{org_id}.former_names[{idx}].to_year")
             if fy is not None and ty is not None and ty < fy:
@@ -405,7 +406,7 @@ def _with_derived_url(org_id: str, entry: Dict[str, Any]) -> Dict[str, Any]:
     out.setdefault("id", org_id)
     out.setdefault("slug", organization_slug(org_id))
     if not out.get("url"):
-        derived = derive_register_url(out.get("identifiers"))
+        derived = derive_register_url(out.get("identifiers"), kind=str(out.get("kind") or ""))
         if derived:
             out["url"] = derived
     return out

@@ -157,7 +157,7 @@ def test_import_validator_edits_and_org_link_tag_instead_of_blocking(tmp_path: P
         ok, errs, _warns = validate_open_data_entry(ent, is_living=True, birth_date="1985-04-10")
         assert ok, f"Expected {expected_cat} to be tagged not blocked, got {errs}"
 
-    # 2. Political party remains blocked by validator, and UDHPSH remains private/neutralized
+    # 2. Political party and UDHPSH are allowed, tagged 'party' (not blocked or neutralized), governed by living_policy
     ent_party = _build_cz_entry(
         dataset="justice", source_id="cz_party",
         given_name="Petra", surname="Nováková", sex="F",
@@ -165,26 +165,49 @@ def test_import_validator_edits_and_org_link_tag_instead_of_blocking(tmp_path: P
         role="členka", event_kind="membership",
         record_date="2020-01-01", date_from="2020-01-01",
         organization_name="Politická strana Lípa", organization_kind="political_party",
-        ico="12345679", url="https://or.justice.cz/ias/ui/rejstrik-$firma?ico=12345679&jenPlatne=VSECHNY",
+        ico="12345679", url="",
     )
+    assert ent_party["private"] is False
+    assert ent_party.get("sensitive_category") == "party"
     ok_p, errs_p, _ = validate_open_data_entry(ent_party, is_living=True, birth_date="1985-04-10")
-    assert not ok_p and any(e.code == "forbidden_political_party" for e in errs_p)
+    assert ok_p, f"Expected political_party to be tagged not blocked, got {errs_p}"
 
     ent_udh = _build_cz_entry(
         dataset="udhpsh", source_id="cz_udh",
         given_name="Petra", surname="Nováková", sex="F",
         birth_date="1985-04-10", birth_year=1985, municipality="Lípa",
-        role="donor", event_kind="other", record_date="2021-01-01", date_from="2021-01-01",
+        role="dárce", event_kind="other", record_date="2021-01-01", date_from="2021-01-01",
+        organization_name="Občanské hnutí Lípa", organization_kind="political_party",
+        ico="12345680",
     )
-    assert ent_udh["private"] is True
+    assert ent_udh["private"] is False
+    assert ent_udh["sensitive_category"] == "party"
+    assert ent_udh["organization_name"] == "Občanské hnutí Lípa"
+    assert ent_udh["organization_kind"] == "political_party"
+    assert ent_udh["ico"] == "12345680"
     assert ent_udh["url"] == ""
+    assert "dárce" in ent_udh["title"].lower() and "dárce" in ent_udh["summary"].lower()
+    assert "člen" not in ent_udh["title"].lower() and "člen" not in ent_udh["summary"].lower()
+    ok_u, errs_u, _ = validate_open_data_entry(ent_udh, is_living=True, birth_date="1985-04-10")
+    assert ok_u, f"Expected UDHPSH donor entry to validate cleanly, got {errs_u}"
 
-    # 3. Core writer, edits, edit_organization, reasoner allow linking living people to health/religion/union
+    # Financial / money fields remain strictly rejected
+    bad_money = dict(ent_udh, castka=5000)
+    ok_m, errs_m, _ = validate_open_data_entry(bad_money, is_living=True, birth_date="1985-04-10")
+    assert not ok_m and any(e.code == "forbidden_field" for e in errs_m)
+
+    # Czech political party IČO must NOT derive a broken or.justice.cz URL
+    from engine.core.organizations import derive_register_url
+    assert derive_register_url({"cz_ico": "12345680"}, kind="political_party") == ""
+    assert "or.justice.cz" in derive_register_url({"cz_ico": "12345680"}, kind="company")
+
+    # 3. Core writer, edits, edit_organization, reasoner allow linking living people to health/religion/union/party
     ws = _make_ws(tmp_path, {"health": "hide", "religion": "hide", "union": "hide", "party": "hide"})
     sync_db(str(ws))
     add_organization(str(ws), "org_health", {"name": "Spolek pacientů Lípa, z.s.", "kind": "association", "identifiers": {"cz_ico": "11111111"}})
     add_organization(str(ws), "org_union", {"name": "Odborová organizace Lípa", "kind": "association", "identifiers": {"cz_ico": "22222222"}})
     add_organization(str(ws), "org_parish", {"name": "Farnost Lípa", "kind": "parish"})
+    add_organization(str(ws), "org_party", {"name": "Občanské hnutí Lípa", "kind": "political_party", "identifiers": {"cz_ico": "66666666"}})
     apply_record_bundle(
         str(ws),
         {
@@ -193,6 +216,18 @@ def test_import_validator_edits_and_org_link_tag_instead_of_blocking(tmp_path: P
                 "id": "ev_liv_health", "kind": "membership",
                 "date": {"iso": "2020-01-01", "year": 2020, "precision": "exact"},
                 "organization_id": "org_health", "organization_role": "členka",
+                "participants": [{"person_id": "I_LIV", "role": "principal"}],
+            }],
+        },
+    )
+    apply_record_bundle(
+        str(ws),
+        {
+            "record": {"id": "rec_liv_party", "volume_id": "vol_reg", "kind": "other", "title": "Petra Nováková, dárce – Občanské hnutí Lípa (2021)"},
+            "events": [{
+                "id": "ev_liv_party", "kind": "other",
+                "date": {"iso": "2021-01-01", "year": 2021, "precision": "exact"},
+                "organization_id": "org_party", "organization_role": "dárce",
                 "participants": [{"person_id": "I_LIV", "role": "principal"}],
             }],
         },
@@ -212,13 +247,14 @@ def test_import_validator_edits_and_org_link_tag_instead_of_blocking(tmp_path: P
     update_event(str(ws), "ev_liv_union", {"organization_id": "org_union", "organization_role": "členka výboru"})
     edit_organization(str(ws), "org_health", {"summary": "Pacientský spolek v Lípě."})
 
-    # SQLite stores sensitive_category on organizations
+    # SQLite stores sensitive_category on organizations and keeps political_party url empty (no broken or.justice.cz link)
     con = connect_db(default_db_path(str(ws)), read_only=True)
     try:
-        cats = {r["id"]: r["sensitive_category"] for r in con.execute("SELECT id, sensitive_category FROM organizations")}
-        assert cats["org_health"] == "health"
-        assert cats["org_union"] == "union"
-        assert cats["org_parish"] == "religion"
+        rows = {r["id"]: (r["sensitive_category"], r["url"]) for r in con.execute("SELECT id, sensitive_category, url FROM organizations")}
+        assert rows["org_health"][0] == "health"
+        assert rows["org_union"][0] == "union"
+        assert rows["org_parish"][0] == "religion"
+        assert rows["org_party"] == ("party", "")
     finally:
         con.close()
 
@@ -358,5 +394,70 @@ def test_visitor_fts_gedcom_and_book_guard_respect_sensitive_policy(tmp_path: Pa
     con = connect_db(default_db_path(str(ws)), read_only=True)
     try:
         assert guard_problem(con, str(ws), guard_show) is not None
+    finally:
+        con.close()
+
+    # Verify party category follows the exact same hide/show/book-guard rules
+    add_organization(str(ws), "org_liv_party", {"name": "Strana Obnova Lípa", "kind": "political_party", "identifiers": {"cz_ico": "77777777"}})
+    add_organization(str(ws), "org_dead_party", {"name": "Historická strana Sever", "kind": "political_party"})
+    apply_record_bundle(
+        str(ws),
+        {
+            "record": {"id": "rec_liv_p", "volume_id": "vol_reg", "kind": "other", "title": "Petra Nováková, dárce – Strana Obnova Lípa (2021)"},
+            "events": [{
+                "id": "ev_liv_p", "kind": "other",
+                "date": {"iso": "2021-01-01", "year": 2021, "precision": "exact"},
+                "organization_id": "org_liv_party", "organization_role": "dárce",
+                "participants": [{"person_id": "I_LIV", "role": "principal"}],
+            }],
+        },
+    )
+    apply_record_bundle(
+        str(ws),
+        {
+            "record": {"id": "rec_dead_p", "volume_id": "vol_reg", "kind": "membership", "title": "Jan Novák, Historická strana Sever"},
+            "events": [{
+                "id": "ev_dead_p", "kind": "membership",
+                "date": {"iso": "1925-01-01", "year": 1925, "precision": "exact"},
+                "organization_id": "org_dead_party", "organization_role": "člen",
+                "participants": [{"person_id": "I_DEAD", "role": "principal"}],
+            }],
+        },
+    )
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        fts_ids = {(r["entity_type"], r["entity_id"]) for r in con.execute("SELECT entity_type, entity_id FROM visitor_fts")}
+        assert ("organization", "org_liv_party") not in fts_ids
+        assert ("record", "rec_liv_p") not in fts_ids
+        assert ("organization", "org_dead_party") in fts_ids
+        assert ("record", "rec_dead_p") in fts_ids
+        ged_hide = export_gedcom(con, only_main_component=False, redact_living=False)
+        assert "Strana Obnova Lípa" not in ged_hide
+        assert "Historická strana Sever" in ged_hide
+        guard_party_hide = build_guard(con, str(ws), [])
+    finally:
+        con.close()
+
+    proj["living_policy"]["sensitive_organizations"]["party"] = "show"
+    (ws / "project.json").write_text(json.dumps(proj), encoding="utf-8")
+    sync_db(str(ws))
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        fts_ids = {(r["entity_type"], r["entity_id"]) for r in con.execute("SELECT entity_type, entity_id FROM visitor_fts")}
+        assert ("organization", "org_liv_party") in fts_ids
+        assert ("record", "rec_liv_p") in fts_ids
+        ged_show = export_gedcom(con, only_main_component=False, redact_living=False)
+        assert "Strana Obnova Lípa" in ged_show
+        assert guard_problem(con, str(ws), guard_party_hide) is None
+        guard_party_show = build_guard(con, str(ws), [])
+    finally:
+        con.close()
+
+    proj["living_policy"]["sensitive_organizations"]["party"] = "hide"
+    (ws / "project.json").write_text(json.dumps(proj), encoding="utf-8")
+    sync_db(str(ws))
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        assert guard_problem(con, str(ws), guard_party_show) is not None
     finally:
         con.close()

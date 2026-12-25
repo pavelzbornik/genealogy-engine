@@ -91,6 +91,7 @@ export const fr: Dictionary = {
     parish: 'Paroisse (administration)',
     municipality: 'Mairie / commune',
     estate: 'Domaine / seigneurie',
+    political_party: 'Parti politique',
     other: 'Organisation',
   },
   roles: {
