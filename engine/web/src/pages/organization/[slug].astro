@@ -185,7 +185,7 @@ const mapHouses = o.lat != null && o.lon != null
         {data.orgEvents.map((ev: any) => (
           <li>
             <span class="hl-dot" aria-hidden="true"></span>
-            <b class="hl-year">{ev.year && ev.year_end && ev.year !== ev.year_end ? `${ev.year}–${ev.year_end}` : (ev.year ?? '—')}</b>
+            <b class="hl-year">{ev.year && ev.year_end && ev.year !== ev.year_end ? `${ev.year}–${ev.year_end}` : (ev.year ?? (ev.year_end ? t.organization.untilYear.replace('{year}', String(ev.year_end)) : '—'))}</b>
             <div class="hl-body">
               <p>
                 <b>{t.eventKinds[ev.kind] ?? ev.kind}</b>

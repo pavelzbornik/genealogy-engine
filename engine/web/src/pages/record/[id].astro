@@ -3,7 +3,7 @@ import Base from '../../layouts/Base.astro';
 import { getProjectConfig, getRecordPage, listStaticSlugs } from '../../lib/db.ts';
 import { readingBadge } from '../../lib/readingBadge.ts';
 import { formatPersonEventDate, formatRecordDate, isDatabaseVolume } from '../../lib/personLabels.ts';
-import { formatIsoDate, getDictionary, getRoutes } from '../../i18n/index.ts';
+import { getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
   return listStaticSlugs().records.map((id) => ({ params: { id } }));

@@ -277,6 +277,16 @@ export function formatSirenNumber(raw: string): string {
   return String(raw || '').trim();
 }
 
+const RAW_ACTIVITY_CODE_RE = /^\d{2}\.?\d{2}[A-Z]?$/i;
+
+function isDisplayableTrade(raw: unknown): string | null {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  if (RAW_ACTIVITY_CODE_RE.test(s)) return null;
+  if (GENERIC_SOLE_TRADER_OCCS.has(foldName(s))) return null;
+  return s;
+}
+
 export function extractSoleTraderInfo(
   extra: Record<string, any> | null | undefined,
   events: Array<{ occupation?: string | null; participants?: Array<{ occupation?: string | null }> }> = [],
@@ -305,18 +315,14 @@ export function extractSoleTraderInfo(
     identifier_formatted = `IČO ${padded}`;
   }
 
-  let trade: string | null = null;
-  const explicitTrade = String(extra.trade || extra.activity || '').replace(/\s+/g, ' ').trim();
-  if (explicitTrade && !GENERIC_SOLE_TRADER_OCCS.has(foldName(explicitTrade))) {
-    trade = explicitTrade;
-  }
+  let trade: string | null = isDisplayableTrade(extra.trade) || isDisplayableTrade(extra.activity);
   if (!trade && typeof extra.role === 'string') {
     const roleClean = extra.role.replace(/\s+/g, ' ').trim();
-    const paren = /\(([^()]+)\)\s*$/.exec(roleClean);
-    if (paren && paren[1].trim() && !GENERIC_SOLE_TRADER_OCCS.has(foldName(paren[1]))) {
-      trade = paren[1].trim();
-    } else if (roleClean && !GENERIC_SOLE_TRADER_OCCS.has(foldName(roleClean))) {
-      trade = roleClean;
+    const paren = /^([^()]*)\(([^()]+)\)\s*$/.exec(roleClean);
+    if (paren) {
+      trade = isDisplayableTrade(paren[2]) || isDisplayableTrade(paren[1]);
+    } else {
+      trade = isDisplayableTrade(roleClean);
     }
   }
   if (!trade) {
@@ -326,9 +332,9 @@ export function extractSoleTraderInfo(
         ...(ev.participants ?? []).map((p) => p.occupation),
       ];
       for (const c of candidates) {
-        const s = String(c || '').replace(/\s+/g, ' ').trim();
-        if (s && !GENERIC_SOLE_TRADER_OCCS.has(foldName(s))) {
-          trade = s;
+        const hit = isDisplayableTrade(c);
+        if (hit) {
+          trade = hit;
           break;
         }
       }

@@ -1392,7 +1392,11 @@ def _build_batch_and_org_refs(
                 if e.get("ico"):
                     st_extra["ico"] = e["ico"]
                 if e.get("activity"):
-                    st_extra["trade"] = e["activity"]
+                    act_s = str(e["activity"]).strip()
+                    if re.fullmatch(r"\d{2}\.?\d{2}[A-Za-z]?", act_s):
+                        st_extra["ape_code"] = act_s
+                    else:
+                        st_extra["trade"] = act_s
                 if e.get("date_from"):
                     st_extra["from"] = e["date_from"]
                 if e.get("date_to"):

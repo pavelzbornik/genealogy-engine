@@ -350,7 +350,7 @@ function fmtAge(ageText: string | null | undefined): string {
       <ol class="timeline">
         {supersededEvents.map((ev: any) => (
           <li class="superseded">
-            <span>{formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—'} · {t.eventKinds[ev.kind] ?? ev.kind} · {ev.detail}</span>
+            <span>{formatEventDate(ev)} · {t.eventKinds[ev.kind] ?? ev.kind} · {ev.detail}</span>
           </li>
         ))}
       </ol>
@@ -364,7 +364,7 @@ function fmtAge(ageText: string | null | undefined): string {
         {linkedEvents.map((ev: any) => (
           <li>
             <div class="ev-head">
-              <span class="ev-date">{formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || '—'}</span>
+              <span class="ev-date">{formatEventDate(ev)}</span>
               <b>{t.eventKinds[ev.kind] ?? ev.kind}</b>
               {ev.principals.length > 0 && (
                 <span>

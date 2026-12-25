@@ -2555,6 +2555,16 @@ test('sole-trader record row (FR SIREN + CZ IČO from structured extra) and end-
     identifier_formatted: 'IČO 23000050',
   });
 
+  // Raw NAF/APE codes and generic parenthetical roles are NOT rendered as trade labels
+  assert.equal(
+    extractSoleTraderInfo({ sole_trader: true, siren: '770000123', trade: '10.71C' }, []).trade,
+    null,
+  );
+  assert.equal(
+    extractSoleTraderInfo({ ico: '23000050', kind: 'Podnikající fyzická osoba', role: 'živnostník (podnikatel)' }, []).trade,
+    null,
+  );
+
   // Full DB integration: record page exposes soleTrader (when no org) + event year_end; person page sorts & pins end-year-only event
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-sole-trader-'));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
