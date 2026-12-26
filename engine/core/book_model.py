@@ -27,6 +27,7 @@ from .book_reading import Reading, select_reading
 from .calendars import fold_ascii
 from .layout import find_media
 from .story_markdown import atx_heading, story_blocks
+from .year_text import life_years as life_text, year_text, year_word
 
 if TYPE_CHECKING:
     from .book_branches import BranchPage
@@ -266,6 +267,16 @@ def strings_for(locale: str) -> Dict[str, str]:
 
 def _fold(s: Any) -> str:
     return fold_ascii(str(s or "")).lower().strip()
+
+
+def _person_date(p: Dict[str, Any], kind: str, locale: str) -> str:
+    """The birth or death date of a person, with the word for a rough one: "asi 1786", "avant 03/1847"."""
+    precision, year = p.get(f"{kind}_precision"), p[f"{kind}_year"]
+    if precision == "range":
+        return year_text(year, precision, p.get(f"{kind}_year_end"), locale)
+    word = year_word(precision, locale)
+    date = _fmt_date(p[f"{kind}_date"], year, locale)
+    return f"{word}\u00a0{date}" if word and date else date
 
 
 def _fmt_date(date_iso: Optional[str], year: Optional[int], locale: str) -> str:
@@ -976,6 +987,7 @@ def build_book_model(
                pc.is_living, pc.derived_status,
                bp.country AS birth_country, bp.admin_code AS birth_admin,
                pc.birth_place_id, pc.death_place_id, pc.birth_year, pc.birth_date, bp.name AS birth_place,
+               pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end,
                pc.death_year, pc.death_date, dp.name AS death_place,
                pc.est_birth_min, pc.est_birth_max
         FROM persons p
@@ -1276,15 +1288,8 @@ def build_book_model(
         if p["withheld"]:
             return t["living_privacy"]
         # A constraint's lower bound is not an approximate year of birth.
-        b = p["birth_year"]
-        d = p["death_year"] or ""
-        if b and d:
-            return f"{b}–{d}"
-        if b:
-            return f"{t['born']}\u00a0{b}"
-        if d:
-            return f"{t['died']}\u00a0{d}"
-        return ""
+        birth, death = ((p[f"{k}_year"], p[f"{k}_precision"], p[f"{k}_year_end"]) for k in ("birth", "death"))
+        return life_text(birth, death, locale, t["born"], t["died"])
 
     def public_name(p: Dict[str, Any]) -> str:
         if p["withheld"]:
@@ -1733,8 +1738,8 @@ def build_book_model(
         p = persons[pid]
         anchor = f"p-{pid}"
         person_anchor_by_slug[p["slug"] or pid] = anchor
-        b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
-        d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
+        b_str = f"{t['born']}\u00a0{_person_date(p, 'birth', locale)} {p['birth_place'] or ''}".strip()
+        d_str = f"{t['died']}\u00a0{_person_date(p, 'death', locale)} {p['death_place'] or ''}".strip()
         vital_parts = []
         if p["birth_date"] or p["birth_year"] or p["birth_place"]:
             vital_parts.append(b_str)
@@ -1983,8 +1988,8 @@ def build_book_model(
                 ks = p.get("_all_kekules") or [int(p["primary_kekule"])]
                 aliases = ", ".join(f"{prefix} {k}" for k in ks[1:])
                 implex = f"(= {aliases})" if aliases else ""
-                b_str = f"{t['born']}\u00a0{_fmt_date(p['birth_date'], p['birth_year'], locale)} {p['birth_place'] or ''}".strip()
-                d_str = f"{t['died']}\u00a0{_fmt_date(p['death_date'], p['death_year'], locale)} {p['death_place'] or ''}".strip()
+                b_str = f"{t['born']}\u00a0{_person_date(p, 'birth', locale)} {p['birth_place'] or ''}".strip()
+                d_str = f"{t['died']}\u00a0{_person_date(p, 'death', locale)} {p['death_place'] or ''}".strip()
                 b_str = b_str.replace("\u00a0 ", "\u00a0")
                 d_str = d_str.replace("\u00a0 ", "\u00a0")
                 vparts = []
@@ -2396,7 +2401,7 @@ def build_book_model(
             p = persons[pid]
             label = _index_name(p) if p["full_name"] != t["unknown_name"] else ""
             if label:
-                yr = f" ({p['birth_year']})" if p["birth_year"] else ""
+                yr = f" ({year_text(p['birth_year'], p['birth_precision'], p['birth_year_end'], locale)})" if p["birth_year"] else ""
                 p_index_raw.append((_fold(label).lstrip("([? "), label + yr, entry.anchor_id))
             for pl in (p["birth_place"], p["death_place"]):
                 if pl and entry.anchor_id not in place_anchors[pl]:
