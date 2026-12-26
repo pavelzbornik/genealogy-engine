@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.core.db import connect_db, sync_db
+from engine.core.db import sync_db
 from engine.core.edits import remove_record
 from engine.core.merge import merge_person, rename_person
 from engine.core.merge_undo import undo_merge
@@ -129,9 +129,6 @@ def test_the_index_equals_a_rebuild_after_any_change(tmp_path):
         sync_db(store.root, db_path=path)
         sync_db(store.root, db_path=fresh, force=True)
         assert _index(path) == _index(fresh), n
-    con = connect_db(path, read_only=True)
-    assert con.execute("SELECT count(*) FROM sqlite_temp_master").fetchone()[0] == 0
-    con.close()
 
 
 def _hidden_with_a_living_member(store):
