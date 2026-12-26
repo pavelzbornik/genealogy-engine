@@ -252,10 +252,10 @@ def test_a_couple_reached_through_another_shared_couple_comes_last():
 
 def test_repeated_ancestors_are_not_drawn_stronger(wide):
     sheet = layout_canopy(wide[1], wide[2], layout="a0", generations=9, name_living=True)
-    by_group = {}
-    for curve, line in zip(sheet.canvas.got.curves, sheet.canvas.lines[-len(sheet.canvas.got.curves) - 1:]):
-        by_group.setdefault(curve.group, set()).add(line.color)
-    assert all(len(colors) == 1 for colors in by_group.values())
+    canvas = sheet.canvas
+    assert canvas.repeated
+    for curve, line in zip(canvas.got.curves, canvas.lines[-len(canvas.got.curves) - 1:]):
+        assert line.color == canvas.tint(curve.group, curve.child)      # the place alone decides
 
 
 def family(tmp_path, people, marriages):

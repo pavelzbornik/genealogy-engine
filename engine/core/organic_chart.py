@@ -23,6 +23,7 @@ from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, small_tree_warn
 from .chart_text import PT_MM, family_for, line_height_mm, width_mm
 from .couple_chart import (Card, ChartDoesNotFit, _hidden_events, _Tree, build_couple_chart, chart_strings,
                            children_label, privacy_notes, report_living)
+from .branch_tones import Tone, tones
 from .couple_layout import PAPER, Box, Line, Page, Sheet, _fonts
 from .couple_render import _mix
 from .descendant_layout import PlateChart, desc_strings
@@ -53,6 +54,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "time": "Distance from the centre is time, 50 years an arc.",
         "tree": "Distance from the centre is time, 50 years an arc.",
         "width": "Thicker branches carry more known ancestors.",
+        "surname": "The darkest branch hands down the surname.",
         "dashed": "Dashed: the link is only probable.",
         "open": "Open dot: shown elsewhere or not known.",
         "known_1": "{n} known ancestor", "known_2": "{n} known ancestors", "known_5": "{n} known ancestors",
@@ -70,6 +72,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "time": "Vzdálenost od středu je čas, oblouk po 50 letech.",
         "tree": "Vzdálenost od středu je čas, oblouk po 50 letech.",
         "width": "Silnější větev nese více známých předků.",
+        "surname": "Po nejtmavší větvi se dědí příjmení.",
         "dashed": "Čárkovaně: vazba je jen pravděpodobná.",
         "open": "Prázdná tečka: osoba zakreslená jinde nebo neznámá.",
         "known_1": "{n} známý předek", "known_2": "{n} známí předkové", "known_5": "{n} známých předků",
@@ -87,6 +90,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "time": "La distance au centre est le temps, un arc tous les 50 ans.",
         "tree": "La distance au centre est le temps, un arc tous les 50 ans.",
         "width": "Plus une branche est épaisse, plus elle porte d\u2019ancêtres connus.",
+        "surname": "La branche la plus foncée transmet le nom de famille.",
         "dashed": "En pointillé\u00a0: le lien est seulement probable.",
         "open": "Point vide\u00a0: personne figurant ailleurs ou inconnue.",
         "known_1": "{n} ancêtre connu", "known_2": "{n} ancêtres connus", "known_5": "{n} ancêtres connus",
@@ -299,6 +303,7 @@ class _Attempt:
         self.body = Box(plate.safe.x, top, plate.safe.w, bottom - top)
         self.small = fmt.min_pt * 1.1                   # years of the people in the centre
         self.sans = family_for(plate.fonts["sans"])
+        self.tones = tones((n.id for n in family.up.walk()), _COLORS)
         self.printed: List[DCard] = []                  # the partners named beside a descendant
         self.unnamed: List[str] = []
         self.spots = self.arrange()
@@ -333,7 +338,8 @@ class _Attempt:
             a, b = got.spots[self.family.up.id], got.spots[self.family.down.id]
             plate.lines.append(Line([a, b], _mix(_COLORS["line"], self.paper, _TINT), 3.2 * k / PT_MM))
         for c in got.curves:
-            plate.lines.append(Line(c.sample(28), _mix(_COLORS[c.group], self.paper, _TINT), c.width / PT_MM,
+            tone = self.tones.get(c.child) or Tone(_COLORS[c.group], _TINT)
+            plate.lines.append(Line(c.sample(28), _mix(tone.color, self.paper, tone.share), c.width / PT_MM,
                                     dash=(c.width + 1.6 * k, c.width * .4 + 1.8 * k) if c.dashed else None))
         centers = {c.node for c in self.family.centers}
         self.dots: List[branch_names.DotAt] = []
@@ -344,7 +350,7 @@ class _Attempt:
             x, y = got.spots[node.id]
             entry = self.family.entries.get(node.id)
             r = (3.0 if node.id in centers else 1.9 if node.gen <= 1 else 1.55 if node.gen == 2 else 1.2) * k
-            color = _COLORS[node.group]
+            color = self.tones[node.id].color if node.id in self.tones else _COLORS[node.group]
             plate.dots.append((x, y, r + .45 * k, "paper"))
             if entry is not None and entry.kind in ("unknown", "repeat"):
                 plate.dots += [(x, y, r, color if entry.kind == "repeat" else _UNKNOWN), (x, y, r * .6, "paper")]
@@ -390,7 +396,8 @@ class _Attempt:
             text = tuple(line[0] for line in found.lines)
             # The part of the text that is a name is darker than years and references.
             strong = 2 if len(text) > 1 and " ".join(text[:2]) == entry.name else 1
-            color = _mix(_COLORS[found.ask.group], "#000000", .55)
+            tone = self.tones.get(found.ask.id)
+            color = _mix(tone.color if tone else _COLORS[found.ask.group], "#000000", .55)
             for n, (line, x, y, bold) in enumerate(found.lines):
                 plate.add_text(line, x, y, "sans", found.size, color if n < strong else "ink-soft",
                                "bold" if bold else "regular").h = line_height_mm(found.size, 1.0)
@@ -720,8 +727,11 @@ class _Selection:
             build.drawn.add(pid or "")
         entries = build.entries
         people = [entries[n.id] for n in (below.walk() if below else ()) if n.id.startswith("d")]
+        caption = [s[self.shape], s["width"]]
+        if any(not t.surname for t in tones((n.id for n in root.walk()), _COLORS).values()):
+            caption.append(s["surname"])
         family = _Family(self.kind, root, below, entries, centers, build.lines, self.union(dchart), self.header(heads),
-                         f"{s[self.shape]} {s['width']}", self.surnames(dchart),
+                         " ".join(caption), self.surnames(dchart),
                          self.notes(shown, dchart if down else None, build, root, below), self.locale)
         if people:
             n = sum(e.kind != "repeat" for e in people)
