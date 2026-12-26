@@ -231,7 +231,7 @@ A private draft draws a withheld person as a grey dot without a name. In a share
 
 ### Canopy
 
-`--variant canopy` draws the couple chart for up to nine generations of ancestors. Names and years run along the branches, one step outwards per generation. The couple moves down as generations are added, so the ancestors get the room, and the descendants stand below in level rows. It prints as a poster, one A4 page or A3 to A0.
+`--variant canopy` draws the couple chart for up to nine generations of ancestors. Names and years run along the branches, one step outwards per generation. The couple moves down as generations are added, so the ancestors get the room, and the descendants stand below in level rows, each with their partner where there is room. It prints as a poster, one A4 page or A3 to A0.
 
 ```sh
 python -I -X utf8 -m engine --root ./tree export chart couple I12 --variant canopy --descendants 3 --layout a0 --preview -o preview.html

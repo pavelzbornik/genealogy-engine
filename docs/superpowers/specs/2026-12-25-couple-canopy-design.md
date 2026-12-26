@@ -36,7 +36,7 @@ Tier: low. The variant keeps the dots, colours, fonts and paper of the organic c
 
 ### The descendants
 
-One straight row per generation with level names, centred under the couple. A descendant with children has the name beside the dot, with the partner where there is room. The others have it below the dot.
+One straight row per generation with level names, centred under the couple. A descendant with children has the name beside the dot, with the partner where there is room. The others have it below the dot, with the partner underneath. When the row is too full for that, their partners are left out before any name gets smaller.
 
 ### Repeated ancestors
 
