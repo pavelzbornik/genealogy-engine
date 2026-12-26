@@ -231,7 +231,20 @@ uv run --script engine/web/scripts/publish-books.py /path/to/workspace --jobs 2
 
 The command uses the synchronized database. It produces PDFs and JPEG previews in the workspace work directory under `books/`. Run it again after sync or schedule it on a timer. It skips unchanged input. Use `--force` after replacing scans, changing fonts or updating the renderer. Keep the whole directory outside the web root and version control. Review stories and images before enabling downloads for an audience. Anyone with site access can save a copy.
 
-For basemaps the publisher requests the map bounds from ArcGIS. It draws names and pins locally.
+Each job prints both editions of one volume, because they share most of their pages. `--jobs 2` needs about 2 GB of memory for books of 200 pages.
+
+When something changed, the publisher works every volume out again from the current data, up to its finished HTML. It prints the volumes whose HTML or pictures differ and takes the others over from the set online. It takes nothing over, and prints every volume, when:
+
+- a person or record that the previous build knew was removed, merged away, or got another living state, privacy mark or restricted event;
+- `living_policy` changed in any way;
+- the engine's code, a Python package, a text library or a font changed, or the system can't tell (it needs Linux and `fc-list`);
+- `--force` is given.
+
+New people and records do not have this effect. They change a volume only through its text. The file `reuse.json` in the folder of a set holds the marks that this check compares. It names people by ID with their living state, so keep it as private as the database.
+
+The publisher lays a volume out in parts that start on a new page. The result is the same file that one WeasyPrint run would give. `engine/core/book_layout.py` also skips some of WeasyPrint's repeated work, for the one release named there. With another release it leaves that out and only takes longer. When you update WeasyPrint, compare a library printed by both releases before you change the number.
+
+For basemaps the publisher requests the map bounds from ArcGIS. It draws names and pins locally. It keeps the maps that the current set uses in `books/maps`.
 
 The publisher switches the catalog only after all volumes finish. A failed build leaves the previous set online. An edit during rendering does not fail the build: the finished set is checked against the current database by the guard below, and goes online only when it passes.
 

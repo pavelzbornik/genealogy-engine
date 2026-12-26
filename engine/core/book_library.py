@@ -12,6 +12,7 @@ from contextlib import closing, contextmanager
 from functools import cached_property, lru_cache
 import gc
 from hashlib import sha256
+import html
 from importlib import metadata
 import json
 import os
@@ -22,7 +23,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 import uuid
 
 from .db import connect_db
@@ -307,7 +308,10 @@ def _renderer():
 
 
 def _maker():
-    renderer = _renderer()
+    try:
+        renderer = _renderer()
+    except (OSError, subprocess.CalledProcessError):  # a font or library that is just being replaced, for example
+        return None
     return renderer and sha256(f"{_engine_code()}{renderer}{REGISTER_VERSION}".encode()).hexdigest()
 
 
@@ -317,12 +321,18 @@ def _content(path, *_state):
 
 
 def _book_key(markup, maker):
-    """Identifies a printed book. The paths of its pictures give way to what is in them."""
+    """Identifies a printed book, or None. The paths of its pictures give way to what is in them."""
     def picture(match):
-        path = unquote(urlsplit(match[0]).path)
+        path = html.unescape(match[1])
+        path = path if os.path.isfile(path) else unquote(path)
         state = os.stat(path)
         return "sha256:" + _content(path, state.st_mtime_ns, state.st_size, state.st_ino)
-    return sha256((maker + re.sub(r"file://[^\"')<>\s]+", picture, markup)).encode()).hexdigest()
+    try:
+        content = re.sub(r'(?<=")file://([^"]+)', picture, markup)
+    except OSError:
+        return None
+    # A picture that is named in another way would go unnoticed when it changes.
+    return None if "file://" in content else sha256((maker + content).encode()).hexdigest()
 
 
 def _reusable(output, old, maker, permissions):

@@ -144,6 +144,17 @@ def test_a_withdrawn_or_replaced_scan_prints_its_books_again(site):
     assert not any(b"rec_1750_bapt.jpg" in path.read_bytes() for path in folder.glob("*.pdf"))
 
 
+def test_a_book_key_follows_the_pictures_not_their_paths(tmp_path):
+    for folder, content in (("one", b"a"), ("two & 3", b"a"), ("four", b"b")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "x.jpg").write_bytes(content)
+    one, two, four = (library._book_key(f'<img src="file://{tmp_path}/{folder}/x.jpg"/>', "m")
+                      for folder in ("one", "two &amp; 3", "four"))
+    assert one == two != four
+    assert library._book_key(f'<img src="file://{tmp_path}/gone.jpg"/>', "m") is None
+    assert library._book_key(f"<i style='background:url(file://{tmp_path}/one/x.jpg)'></i>", "m") is None
+
+
 def test_force_reuses_nothing(site):
     build(site)
     assert build(site, force=True) == ALL

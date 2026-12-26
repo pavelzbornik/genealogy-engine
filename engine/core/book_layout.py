@@ -10,6 +10,7 @@ into the markup, and parts that two books share are laid out once. A book that c
 import contextlib
 import html
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -456,6 +457,7 @@ class BookLayout:
                 document, body = self._in_parts(markup, str(path))
             except _Whole:
                 self.whole += 1
+                print(f"{path.stem}: laid out in one piece, which takes longer", file=sys.stderr)
                 from .book_pdf import write_book_pdf
                 write_book_pdf(html_path, pdf_path)
                 return
