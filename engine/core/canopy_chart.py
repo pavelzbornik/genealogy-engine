@@ -17,7 +17,6 @@ import sqlite3
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
-from .book_model import strings_for
 from .book_themes import get_theme
 from .canopy_layout import arrange
 from .chart_plate import PLATE_FORMATS
@@ -285,7 +284,6 @@ class _Canvas:
                  theme: Optional[str], shrink: float, link_panel: bool):
         self.people, self.family, self.up, self.shrink = people, family, up, shrink
         self.s = strings(people.locale)
-        self.died = strings_for(people.locale)["died"]
         self.width, self.height, self.floor = paper(layout)
         self.k = min(self.width / 1189, self.height / 841)
         self.fonts = _fonts(theme)
