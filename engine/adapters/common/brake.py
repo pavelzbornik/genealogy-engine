@@ -36,7 +36,7 @@ Rules (per site, shared by all processes and projects on the machine, since they
     with a ticket (access.py) and the user's yes.
   - SOA Praha (soapraha.cz, eBadatelna) has banned the tool since 2 Nov 2026 (robots.txt): nothing by script, browser only.
   - ZA Opava (archives.cz) has refused scripts since 11/2026 (robots.txt, images 403/404): nothing by script, browser only.
-  - Matricula (matricula-online.eu): its terms prohibit automated retrieval; no scripts and no automated browser.
+  - Matricula (matricula-online.eu): its terms prohibit automated retrieval. Each tool needs the user's yes.
   - Czech National Library: public search on kramerius5.nkp.cz takes 1 request per 10 s. Signed-in reading on ndk.cz and
     digitalniknihovna.cz is manual only (the terms forbid machine extraction); no scripts and no automated browser.
   - NÖ Landesarchiv (noela.findbuch.net): robots.txt disallows the catalogue and scans; nothing by script, browser only.
@@ -411,8 +411,23 @@ def check_banned(host, url):
         if host == suffix or host.endswith("." + suffix):
             url_path = urlsplit(url).path if "://" in url else url.split("?")[0]
             if not allowed.match(url_path or "/"):
+                src = _sources.source_for(suffix)
+                if src and src.consent_per_tool and _script_allowed(suffix):
+                    return
                 print(f"brake: {message}", file=sys.stderr)
                 raise Stopped(EXIT_CODE)
+
+
+def _script_allowed(host):
+    root = os.path.realpath(os.getcwd())
+    if not layer_allow_for(host, "script", root) or stop_holds(host, "script"):
+        return False
+    try:
+        with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as settings:
+            project = json.load(settings)
+    except (OSError, ValueError):
+        return False
+    return isinstance(project, dict) and project.get("layer_consent") == "ask"
 
 
 @_old_kwargs(url_nebo_host="url_or_host", obrazek="image")
@@ -671,9 +686,9 @@ def list_robots_overrides(now=None):
 
 
 # --- access layers: the rungs an agent climbs on one site, each above the first opened only by the user ----------------
-LAYERS = ("reader", "robots", "trawl", "browser", "user")
+LAYERS = ("reader", "robots", "script", "trawl", "browser", "user")
 # reader and robots are one tool (the page reader); the ranks say what a stop holds, not which layer to try first
-LAYER_RANK = {"reader": 0, "robots": 0, "trawl": 1, "browser": 2, "user": 3}
+LAYER_RANK = {"reader": 0, "robots": 0, "script": 0, "trawl": 1, "browser": 2, "user": 3}
 LAYER_RESULTS = ("worked", "failed", "refused")
 LAYER_MEMORY = 24 * 3600   # how long a failed or refused result counts
 LAYER_WORKED_MEMORY = 30 * 86400   # how long a worked result counts when picking the layer to try
@@ -820,7 +835,7 @@ def set_layer_allow(host, rung, workspace, until, reason, source="dialog"):
         raise ValueError(f"the source of a yes is one of {', '.join(CONSENT_SOURCES)}")
     if rung == "robots":
         return set_robots_override(host, workspace, until, reason, source=source)
-    if rung not in ("trawl", "browser"):
+    if rung not in ("reader", "script", "trawl", "browser"):
         raise ValueError(f"the {rung} layer takes no allowance")
     site = _layer_key(host)
     path = _state_path(site)
@@ -862,7 +877,7 @@ def _live_layer_allows(st, now):
     """[(rung, workspace, allowance)] for the live, well-formed allowances in one brake record, robots included."""
     out = [("robots", w, o) for w, o in _live_robots_overrides(st, now)]
     for rung, per_ws in _dict(_dict(st).get("layer_allow")).items():
-        if rung in ("trawl", "browser"):
+        if rung in ("reader", "script", "trawl", "browser"):
             out.extend((rung, w, dict(a)) for w, a in _dict(per_ws).items() if _valid_gate_allow(a, now))
     return sorted(out, key=lambda x: (LAYERS.index(x[0]), x[1]))
 
@@ -1068,7 +1083,8 @@ def check_response(host, status, image, body=None, url_path=None):
         print(f"brake: HTTP 403 from {host}: the work is not publicly available (licence), this is not a block; "
               "not stopping the site. Non-public works can only be read in the library's reading room.", file=sys.stderr)
         return
-    if status in (429, 503) or (status == 403 and not image):
+    src = _sources.source_for(host)
+    if status in (429, 503) or (status == 403 and (not image or (src and src.consent_per_tool))):
         stop_site(host, f"HTTP {status}")
     pattern = BAN_TEXT.get(group_name)
     if pattern and body and pattern.search(body):

@@ -2,6 +2,15 @@
 
 Use the engine prefix for your workspace. Examples below show the installed CLI. Each command prints JSON. The new reports work offline and never send a request. Running the suggested `it rubrica` or `it inventory` command separately can download and cache archive files. Run `sync` first for reports that read the tree. Keep the output private.
 
+## Matricula consent
+
+Matricula's [terms](https://data.matricula-online.eu/de/nutzungsbedingungen/) prohibit automated retrieval of images and metadata. Explain this before asking the user which records to read, with which tool and for how long. Without consent, give the user the link for manual reading.
+
+1. Run `engine page layers matricula-online.eu` in the workspace root. Each tool needs its own permission. Choose `reader`, `trawl`, `browser` or `script`. A robots override is separate.
+2. Record an explicit yes with `engine page layers matricula-online.eu --allow <layer> --hours 2 --reason "<quoted answer>"`. Add `--source chat` for the user's own message in this conversation. Follow the [consent rules](../engine/skills/genealogy-core/trawl.md). Unattended runs cannot use an allowance.
+3. Check `engine page layers matricula-online.eu --check <layer>` before use. Browser scans also require [access tickets](../engine/skills/genealogy-core/tickets.md). For scripts run `python -I tools/matricula_img.py <book-url> info` or `python -I tools/matricula_img.py <book-url> <page> <output.jpg>` from the workspace root. Use public links only. Never copy session credentials.
+4. Stop on refusal and tell the user. Record results with `--note`. End permission early with `engine page layers matricula-online.eu --clear <layer>`.
+
 ## Find a collection
 
 ```sh
@@ -68,4 +77,4 @@ Book B p.7,residence,Vallombre,Dino,1905,East 3,smith,,
 
 Use birth, death, burial, notice, residence or directory. Leave dates blank when unknown or use YYYY, YYYY-MM or YYYY-MM-DD. Search returns original fields. Match checks given names and surnames including maiden names, then compares intervals and supporting details. A first given name can suffice for a tentative candidate. Missing details carry no weight. Check both record and candidate truncation flags. The default limit is 100. Repeat --person to narrow a match.
 
-For [Lehmann](https://www.digital.wienbibliothek.at/wbrobv/periodical/titleinfo/2316398), save the edition's plain OCR text. Use one entry per line and separate columns and pages with blank lines, tabs or form feeds. Repeated surname dashes inherit only within a run of parsed entries. OCR can lose boundaries. Confirm the printed entry and address. The adult directory check flags ages below 18 for review. A conflict stays visible. Supply Matricula references manually in line with [its terms](https://data.matricula-online.eu/de/nutzungsbedingungen/). No local index is retained.
+For [Lehmann](https://www.digital.wienbibliothek.at/wbrobv/periodical/titleinfo/2316398), save the edition's plain OCR text. Use one entry per line and separate columns and pages with blank lines, tabs or form feeds. Repeated surname dashes inherit only within a run of parsed entries. OCR can lose boundaries. Confirm the printed entry and address. The adult directory check flags ages below 18 for review. A conflict stays visible. See [Matricula consent](#matricula-consent) before using a tool. No local index is retained.

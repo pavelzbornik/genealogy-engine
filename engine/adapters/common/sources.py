@@ -74,6 +74,7 @@ class Source:
     # and keeps request_gap between scans, while the tiles of one scan follow at image_gap
     scan_start: Optional[re.Pattern[str]] = None
     automated_browser: bool = True   # False: no automated browser either (engine page read refuses the source)
+    consent_per_tool: bool = False
     note: str = ""
 
     @property
@@ -598,15 +599,19 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     ),
     Source(
         name="matricula",
-        automated_browser=False,
         hosts=("matricula-online.eu",),
+        consent_per_tool=True,
+        request_gap=10,
+        image_gap=10,
+        browser=BrowserPolicy(kind="download", batch_max=15, per_hour=120, batch_pause=120,
+                              item_gap=10, lease=900, needs_yes=True),
         script_paths=_NO_SCRIPTS,
         ban_message=(
-            "Matricula Online's terms of use prohibit automated retrieval of images and metadata, so neither scripts, "
-            "trawl nor an automated browser may read it. Have the user open the book in a normal browser and give you "
-            "the citation or a screenshot (archives-at). Do not work around this (another User-Agent, tool or headers)."
+            "Matricula Online's terms of use prohibit automated retrieval of images and metadata. Explain this "
+            "and ask the user before using each tool. Check script consent from the workspace root with "
+            "`engine page layers matricula-online.eu --check script` (archives-at)."
         ),
-        note="Matricula Online (church registers): user's browser only (terms prohibit automated retrieval).",
+        note="Matricula Online (church registers): the user decides separately for each tool.",
     ),
     Source(
         name="noela",
@@ -686,6 +691,8 @@ def access_policy(src: Source) -> Tuple[str, str]:
     """(key, short text) saying how an agent may read the source, from the fields the brake and page_reader enforce."""
     if not src.automated_browser:
         return "manual_only", "manual only (no scripts, no automated browser)"
+    if src.consent_per_tool:
+        return "consent_per_tool", "each tool needs the user's yes, browser batches also need a ticket"
     if src.own_route:
         return "browser_only", "browser only" + (", with a ticket" if src.browser is not None else "")
     if src.ban_message is None:
