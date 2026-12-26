@@ -525,7 +525,20 @@ _SOFT_STRICT_CHECK_OPS = _DEFERRED_OPS | frozenset({
     "record update",
     "person set-occupation",
 })
-_REFRESH_OPS = _SOFT_STRICT_CHECK_OPS | frozenset({"registry remove", "person set-recorded"})
+_REFRESH_OPS = _SOFT_STRICT_CHECK_OPS | frozenset({"registry remove", "person set-recorded", "organization merge",
+                                                   "organization remove"})
+# Steps that join only with each other. They validate every value they write, and no hard rule reads it (organizations
+# and the marks on a record), so a check after each of them finds nothing that the end of the run would miss.
+_FREE_NEW_OPS = frozenset({
+    "record reading",
+    "organization add",
+    "organization edit",
+    "organization merge",
+    "organization remove",
+})
+_FREE_OPS = _FREE_NEW_OPS | frozenset({"record boxes", "record cause", "record verify"})
+# Free steps that leave alone what `record reading` reads from the database: the events, for its warnings.
+_EVENT_NEUTRAL_OPS = _FREE_OPS - {"organization merge", "organization remove"}
 _DEFER_SYNC_OPS = _SOFT_STRICT_CHECK_OPS | _HARD_ONLY_CHECK_OPS | frozenset({
     "registry remove",
     "record boxes",
@@ -586,9 +599,18 @@ def _check_batch_reasoner(before: Dict[str, Any], after: Dict[str, Any], allow_s
 
 def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
              on_result: Callable[[int, Dict[str, Any]], None], defer_reasoner: bool = False,
-             rehearsal: bool = False, allow_soft: bool = False, batch_allow_soft: bool = False) -> bool:
+             rehearsal: bool = False, allow_soft: bool = False, batch_allow_soft: bool = False,
+             join_free: bool = True) -> bool:
+    """Run the steps in order. With `join_free` off, the `_FREE_NEW_OPS` sync and check one by one."""
     from .db import sync_db
 
+    deferred_ops = _DEFER_SYNC_OPS | _FREE_NEW_OPS if join_free else _DEFER_SYNC_OPS
+    if join_free and any(step["op"] == "record reading" for step in steps):
+        try:
+            sync_db(root, db_path=db_path)   # its warnings read the events from the database
+        except Exception:  # noqa: BLE001 – each step then syncs itself and reports the error
+            deferred_ops = _DEFER_SYNC_OPS
+    pending: set = set()
     dirty = False
     dirty_refresh = False
     dirty_last_idx = -1
@@ -611,6 +633,7 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
         run_needs_check = False
         run_strict_soft = False
         before_run_reasoner = None
+        pending.clear()
         if rehearsal:
             if on_failure:
                 return True
@@ -649,7 +672,7 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
                 on_result(n, outcome)
                 continue
 
-            if op not in _DEFER_SYNC_OPS:
+            if op not in deferred_ops:
                 if not flush():
                     return False
                 try:
@@ -663,6 +686,10 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
                 on_result(n, outcome)
                 continue
 
+            if ((op in _FREE_NEW_OPS and pending - _FREE_OPS) or (op not in _FREE_OPS and pending & _FREE_NEW_OPS)
+                    or (op == "record reading" and pending - _EVENT_NEUTRAL_OPS)):
+                if not flush():
+                    return False
             step_strict_soft = op in _SOFT_STRICT_CHECK_OPS and not (allow_soft or bool(step.get("allow_soft")))
             step_checked = op in _HARD_ONLY_CHECK_OPS or op in _SOFT_STRICT_CHECK_OPS
             # Keep checked runs separated from unchecked steps and from different soft-violation strictness
@@ -696,6 +723,7 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
                 return False
             dirty = True
             dirty_last_idx = n
+            pending.add(op)
             if op in _REFRESH_OPS:
                 dirty_refresh = True
             if step_checked:
@@ -743,21 +771,32 @@ def run_manifest(
     def record(n: int, outcome: Dict[str, Any]) -> None:
         report[n].update(outcome)
 
+    def rehearse(join_free: bool) -> bool:
+        for r in report:
+            r.update(status="not run")
+            for key in ("result", "warning", "error"):
+                r.pop(key, None)
+        with scratch_dir(BATCH_PREFIX) as scratch:
+            scratch_db = _scratch_copy(root, db_path, scratch)
+            before_reasoner = _reasoner_snapshot(scratch, scratch_db) if has_deferred else None
+            with without_stored_findings():
+                ok = _run_all(scratch, scratch_db, steps, "rehearsed", record,
+                              defer_reasoner=has_deferred, rehearsal=True, allow_soft=allow_soft,
+                              batch_allow_soft=batch_allow_soft, join_free=join_free)
+            if ok and has_deferred and before_reasoner is not None:
+                after_reasoner = _reasoner_snapshot(scratch, scratch_db)
+                err = _check_batch_reasoner(before_reasoner, after_reasoner, allow_soft=batch_allow_soft)
+                if err:
+                    last_deferred = max(i for i, s in enumerate(steps) if s["op"] in _DEFERRED_OPS)
+                    record(last_deferred, {"status": "failed", "error": err})
+                    ok = False
+        return ok
+
     sweep_stale()
-    with scratch_dir(BATCH_PREFIX) as scratch:
-        scratch_db = _scratch_copy(root, db_path, scratch)
-        before_reasoner = _reasoner_snapshot(scratch, scratch_db) if has_deferred else None
-        with without_stored_findings():
-            rehearsed = _run_all(scratch, scratch_db, steps, "rehearsed", record,
-                                 defer_reasoner=has_deferred, rehearsal=True, allow_soft=allow_soft,
-                                 batch_allow_soft=batch_allow_soft)
-        if rehearsed and has_deferred and before_reasoner is not None:
-            after_reasoner = _reasoner_snapshot(scratch, scratch_db)
-            err = _check_batch_reasoner(before_reasoner, after_reasoner, allow_soft=batch_allow_soft)
-            if err:
-                last_deferred = max(i for i, s in enumerate(steps) if s["op"] in _DEFERRED_OPS)
-                record(last_deferred, {"status": "failed", "error": err})
-                rehearsed = False
+    rehearsed = rehearse(join_free=True)
+    if not rehearsed and any(s["op"] in _FREE_NEW_OPS for s in steps):
+        # A joined run can only name its last step. Going one by one finds the step that failed.
+        rehearsed = rehearse(join_free=False)
     if not rehearsed:
         failed = next(r for r in report if r["status"] == "failed")
         return {"ok": False, "dry_run": dry_run, "steps": report,
