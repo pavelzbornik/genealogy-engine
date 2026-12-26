@@ -14,15 +14,15 @@ import tempfile
 from typing import List, Optional
 
 # Parts of a path, in lower case and with forward slashes, that only caches and temporary folders have.
-_TEMPORARY_PARTS = ("/.cache/", "/uv/cache/", "/appdata/local/temp/")
+_TEMPORARY_PARTS = ("/.cache/", "/library/caches/", "/uv/cache/", "/appdata/local/temp/")
 DRIVER_KINDS = ("json", "jsonl", "news")
 HOOK_MARKER = "# genealogy-engine-pre-commit"
 GUARD_HOOKS = ("prepare-commit-msg", "pre-rebase")
 
 
 def _temporary_roots() -> List[str]:
-    roots = [tempfile.gettempdir(), "/tmp", "/var/tmp", os.environ.get("UV_CACHE_DIR") or ""]
-    return [root for root in roots if root]
+    roots = [tempfile.gettempdir(), "/tmp", "/var/tmp", os.environ.get("UV_CACHE_DIR"), os.environ.get("XDG_CACHE_HOME")]
+    return [place for root in roots if root for place in dict.fromkeys((root, os.path.realpath(root)))]
 
 
 def _plain(path: str) -> str:
@@ -46,27 +46,40 @@ def is_lasting(path: str) -> bool:
     return not is_temporary(path) and not _in_environment(path)
 
 
-def _runs(path: str) -> bool:
+def _runs(path: str, needs_engine: bool = False) -> bool:
+    code = "import sys; sys.exit(sys.version_info < (3, 9))"
     try:
-        return subprocess.run([path, "-I", "-c", "import sys; sys.exit(sys.version_info < (3, 9))"],
+        return subprocess.run([path, "-I", "-c", f"import engine; {code}" if needs_engine else code],
                               capture_output=True, timeout=30).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
 
-def lasting_python() -> str:
+def _candidates() -> List[str]:
+    """The Pythons to choose from: those below this environment, then all on the PATH."""
+    base = sys.base_prefix
+    found = [getattr(sys, "_base_executable", None), sys.executable, os.path.join(base, "bin", "python3"),
+             os.path.join(base, "python.exe")]
+    # An active environment or a stub of the Windows Store may come first on the PATH and hide the system's Python.
+    found += [shutil.which(name, path=folder) for folder in os.environ.get("PATH", "").split(os.pathsep) if folder
+              for name in ("python3", "python")]
+    return list(dict.fromkeys(p for p in found if p and os.path.isfile(p)))
+
+
+def lasting_python(needs_engine: bool = False) -> str:
     """The Python below this environment, or the system's: the first that starts and stays.
 
     A Python that uv manages (in its data folder, not its cache) is the last choice. uv keeps it until it is uninstalled
-    or replaced by a newer patch release, so it lasts, but not as surely as the system's.
+    or replaced by a newer patch release, so it lasts, but not as surely as the system's. With `needs_engine`, only a
+    Python that has the engine installed counts.
     """
-    base = sys.base_prefix
-    found = [getattr(sys, "_base_executable", None), sys.executable, os.path.join(base, "bin", "python3"),
-             os.path.join(base, "python.exe"), *map(shutil.which, ("python3", "python"))]
-    paths = list(dict.fromkeys(p for p in found if p and os.path.isfile(p)))
-    for path in sorted(paths, key=lambda p: "/uv/python/" in _plain(p)):
-        if is_lasting(path) and _runs(path):
+    for path in sorted(_candidates(), key=lambda p: "/uv/python/" in _plain(p)):
+        if is_lasting(path) and _runs(path, needs_engine):
             return path
+    if needs_engine:
+        raise RuntimeError(
+            "Found no lasting Python that has the engine installed. Nothing was registered. Install the engine for the "
+            "system's Python, or run this command from a checkout of the engine.")
     raise RuntimeError(
         f"Found no lasting Python for Git. {sys.executable} is in a temporary place, a cache or a virtual environment, and "
         "Git could not start it once that is gone. Nothing was registered. Install Python on the system, or run the command "
@@ -85,10 +98,12 @@ def require_repository_top(root: str, command: str, subfolder: bool = False) -> 
 def launch_command(root: str, registered: str = "") -> str:
     """Shell command that starts this engine checkout for Git. The Python of a working `registered` command is kept."""
     current = _first_word(registered) if registered else ""
-    keep = current and os.path.isfile(current) and is_lasting(current) and _runs(current)
-    py = shlex.quote((current if keep else lasting_python()).replace("\\", "/"))
     cli = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cli.py")
-    if not os.path.isfile(cli):
+    installed = not os.path.isfile(cli)
+    keep = current and os.path.isfile(current) and is_lasting(current) and _runs(current, installed)
+    chosen = current if keep else lasting_python(needs_engine=True) if installed else lasting_python()
+    py = shlex.quote(chosen.replace("\\", "/"))
+    if installed:
         return f"{py} -I -X utf8 -m engine"
     top = _git(root, "rev-parse", "--show-toplevel") or root
     try:
@@ -140,12 +155,15 @@ def git_launch_findings(root: str) -> List[str]:
     for what, repair, commands in (("merge drivers", "merge-driver install", drivers),
                                    ("pre-commit hook", "hook install", [hook_command])):
         for path in dict.fromkeys(_first_word(command) for command in commands if command):
-            missing = not (os.path.isfile(path) or shutil.which(path))
-            if missing or not is_lasting(path) or not _runs(path):
-                state = ("does not exist" if missing else "is in a temporary place, a cache or a virtual environment"
-                         if not is_lasting(path) else "does not start")
+            place = path if os.path.isfile(path) else shutil.which(path)
+            if not place or not is_lasting(place) or not _runs(place):
+                state = ("does not exist" if not place else "is in a temporary place, a cache or a virtual environment"
+                         if not is_lasting(place) else "does not start")
                 out.append(f"Git's {what} start {path}, which {state}. Until this is repaired, don't merge or rebase. "
                            f"Repair it with the system's Python: python3 -I -X utf8 -m engine {repair}")
+    if any(driver and "git merge-file" not in driver for driver in drivers) and not any("merge drivers" in m for m in out):
+        out.append("Git's merge drivers were registered by an older engine. If one can't start, Git leaves only one side in "
+                   "the file. Register them again: python3 -I -X utf8 -m engine merge-driver install")
     if not any(drivers) and "merge=genealogy-" in _read_text(os.path.join(root, ".gitattributes")):
         out.append("Git's merge drivers are not registered in this clone, so Git merges data files line by line and leaves "
                    "conflict markers even in the logs. Register them: python3 -I -X utf8 -m engine merge-driver install")
@@ -158,17 +176,18 @@ def git_launch_findings(root: str) -> List[str]:
 
 def _first_word(command: str) -> str:
     try:
-        return shlex.split(command.split(" -I ")[0])[0]
+        return shlex.split(command)[0]
     except (ValueError, IndexError):
         return command.split(" ")[0]
 
 
 # Runs in the hooks. It must work without any Python, because a missing one is what it looks for. The registered
-# command begins with the quoted Python and " -I ", and Git itself hands the same text to a shell.
+# command begins with the quoted Python and " -I -X utf8 ". A driver without that is not the engine's.
 GUARD_SCRIPT = """\
 for kind in json jsonl news; do
   driver=$(git config --get "merge.genealogy-$kind.driver") || continue
-  eval "set -- ${driver%% -I *}"
+  case "$driver" in *" -I -X utf8 "*) ;; *) continue ;; esac
+  eval "set -- ${driver%% -I -X utf8 *}"
   if ! "$1" -I -c "" >/dev/null 2>&1; then
     echo "genealogy-engine: Git's merge driver can't start: $1" >&2
     echo "  A merge or rebase now would leave data files with only one side in them, so this stops here." >&2

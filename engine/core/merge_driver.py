@@ -405,11 +405,13 @@ def _git(root: str, *args: str) -> subprocess.CompletedProcess:
 DRIVER_CONFLICT = 3
 _FALLBACK = (
     "; r=$?; [ $r -eq 0 ] && exit 0; [ $r -eq 3 ] && exit 1; "
-    "grep -q '^<<<<<<< ' %A || { git merge-file -L ours -L base -L theirs %A %O %B && "
-    "{ echo '<<<<<<< genealogy-engine: the merge driver did not run; check this file and delete this line'; cat %A; } "
-    "> %A.new && mv %A.new %A; }; "
+    # 1 comes from a crash, or from an older engine that has written its own markers.
+    "m=1; [ $r -eq 1 ] && grep -q '^<<<<<<< ' %A || { git merge-file -L ours -L base -L theirs %A %O %B; m=$?; }; "
+    "[ $m -eq 0 ] && { echo '<<<<<<< genealogy-engine: the merge driver did not run; check this file and delete this line'; "
+    "cat %A; } > %A.new && mv %A.new %A; "
     "echo 'genealogy-engine: the merge driver did not run for' %P >&2; "
-    "echo '  The file holds both sides, unchecked. Do not add it as it is.' >&2; "
+    "if [ $m -gt 127 ]; then echo '  The file holds only one side, because Git could not merge it either.' >&2; "
+    "else echo '  The file holds both sides, unchecked. Do not add it as it is.' >&2; fi; "
     "echo '  Run git rebase --abort (or git merge --abort), then merge-driver install with the Python of the system,"
     " and try again.' >&2; exit 1"
 )

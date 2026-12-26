@@ -384,3 +384,111 @@ def test_findings_say_when_no_driver_is_registered(tmp_path):
     (repo / ".gitattributes").write_text("data/log/*.jsonl merge=genealogy-jsonl\n", encoding="utf-8")
     message, = git_launch_findings(str(repo))
     assert "not registered in this clone" in message and "merge-driver install" in message
+
+
+@needs_git
+def test_the_hooks_take_a_python_from_any_path_literally(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    python = _python(tmp_path / "O'Neil $HOME -I 1 $(touch ran) `touch ran`" / "python3")
+    monkeypatch.setattr(interpreter, "lasting_python", lambda: str(python))
+    install_merge_drivers(str(repo))
+    install_hook(str(repo))
+    assert git_launch_findings(str(repo)) == []
+    (repo / "a.txt").write_text("a", encoding="utf-8")
+    git(repo, "add", "-A")
+    result = subprocess.run(["git", "-C", str(repo), "commit", "-m", "x"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    python.unlink()
+    again = subprocess.run(["git", "-C", str(repo), "commit", "--allow-empty", "-m", "y"], capture_output=True, text=True)
+    assert again.returncode != 0 and str(python) in again.stderr
+    assert not list(tmp_path.rglob("ran"))
+
+
+@needs_git
+def test_the_hooks_run_no_driver_of_someone_else(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    monkeypatch.setattr(interpreter, "lasting_python", lambda: BASE)
+    install_hook(str(repo))
+    git(repo, "config", "merge.genealogy-json.driver", "true %O %A %B; touch ran")
+    result = subprocess.run(["git", "-C", str(repo), "commit", "--allow-empty", "-m", "x"], capture_output=True, text=True)
+    assert result.returncode == 0 and not (repo / "ran").exists(), result.stderr
+
+
+def test_an_environment_first_on_the_path_does_not_hide_the_systems_python(places, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(interpreter, "_temporary_roots", lambda: [str(places / "tmp")])
+    plain = interpreter._plain
+    monkeypatch.setattr(interpreter, "_plain", lambda path: plain(path).replace(plain(str(places)), "/box"))
+    environment = _python(places / "repo" / ".venv" / "bin" / "python3")
+    (places / "repo" / ".venv" / "pyvenv.cfg").write_text("", encoding="utf-8")
+    dead = places / "stub" / "python3"
+    dead.parent.mkdir()
+    dead.write_text("#!/bin/sh\nexit 9\n", encoding="utf-8")
+    dead.chmod(0o755)
+    managed = _python(places / "share" / "uv" / "python" / "cpython-3.13" / "bin" / "python3")
+    system = _python(places / "usr" / "bin" / "python3")
+    monkeypatch.setattr(interpreter.sys, "base_prefix", str(managed.parent.parent))
+    _running(monkeypatch, environment, managed)
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (environment.parent, dead.parent, system.parent))))
+    assert lasting_python() == str(system)
+
+
+@needs_git
+def test_an_installed_engine_registers_only_a_python_that_has_it(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    monkeypatch.setattr(interpreter, "__file__", str(tmp_path / "site" / "engine" / "core" / "interpreter.py"))
+    bare = _python(tmp_path / "bare" / "python3")
+    monkeypatch.setattr(interpreter, "_temporary_roots", lambda: [])
+    monkeypatch.setattr(interpreter, "_candidates", lambda: [str(bare)])
+    with pytest.raises(RuntimeError, match="engine"):
+        install_merge_drivers(str(repo))
+    assert git(repo, "config", "--default", "", "--get", "merge.genealogy-json.driver").strip() == ""
+    able = tmp_path / "able" / "python3"
+    able.parent.mkdir()
+    able.write_text(f'#!/bin/sh\nexec env PYTHONPATH="{ROOT}" "{BASE}" -c "import sys; exec(sys.argv[2])" "$2" "$3"\n', encoding="utf-8")
+    able.chmod(0o755)
+    monkeypatch.setattr(interpreter, "_candidates", lambda: [str(bare), str(able)])
+    assert interpreter.launch_command(str(repo)).endswith("-m engine") and "able" in interpreter.launch_command(str(repo))
+
+
+@needs_git
+def test_findings_know_a_driver_from_before_the_fallback_and_a_bare_name(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    python = _python(tmp_path / "py" / "python3")
+    monkeypatch.setattr(interpreter, "_temporary_roots", lambda: [])
+    for kind in ("json", "jsonl", "news"):
+        git(repo, "config", f"merge.genealogy-{kind}.driver", f"'{python}' -I -X utf8 cli.py merge-driver {kind} %O %A %B %P")
+    message, = git_launch_findings(str(repo))
+    assert "older" in message and "merge-driver install" in message
+    monkeypatch.setattr(interpreter, "_temporary_roots", lambda: [str(tmp_path / "py")])
+    monkeypatch.setenv("PATH", str(python.parent) + os.pathsep + os.environ["PATH"])
+    for kind in ("json", "jsonl", "news"):
+        git(repo, "config", f"merge.genealogy-{kind}.driver", f"python3 -I -X utf8 cli.py merge-driver {kind} %O %A %B %P")
+    assert any("temporary place" in message for message in git_launch_findings(str(repo)))
+
+
+def test_caches_of_other_systems_are_known(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    monkeypatch.setattr(interpreter.tempfile, "gettempdir", lambda: str(tmp_path / "link"))
+    for path in ("/Users/ada/Library/Caches/uv/x/bin/python3", str(tmp_path / "xdg" / "uv" / "python3"),
+                 str(tmp_path / "real" / "x" / "python3")):
+        assert interpreter.is_temporary(path), path
+
+
+@needs_git
+@pytest.mark.parametrize("extra,said", [("<<<<<<< quoted in a note", "holds both sides"), ("\0", "only one side")])
+def test_the_fallback_says_what_the_file_holds(tmp_path, monkeypatch, extra, said):
+    python = _python(tmp_path / "py" / "python3")
+    repo, file = _diverged(tmp_path, python, monkeypatch, dict(START, pl_a={"name": "from main"}),
+                           dict(START, pl_a={"name": "from thread"}))
+    git(repo, "checkout", "-q", "main")
+    with open(file, "a", encoding="utf-8", newline="\n") as f:
+        f.write(extra + "\n")
+    git(repo, "commit", "-qam", "odd line")
+    git(repo, "checkout", "-q", "thread")
+    python.unlink()
+    result = _rebase(repo)
+    assert result.returncode != 0 and said in result.stderr
+    assert said != "holds both sides" or {"from main", "from thread"} <= set(file.read_text(encoding="utf-8").split('"'))

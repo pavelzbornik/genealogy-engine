@@ -544,7 +544,7 @@ def _hook_script_content(command: str) -> str:
         "# Installed by `python -I -X utf8 -m engine hook install`\n"
         "set -e\n"
         + _SKIP.replace("{name}", "pre-commit") + GUARD_SCRIPT +
-        f"eval \"set -- {command.split(' -I ')[0]}\"\n"
+        f"set -- {command.split(' -I -X utf8 ')[0]}\n"   # quoted already
         'if ! "$1" -I -c "" >/dev/null 2>&1; then\n'
         '  echo "genealogy pre-commit: the hook can\'t start its Python: $1" >&2\n'
         '  echo "  Nothing was checked or committed. Repair it: python3 -I -X utf8 <engine>/cli.py hook install" >&2\n'
