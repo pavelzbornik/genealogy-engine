@@ -445,7 +445,7 @@ def test_an_installed_engine_registers_only_a_python_that_has_it(tmp_path, monke
     assert git(repo, "config", "--default", "", "--get", "merge.genealogy-json.driver").strip() == ""
     able = tmp_path / "able" / "python3"
     able.parent.mkdir()
-    able.write_text(f'#!/bin/sh\nexec env PYTHONPATH="{ROOT}" "{BASE}" -c "import sys; exec(sys.argv[2])" "$2" "$3"\n', encoding="utf-8")
+    able.write_text(f'#!/bin/sh\nfor code; do :; done\nexec env PYTHONPATH="{ROOT}" "{BASE}" -c "$code"\n', encoding="utf-8")
     able.chmod(0o755)
     monkeypatch.setattr(interpreter, "_candidates", lambda: [str(bare), str(able)])
     assert interpreter.launch_command(str(repo)).endswith("-m engine") and "able" in interpreter.launch_command(str(repo))
