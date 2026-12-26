@@ -12,6 +12,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.core.db import connect_db, sync_db
+from engine.core.edits import remove_record
+from engine.core.merge import merge_person, rename_person
+from engine.core.merge_undo import undo_merge
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 
 COLUMNS = "entity_type, entity_id, title, body, original, title_terms"
@@ -129,6 +132,96 @@ def test_the_index_equals_a_rebuild_after_any_change(tmp_path):
     con = connect_db(path, read_only=True)
     assert con.execute("SELECT count(*) FROM sqlite_temp_master").fetchone()[0] == 0
     con.close()
+
+
+def _hidden_with_a_living_member(store):
+    """rec_0 stands for a party membership of P0 alone, so it is shown only once P0 counts as dead."""
+    policy = {"show_on_web": True, "presumed_dead_after_years": 100, "sensitive_organizations": {"party": "hide"}}
+    store.save_project(dict(store.load_project(), living_policy=policy))
+    _edit(store.record_shard_path("vol"), lambda d: d["rec_0"].pop("extra"))
+
+
+def _shown(path, key="rec_0"):
+    return any(row[1] == key for row in _index(path))
+
+
+def _check(store, path):
+    sync_db(store.root, db_path=path)
+    fresh = path + ".fresh"
+    sync_db(store.root, db_path=fresh, force=True)
+    assert _index(path) == _index(fresh)
+    return _shown(path)
+
+
+def test_rows_follow_causes_outside_the_changed_file(tmp_path):
+    store = _workspace(tmp_path)
+    path = str(tmp_path / "live.sqlite")
+    _hidden_with_a_living_member(store)
+    events = store.event_shard_path({"volume_id": "vol"})
+    # P0 has no dates at all: the family decides.
+    _edit(events, lambda d: (d.pop("b0"), d["e0"].pop("date")))
+    assert _check(store, path)
+    link = {"id": "r1", "kind": "parent_child", "from_person_id": "P2", "to_person_id": "P0", "role": "mother",
+            "status": "accepted", "evidence": []}
+    links = store.relationship_shard_path("r1")
+    write_json_atomic(links, {"r1": link})   # the mother was born in 1990
+    assert not _check(store, path)
+    _edit(events, lambda d: d["b2"].update(date=_date(1700)))   # only the mother's birth changes
+    assert _check(store, path)
+    _edit(events, lambda d: d["b2"].update(date=_date(1990)))
+    assert not _check(store, path)
+    project = store.load_project()   # a shorter period moves the cutoff, as the calendar does
+    store.save_project(dict(project, living_policy=dict(project["living_policy"], presumed_dead_after_years=1)))
+    assert _check(store, path)
+    store.save_project(project)
+    assert not _check(store, path)
+
+
+def test_rows_follow_a_private_volume_merges_and_removals(tmp_path):
+    store = _workspace(tmp_path)
+    path = str(tmp_path / "live.sqlite")
+    _check(store, path)
+    assert _shown(path, "rec_1")
+    _edit(store.volumes_path(), lambda d: d["vol"].update(private=True))
+    _check(store, path)
+    assert not _shown(path, "rec_1")
+    _edit(store.volumes_path(), lambda d: d["vol"].pop("private"))
+    _check(store, path)
+    assert _shown(path, "rec_1")
+    merged = merge_person(store.root, "P1", "P3", "Same", db_path=path, allow_soft=True)
+    _check(store, path)
+    assert not _shown(path, "P3")
+    undo_merge(store.root, merged["merge_id"], db_path=path, allow_soft=True)
+    _check(store, path)
+    assert _shown(path, "P3")
+    rename_person(store.root, "P5", "Moss-5", db_path=path)
+    _check(store, path)
+    assert _shown(path, "Moss-5") and not _shown(path, "P5")
+    remove_record(store.root, "rec_7", cascade=True, keep_media=True, db_path=path)
+    _check(store, path)
+    assert not _shown(path, "rec_7")
+
+
+def test_a_damaged_index_and_one_of_another_engine_are_put_right(tmp_path):
+    store = _workspace(tmp_path)
+    path = str(tmp_path / "live.sqlite")
+    sync_db(store.root, db_path=path)
+    con = sqlite3.connect(path)
+    with con:
+        con.execute("INSERT INTO visitor_fts VALUES ('record', 'gone', 'Gone', 'secret', NULL, 'gone')")
+        con.execute("INSERT INTO visitor_fts SELECT * FROM visitor_fts WHERE entity_id = 'rec_4'")
+        con.execute("DELETE FROM visitor_fts WHERE entity_id = 'rec_2'")
+    con.close()
+    _edit(store.record_shard_path("vol"), lambda d: d["rec_5"].update(summary="New"))
+    _check(store, path)
+    assert not _shown(path, "gone") and _shown(path, "rec_2")
+    con = sqlite3.connect(path)
+    with con:
+        con.execute("UPDATE _meta SET value = '1.0.0' WHERE key = 'schema_version'")
+        con.execute("INSERT INTO visitor_fts VALUES ('record', 'gone', 'Gone', 'secret', NULL, 'gone')")
+    con.close()
+    _check(store, path)   # no file changed
+    assert not _shown(path, "gone")
 
 
 def test_a_failure_leaves_the_old_index(tmp_path, monkeypatch):
