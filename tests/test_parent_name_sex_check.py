@@ -163,7 +163,7 @@ def test_german_womens_names_read_as_female():
 
 def test_german_names_also_used_for_men_are_not_listed_as_female():
     female = json.loads((ROOT / "engine/ontology/coverage/de.json").read_text(encoding="utf-8"))["given_name_sex"]["female"]
-    assert not set(female) & {"christel", "friedel", "gustel", "inge", "helge", "gerd", "gert", "eike", "toni", "sepp"}
+    assert not set(female) & {"christel", "eleonor", "friedel", "gustel", "inge", "helge", "gerd", "gert", "eike", "toni", "sepp"}
     assert female == sorted(set(female))
 
 
