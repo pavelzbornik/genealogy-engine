@@ -27,20 +27,29 @@ class Restricted(NamedTuple):
     search_log: FrozenSet[str]
 
 
+def event_marks(extra: Optional[str]) -> Optional[FrozenSet[str]]:
+    """The restricted kinds of events in `extra_json`, with those that tell the same date, or None when unreadable."""
+    try:
+        found = json.loads(extra or "{}").get("restricted_events")
+    except (ValueError, AttributeError):
+        return None
+    if found is None:
+        return frozenset()
+    if not isinstance(found, list):
+        return None
+    return frozenset(kind for name in found for kind in _EVENTS_OF.get(str(name), (str(name),)))
+
+
 def _marks(con) -> Tuple[Set[str], Set[Tuple[str, str]]]:
     people = {r[0] for r in con.execute("SELECT id FROM persons WHERE privacy <> 'default' AND privacy <> ''")}
     kinds: Set[Tuple[str, str]] = set()
     for pid, extra in con.execute("SELECT id, extra_json FROM persons WHERE instr(extra_json, 'restricted_events') > 0"):
-        try:
-            found = json.loads(extra).get("restricted_events")
-            found = [] if found is None else found
-            if not isinstance(found, list):
-                raise ValueError
-        except (ValueError, AttributeError):
-            people.add(pid)  # unreadable: hide rather than show
-            continue
-        kinds.update((pid, kind) for name in found for kind in _EVENTS_OF.get(str(name), (str(name),)))
-    return people, {(pid, kind) for pid, kind in kinds if pid not in people}
+        found = event_marks(extra)
+        if found is None:
+            people.add(pid)  # hide rather than show
+        else:
+            kinds.update((pid, kind) for kind in found)  # also of someone hidden: a shared event stays restricted
+    return people, kinds
 
 
 def _ids(raw: Optional[str]) -> Set[str]:
@@ -110,19 +119,19 @@ def restricted_ids(con) -> Optional[Restricted]:
         "SELECT record_id FROM event_evidence WHERE event_id = ? AND record_id IS NOT NULL", (eid,))}
     named |= _cited(con, kinds)
     blank = {rid for rid in named if (con.execute("SELECT private FROM records WHERE id = ?", (rid,)).fetchone() or (0,))[0]}
-    records, gone = named - blank, events | only_theirs
+    records, gone = named - blank, events | only_theirs  # `named` holds the private ones too
 
     organizations = set()
     for oid, sources in con.execute("SELECT id, sources_json FROM organizations"):
         linked = con.execute("SELECT id, status FROM events WHERE organization_id = ?", (oid,)).fetchall()
         cited = _ids(sources)
-        if ((any(eid in gone for eid, _ in linked) or cited & records)
-                and not any(eid not in gone and status != "superseded" for eid, status in linked) and not cited - records):
+        if ((any(eid in gone for eid, _ in linked) or cited & named)
+                and not any(eid not in gone and status != "superseded" for eid, status in linked) and not cited - named):
             organizations.add(oid)
     items = {r[0] for r in con.execute("SELECT item_id, person_id FROM research_item_persons") if r[1] in people}
     log = {r[0] for r in con.execute("SELECT log_id, person_id FROM search_log_persons") if r[1] in people}
     called = _called(con, people)
     for lid, person_ids, record_ids, text in con.execute("SELECT id, person_ids_json, record_ids_json, text FROM search_log"):
-        if (called and called.search(text or "")) or _ids(person_ids) & people or _ids(record_ids) & records:
+        if (called and called.search(text or "")) or _ids(person_ids) & people or _ids(record_ids) & named:
             log.add(lid)
     return Restricted(*map(frozenset, (people, events, records, blank, organizations, items, log)))

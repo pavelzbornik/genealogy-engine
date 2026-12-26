@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDictionary } from '../i18n/index.ts';
-import { anyRestricted, isRestrictedId, restrictedMediaIds, withFilteredCopy } from './restricted.ts';
+import { anyRestricted, isRestrictedId, releaseCopy, restrictedMediaIds, withFilteredCopy } from './restricted.ts';
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
@@ -261,7 +261,11 @@ function openDb<T>(fn: (db: DatabaseSync) => T, dbPath: string | undefined, filt
   try {
     // One read transaction: the check for marks and all queries see the same state, even when a sync commits meanwhile.
     db.exec('BEGIN');
-    if (!filtered || !anyRestricted(db)) return fn(db);
+    if (!filtered) return fn(db);
+    if (!anyRestricted(db)) {
+      releaseCopy();
+      return fn(db);
+    }
     return withFilteredCopy(target, (copy) => getDictionary(getProjectConfigFromDb(copy).locale).bigFamily.privatePerson, fn);
   } finally {
     db.close();

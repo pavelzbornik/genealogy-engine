@@ -174,7 +174,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         name: String(r.full_name || r.id),
         years: fmtYears(extra, r.birth_year != null ? Number(r.birth_year) : null, r.death_year != null ? Number(r.death_year) : null, Boolean(r.is_living)),
         birthPlace: r.birth_place_id ? placesById.get(String(r.birth_place_id))?.name || '' : '',
-        href: `${ancPrefix}${slug}/`,
+        href: isRestrictedId(r.id) ? undefined : `${ancPrefix}${slug}/`,
         rel: kekuleRelation(k, locale, sex),
         sex,
         k,
@@ -412,7 +412,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         facts: factsByPid.get(String(r.id)) ?? [],
         st,
         has_vital_register_doc: st === 'doc' && vitalDocSet.has(String(r.id)),
-        href: `${ancPrefix}${slug}/`,
+        href: isRestrictedId(r.id) ? undefined : `${ancPrefix}${slug}/`,
       });
       byGen.set(g, list);
     }

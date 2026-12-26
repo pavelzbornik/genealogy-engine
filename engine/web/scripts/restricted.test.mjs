@@ -175,6 +175,8 @@ test('a restricted event disappears with its date, a baptism with the birth, and
   assert.ok(now.records.some((r) => r.id === 'rec_w'));
 });
 
+const { copyInUse } = await import('../src/lib/restricted.ts');
+
 test('a mark that names nothing changes nothing', (t) => {
   for (const value of ['[]', 'null']) {
     const file = makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":${value}}' WHERE id='zork'`);
@@ -244,6 +246,98 @@ test('a folder the site can not write to does not stop it', { skip: process.plat
   const setup = new DatabaseSync(file); setup.exec('PRAGMA journal_mode=DELETE'); setup.close();
   fs.chmodSync(path.dirname(file), 0o500);
   try { assert.equal(getPersonProfile('zork', file), null); assert.equal(getPersonProfile('carl', file).person.full_name, 'Carl Quill'); } finally { fs.chmodSync(path.dirname(file), 0o700); }
+});
+
+test('year texts and proofs of the parents hold no restricted birth or death', (t) => {
+  const file = makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["birth","death"],"years_text":"1947-1999","birth_year":1947,"side_text":[]}' WHERE id='zork';
+    UPDATE relationships SET proof_json='{"summary":"Born 1947"}', notes='born 1947' WHERE id='r2'; UPDATE relationships SET proof_json='{"summary":"kept"}' WHERE id='r3';
+    INSERT INTO relationship_evidence(relationship_id,record_id,note) VALUES ('r2','rec_c','born 1947')`);
+  const now = dump(file);
+  for (const table of ['persons', 'relationships', 'relationship_evidence', 'person_computed']) assert.doesNotMatch(JSON.stringify(now[table]), /1947|1999/, table);
+  assert.match(now.relationships.find((r) => r.id === 'r3').proof_json, /kept/);
+  assert.doesNotMatch(plain([getPersonProfile('zork-quill', file), lib.familyTreeGraph.buildFullFamilyGraph(file), lib.fanChart.renderFanChartSvg('web', file)]), /1947|1999/);
+});
+
+test('a private record counts as naming the person for organisations, the log and the search', (t) => {
+  const file = makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; UPDATE records SET private=1 WHERE id='rec_z';
+    INSERT INTO visitor_fts VALUES ('record','rec_z','Blanktitle','blanktitle',NULL,'blanktitle')`);
+  const now = dump(file);
+  assert.ok(!now.organizations.some((o) => o.id === 'o_zork_source'));
+  assert.ok(!now.search_log.some((r) => r.id === 'g3'));
+  assert.equal(withDb((db) => db.prepare("SELECT count(*) n FROM visitor_fts WHERE visitor_fts MATCH 'blanktitle'").get().n, file), 0);
+});
+
+test('a restricted marriage stays restricted when the person is hidden as well', (t) => {
+  const now = dump(makeDb(t, `UPDATE persons SET privacy='restricted', extra_json='{"restricted_events":["marriage"]}' WHERE id='zork'`));
+  assert.ok(!now.events.some((e) => e.id === 'wed'));
+});
+
+test('a restricted death does not show as dead someone who could still live', (t) => {
+  const year = new Date().getFullYear();
+  const living = (birth) => dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["death"]}' WHERE id='zork'; UPDATE person_computed SET is_living=0, birth_year=${birth} WHERE person_id='zork'`)).person_computed.find((r) => r.person_id === 'zork').is_living;
+  assert.equal(living(year - 60), 1);
+  assert.equal(living(year - 180), 0);
+});
+
+test('cards, old trees and lines of an older workspace tell nothing about the person', (t) => {
+  const node = (name, slug, id) => ({ id, name, years: '1947-1999', birth: ['7. 7. 1947', 'p7'], death: ['1999', ''], href: `/osoba/${slug}/`, records: ['rec_z'], male: true, living: false, spouses: [], children: [] });
+  const tree = [{ ...node('Carl Quill', 'carl', '@I3@'), years: '1920-1990', birth: ['1920', ''], death: ['1990', ''], records: ['rec_c'], spouses: [{ name: 'Zork Quill', href: '/osoba/zork-quill/', years: '1947' }], children: [node('Zork Quill', 'zork-quill', '@I77@')] }];
+  const card = { kind: 'cluster', name: 'Zork Quill (1947)', text: 'about him', linked: ['zork'], matches: { zork: 'x' }, records: [] };
+  const other = { kind: 'cluster', name: 'Other Quills', text: 'kept', linked: ['I2'], matches: {}, records: ['rec_b'] };
+  const set = (mark) => makeDb(t, `UPDATE persons SET ${mark} WHERE id='zork';
+    UPDATE persons SET extra_json='${JSON.stringify({ side_notes: [card, { ...card, linked: [], matches: {}, name: 'x', records: ['rec_z'] }, other], side_text: [{ anchor_id: 'zork', name: 'Children', records: [] }, { anchor_id: 'I2', name: 'kept too', records: [] }] })}' WHERE id='I3';
+    UPDATE branches SET extra_json='${JSON.stringify({ person_map: {}, member_slugs: ['zork-quill', 'carl'], tree })}', line_slug='l', slug='old', name='Old';
+    UPDATE _meta SET value=json_set(value, '$.lineages[0].surname_line', json('["carl","zork-quill","anna"]'))`);
+  const now = dump(set("privacy='restricted'"));
+  const carl = JSON.parse(now.persons.find((p) => p.id === 'I3').extra_json);
+  assert.deepEqual(carl.side_notes.map((n) => n.name), ['Other Quills']);
+  assert.deepEqual(carl.side_text.map((n) => n.name), ['kept too']);
+  const branch = JSON.parse(now.branches[0].extra_json);
+  assert.deepEqual(branch.member_slugs, ['carl']);
+  assert.equal(branch.tree[0].name, 'Carl Quill');
+  assert.equal(branch.tree[0].children[0].name, 'Private person');
+  assert.doesNotMatch(JSON.stringify([now.branches, now.persons, now._meta]), /zork|1947|1999|I77/i);
+  assert.deepEqual(JSON.parse(now._meta[0].value).lineages[0].surname_line, ['carl', 'anna']);
+  const birthOnly = JSON.stringify([dump(set(`extra_json='{"restricted_events":["birth"]}', slug='zork-quill-1947'`)).branches]);
+  assert.match(birthOnly, /Zork Quill/);
+  assert.doesNotMatch(birthOnly, /1947/);
+});
+
+test('time windows worked out from the person are gone from undated relatives', (t) => {
+  for (const mark of ["privacy='restricted'", `extra_json='{"restricted_events":["birth"]}'`]) {
+    const now = dump(makeDb(t, `UPDATE persons SET ${mark} WHERE id='zork'; INSERT INTO persons(id,full_name) VALUES ('U1','Undated child'),('U2','Undated grandchild'),('U3','Far away');
+      INSERT INTO person_computed(person_id,is_living,est_birth_min,est_birth_max) VALUES ('U1',0,1960,2000),('U2',0,1973,2030),('U3',0,1700,1750);
+      INSERT INTO relationships(id,kind,from_person_id,to_person_id,status) VALUES ('u1','parent_child','zork','U1','accepted'),('u2','parent_child','U1','U2','accepted'),('u3','parent_child','I3','U3','accepted')`)).person_computed;
+    const window = (id) => { const r = now.find((x) => x.person_id === id); return [r.est_birth_min, r.est_birth_max]; };
+    assert.deepEqual([window('U1'), window('U2'), window('U3')], [[null, null], [null, null], [1700, 1750]], mark);
+  }
+});
+
+test('an id that holds the restricted year of birth is replaced everywhere, and the page stays', (t) => {
+  const file = makeDb(t, `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}'); INSERT INTO person_computed(person_id,is_living,in_main_component,is_direct_ancestor) VALUES ('quill_jon_1947',0,1,0);
+    INSERT INTO person_legacy_ids VALUES ('jon-1947','quill_jon_1947','x'); INSERT INTO relationships(id,kind,from_person_id,to_person_id,status) VALUES ('j1','parent_child','I3','quill_jon_1947','accepted');
+    INSERT INTO event_participants(event_id,person_id,role) VALUES ('birth_c','quill_jon_1947','witness'); INSERT INTO visitor_fts VALUES ('person','quill_jon_1947','Jon Quill','jon quill',NULL,'jon');
+    INSERT INTO stories(path,title,body) VALUES ('data/j.md','J','[Jon](/osoba/jon-1947/) and [again](/osoba/quill_jon_1947/)')`);
+  assert.doesNotMatch(JSON.stringify(dump(file)), /quill_jon|jon-1947/);
+  const id = dump(file).persons.find((p) => p.full_name === 'Jon Quill').id;
+  assert.equal(getPersonProfile(id, file).person.full_name, 'Jon Quill');
+  assert.match(plain(searchFts('jon', undefined, 5, file)), new RegExp(id));
+  assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 'data/j.md'").get().body, file), 'Jon and again');
+});
+
+test('a link to the branch of the person goes, and lineage pages do not link to them', (t) => {
+  const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='zork'; UPDATE stories SET body='[his branch](/rod/l/b-zork/) and [the line](/rod/l/)'");
+  assert.equal(withDb((db) => db.prepare('SELECT body FROM stories').get().body, file), 'his branch and [the line](/rod/l/)');
+  assert.doesNotMatch(plain(lib.lineages.getLineagePageData('l', file)), /\/private-/);
+});
+
+test('when the last mark is lifted the copy is let go', (t) => {
+  const file = makeDb(t);
+  withDb(() => 0, file);
+  assert.equal(copyInUse(), true);
+  const db = new DatabaseSync(file); db.exec("UPDATE persons SET privacy='default'"); db.close();
+  withDb(() => 0, file);
+  assert.equal(copyInUse(), false);
 });
 
 test('an unknown privacy value and a damaged event mark hide rather than show', (t) => {

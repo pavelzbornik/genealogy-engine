@@ -117,6 +117,23 @@ def test_a_log_line_that_only_spells_the_person_out_leaves_too(ws):
     assert ws.found("logword") == ["l_b", "t_other", "t_word"]
 
 
+def test_a_private_record_counts_as_naming_the_person(ws):
+    path = ws.store.record_shard_path("v")
+    records = json.loads(Path(path).read_text(encoding="utf-8"))
+    records["r_birth"]["private"] = True
+    write_json_atomic(path, records)
+    ws.save(Zork={"privacy": "restricted"})
+    assert "l_r" not in ws.found("logword")
+
+
+@pytest.mark.parametrize("value", [0, "x", {"a": 1}])
+def test_an_unreadable_mark_keeps_the_year_out_of_the_branches(value):
+    from engine.core.branches import _hidden_events
+    assert "birth" in _hidden_events(json.dumps({"restricted_events": value}))
+    assert "birth" in _hidden_events('{"restricted_events": broken')
+    assert _hidden_events("{}") == _hidden_events('{"restricted_events": []}') == frozenset()
+
+
 def test_a_new_log_line_about_a_marked_person_stays_out(ws):
     ws.save(Zork={"privacy": "restricted"})
     append_jsonl(ws.store.log_month_path("2026-02"), {"id": "l_new", "date": "2026-02-01", "text": "Logword new", "person_ids": ["Zork"]})
@@ -127,6 +144,7 @@ def test_a_new_log_line_about_a_marked_person_stays_out(ws):
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 @pytest.mark.parametrize("mark", [
     {"privacy": "restricted"}, {"privacy": "Whatever"}, {"restricted_events": ["baptism"]}, {"restricted_events": ["marriage"]},
+    {"privacy": "restricted", "restricted_events": ["marriage"]},
     {"restricted_events": []}, {"restricted_events": None}, {"restricted_events": ""}, {"restricted_events": {}}, {"restricted_events": 0}])
 def test_the_site_hides_the_same_records_events_and_organisations(ws, mark):
     ws.save(Zork=mark)
