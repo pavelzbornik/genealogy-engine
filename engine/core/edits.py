@@ -8,12 +8,13 @@ import sqlite3
 import subprocess
 import tempfile
 
-from .calendars import fold_ascii
+from .calendars import date_text_error, fold_ascii
 from .consistency import recorded_error
 from .db import connect_db, default_db_path, is_post_sync_deferred, sync_db
 from .layout import media_heads
 from .ontology import load_ontology
 from .writer import (
+    OUTSIDE_DATE_KEYS,
     _normalize_date_field,
     _normalize_person_names,
     _normalize_transcription,
@@ -341,6 +342,9 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
             elif not isinstance(value, str):
                 raise ValueError(f"Expected text for {key}")
             elif key == "date":
+                message = date_text_error(value)
+                if message:
+                    raise ValueError(message)
                 date = _normalize_date_field(value)
                 if date.get("year") is None:
                     raise ValueError("Invalid record date")
@@ -352,6 +356,9 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
             else:
                 rec[key] = value
 
+        misplaced = [key for key in OUTSIDE_DATE_KEYS if key in rec] if "date" in patch else []
+        for key in misplaced:
+            del rec[key]
         volumes = read_json(store.volumes_path(), {})
         volume = rec.get("volume_id")
         if "volume_id" in patch and volume not in volumes:
@@ -379,7 +386,7 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
         errors = findings(rec) - findings(old)
         if errors:
             raise ValueError(f"Record {record_id}: " + ", ".join(sorted({code for code, _ in errors})))
-        changed = sorted(k for k in patch if (k in old) != (k in rec) or old.get(k) != rec.get(k))
+        changed = sorted([k for k in patch if (k in old) != (k in rec) or old.get(k) != rec.get(k)] + misplaced)
         if ("transcription" in changed or patch.get("extraction_state") == "partial") and rec.pop(
                 "extraction_verified", None):
             changed.append("extraction_verified")
@@ -1132,6 +1139,9 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
             else:
                 ev[key] = value
 
+        misplaced = [key for key in OUTSIDE_DATE_KEYS if key in ev] if "date" in changes else []
+        for key in misplaced:
+            del ev[key]
         kind = ont.event_kinds.get(ev.get("kind"), {})
         if "kind" in changes:
             if not kind:
@@ -1164,7 +1174,7 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
                 if org_id not in orgs:
                     raise ValueError("Unknown organization: " + org_id)
         events[event_id] = ev
-        changed = sorted(k for k in changes if (k in old) != (k in ev) or old.get(k) != ev.get(k))
+        changed = sorted([k for k in changes if (k in old) != (k in ev) or old.get(k) != ev.get(k)] + misplaced)
         result = {"id": event_id, "file": os.path.relpath(path, root).replace(os.sep, "/"),
                   "changed": changed, "dry_run": dry_run}
         if not defer_reasoner:

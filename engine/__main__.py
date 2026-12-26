@@ -10,7 +10,7 @@ from typing import List, Optional
 
 from .adapters.fr import research_cli
 from .adapters.common import europe_cli
-from .core.calendars import parse_date
+from .core.calendars import date_text_error, parse_date
 from .core.coverage import (ROW_KEYS, PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
                             format_coverage_markdown)
 from .core.db import connect_db, default_db_path, fts_search, sync_db
@@ -35,7 +35,7 @@ from .core.ideas import collect_ideas, format_ideas
 from .core.ontology import load_ontology
 from .core.reasoner import run_reasoner
 from .core.storage import CanonicalStore, read_json
-from .core.writer import ValidationError, append_search_log, apply_record_bundle
+from .core.writer import ValidationError, append_search_log, apply_record_bundle, outside_date_findings
 from .core.history import OUTCOMES
 from .core import audit as audit_mod
 from .core import backlog as backlog_mod
@@ -1705,7 +1705,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             res["hard"].insert(0, {"severity": "hard", "rule_id": "duplicate_event_copy", "entity_ids": [eid],
                                    "message": copy_message(eid, rels), "explanation_chain": []})
             res["hard_count"] += 1
-        bad_sources = source_findings(root)
+        bad_sources = source_findings(root) + outside_date_findings(CanonicalStore(root))
         res["soft"][:0] = bad_sources
         res["soft_count"] += len(bad_sources)
         if fixed is not None:
@@ -2465,6 +2465,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "date":
         print(json.dumps(parse_date(args.text), ensure_ascii=False, indent=2))
+        message = date_text_error(args.text)
+        if message:
+            print(message, file=sys.stderr)
         return 0
 
     if args.cmd == "upstream" and args.up_cmd == "check":
