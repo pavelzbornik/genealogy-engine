@@ -26,6 +26,7 @@ from .couple_layout import EPS, Line, Page, Sheet, _fonts
 from .descendant_layout import PlateChart, generations_label
 from .descendants import DNode, build_descendants, choose_partner
 from .publication_privacy import is_restricted, is_withheld
+from .year_text import explains_signs, short_years, year_text
 
 SCOPES = ("ancestors", "descendants")
 DEFAULT_GENERATIONS = 2
@@ -90,6 +91,12 @@ class LifeRow:
     birth: Optional[int] = None     # printable birth year
     death: Optional[int] = None
     withheld: bool = False
+    born: str = ""                  # the same years as text, with a word for a rough one
+    died: str = ""
+
+    def __post_init__(self) -> None:
+        self.born = self.born or str(self.birth or "")
+        self.died = self.died or str(self.death or "")
 
 
 @dataclass
@@ -184,7 +191,9 @@ def build_lifelines(con: sqlite3.Connection, person: str, partner: Optional[str]
                            color=color, bold=bold, withheld=True)
         birth, death = printable_years(row)
         return LifeRow(name=_print_name(row["full_name"]) or t["unknown_name"], color=color, bold=bold,
-                       person_id=row["id"], birth=birth, death=death)
+                       person_id=row["id"], birth=birth, death=death, **{
+                           field: year_text(year, row.get(f"{kind}_precision"), row.get(f"{kind}_year_end"), loc)
+                           for field, kind, year in (("born", "birth", birth), ("died", "death", death))})
 
     # Ancestors, breadth first by chart position (left partner 2, right partner 3, parents of n at 2n and 2n+1).
     up = gens if scope == "ancestors" else 1
@@ -307,10 +316,17 @@ class _Page:
         name_w = max(plate.measure(r.name, "serif", name_pt, "bold" if r.bold else
                                    ("italic" if r.withheld else "regular")) for r in rows)
         year_w = plate.measure("0000", "sans", det)
-        ax0 = left + name_w + e * 1.2 + year_w + gap
-        ax1 = right - year_w - 2 * gap
-        if ax1 - ax0 < (right - left) * 0.4:
+        for text in (str, short_years):   # signs where the words would take too much of the axis
+            self.text = text
+            born_w, died_w = (max([year_w, *(plate.measure(text(years), "sans", det) for years in side)])
+                              for side in ([r.born for r in rows if r.death], [r.died for r in rows if r.birth]))
+            ax0 = left + name_w + e * 1.2 + born_w + gap
+            ax1 = right - died_w - 2 * gap
+            if ax1 - ax0 >= (right - left) * 0.4:
+                break
+        else:
             raise Fit()
+        self.right = right
         marker = self.chart.marriage_year if self.limits else None
         marker_pt = max(f.min_pt, round(name_pt * 0.9, 2))
         head = (line_height_mm(marker_pt) + e * 0.25 if marker else 0.0) + lhd + e * 0.6
@@ -368,8 +384,7 @@ class _Page:
     def bar(self, r: LifeRow, cy: float, X, bar_h: float, gap: float, lhd: float, marker_x: Optional[float]) -> None:
         plate, det = self.plate, self.det
         width_pt = bar_h * 72 / 25.4
-        start_label = str(r.birth) if r.birth else ""
-        end_label = str(r.death) if r.death else ""
+        start_label, end_label = self.text(r.born), self.text(r.died)
 
         def crosses(x: float, w: float) -> bool:
             return marker_x is not None and x - 0.4 < marker_x < x + w + 0.4
@@ -400,6 +415,8 @@ class _Page:
         lx = x + bar_h * 0.6 + gap
         if crosses(lx, w):
             lx = marker_x + gap   # type: ignore[operator]
+        if lx + w > self.right:   # a word near the end of the axis
+            lx = x - bar_h * 0.6 - gap - w
         plate.add_text(label, lx, cy - lhd / 2, "sans", det, "ink-soft")
 
 
@@ -407,6 +424,7 @@ def _sizes(fmt: PlateFormat) -> List[float]:
     return [p for p in fmt.names_pt if p <= NAME_CAP.get(fmt.name, 99)] or [fmt.min_pt]
 
 
+@explains_signs
 def layout_lifelines(chart: Lifelines, layout: str = "poster", theme: Optional[str] = None,
                      continue_sheets: bool = False) -> Sheet:
     """Lay the rows out at final size: the largest name size that fits, down to the format's minimum. With
