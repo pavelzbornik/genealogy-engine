@@ -5,7 +5,7 @@
  * (ancestors, relatives, houses/addresses, places, records, lineages, search)
  * reads from the exact same canonical + computed tables in `engine.sqlite`.
  */
-import { personYears } from './yearText.ts';
+import { YEAR_COLUMNS, personYears } from './yearText.ts';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1336,8 +1336,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     const parentRows = db.prepare(`
       SELECT r.id AS rel_id, r.role, r.proof_json, p.id, p.slug, p.full_name, p.sex,
-             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
-             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
+             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, ${YEAR_COLUMNS}
       FROM relationships r
       JOIN persons p ON p.id = r.from_person_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -1378,8 +1377,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     const childRows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.sex,
-             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
-             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
+             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, ${YEAR_COLUMNS}
       FROM relationships r
       JOIN persons p ON p.id = r.to_person_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -1390,8 +1388,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     const partnerRows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.sex,
-             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
-             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
+             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, ${YEAR_COLUMNS}
       FROM (
         SELECT to_person_id AS partner_id FROM relationships WHERE from_person_id = ? AND kind = 'couple' AND status = 'accepted'
         UNION
@@ -1409,8 +1406,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       const ph = parentIds.map(() => '?').join(',');
       const siblingRows = db.prepare(`
         SELECT DISTINCT p.id, p.slug, p.full_name, p.sex,
-               pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
-             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
+               pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, ${YEAR_COLUMNS}
         FROM relationships r
         JOIN persons p ON p.id = r.to_person_id
         LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -1619,7 +1615,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       const phK = neededKs.map(() => '?').join(',');
       const ancRows = db.prepare(`
         SELECT p.id, p.slug, p.full_name, pc.primary_kekule, pc.all_kekules_json,
-               pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+               pc.derived_status, ${YEAR_COLUMNS}, pc.is_living
         FROM persons p
         JOIN person_computed pc ON pc.person_id = p.id
         WHERE pc.primary_kekule IN (${phK})
@@ -1635,7 +1631,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       if (missingKs.length > 0) {
         for (const ar of db.prepare(`
           SELECT p.id, p.slug, p.full_name, pc.primary_kekule, pc.all_kekules_json,
-                 pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+                 pc.derived_status, ${YEAR_COLUMNS}, pc.is_living
           FROM persons p JOIN person_computed pc ON pc.person_id = p.id
           WHERE pc.is_direct_ancestor = 1
         `).all() as Array<Record<string, any>>) {
@@ -1646,14 +1642,6 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         }
       }
 
-      const fmtYrs = (r: Record<string, any>) => {
-        if (r.birth_year && r.death_year) return `${r.birth_year}–${r.death_year}`;
-        if (r.birth_year && r.is_living) return `* ${r.birth_year}`;
-        if (r.birth_year) return `* ${r.birth_year}`;
-        if (r.death_year) return `† ${r.death_year}`;
-        return '';
-      };
-
       ancestryPath = pathKs
         .filter((k) => byK.has(k))
         .map((k) => {
@@ -1661,7 +1649,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
           return {
             k,
             full_name: String(r.full_name),
-            years: fmtYrs(r),
+            years: personYears(r, cfg.locale),
             url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
             current: k === primaryKekule,
           };
@@ -1673,7 +1661,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
           pedigree[slot] = {
             k,
             full_name: String(r.full_name),
-            years: fmtYrs(r),
+            years: personYears(r, cfg.locale),
             status: String(r.derived_status || 'unk'),
             url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
           };
@@ -1774,8 +1762,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       const phR = sideRefIds.map(() => '?').join(',');
       for (const r of db.prepare(`
         SELECT p.id, p.slug, p.full_name, p.sex,
-               pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
-             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
+               pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, ${YEAR_COLUMNS}
         FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
         WHERE p.id IN (${phR})
       `).all(...sideRefIds) as Array<Record<string, any>>) {
@@ -1919,7 +1906,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
                e.organization_id,
                ${hasSensAddr ? 'o.sensitive_category' : "''"} AS org_sensitive_category,
                ep.person_id, ep.role,
-               p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living
+               p.full_name, p.slug, pc.is_direct_ancestor, ${YEAR_COLUMNS}, pc.is_living
         FROM address_events ae
         JOIN events e ON e.id = ae.event_id
         LEFT JOIN organizations o ON o.id = e.organization_id
@@ -1933,7 +1920,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
         SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date, e.detail,
                NULL AS organization_id, '' AS org_sensitive_category,
                ep.person_id, ep.role,
-               p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living
+               p.full_name, p.slug, pc.is_direct_ancestor, ${YEAR_COLUMNS}, pc.is_living
         FROM address_events ae
         JOIN events e ON e.id = ae.event_id
         LEFT JOIN event_participants ep ON ep.event_id = e.id
@@ -2020,6 +2007,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
           role,
           birth_year: r.birth_year != null ? Number(r.birth_year) : null,
           death_year: r.death_year != null ? Number(r.death_year) : null,
+          years: personYears(r, cfg.locale),
           profile_url: personUrl({ id: String(r.person_id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
         };
         if (!eventsMap.get(eid).participants.some((x: any) => x.id === pObj.id)) {
@@ -2182,7 +2170,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
 
     const otherPeopleRaw = (hasOrgsPlace
       ? db.prepare(`
-        SELECT DISTINCT p.id, p.slug, p.full_name, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living,
+        SELECT DISTINCT p.id, p.slug, p.full_name, pc.is_direct_ancestor, ${YEAR_COLUMNS}, pc.is_living,
                e.id AS event_id, e.organization_id, ${hasSensPlace ? 'o.sensitive_category' : "''"} AS org_sensitive_category
         FROM events e
         LEFT JOIN organizations o ON o.id = e.organization_id
@@ -2194,7 +2182,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
         LIMIT 300
       `).all(placeId)
       : db.prepare(`
-        SELECT DISTINCT p.id, p.slug, p.full_name, pc.is_direct_ancestor, pc.birth_year, pc.death_year, pc.is_living,
+        SELECT DISTINCT p.id, p.slug, p.full_name, pc.is_direct_ancestor, ${YEAR_COLUMNS}, pc.is_living,
                e.id AS event_id, NULL AS organization_id, '' AS org_sensitive_category
         FROM events e
         JOIN event_participants ep ON ep.event_id = e.id
@@ -2324,6 +2312,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
         .map((p) => ({
           id: String(p.id),
           full_name: String(p.full_name || p.id),
+          years: personYears(p, cfg.locale),
           birth_year: p.birth_year != null ? Number(p.birth_year) : null,
           death_year: p.death_year != null ? Number(p.death_year) : null,
           is_living: Boolean(p.is_living),
@@ -2355,7 +2344,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
     const hiddenCats = hiddenSensitiveOrgCategories(cfg);
     const rawEvRows = (hasOrgsRec
       ? db.prepare(`
-        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, ${recYearEndSel}, e.orig_calendar, e.orig_date,
+        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, ${recYearEndSel}, e.precision, e.orig_calendar, e.orig_date,
                e.place_id, e.address_id, e.organization_id, e.organization_role, e.occupation, e.detail, ee.confidence,
                pl.name AS place_name, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.extra_json AS address_extra_json,
@@ -2369,7 +2358,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         ORDER BY ${recYearOrder}, e.id
       `).all(recordId)
       : db.prepare(`
-        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, ${recYearEndSel}, e.orig_calendar, e.orig_date,
+        SELECT DISTINCT e.id, e.kind, e.status, e.date_iso, e.year, ${recYearEndSel}, e.precision, e.orig_calendar, e.orig_date,
                e.place_id, e.address_id, NULL AS organization_id, NULL AS organization_role, e.occupation, e.detail, ee.confidence,
                pl.name AS place_name, pl.extra_json AS place_extra_json,
                ad.label AS address_label, ad.extra_json AS address_extra_json,
@@ -2485,7 +2474,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
 
     const partRows = (db.prepare(`
       SELECT DISTINCT pr.person_id,
-             p.full_name, p.slug, pc.is_direct_ancestor, pc.birth_year, pc.death_year
+             p.full_name, p.slug, pc.is_direct_ancestor, ${YEAR_COLUMNS}
       FROM person_records pr
       JOIN persons p ON p.id = pr.person_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -2540,6 +2529,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         date_iso: e.date_iso ? String(e.date_iso) : null,
         year: e.year != null ? Number(e.year) : null,
         year_end: e.year_end != null ? Number(e.year_end) : null,
+        precision: String(e.precision || 'unknown'),
         orig_calendar: String(e.orig_calendar || 'gregorian'),
         orig_date: String(e.orig_date || ''),
         place_id: e.place_id ? String(e.place_id) : null,
@@ -2606,6 +2596,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       participants: partRows.map((p) => ({
         id: String(p.person_id),
         full_name: String(p.full_name || p.person_id),
+        years: personYears(p, cfg.locale),
         birth_year: p.birth_year != null ? Number(p.birth_year) : null,
         death_year: p.death_year != null ? Number(p.death_year) : null,
         profile_url: personUrl({ id: String(p.person_id), slug: p.slug ? String(p.slug) : null, is_direct_ancestor: p.is_direct_ancestor }, cfg),
@@ -2735,7 +2726,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
       const pRows = db.prepare(`
         SELECT ep.event_id, ep.person_id, ep.role, ep.occupation,
                p.full_name, p.slug, p.privacy, pc.is_direct_ancestor, pc.in_main_component,
-               pc.is_living, pc.birth_year, pc.death_year
+               pc.is_living, ${YEAR_COLUMNS}
         FROM event_participants ep
         JOIN persons p ON p.id = ep.person_id
         LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -2794,6 +2785,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
     const peopleMap = new Map<string, {
       id: string;
       full_name: string;
+      life: string;
       birth_year: number | null;
       death_year: number | null;
       is_living: boolean;
@@ -2843,6 +2835,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
           card = {
             id: pid,
             full_name: String(pr.full_name || pid),
+            life: personYears(pr, cfg.locale),
             birth_year: pr.birth_year != null ? Number(pr.birth_year) : null,
             death_year: pr.death_year != null ? Number(pr.death_year) : null,
             is_living: Boolean(pr.is_living),
@@ -2889,6 +2882,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
       .map((p) => ({
         id: p.id,
         full_name: p.full_name,
+        life: p.life,
         birth_year: p.birth_year,
         death_year: p.death_year,
         is_living: p.is_living,

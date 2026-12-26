@@ -123,7 +123,7 @@ const groups = listAncestorsByGeneration().map((grp) => ({
           {grp.people.map((p: any) => (
             <li class="book-person" data-lineages={p.lineageSlugs.join(',')}>
               <b>#{p.k}</b> <a href={p.profile_url}>{p.full_name}</a>
-              {(p.birth_year || p.death_year) && <span class="muted"> ({p.birth_year ?? '?'}–{p.death_year ?? ''})</span>}
+              {p.years && <span class="muted"> ({p.years})</span>}
               {' · '}<span class="muted">{kekuleRelation(p.k, t.locale)}</span>
             </li>
           ))}

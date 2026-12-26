@@ -9,11 +9,16 @@ type YearDate = [year?: number | null, precision?: string | null, yearEnd?: numb
 const NBSP = '\u00a0';
 const WORDS = words as Record<string, Record<string, string>>;
 
+/** "asi", "avant" ... for a rough date, or an empty text. */
+export function yearWord(precision?: string | null, locale?: string): string {
+  return (WORDS[(locale || 'en').toLowerCase().split('-')[0]] ?? WORDS.en)[precision ?? ''] ?? '';
+}
+
 /** One year. A range is "1850/1855", because "1850–1855" next to a name reads as birth and death. */
 export function yearText([year, precision, yearEnd]: NonNullable<YearDate>, locale?: string): string {
   if (year == null) return '';
   if (precision === 'range') return yearEnd && yearEnd !== year ? `${year}/${yearEnd}` : String(year);
-  const word = (WORDS[(locale || 'en').toLowerCase().split('-')[0]] ?? WORDS.en)[precision ?? ''];
+  const word = yearWord(precision, locale);
   return word ? `${word}${NBSP}${year}` : String(year);
 }
 
@@ -25,7 +30,15 @@ export function lifeYears(birth: YearDate, death: YearDate, locale?: string, bor
   return b ? `${born}${NBSP}${b}` : d ? `${died}${NBSP}${d}` : '';
 }
 
-/** The same for a row or object with the columns of `person_computed`. */
-export function personYears(p: Record<string, any>, locale?: string): string {
-  return lifeYears([p.birth_year, p.birth_precision, p.birth_year_end], [p.death_year, p.death_precision, p.death_year_end], locale);
+/** The columns `personYears` reads, for a query with `person_computed pc`. */
+export const YEAR_COLUMNS = `pc.birth_year, pc.birth_precision, pc.birth_year_end,
+             pc.death_year, pc.death_precision, pc.death_year_end`;
+
+/**
+ * The same for a row or object with the columns of `person_computed`. `written` is a text kept with the person, for
+ * someone whose data gives no year.
+ */
+export function personYears(p: Record<string, any>, locale?: string, written?: unknown): string {
+  const years = lifeYears([p.birth_year, p.birth_precision, p.birth_year_end], [p.death_year, p.death_precision, p.death_year_end], locale);
+  return years || (p.is_living || !written ? '' : String(written));
 }

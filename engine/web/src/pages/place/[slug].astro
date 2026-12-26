@@ -213,8 +213,8 @@ const mapHouses = hs.map((h: any) => ({
         {data.otherPeople.map((p: any) => (
           <li>
             <a href={p.profile_url}>{p.full_name}</a>
-            {(p.birth_year || p.death_year) && (
-              <span class="muted"> {p.birth_year ?? '?'}–{p.death_year ?? (p.is_living ? '' : '?')}</span>
+            {p.years && (
+              <span class="muted"> {p.years}</span>
             )}
           </li>
         ))}

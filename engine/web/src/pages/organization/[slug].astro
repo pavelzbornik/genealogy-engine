@@ -31,12 +31,7 @@ if (o.url && !/\s/.test(o.url)) {
 }
 const fmtCoords = (lat: number, lon: number) =>
   `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(4)}° ${lon >= 0 ? 'E' : 'W'}`;
-const fmtLife = (p: any) => {
-  if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
-  if (p.birth_year) return `* ${p.birth_year}`;
-  if (p.death_year) return `† ${p.death_year}`;
-  return '';
-};
+const fmtLife = (p: any) => p.life;
 const confCls = (c: string) =>
   c === 'doc' ? 'st-doc' : c === 'fam' ? 'st-fam' : c === 'prob' ? 'st-prob' : c === 'mh' ? 'st-mh' : 'st-unk';
 

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { lifeYears } from '../src/lib/yearText.ts';
+import { formatPersonEventDate, repeatsDate } from '../src/lib/personLabels.ts';
+import { getDictionary } from '../src/i18n/index.ts';
 
 const cases = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/year_texts.json', import.meta.url), 'utf8'));
 
@@ -11,4 +13,16 @@ test('years read as in the Python function', () => {
       assert.equal(lifeYears(c.birth, c.death, locale).replaceAll('\u00a0', ' '), c[locale]);
     }
   }
+});
+
+test('a rough event date says so, and a detail that repeats it is known', () => {
+  const read = (ev, locale) => formatPersonEventDate(ev, false, getDictionary(locale)).replaceAll('\u00a0', ' ');
+  assert.equal(read({ kind: 'birth', year: 1786, precision: 'approx' }, 'cs'), 'asi 1786');
+  assert.equal(read({ kind: 'death', year: 1847, date_iso: '1847-03', precision: 'before' }, 'cs'), 'před 3/1847');
+  assert.equal(read({ kind: 'death', year: 1902, precision: 'after' }, 'fr'), 'après 1902');
+  assert.equal(read({ kind: 'birth', year: 1850, year_end: 1855, precision: 'range' }, 'en'), '1850/1855');
+  assert.equal(read({ kind: 'residence', year: 1850, year_end: 1855, precision: 'range' }, 'en'), '1850–1855');
+  assert.equal(read({ kind: 'birth', year: 1786, date_iso: '1786-05-01', precision: 'exact' }, 'fr'), '1/05/1786');
+  assert.ok(repeatsDate('Asi 1786.', 'asi\u00a01786'));
+  assert.ok(!repeatsDate('asi 1786, podle věku', 'asi\u00a01786') && !repeatsDate('', 'asi\u00a01786'));
 });

@@ -21,12 +21,7 @@ const isDatabase = isDatabaseVolume(r.volume_kind);
 const formattedDate = formatRecordDate(r.date_text, r.date_iso, t.locale);
 const rBadge = readingBadge(r, t);
 const boxes: number[][] = Array.isArray(r.boxes) ? r.boxes : [];
-const fmtYrs = (p: any) => {
-  if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
-  if (p.birth_year) return `* ${p.birth_year}`;
-  if (p.death_year) return `† ${p.death_year}`;
-  return '';
-};
+const fmtYrs = (p: any) => p.years;
 const fmtAge = (ageText: string | null | undefined) => {
   const s = String(ageText || '').trim();
   if (!s) return '';
