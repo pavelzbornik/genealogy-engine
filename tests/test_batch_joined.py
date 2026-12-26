@@ -24,6 +24,7 @@ from engine.core import batch, db
 from engine.core.batch import run_manifest
 from engine.core.db import default_db_path, sync_db
 from engine.core.scaffold import init_workspace
+from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 
 LOG_ID = re.compile(r"log_(?:\d{8}T\d+|[0-9a-f]{32})")
 
@@ -138,6 +139,8 @@ READ = {"op": "record reading", "record_id": "rec_0", "confidence": "uncertain"}
     ([{"op": "registry upsert", "kind": "places", "id": "pl_x",
        "entry": {"name": "X", "country": "FR", "lat": "far", "lon": 1}},
       _org(1), {"op": "registry upsert", "kind": "places", "id": "pl_x", "entry": {"lat": 1.5}}], None),
+    ([dict(READ, note=["draft"]), _org(1), dict(READ, note="Corrected")], False),
+    ([dict(READ, read_by={"a": 1}), dict(READ, record_id="rec_1"), dict(READ, read_by="Ada")], None),
     ([_org(1), _org(1)], False),
     ([_org(1, from_year="old"), READ], False),
     ([READ, dict(READ, confidence="maybe")], False),
@@ -145,6 +148,48 @@ READ = {"op": "record reading", "record_id": "rec_0", "confidence": "uncertain"}
 def test_chosen_batches(start, tmp_path, monkeypatch, steps, ok):
     result = _both(start, tmp_path, steps, monkeypatch)
     assert ok is None or result["ok"] is ok, result
+
+
+def test_an_organization_an_event_already_names_is_checked_alone(start, tmp_path, monkeypatch):
+    """Whether the organization exists decides a hard rule, so adding it can bring a hard finding."""
+    named = tmp_path / "start"
+    shutil.copytree(start, named)
+    path = named / "data" / "events" / "unlinked" / "loose.json"
+    day = {"iso": "1850-03-02", "year": 1850, "month": 3, "day": 2, "precision": "exact"}
+    person = [{"person_id": "I9", "role": "principal"}]
+    people = CanonicalStore(str(named)).person_shard_path("I9")
+    write_json_atomic(people, dict(read_json(people, {}), I9={"id": "I9", "full_name": "Eva Moss", "sex": "F"}))
+    events = {"ev_day": {"id": "ev_day", "kind": "birth", "status": "accepted", "date": day, "participants": person},
+              "ev_job": {"id": "ev_job", "kind": "occupation", "status": "accepted", "date": day,
+                         "participants": person, "organization_id": "org_later"}}
+    path.write_text(json.dumps(events), encoding="utf-8")
+    sync_db(str(named))
+    result = _both(named, tmp_path, [_org(1), _org("later"), _org(2)], monkeypatch)
+    assert not result["ok"] and "New hard violations" in result["steps"][1]["error"], result
+
+
+def test_a_failed_sync_before_a_reading_gives_no_outdated_warning(start, tmp_path, monkeypatch):
+    steps = [{"op": "event update", "event_id": "ev_loose", "entry": {"detail": "Hill"}}, READ]
+    for joined in (True, False):
+        root = tmp_path / str(joined)
+        shutil.copytree(start, root)
+        real, failed = db.sync_db, []
+
+        def sync(workspace, *args, **kwargs):
+            if workspace == str(root) and not failed and "Hill (?)" not in (
+                    root / "data" / "events" / "unlinked" / "loose.json").read_text(encoding="utf-8"):
+                failed.append(1)
+                raise sqlite3.OperationalError("database is locked")
+            return real(workspace, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(db, "sync_db", sync)
+            if not joined:
+                patch.setattr(batch, "_FREE_NEW_OPS", frozenset())
+            result = run_manifest(str(root), {"steps": steps})
+        assert result["ok"] and failed, result
+        assert "database is locked" in result["steps"][0]["warning"]
+        assert result["steps"][1]["result"]["warnings"] == [], joined
 
 
 def random_steps(rng, wrong=0.03):
@@ -203,7 +248,8 @@ def random_steps(rng, wrong=0.03):
         lambda: {"op": "organization edit", "id": org(), "entry": {"summary": f"Text {rng.randrange(9)}"}},
         lambda: {"op": "organization edit", "id": org(), "entry": {"from_year": rng.choice([1860, 1950])}},
         lambda: dict(READ, record_id=rec()),
-        lambda: dict(READ, record_id=rec(), confidence="clear", note=f"Note {rng.randrange(9)}"),
+        lambda: dict(READ, record_id=rec(), confidence="clear",
+                     note=["draft"] if rng.random() < wrong else f"Note {rng.randrange(9)}"),
         lambda: dict(READ, record_id=rec()),
         lambda: {"op": "record cause", "record_id": rec(), "status": "blank"},
         lambda: {"op": "record boxes", "record_id": rec(),

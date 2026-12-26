@@ -527,8 +527,8 @@ _SOFT_STRICT_CHECK_OPS = _DEFERRED_OPS | frozenset({
 })
 _REFRESH_OPS = _SOFT_STRICT_CHECK_OPS | frozenset({"registry remove", "person set-recorded", "organization merge",
                                                    "organization remove"})
-# Steps that join only with each other. They validate every value they write, and no hard rule reads it (organizations
-# and the marks on a record), so a check after each of them finds nothing that the end of the run would miss.
+# Steps that join only with each other. A check after each of them finds nothing that the end of the run would miss: no
+# hard rule reads the marks on a record or what an organization says about itself. `_joins_free` keeps the exceptions.
 _FREE_NEW_OPS = frozenset({
     "record reading",
     "organization add",
@@ -567,6 +567,22 @@ _DEFER_SYNC_OPS = _SOFT_STRICT_CHECK_OPS | _HARD_ONLY_CHECK_OPS | frozenset({
     "research request set",
     "research request remove",
 })
+
+
+def _joins_free(root: str, step: Dict[str, Any], named: Dict[str, set]) -> bool:
+    """Whether this one of the `_FREE_NEW_OPS` can wait for the sync at the end of the run."""
+    if step["op"] == "record reading":
+        # The step takes any value, and the database refuses what is no text.
+        return all(step.get(key) is None or isinstance(step[key], str)
+                   for key in ("confidence", "review", "note", "read_by"))
+    if step["op"] == "organization add":
+        # A hard rule asks whether the organization of an event exists, so an ID that events already name is checked.
+        if "ids" not in named:
+            named["ids"] = {event.get("organization_id")
+                            for path in glob.glob(os.path.join(root, "data", "events", "*", "*.json"))
+                            for event in (read_json(path, {}) or {}).values()}
+        return step["id"] not in named["ids"]
+    return True
 
 
 def _reasoner_snapshot(root: str, db_path: str) -> Dict[str, Any]:
@@ -611,6 +627,8 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
         except Exception:  # noqa: BLE001 – each step then syncs itself and reports the error
             deferred_ops = _DEFER_SYNC_OPS
     pending: set = set()
+    named: Dict[str, set] = {}   # the organizations that events name, until a step may change the events
+    stale = False   # a sync failed, so the database is behind the files
     dirty = False
     dirty_refresh = False
     dirty_last_idx = -1
@@ -619,7 +637,7 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
     before_run_reasoner: Optional[Dict[str, Any]] = None
 
     def flush(*, on_failure: bool = False) -> bool:
-        nonlocal dirty, dirty_refresh, dirty_last_idx, run_needs_check, run_strict_soft, before_run_reasoner
+        nonlocal dirty, dirty_refresh, dirty_last_idx, run_needs_check, run_strict_soft, before_run_reasoner, stale
         if not dirty:
             return True
         last_idx = dirty_last_idx
@@ -652,7 +670,9 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
             return True
         try:
             sync_db(root, db_path=db_path, refresh=refresh)
+            stale = False
         except Exception as exc:  # noqa: BLE001 – canonical files are already written
+            stale = True
             on_result(last_idx, {"warning": "written, but the SQLite sync failed: " + str(exc)})
         return True
 
@@ -672,7 +692,15 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
                 on_result(n, outcome)
                 continue
 
-            if op not in deferred_ops:
+            joins = op in deferred_ops and (op not in _FREE_NEW_OPS or _joins_free(root, step, named))
+            if op not in _EVENT_NEUTRAL_OPS:
+                named.clear()
+            if joins and ((op in _FREE_NEW_OPS and pending - _FREE_OPS)
+                          or (op not in _FREE_OPS and pending & _FREE_NEW_OPS)
+                          or (op == "record reading" and pending - _EVENT_NEUTRAL_OPS)):
+                if not flush():
+                    return False
+            if not joins or (op == "record reading" and stale):
                 if not flush():
                     return False
                 try:
@@ -681,15 +709,12 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
                     on_result(n, {"status": "failed", "error": _error_text(exc)})
                     return False
                 outcome = {"status": done, "result": result}
-                if isinstance(result, dict) and result.get("sync_error"):
+                stale = isinstance(result, dict) and bool(result.get("sync_error"))
+                if stale:
                     outcome["warning"] = "written, but the SQLite sync failed: " + str(result["sync_error"])
                 on_result(n, outcome)
                 continue
 
-            if ((op in _FREE_NEW_OPS and pending - _FREE_OPS) or (op not in _FREE_OPS and pending & _FREE_NEW_OPS)
-                    or (op == "record reading" and pending - _EVENT_NEUTRAL_OPS)):
-                if not flush():
-                    return False
             step_strict_soft = op in _SOFT_STRICT_CHECK_OPS and not (allow_soft or bool(step.get("allow_soft")))
             step_checked = op in _HARD_ONLY_CHECK_OPS or op in _SOFT_STRICT_CHECK_OPS
             # Keep checked runs separated from unchecked steps and from different soft-violation strictness
