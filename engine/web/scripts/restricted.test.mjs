@@ -1,7 +1,7 @@
 // A person's own restriction wins over the site's settings, whatever `living_policy.show_on_web` says.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -267,6 +267,17 @@ test('the marked person as the start person of the site gives a neutral tree, no
     for (const [fn, call] of Object.entries(functions)) if (call) assert.doesNotMatch(plain(call(file)), /\bAnna\b|"I1"|1980/, `${name}.${fn}`);
   }
   assert.match(lib.fanChart.renderFanChartSvg('web', file).svg, /Private person/);
+});
+
+test('a page waits for a short lock instead of failing', (t) => {
+  const file = makeDb(t);
+  const code = `const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1]);
+    db.exec('PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE persons SET sex = sex'); console.log('locked'); setTimeout(() => { db.exec('COMMIT'); db.close(); }, 400);`;
+  const child = spawn(process.execPath, ['-e', code, file], { stdio: ['ignore', 'pipe', 'inherit'] });
+  return new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.stdout.once('data', () => { try { assert.equal(withDb((db) => db.prepare('SELECT count(*) n FROM persons').get().n, file), 4); resolve(); } catch (e) { reject(e); } });
+  });
 });
 
 test('nothing else on the site opens the database or reads around the filter', () => {

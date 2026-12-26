@@ -256,7 +256,8 @@ function openDb<T>(fn: (db: DatabaseSync) => T, dbPath: string | undefined, filt
   if (!fs.existsSync(target)) {
     throw new Error(`genealogy-engine SQLite database not found at ${target}. Set GENEALOGY_ENGINE_DB or run sync.`);
   }
-  const db = new DatabaseSync(target, { readOnly: true });
+  // A sync that ends locks the file for a moment. Without a timeout a page would fail with "database is locked".
+  const db = new DatabaseSync(target, { readOnly: true, timeout: 5000 });
   try {
     // One read transaction: the check for marks and all queries see the same state, even when a sync commits meanwhile.
     db.exec('BEGIN');
