@@ -20,7 +20,7 @@ import re
 import uuid
 from collections import Counter
 
-from .storage import write_json_atomic
+from .storage import read_json, write_json_atomic
 
 VERSION = 2
 # Entities other entries refer to, and where they are kept under data/.
@@ -158,15 +158,17 @@ def data_problems(store, files, referrers=None):
             folders.setdefault(os.path.relpath(path, store.data_dir).replace('\\', '/').split('/')[0], {}).update(data)
     problems = {f"family graph: {error[0]} {' '.join(map(str, error[1:]))}"
                 for error in _graph_errors(folders.get('relationships', {}).values())}
-    known = {kind: folders[name] for kind, name in TARGETS.items() if name in folders}
+    # A person merge doesn't load the registries it leaves alone. A target without any file has no entries.
+    known = {kind: folders.get(name) or (read_json(os.path.join(store.data_dir, name)) if '.' in name else None) or {}
+             for kind, name in TARGETS.items()}
     for path in files if referrers is None else referrers:
         rel, data = os.path.relpath(path, store.root).replace('\\', '/'), files[path]
         rows = data.items() if isinstance(data, dict) else (
             (row.get('id', '') if isinstance(row, dict) else '', row) for row in data or [])
         for key, row in rows:
             problems.update(f'{rel} {key} names the missing {kind} {target}'
-                            for kind, target in _references(row) if kind in known and target not in known[kind])
-    places, addresses = known.get('place', {}), known.get('address', {})
+                            for kind, target in _references(row) if target not in known[kind])
+    places, addresses = known['place'], known['address']
     for event_id, event in folders.get('events', {}).items():
         place = (addresses.get(event.get('address_id')) or {}).get('place_id')
         if place and event.get('place_id') and event['place_id'] != place:
@@ -179,7 +181,7 @@ def data_problems(store, files, referrers=None):
         if current == place_id and seen:
             problems.add(f'place {place_id} is inside itself')
     slugs = {}
-    for person_id, person in known.get('person', {}).items():
+    for person_id, person in known['person'].items():
         if person.get('slug'):
             slugs.setdefault(person['slug'], []).append(person_id)
     problems.update(f"the persons {', '.join(sorted(ids))} share the page name {slug}"

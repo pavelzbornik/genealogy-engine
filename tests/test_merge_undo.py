@@ -175,13 +175,17 @@ def test_undo_stops_when_it_would_point_at_a_person_renamed_since(tmp_path):
     assert _snapshot(tmp_path) == before
 
 
-def test_undo_stops_when_it_would_point_at_a_record_removed_since(tmp_path):
+@pytest.mark.parametrize("last", [False, True])
+def test_undo_stops_when_it_would_point_at_a_record_removed_since(tmp_path, last):
     store = _people(tmp_path)
     write_json_atomic(store.record_shard_path("v1"), {"r1": {"id": "r1"}, "r2": {"id": "r2"}})
     write_json_atomic(store.legacy_record_links_path(), [
         {"person_id": "keep", "record_id": "r1"}, {"person_id": "drop", "record_id": "r1"}])
     merge_id = _merge(tmp_path)["merge_id"]
-    _edit(store.record_shard_path("v1"), lambda d: d.pop("r1"))
+    if last:   # removing the last record and its volume removes the file too
+        os.unlink(store.record_shard_path("v1"))
+    else:
+        _edit(store.record_shard_path("v1"), lambda d: d.pop("r1"))
     write_json_atomic(store.legacy_record_links_path(), [])
     before = _snapshot(tmp_path)
     with pytest.raises(ValueError, match="missing record r1"):
