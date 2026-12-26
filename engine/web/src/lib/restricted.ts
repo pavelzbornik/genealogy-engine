@@ -240,8 +240,8 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
       privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
     person_computed: { set: { person_id: id, ...Object.fromEntries(['in_main_component', 'is_direct_ancestor', 'primary_kekule', 'all_kekules_json', 'blood_relation', 'is_blood']
       .map((c) => [c, (column: string) => `t.${column}`])), is_living: blank(isHidden('person_id'), '0'), derived_status: blank(isHidden('person_id'), "'unk'"), has_conflict: blank(isHidden('person_id'), '0'),
-      ...Object.fromEntries(['birth_year', 'birth_date', 'birth_place_id', 'est_birth_min', 'est_birth_max', 'birth_place_derived'].map((c) => [c, noKind('birth')])),
-      ...Object.fromEntries(['death_year', 'death_date', 'death_place_id', 'est_death_min', 'est_death_max', 'death_place_derived'].map((c) => [c, noKind('death')])) },
+      ...Object.fromEntries(['birth_year', 'birth_year_end', 'birth_precision', 'birth_date', 'birth_place_id', 'est_birth_min', 'est_birth_max', 'birth_place_derived'].map((c) => [c, noKind('birth')])),
+      ...Object.fromEntries(['death_year', 'death_year_end', 'death_precision', 'death_date', 'death_place_id', 'est_death_min', 'est_death_max', 'death_place_derived'].map((c) => [c, noKind('death')])) },
       others: blank(isHidden('person_id')) },
     person_legacy_ids: { keep: `NOT ${isHidden('person_id')}` },
     relationships: { set: { from_person_id: id, to_person_id: id, proof_json: blank(eitherEnd), notes: blank(eitherEnd) } },

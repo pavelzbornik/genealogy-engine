@@ -22,7 +22,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.36"
+SCHEMA_VERSION = "1.3.37"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -494,7 +494,12 @@ CREATE TABLE IF NOT EXISTS person_computed (
     profile_url TEXT,
     -- 1 when the place comes from another accepted event of the same kind, not from the chosen one
     birth_place_derived INTEGER NOT NULL DEFAULT 0,
-    death_place_derived INTEGER NOT NULL DEFAULT 0
+    death_place_derived INTEGER NOT NULL DEFAULT 0,
+    -- how certain the year is, for display only (`year_text`)
+    birth_precision TEXT,
+    birth_year_end INTEGER,
+    death_precision TEXT,
+    death_year_end INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS person_records (
@@ -1632,7 +1637,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
     rows_to_insert = []
     for pid, p in persons.items():
         b_yr, b_iso, b_pl, b_conf, births, b_derived = pick_vital(vitals[pid]["birth"], "birth")
-        d_yr, d_iso, d_pl, d_conf, _, d_derived = pick_vital(vitals[pid]["death"], "death")
+        d_yr, d_iso, d_pl, d_conf, deaths, d_derived = pick_vital(vitals[pid]["death"], "death")
         ks = sorted(kekules.get(pid, ()))
         primary_k = ks[0] if ks else None
         is_anc = 1 if primary_k is not None else 0
@@ -1674,6 +1679,8 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             prof_url,
             1 if b_derived else 0,
             1 if d_derived else 0,
+            *((births[0]["precision"], births[0]["year_end"]) if b_yr is not None else (None, None)),
+            *((deaths[0]["precision"], deaths[0]["year_end"]) if d_yr is not None else (None, None)),
         ))
 
     con.executemany(
@@ -1682,8 +1689,9 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             blood_relation, is_blood, is_living, derived_status,
             birth_year, birth_date, birth_place_id, death_year, death_date, death_place_id,
             est_birth_min, est_birth_max, est_death_min, est_death_max, has_conflict, profile_url,
-            birth_place_derived, death_place_derived
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            birth_place_derived, death_place_derived,
+            birth_precision, birth_year_end, death_precision, death_year_end
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         rows_to_insert,
     )
 

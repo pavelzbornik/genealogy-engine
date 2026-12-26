@@ -260,7 +260,7 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
 
 def strings_for(locale: str) -> Dict[str, str]:
     loc = (locale or "cs").lower().split("-")[0]
-    return LOCALE_STRINGS.get(loc, LOCALE_STRINGS["en"])
+    return {**LOCALE_STRINGS.get(loc, LOCALE_STRINGS["en"]), "locale": loc}
 
 
 def _fold(s: Any) -> str:
