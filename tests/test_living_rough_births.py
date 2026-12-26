@@ -85,6 +85,13 @@ def test_what_stays_as_it_is(tmp_path, birth, late_record, living):
     assert _living(tmp_path, birth, late_record) is living
 
 
+@pytest.mark.parametrize("latest,living", [(CUTOFF, False), (CUTOFF + 1, True)])
+def test_a_latest_year_on_the_cutoff_counts_like_the_same_exact_year(tmp_path, latest, living):
+    births = [_date(latest, "year"), _date(latest, "before"), _date(latest - 10, "range", latest),
+              *(_date(latest - ABOUT_MARGIN, word) for word in ("approx", "about", "circa"))]
+    assert [_living(tmp_path / str(n), birth, late_record=True) for n, birth in enumerate(births)] == [living] * 6
+
+
 @pytest.mark.parametrize("precision", ["after", "range"])
 def test_a_disputed_birth_after_the_cutoff_still_protects(tmp_path, precision):
     assert _living(tmp_path, _date(CUTOFF + 4, precision), status="disputed")
