@@ -12,10 +12,11 @@ for path in (ROOT, os.path.dirname(os.path.abspath(__file__))):
         sys.path.insert(0, path)
 
 import canopy_fixture  # noqa: E402
+from engine.core import organic_chart  # noqa: E402
 from engine.core.branch_tones import _lch, shifted, tones  # noqa: E402
 from engine.core.canopy_chart import layout_canopy  # noqa: E402
 from engine.core.couple_render import _mix  # noqa: E402
-from engine.core.organic_chart import _COLORS, layout_organic  # noqa: E402
+from engine.core.organic_chart import _COLORS, _UNKNOWN, layout_organic  # noqa: E402
 
 PAPER = "#FBF9F5"
 ALL = tones((f"a{n}" for n in range(1, 256)), _COLORS)
@@ -76,16 +77,56 @@ def test_names_in_every_tone_are_legible():
         assert contrast(_mix(tone.color, "#000000", .55), PAPER) >= 4.5
 
 
-@pytest.mark.parametrize("variant", ("canopy", "wings", "time", "tree"))
-def test_every_style_has_the_tones(tmp_path, variant):
-    _, con, person = canopy_fixture.build_workspace(tmp_path)
-    if variant == "canopy":
-        sheet = layout_canopy(con, person, layout="a0", generations=5, name_living=True)
-    else:
-        sheet = layout_organic(con, "couple", person, variant, layout="a0", name_living=True)
+def assert_painted_by_place(curves, lines, spots, dots):
+    """Every branch and dot has the tone of its own place. Unknown people are open grey dots."""
+    painted = {}
+    for x, y, _, color in dots:
+        painted.setdefault((x, y), []).append(color)
+    seen = 0
+    for curve, line in zip(curves, lines):
+        if curve.child in ALL:
+            assert line.color == printed(int(curve.child[1:])), curve.child
+            assert ALL[curve.child].color in painted[spots[curve.child]] or _UNKNOWN in painted[spots[curve.child]]
+            seen += 1
+        else:
+            assert line.color == _mix(_COLORS[curve.group], PAPER, .62), curve.child
+    assert seen >= 8
+
+
+@pytest.fixture(scope="module")
+def wide(tmp_path_factory):
+    root, con, person = canopy_fixture.build_workspace(tmp_path_factory.mktemp("tones"))
+    yield con, person
     con.close()
-    page = sheet.pages[0]
-    assert {printed(n) for n in range(4, 32)} <= {line.color for line in page.lines}
-    assert {ALL[f"a{n}"].color for n in range(4, 32)} <= {color for *_, color in page.dots}
-    text = " ".join(t.text for t in page.texts)
-    assert "nom de famille" in text
+
+
+@pytest.mark.parametrize("layout", ("page", "a0"))
+@pytest.mark.parametrize("kind", ("couple", "bowtie", "family-bowtie"))
+@pytest.mark.parametrize("variant", ("wings", "time", "tree"))
+def test_every_branch_has_the_tone_of_its_place(wide, monkeypatch, kind, variant, layout):
+    con, person = wide
+    drawn = []
+    paint = organic_chart._Attempt.paint
+
+    def spy(attempt):
+        before = len(attempt.plate.lines) + (attempt.family.kind == "family-bowtie" and attempt.family.down is not None)
+        paint(attempt)
+        drawn.append((attempt.spots.curves, attempt.plate.lines[before:], attempt.spots.spots, attempt.plate.dots[:]))
+
+    monkeypatch.setattr(organic_chart._Attempt, "paint", spy)
+    sheet = layout_organic(con, kind, person, variant, layout=layout, name_living=True)
+    assert_painted_by_place(*drawn[-1])
+    assert "nom de famille" in " ".join(t.text for t in sheet.pages[0].texts)
+
+
+@pytest.mark.parametrize("layout", ("page", "a0"))
+def test_every_branch_of_the_canopy_has_the_tone_of_its_place(wide, layout):
+    sheet = layout_canopy(*wide, layout=layout, generations=4, descendants=2, name_living=True)
+    canvas = sheet.canvas
+    first = next(i for i, line in enumerate(canvas.lines) if line.points == canvas.got.curves[0].sample(24))
+    curves = canvas.got.curves
+    numbered = [c for c in curves if c.child.startswith("a") and canvas.numbered.get(canvas.who.get(int(c.child[1:])))]
+    assert_painted_by_place([c for c in curves if c not in numbered],
+                            [ln for c, ln in zip(curves, canvas.lines[first:]) if c not in numbered],
+                            canvas.got.spots, canvas.dots)
+    assert "nom de famille" in " ".join(t.text for t in sheet.pages[0].texts)
