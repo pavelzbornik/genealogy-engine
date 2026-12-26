@@ -50,12 +50,15 @@ def _ids(raw: Optional[str]) -> Set[str]:
 
 
 def _called(con, people: Set[str]) -> Optional[Pattern[str]]:
-    """Finds what a text can call them by: id, page name, old ids and full name. A bare number says too little."""
+    """Finds what a text can call them by: id, page name, old ids and full name. A bare number says too little, and an
+    old id or page name that is one ordinary word stands for much else."""
     names = set(people)
     for pid in people:
-        names.update(con.execute("SELECT slug, full_name FROM persons WHERE id = ?", (pid,)).fetchone())
-        names.update(r[0] for r in con.execute("SELECT legacy_id FROM person_legacy_ids WHERE person_id = ?", (pid,)))
-    names = {n for n in names if n and len(n) > 1 and not n.isdigit()}
+        slug, full_name = con.execute("SELECT slug, full_name FROM persons WHERE id = ?", (pid,)).fetchone()
+        old = [r[0] for r in con.execute("SELECT legacy_id FROM person_legacy_ids WHERE person_id = ?", (pid,))]
+        names.update(n for n in [slug, *old] if n and not n.isalpha() and not n.isdigit())
+        if " " in (full_name or "").strip():
+            names.add(full_name)
     return re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(map(re.escape, sorted(names)))) if names else None
 
 

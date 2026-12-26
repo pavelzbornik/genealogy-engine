@@ -111,10 +111,10 @@ def test_a_restricted_event_takes_its_record_out_and_leaves_the_person(ws):
 
 def test_a_log_line_that_only_spells_the_person_out_leaves_too(ws):
     log = ws.store.log_month_path("2026-03")
-    for lid, text in (("t_id", "Logword Zork"), ("t_old", "Logword @I9@ checked"), ("t_name", "Logword Zork Quill"), ("t_other", "Logword Zorkville @I99@")):
+    for lid, text in (("t_id", "Logword Zork"), ("t_old", "Logword @I9@ checked"), ("t_name", "Logword Zork Quill"), ("t_other", "Logword Zorkville @I99@"), ("t_word", "Logword blossom")):
         append_jsonl(log, {"id": lid, "date": "2026-03-01", "text": text})
-    ws.save(Zork={"privacy": "restricted", "legacy_ids": ["@I9@"]})
-    assert ws.found("logword") == ["l_b", "t_other"]
+    ws.save(Zork={"privacy": "restricted", "legacy_ids": ["@I9@", "blossom"]})
+    assert ws.found("logword") == ["l_b", "t_other", "t_word"]
 
 
 def test_a_new_log_line_about_a_marked_person_stays_out(ws):

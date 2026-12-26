@@ -26,7 +26,7 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
       ('zork','zork-quill','Zork','Quill','Zork Quill','M','Zork kept bees');
     INSERT INTO person_computed(person_id,in_main_component,is_direct_ancestor,primary_kekule,is_living,birth_year,birth_date,birth_place_id,death_year,death_date,death_place_id,est_birth_min,est_birth_max,profile_url) VALUES ('I1',1,1,1,1,1980,'1980-01-01','p1',NULL,NULL,NULL,NULL,NULL,'/person/anna/'),('I2',1,1,3,0,1950,NULL,'p1',2001,NULL,'p1',NULL,NULL,NULL),
       ('I3',1,1,4,0,1920,'1920-02-02','p1',1990,NULL,'p1',NULL,NULL,NULL),('zork',1,1,2,1,1947,'1947-07-07','p7',1999,NULL,'p7',1946,1948,'/person/zork-quill/');
-    INSERT INTO person_legacy_ids(legacy_id,person_id) VALUES ('@I77@','zork'),('@I1@','I1');
+    INSERT INTO person_legacy_ids(legacy_id,person_id) VALUES ('@I77@','zork'),('quill','zork'),('@I1@','I1');
     INSERT INTO relationships(id,kind,from_person_id,to_person_id,status,proof_json,notes) VALUES ('r1','parent_child','zork','I1','accepted','{"t":"Zork"}','Zork'),('r2','parent_child','I3','zork','accepted','{}',''),('r3','parent_child','I2','I1','accepted','{}','kept');
     INSERT INTO relationship_evidence(relationship_id,record_id,note) VALUES ('r1','rec_a','Zork'),('r3','rec_b','kept');
     INSERT INTO events(id,kind,status,year,place_id,detail,conflict_note,extra_json) VALUES ('birth_z','birth','accepted',1947,'p7','Zork','','{}'),('wed','marriage','accepted',1975,'p1','Zork and Bea','x','{"zork":1}'),
@@ -47,7 +47,9 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
     INSERT INTO research_items(id,public_title) VALUES ('q1','Where was Zork born?'),('q2','Where did Carl live?');
     INSERT INTO research_item_persons(item_id,person_id) VALUES ('q1','zork'),('q2','I3');
     INSERT INTO research_events(id,public_text,item_ids_json) VALUES ('e1','Zork found','["q1"]'),('e2','Carl found','["q2"]');
-    INSERT INTO search_log(id,person_ids_json,record_ids_json,text) VALUES ('g1','["zork"]','[]','Looked for Zork'),('g2','["I3"]','[]','Looked for Carl'),('g3','[]','["rec_z"]','Read about Zork'),('g4','[]','[]','Read about Zork too'),('g5','[]','[]','Compared @I77@ with others'),('g6','[]','[]','Zork Quill, once more'),('g7','[]','[]','zork: no such file'),('g8','[]','[]','Zorkville and I770');
+    INSERT INTO search_log(id,person_ids_json,record_ids_json,text) VALUES ('g1','["zork"]','[]','Looked for Zork'),('g2','["I3"]','[]','Looked for Carl'),('g3','[]','["rec_z"]','Read about Zork'),('g4','[]','[]','Read about Zork too'),('g5','[]','[]','Compared @I77@ with others'),('g6','[]','[]','Zork Quill, once more'),('g7','[]','[]','zork: no such file'),('g8','[]','[]','Zorkville and I770'),('g9','[]','[]','All about a quill');
+    INSERT INTO places(id,name,extra_json) VALUES ('p9','Hill','{"text":"Home of [Zork the elder](/osoba/zork-quill/) and [Carl](/osoba/carl/)"}');
+    INSERT INTO visitor_fts VALUES ('story','data/news.md','News','zork the elder','See [him](/osoba/zork-quill/)','news');
     INSERT INTO stories(path,title,body) VALUES ('data/news.md','News','- [Zork the elder](/person/zork-quill/) met [Carl](/person/carl/), see [him](/osoba/zork/#life).');
     INSERT INTO search_log_persons(log_id,person_id) VALUES ('g1','zork'),('g2','I3'),('g4','zork');
     INSERT INTO documents(id,caption,person_ids_json) VALUES ('d1','Zork''s letter','["zork"]'),('d2','Carl''s letter','["I3"]');
@@ -96,6 +98,13 @@ test('a link to the person in a story becomes plain text, other links stay', (t)
   assert.equal(withDb((db) => db.prepare('SELECT body FROM stories').get().body, makeDb(t)), '- Zork the elder met [Carl](/person/carl/), see him.');
 });
 
+test('links to the person are gone from the texts of every table and of the search', (t) => {
+  withDb((db) => {
+    assert.equal(JSON.parse(db.prepare("SELECT extra_json FROM places WHERE id = 'p9'").get().extra_json).text, 'Home of Zork the elder and [Carl](/osoba/carl/)');
+    assert.equal(db.prepare("SELECT original FROM visitor_fts WHERE visitor_fts MATCH 'elder'").get().original, 'See him');
+  }, makeDb(t));
+});
+
 test('old addresses of a marked person are forgotten, those of others stay', (t) => {
   const now = dump(makeDb(t));
   assert.deepEqual(JSON.parse(now._meta[0].value).branch_redirects.persons, { '/rod/l/old/carl/': 'I3' });
@@ -142,7 +151,7 @@ test('what concerns only others stays as it is', (t) => {
   assert.equal(now.event_participants.find((p) => p.event_id === 'wed').person_id, 'I2');
   assert.deepEqual(now.research_items.map((r) => r.id), ['q2']);
   assert.deepEqual(now.research_events.map((r) => r.id), ['e2']);
-  assert.deepEqual(now.search_log.map((r) => r.id), ['g2', 'g8']); // g8 only looks similar
+  assert.deepEqual(now.search_log.map((r) => r.id), ['g2', 'g8', 'g9']); // g8 only looks similar, and the old id "quill" of g9 is an ordinary word
   assert.deepEqual(now.documents.map((r) => r.id), ['d2']);
 });
 

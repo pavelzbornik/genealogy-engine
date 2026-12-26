@@ -132,6 +132,12 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): Da
     for (const { table, columns } of views) {
       db.exec(`DROP VIEW temp.${table}; DELETE FROM main.${table}; INSERT INTO main.${table}(${columns}) SELECT ${columns} FROM left_${table}; DROP TABLE left_${table}`);
     }
+    // Links to the person can stand in any text: stories, places, the log, the search.
+    for (const { name } of db.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND (name = 'visitor_fts' OR name NOT LIKE '%\\_fts%' ESCAPE '\\')").all() as Array<{ name: string }>) {
+      for (const c of db.prepare(`SELECT name FROM pragma_table_xinfo(${quote(name)}, 'main') WHERE hidden = 0 AND (type = 'TEXT' OR type = '')`).all()) {
+        db.exec(`UPDATE main.${name} SET "${c.name}" = without_links("${c.name}") WHERE instr("${c.name}", '](') > 0`);
+      }
+    }
     // The site never reads these. They hold the texts of private records and of everyone.
     for (const table of ['search_fts', 'private_record_texts', 'legacy_record_links', 'reasoner_findings', 'exceptions']) {
       if (db.prepare("SELECT 1 FROM main.sqlite_master WHERE name = ?").get(table)) db.exec(`DELETE FROM main.${table}`);
@@ -173,7 +179,8 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
     ? new RegExp(`(?<![\\p{L}\\p{N}_@-])(?:${[...names.keys()].sort((a, b) => b.length - a.length).map(escape).join('|')})(?![\\p{L}\\p{N}_@-])`, 'gu') : null;
   db.function('without_ids', { deterministic: true }, (text) => (typeof text === 'string' && inText ? text.replace(inText, (m) => names.get(m)!) : text));
 
-  // What a text can call them by: id, page name, old ids and full name. A bare number says too little.
+  // What a text can call them by: id, page name, old ids and full name. A bare number says too little, and an old id
+  // or page name that is one ordinary word stands for much else.
   const calls = new Set<string>();
   const pages = new Set<string>();
   const oldIds = db.prepare("SELECT 1 FROM main.sqlite_master WHERE name = 'person_legacy_ids'").get() ? db.prepare('SELECT legacy_id FROM main.person_legacy_ids WHERE person_id = ?') : null;
@@ -181,7 +188,8 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
     const p = db.prepare('SELECT slug, full_name FROM main.persons WHERE id = ?').get(id) as { slug: string | null; full_name: string | null };
     const own = [id, p.slug, ...(oldIds?.all(id).map((r) => String(r.legacy_id)) ?? [])].filter((x): x is string => Boolean(x));
     for (const name of own) pages.add(name);
-    for (const name of [...own, p.full_name]) if (name && name.length > 1 && !/^\d+$/.test(name)) calls.add(name);
+    for (const name of own) if (name === id || !/^(\p{L}+|\d+)$/u.test(name)) calls.add(name);
+    if (p.full_name && p.full_name.trim().includes(' ')) calls.add(p.full_name);
   }
   const called = calls.size ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${[...calls].map(escape).join('|')})(?![\\p{L}\\p{N}_-])`, 'u') : null;
   db.function('names_hidden', { deterministic: true }, (text) => (typeof text === 'string' && called?.test(text) ? 1 : 0));
@@ -285,7 +293,6 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
     research_items: { keep: 't.id NOT IN (SELECT id FROM hidden_item)' },
     research_item_persons: { keep: 't.item_id NOT IN (SELECT id FROM hidden_item)' },
     research_events: { keep: `NOT ${lists('item_ids_json', 'hidden_item')}` },
-    stories: { set: { body: (c) => `without_links(t.${c})` } },
     search_log: { keep: `NOT names_hidden(t.text) AND NOT ${lists('person_ids_json', 'hidden_person')} AND NOT ${lists('record_ids_json', 'hidden_record')}
       AND t.id NOT IN (SELECT s.log_id FROM main.search_log_persons s JOIN hidden_person h ON h.id = s.person_id)` },
     search_log_persons: { keep: 't.log_id NOT IN (SELECT s.log_id FROM main.search_log_persons s JOIN hidden_person h ON h.id = s.person_id)' },
