@@ -241,7 +241,7 @@ After a sync the previous set stays online until the next one is ready, so a dow
 - a person was merged or renamed, and the person who has the old id today breaks one of these rules, or the old id is unclear: it leads nowhere, in a circle or to more than one person. Undoing a merge is checked the same way for the restored person. Sets from before this rule hide after every merge;
 - a record becomes private, or a printed scan or map is removed;
 - a living or restricted person is added to a printed scan, or a restricted one to a cited record;
-- a living person becomes restricted, even one the books do not name;
+- a living person becomes restricted or is removed from the tree, even one the books do not name;
 - `living_policy` changes, which includes switching the personal edition off or tightening any `living_policy.sensitive_organizations` category to `"hide"` (relaxing a category from missing or `"hide"` to `"show"` keeps existing PDFs online because books omit living people);
 - the guard is missing, damaged or from another engine version.
 

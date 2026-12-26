@@ -59,6 +59,7 @@ test('an older set stays up after ordinary edits and hides when something it sho
     'merged person': [false, "DELETE FROM persons WHERE id='I2'"],
     'living person dies': [true, "UPDATE person_computed SET is_living=0 WHERE person_id='L1'"],
     'living person on a scan becomes restricted': [false, "UPDATE persons SET privacy='private' WHERE id='L1'"],
+    'living person removed from the tree': [false, "DELETE FROM persons WHERE id='L1'; DELETE FROM person_records WHERE person_id='L1'"],
     'restricted person on a cited record': [false, "INSERT INTO persons VALUES('I9','private','{}',''); INSERT INTO person_records VALUES('I9','r2')"],
     'living person on a cited record': [true, "INSERT INTO persons VALUES('I9','default','{}',''); INSERT INTO person_computed VALUES('I9',1); INSERT INTO person_records VALUES('I9','r2')"],
     'broken extra field': [true, "UPDATE persons SET extra_json='null' WHERE id='I1'"],

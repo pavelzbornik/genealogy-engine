@@ -216,10 +216,9 @@ def _broken_rule(db, root, guard):
                 return "an event in it became private"
     # A restricted person's records and lineage are left out, a living person's are not.
     for pid in guard["living"]:
-        gone = pid not in people and pid not in old_ids  # removed
-        for now in (*(() if gone else (_current_id(pid, people, old_ids, unclear),)), *restored(pid)):
+        for now in (_current_id(pid, people, old_ids, unclear), *restored(pid)):
             if now is None or people[now][1]:
-                return "a living person became private"
+                return "a living person became private, or was removed"
             if now != pid and people[now][2]:
                 return "an event in it became private"
     known = {rid: private for rid, private in db.execute("SELECT id, private FROM records")}

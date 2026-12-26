@@ -267,6 +267,41 @@ def test_a_living_person_merged_into_a_living_one_keeps_the_books(ws):
     assert ws.shown()
 
 
+@pytest.mark.parametrize("old_set", [False, True])
+@pytest.mark.parametrize("pid", ["L", "M"])  # L stands on a printed scan, M nowhere
+def test_a_removed_or_hidden_living_person_hides_the_books(ws, pid, old_set):
+    ws.build()
+    if old_set:
+        del ws.guard["old_ids"], ws.guard["unclear_ids"]
+        assert ws.shown()
+    ws.save(**{pid: {"privacy": "private"}})
+    assert not ws.shown()
+    ws.save(**{pid: {"privacy": "default"}})
+    assert ws.shown()
+    if pid == "L":
+        write_json_atomic(str(ws.root / "data" / "legacy_record_links.json"), [{"person_id": "A", "record_id": "r1"}])
+    ws.save(**{pid: None})
+    assert not ws.shown()
+
+
+def test_a_living_person_merged_into_a_visible_one_keeps_the_books(ws):
+    ws.build()
+    ws.save(M={"living_override": None})
+    ws.merge("D", "M")
+    assert ws.shown()
+    ws.save(D=None)
+    assert not ws.shown()
+
+
+def test_a_living_person_merged_into_a_living_one_who_is_then_removed_hides_the_books(ws):
+    ws.save(N={"living_override": True})
+    ws.build()
+    ws.merge("N", "M")
+    assert ws.shown()
+    ws.save(N=None)
+    assert not ws.shown()
+
+
 def test_a_living_person_merged_into_a_private_one_hides_the_books(ws):
     ws.save(M={"privacy": "private"})
     ws.build()

@@ -152,8 +152,7 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
   const newKinds = (extra: unknown, known: string[]) => restrictedKinds(extra).some(kind => !known.includes(kind));
 
   const movedPeople = moved(guard.people);
-  const movedLiving = moved(guard.living).filter(id =>
-    person.get(id) !== undefined || targetsOf(db, id).length > 0); // the others were removed
+  const movedLiving = moved(guard.living);
   const restored = follow ? restoredPeople(db, guard.old_ids!) : [];
   const shown = new Set(guard.people), living = new Set(guard.living);
   for (const { owner, id } of [...movedPeople.map(owner => ({ owner, id: now(owner) })),
@@ -166,7 +165,7 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
     const row = id === null ? undefined : person.get(id);
     if (!row || row.restricted || (id !== owner && newKinds(row.extra_json, []))) return false;
   }
-  const followed = new Set(movedPeople);
+  const followed = new Set([...movedPeople, ...movedLiving]);
   const people = guard.people.filter(id => !followed.has(id));
   if (any(`SELECT 1 FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value
     LEFT JOIN person_computed c ON c.person_id = p.id WHERE ${WITHHELD}`, people)) return false;
@@ -175,7 +174,8 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
     if (newKinds(p.extra_json, guard.restricted_events[String(p.id)] ?? [])) return false;
   }
   // A restricted person's records and lineage are left out, a living person's are not.
-  if (any(`SELECT 1 FROM json_each(?) g JOIN persons p ON p.id = g.value WHERE ${RESTRICTED}`, guard.living)) return false;
+  if (any(`SELECT 1 FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value WHERE p.id IS NULL OR ${RESTRICTED}`,
+    guard.living.filter(id => !followed.has(id)))) return false;
   if (any('SELECT 1 FROM json_each(?) g JOIN records r ON r.id = g.value WHERE r.private', guard.records)) return false;
   if (any(`SELECT 1 FROM json_each(?) g JOIN person_records pr ON pr.record_id = g.value
     JOIN persons p ON p.id = pr.person_id WHERE ${RESTRICTED}`, guard.records)) return false;
