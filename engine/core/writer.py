@@ -1174,11 +1174,15 @@ _EMPTY = (None, "", [], {})
 
 def _merge_evidence(stored: Any, new: Any, rec_id: str) -> Tuple[List[Dict[str, Any]], List[str], List[str]]:
     """Stored evidence with the bundle's entries added, and the records added and replaced. An entry replaces the one of
-    the same record, but what it leaves out stays. An entry without a record means the bundle's record."""
+    the same record, but what it leaves out stays. An entry that names no record means the bundle's record. One with
+    `record_id: null` is evidence without a record."""
     out = [dict(entry) for entry in stored or [] if isinstance(entry, dict)]
     added, replaced = [], []
     cited = any(entry.get("record_id") == rec_id for entry in out)
     for entry in new or ([] if cited else [{"record_id": rec_id, "confidence": "doc", "note": ""}]):
+        if "record_id" in entry and entry["record_id"] is None:
+            out += [] if entry in out else [dict(entry)]
+            continue
         entry = dict(entry, record_id=entry.get("record_id") or rec_id)
         old = next((e for e in out if e.get("record_id") == entry["record_id"]), None)
         if old is None:

@@ -444,3 +444,13 @@ def test_an_exception_keeps_what_the_bundle_leaves_out(tmp_path):
     twice = [dict(exc, id="exc_2", reason="A"), dict(exc, id="exc_2", entity_ids=["MUM"], reason="B")]
     with pytest.raises(ValidationError, match="exception_id_taken"):
         apply_record_bundle(root, dict(_bundle("death"), exceptions=twice))
+
+
+def test_evidence_without_a_record_is_added_once(tmp_path):
+    root = _workspace(tmp_path)
+    loose = {"record_id": None, "confidence": "fam", "note": "Told by a cousin"}
+    bundle = _bundle(new=True, evidence=[loose])
+    apply_record_bundle(root, bundle)
+    bundle.pop("new_persons")
+    apply_record_bundle(root, bundle)
+    assert _rel(root)["evidence"] == [loose]
