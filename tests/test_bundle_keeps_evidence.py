@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 from test_coverage_warnings import _workspace
 from engine.core.batch import run_manifest
 from engine.core.edits import edit_relationship, remove_event_participant, set_participant_role
+from engine.core.event_copies import event_copies
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 from engine.core.writer import ValidationError, apply_record_bundle
 
@@ -318,3 +319,128 @@ def test_an_exception_id_is_not_taken_over(tmp_path):
         apply_record_bundle(root, dict(_bundle("death"), exceptions=[dict(exc, entity_ids=["MUM"])]))
     stored = read_json(CanonicalStore(root).exceptions_path())
     assert json.dumps(stored).count("exc_1") == 1 and "Checked twice" in json.dumps(stored)
+
+
+@pytest.mark.parametrize("volume", ["vol_y", "vol_a"])
+def test_a_record_of_another_volume_adds_to_the_event_where_it_is(tmp_path, volume):
+    root = _workspace(tmp_path)
+    path = CanonicalStore(root).volumes_path()
+    volumes = read_json(path)
+    write_json_atomic(path, {**volumes, volume: dict(volumes["vol_x"], id=volume)})
+    apply_record_bundle(root, _bundle(new=True))
+    other = _bundle("death")
+    other["record"]["volume_id"] = volume
+    other["events"].append(dict(_bundle()["events"][0], detail="Quoted later", date_mismatch_note="Quoted"))
+    apply_record_bundle(root, other)
+    assert event_copies(root) == {}
+    event = read_json(CanonicalStore(root).event_shard_path({"volume_id": "vol_x"}))["ev_baptism"]
+    assert [e["record_id"] for e in event["evidence"]] == ["rec_baptism", "rec_death"] and event["detail"] == "Quoted later"
+    assert "ev_death" in read_json(CanonicalStore(root).event_shard_path({"volume_id": volume}))
+
+
+def _change_event(root, **fields):
+    path = CanonicalStore(root).event_shard_path({"volume_id": "vol_x"})
+    rows = read_json(path)
+    rows["ev_baptism"].update(fields)
+    write_json_atomic(path, rows)
+    return path
+
+
+def test_evidence_without_a_record_counts_as_another_source(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle(new=True))
+    loose = {"record_id": None, "confidence": "mh", "note": "From a tree"}
+    path = _change_event(root, evidence=[loose], participants=[{"person_id": "KID", "role": "principal"},
+                                                               {"person_id": "MUM", "role": "mother"}])
+    result = apply_record_bundle(root, _bundle())
+    event = read_json(path)["ev_baptism"]
+    assert event["evidence"][0] == loose and [e["record_id"] for e in event["evidence"]] == [None, "rec_baptism"]
+    assert [p["person_id"] for p in event["participants"]] == ["KID", "MUM"]
+    assert any("MUM stays" in w and "without a record" in w for w in result["warnings"])
+    again = _bundle("death")
+    again["events"].append(dict(_bundle()["events"][0], date_mismatch_note="Quoted"))
+    apply_record_bundle(root, again)
+    assert [e["record_id"] for e in read_json(path)["ev_baptism"]["evidence"]] == [None, "rec_baptism", "rec_death"]
+
+
+@pytest.mark.parametrize("evidence", [None, [{"record_id": "rec_baptism", "confidence": "prob"}], [{"confidence": "prob"}]])
+def test_the_single_proof_of_an_event_keeps_its_note(tmp_path, evidence):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle(new=True))
+    proof = {"record_id": "rec_baptism", "confidence": "prob", "note": "Faded ink"}
+    path = _change_event(root, evidence=[proof])
+    bundle = _bundle()
+    if evidence:
+        bundle["events"][0]["evidence"] = evidence
+    apply_record_bundle(root, bundle)
+    assert read_json(path)["ev_baptism"]["evidence"] == [proof]
+
+
+def test_entries_without_a_record_mean_the_bundles_record_from_the_start(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _bundle(new=True, evidence=[{"confidence": "prob"}])
+    bundle["events"][0]["evidence"] = [{"confidence": "prob"}]
+    apply_record_bundle(root, bundle)
+    bundle.pop("new_persons")
+    result = apply_record_bundle(root, bundle)
+    event = read_json(CanonicalStore(root).event_shard_path({"volume_id": "vol_x"}))["ev_baptism"]
+    assert _rel(root)["evidence"] == event["evidence"] == [{"confidence": "prob", "record_id": "rec_baptism"}]
+    assert result["relationships"][0]["action"] == "unchanged"
+
+
+@pytest.mark.parametrize("stored_before", [False, True])
+def test_a_relationship_listed_twice_in_a_bundle_is_written(tmp_path, stored_before):
+    root = _workspace(tmp_path)
+    if stored_before:
+        apply_record_bundle(root, _bundle(new=True))
+    bundle = _bundle("death" if stored_before else "baptism", new=not stored_before)
+    bundle["relationships"] *= 2
+    entry, = apply_record_bundle(root, bundle)["relationships"]
+    assert entry["action"] == ("updated" if stored_before else "created")
+    assert _cited(root) == (["rec_baptism", "rec_death"] if stored_before else ["rec_baptism"])
+
+
+def test_an_old_copy_without_a_volume_does_not_win(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle(new=True))
+    path = _change_event(root, detail="Read in the register")
+    write_json_atomic(CanonicalStore(root).event_shard_path({"id": "ev_baptism"}),
+                      {"ev_baptism": dict(read_json(path)["ev_baptism"], detail="Old guess")})
+    apply_record_bundle(root, _bundle())
+    assert read_json(path)["ev_baptism"]["detail"] == "Read in the register" and event_copies(root) == {}
+
+
+def test_fields_that_belong_to_a_replaced_value_go_with_it(tmp_path):
+    root = _workspace(tmp_path)
+    store = CanonicalStore(root)
+    apply_record_bundle(root, _bundle(new=True))
+    places = read_json(store.places_path())
+    write_json_atomic(store.places_path(), {**places, "pl_y": dict(places["pl_x"], id="pl_y", name="Far")})
+    write_json_atomic(store.organizations_path(), {"org_x": {"id": "org_x", "name": "Guild", "kind": "other"}})
+    path = _change_event(root, year=1772, organization_id="org_x", organization_role="master", address_unresolved="House 12")
+    bundle = _bundle()
+    bundle["events"][0].update(date="1772-03-03", organization_id=None, place_id="pl_y")
+    apply_record_bundle(root, bundle)
+    event = read_json(path)["ev_baptism"]
+    assert not {"year", "organization_role", "address_unresolved"} & {k for k, v in event.items() if v}
+
+
+def test_another_record_does_not_turn_an_event_into_another_kind(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle(new=True))
+    other = _bundle("death")
+    other["events"][0]["id"] = "ev_baptism"
+    with pytest.raises(ValidationError, match="event_contradiction"):
+        apply_record_bundle(root, other)
+
+
+def test_an_exception_keeps_what_the_bundle_leaves_out(tmp_path):
+    root = _workspace(tmp_path)
+    exc = {"id": "exc_1", "rule_id": "max_age_soft", "entity_ids": ["KID"]}
+    full = dict(exc, record_id="rec_baptism", reason="Read on page 42", approved_at="2025-01-10")
+    apply_record_bundle(root, dict(_bundle(new=True), exceptions=[full]))
+    apply_record_bundle(root, dict(_bundle("death"), exceptions=[exc]))
+    assert read_json(CanonicalStore(root).exceptions_path()) == [full]
+    twice = [dict(exc, id="exc_2", reason="A"), dict(exc, id="exc_2", entity_ids=["MUM"], reason="B")]
+    with pytest.raises(ValidationError, match="exception_id_taken"):
+        apply_record_bundle(root, dict(_bundle("death"), exceptions=twice))
