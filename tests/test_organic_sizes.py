@@ -142,6 +142,9 @@ def test_growing_is_given_up_early(full, monkeypatch):
         tried.append((made.fmt.width, len(made.unnamed)))
         return made
     monkeypatch.setattr(organic_chart, "_Attempt", counted)
+    # Neither the search for more years at the size found nor a second pass for the footer belongs to growing.
+    monkeypatch.setattr(organic_chart, "_with_more_years", lambda made, *_: made)
+    monkeypatch.setattr(organic_chart, "_lay_out", organic_chart._lay_out.__wrapped__)
     couple(*full, "wings", "a1")
     failed = [width for width, unnamed in tried if unnamed and width == tried[-1][0]]
     assert 0 < len(failed) <= 6

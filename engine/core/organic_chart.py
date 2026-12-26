@@ -880,7 +880,6 @@ def _depths(up: int, down: int, fixed: bool) -> List[Tuple[int, int]]:
     return pairs + [(u, 0) for u in ups]
 
 
-@explains_signs
 def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, partner: Optional[str] = None,
                    layout: str = "poster", generations: Optional[int] = None, descendants: Optional[int] = None,
                    theme: Optional[str] = None, locale: Optional[str] = None, audience: str = "private",
@@ -892,12 +891,19 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
     # The children alone say nothing about the depth below them, and measuring it walks the whole tree.
     selection = _Selection(con, kind, person, partner, shape, want, want_down, locale, audience,
                            measure=kind != "couple" or descendants is not None, name_living=name_living)
+    return _lay_out(selection, layout, theme, generations is not None, (want, want_down))
+
+
+@explains_signs
+def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bool, wanted: Tuple[int, int]) -> Sheet:
+    """The sheet for a finished selection, which a second pass uses again."""
+    kind, shape, audience = selection.kind, selection.shape, selection.audience
     up, down = selection.depth_up, selection.depth_down
     fmt, scale = _format(layout)
     floor = f"{fmt.min_pt * scale:g}"
-    for u, d in _depths(up, down, generations is not None):
+    for u, d in _depths(up, down, exact):
         family, facts = selection.family(u, d)
-        made = _fit(family, fmt, theme, shape, patient=generations is not None)
+        made = _fit(family, fmt, theme, shape, patient=exact)
         if made is None:
             continue
         for growth in _GROWTH[1:] if kind == "couple" and layout != "page" else ():
@@ -924,7 +930,7 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
         sheet.years_left_out = len(_without_years(made))
         sheet.placed = made.names if scale == 1.0 else [_printed_name(n, scale) for n in made.names]
         sheet.descendant_generations = d
-        sheet.requested = (want, want_down)
+        sheet.requested = wanted
         sheet.continued = facts["continued"]
         sheet.selection, sheet.descendants = selection, facts["dchart"]
         sheet.shown = {p.person_id for p in [*entries, *made.printed] if p.person_id}
