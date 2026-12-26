@@ -23,6 +23,7 @@
   let late = false;
   let full = false;
   let cleared = false;
+  let first = null;
   let prepared = false;
   let since = 0;
   let checkedAddress = null;
@@ -32,6 +33,7 @@
     if (!prepared) {
       prepared = true;
       late = list.length >= DEFAULT_SIZE;
+      first = list[0] || null;
       checkedAddress = address();
       performance.addEventListener('resourcetimingbufferfull', () => { full = true; });
       performance.setResourceTimingBufferSize(SIZE);
@@ -75,7 +77,7 @@
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     const refusals = [];
     const reasons = new Set();
-    const list = entries().map((e) => ({ url: parse(e.name), status: status(e), start: e.startTime }));
+    const list = entries().map((e) => ({ url: parse(e.name), status: status(e), start: e.startTime, name: e.name }));
 
     const page = performance.getEntriesByType('navigation')[0];
     const pageStatus = page ? status(page) : 0;
@@ -88,6 +90,7 @@
     if (list.some((e) => e.status === 0 && onSite(e.url))) reasons.add('status-0-on-site');
     if (late) reasons.add('prepared-late');
     if (full || list.length >= SIZE) reasons.add('list-full');
+    if (first && (list[0]?.name !== first.name || list[0].start !== first.startTime)) cleared = true;
     if (cleared) reasons.add('list-cleared');
 
     if (checkedAddress !== null && checkedAddress !== address()) reasons.add('page-changed');

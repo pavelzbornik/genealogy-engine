@@ -140,6 +140,9 @@ UNKNOWN = {
                  "p.load(); p.add(IMAGE); p.fill(260); return p.check();",
     "list-cleared": "const p = makePage(); p.fill(5); p.load(); p.window.performance.clearResourceTimings();"
                     "p.add(IMAGE); p.fill(20); return p.check();",
+    # The page kept its own reference to the clearing function before the file ran.
+    " list-cleared": "const p = makePage(); p.fill(5); const clear = p.window.performance.clearResourceTimings;"
+                     "p.load(); p.add('/x', 503); clear(); p.add(IMAGE); return p.check();",
     # Nothing was listed yet when the file ran.
     "list-cleared ": "const p = makePage(); p.load(); p.add('/x', 503); p.window.performance.clearResourceTimings();"
                      "p.add(IMAGE); return p.check();",
