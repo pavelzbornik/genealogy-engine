@@ -18,7 +18,10 @@ export function yearWord(precision?: string | null, locale?: string): string {
  * stands for the word ("≈1850"); `signLegend` explains the signs. */
 export function yearText([year, precision, yearEnd]: NonNullable<YearDate>, locale?: string, short = false): string {
   if (year == null) return '';
-  if (precision === 'range') return yearEnd && yearEnd !== year ? `${year}/${yearEnd}` : String(year);
+  if (precision === 'range') {
+    const text = yearEnd && yearEnd !== year ? `${year}/${yearEnd}` : String(year);
+    return short ? text.replace(/^(\d\d)(\d\d)\/\1(\d\d)$/, '$1$2/$3') : text;
+  }
   if (short) return `${WORDS.signs[precision ?? ''] ?? ''}${year}`;
   const word = yearWord(precision, locale);
   return word ? `${word}${NBSP}${year}` : String(year);

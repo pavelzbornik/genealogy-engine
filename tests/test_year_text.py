@@ -56,6 +56,7 @@ def test_a_text_takes_signs_only_where_its_words_do_not_fit():
     words = life_years((1850, "approx", None), (1902, "before", None), "cs", "*", "†")
     assert fitting_years(words, len, len(words)) == words
     assert fitting_years(words, len, len(words) - 1) == "≈1850–<1902"
+    assert short_years("1854–1920/1930") == "1854–1920/30" and short_years("1895/1905–1950") == "1895/1905–1950"
     assert short_years("*\u00a01850") == "*\u00a01850" and fitting_years("", len, 0) == ""
     assert sign_legend(["≈1850–<1902", "1850"], "fr") == "≈ vers · < avant" and sign_legend(["1850"], "fr") == ""
 
