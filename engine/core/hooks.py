@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import shutil
 import stat
 import subprocess
@@ -39,6 +38,7 @@ from .db import (
     default_db_path,
     sync_db,
 )
+from .interpreter import GUARD_HOOKS, GUARD_SCRIPT, HOOK_MARKER, hook_file, launch_command
 from .ontology import load_ontology
 from .reasoner import run_reasoner
 from .skills_sync import ENGINE_SKILLS_DIR, skills_drift
@@ -46,7 +46,6 @@ from .storage import CanonicalStore
 from .write_checks import _kind_for_rel
 from .writer import id_error
 
-HOOK_MARKER = "# genealogy-engine-pre-commit"
 CONFLICT_MARKER_RE = re.compile(r"^(?:<<<<<<< |=======$|>>>>>>> )", re.M)
 AUDIT_PRECOMMIT_SECTIONS = ("graph", "references", "research", "links")
 _ID_CHECKED_PREFIXES = (
@@ -527,35 +526,52 @@ def check_working_tree(root: str, db_path: Optional[str] = None) -> Dict[str, An
 
 
 def hook_command(root: str) -> str:
-    """Portable shell command Git runs for pre-commit; uses this interpreter and engine checkout."""
-    py = shlex.quote(sys.executable.replace("\\", "/"))
-    cli = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cli.py")
-    if os.path.isfile(cli):
-        top = _git(root, "rev-parse", "--show-toplevel").stdout.strip() or root
-        try:
-            rel = os.path.relpath(cli, top)
-            target = cli if rel.startswith("..") else rel
-        except ValueError:
-            target = cli
-        launcher = f'{py} -I -X utf8 {shlex.quote(target.replace(os.sep, "/"))}'
-    else:
-        launcher = f"{py} -I -X utf8 -m engine"
-    return f"{launcher} hook check"
+    """Portable shell command Git runs for pre-commit; uses a Python that stays and this engine checkout."""
+    return f"{launch_command(root)} hook check"
 
 
-def _hook_script_content(root: str) -> str:
-    cmd = hook_command(root)
+_SKIP = ('if [ "${SKIP_GENEALOGY_HOOK:-0}" = "1" ]; then\n'
+         '  echo "genealogy {name}: skipped via env var" >&2\n'
+         "  exit 0\n"
+         "fi\n")
+
+
+def _hook_script_content(command: str) -> str:
     return (
         "#!/bin/sh\n"
         f"{HOOK_MARKER}\n"
         "# Installed by `python -I -X utf8 -m engine hook install`\n"
         "set -e\n"
-        'if [ "${SKIP_GENEALOGY_HOOK:-0}" = "1" ]; then\n'
-        '  echo "genealogy pre-commit: skipped via env var" >&2\n'
-        "  exit 0\n"
+        + _SKIP.replace("{name}", "pre-commit") + GUARD_SCRIPT +
+        f"eval \"set -- {command.split(' -I ')[0]}\"\n"
+        'if ! "$1" -I -c "" >/dev/null 2>&1; then\n'
+        '  echo "genealogy pre-commit: the hook can\'t start its Python: $1" >&2\n'
+        '  echo "  Nothing was checked or committed. Repair it: python3 -I -X utf8 <engine>/cli.py hook install" >&2\n'
+        "  exit 1\n"
         "fi\n"
-        f"exec {cmd}\n"
+        f"exec {command}\n"
     )
+
+
+def _guard_script_content(name: str) -> str:
+    """A hook in plain shell. `git rebase --continue` runs prepare-commit-msg but not pre-commit."""
+    return ("#!/bin/sh\n" f"{HOOK_MARKER}\n" "# Installed by `python -I -X utf8 -m engine hook install`\n"
+            + _SKIP.replace("{name}", name) + GUARD_SCRIPT)
+
+
+def _write_hook(path: str, text: str) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    try:
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    except OSError:
+        pass
+
+
+def _is_managed(path: str) -> bool:
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return HOOK_MARKER in f.read()
 
 
 def _hook_path(root: str) -> str:
@@ -577,15 +593,16 @@ def install_hook(root: str, force: bool = False) -> Dict[str, Any]:
             raise RuntimeError(
                 f"Existing unmanaged pre-commit hook at {path}. Re-run with --force to replace it."
             )
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(_hook_script_content(root))
-    try:
-        mode = os.stat(path).st_mode
-        os.chmod(path, mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    except OSError:
-        pass
-    return {"hook": path, "command": hook_command(root), "installed": True}
+    command = hook_command(root)
+    _write_hook(path, _hook_script_content(command))
+    guards = {}
+    for name in GUARD_HOOKS:
+        guard = hook_file(root, name)
+        managed = not os.path.exists(guard) or _is_managed(guard)
+        if managed:
+            _write_hook(guard, _guard_script_content(name))
+        guards[name] = "installed" if managed else "skipped: another hook is there"
+    return {"hook": path, "command": command, "installed": True, "guards": guards}
 
 
 def uninstall_hook(root: str) -> Dict[str, Any]:
@@ -599,6 +616,10 @@ def uninstall_hook(root: str) -> Dict[str, Any]:
     if HOOK_MARKER not in existing:
         raise RuntimeError(f"Refusing to remove unmanaged pre-commit hook at {path}")
     os.remove(path)
+    for name in GUARD_HOOKS:
+        guard = hook_file(root, name)
+        if os.path.isfile(guard) and _is_managed(guard):
+            os.remove(guard)
     return {"hook": path, "removed": True}
 
 

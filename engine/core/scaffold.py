@@ -215,7 +215,12 @@ def init_workspace(
             "documents/** filter=lfs diff=lfs merge=lfs -text\n",
             encoding="utf-8",
         )
-    merge_res = install_merge_drivers(str(root)) if merge_drivers else {"git_config": "skipped"}
+    merge_res = {"git_config": "skipped"}
+    if merge_drivers:
+        try:
+            merge_res = install_merge_drivers(str(root))
+        except RuntimeError as exc:
+            merge_res = {"git_config": f"skipped: {exc}"}
 
     agents_md = root / "AGENTS.md"
     if overwrite or not agents_md.exists():

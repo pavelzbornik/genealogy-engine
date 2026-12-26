@@ -14,11 +14,12 @@ import difflib
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .interpreter import launch_command
 
 ABSENT = object()
 
@@ -398,26 +399,31 @@ def _git(root: str, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
 
 
+# Git runs the command in a shell, so this part works even when the engine can't start. The driver itself exits with 0,
+# or with DRIVER_CONFLICT when it met a conflict and said so. Anything else means that it did not run: Git would then
+# leave the file with only our side in it. Git puts temporary names for %O, %A and %B and a quoted path for %P.
+DRIVER_CONFLICT = 3
+_FALLBACK = (
+    "; r=$?; [ $r -eq 0 ] && exit 0; [ $r -eq 3 ] && exit 1; "
+    "grep -q '^<<<<<<< ' %A || { git merge-file -L ours -L base -L theirs %A %O %B && "
+    "{ echo '<<<<<<< genealogy-engine: the merge driver did not run; check this file and delete this line'; cat %A; } "
+    "> %A.new && mv %A.new %A; }; "
+    "echo 'genealogy-engine: the merge driver did not run for' %P >&2; "
+    "echo '  The file holds both sides, unchecked. Do not add it as it is.' >&2; "
+    "echo '  Run git rebase --abort (or git merge --abort), then merge-driver install with the Python of the system,"
+    " and try again.' >&2; exit 1"
+)
+
+
 def driver_command(kind: str, root: str) -> str:
-    """Shell command Git runs for a driver; uses this interpreter and this engine checkout."""
-    py = shlex.quote(sys.executable.replace("\\", "/"))
-    cli = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cli.py")
-    if os.path.isfile(cli):
-        top = _git(root, "rev-parse", "--show-toplevel").stdout.strip() or root
-        try:
-            rel = os.path.relpath(cli, top)
-            target = cli if rel.startswith("..") else rel
-        except ValueError:
-            target = cli
-        launcher = f'{py} -I -X utf8 {shlex.quote(target.replace(os.sep, "/"))}'
-    else:
-        launcher = f'{py} -I -X utf8 -m engine'
-    return f"{launcher} merge-driver {kind} %O %A %B %P"
+    """Shell command Git runs for a driver; uses a Python that stays and this engine checkout."""
+    return f"{launch_command(root)} merge-driver {kind} %O %A %B %P{_FALLBACK}"
 
 
 def install_merge_drivers(root: str) -> Dict[str, Any]:
     """Add the merge attributes to `.gitattributes` and register the drivers in `.git/config`."""
     root = os.path.abspath(root)
+    commands = {kind: driver_command(kind, root) for kind in DRIVERS}   # refuses before anything is written
     attrs_path = os.path.join(root, ".gitattributes")
     existing = _read(attrs_path)
     present = {line.strip() for line in existing.splitlines()}
@@ -436,7 +442,7 @@ def install_merge_drivers(root: str) -> Dict[str, Any]:
         return result
     drivers = {}
     for kind, name in DRIVERS.items():
-        command = driver_command(kind, root)
+        command = commands[kind]
         for key, value in (("name", name), ("driver", command)):
             proc = _git(root, "config", "--local", f"merge.genealogy-{kind}.{key}", value)
             if proc.returncode:
