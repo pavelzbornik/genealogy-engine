@@ -21,7 +21,7 @@ from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict,
                          remove_registry, retarget_relationship, set_boxes, set_fs_id, set_fs_ids,
                          set_participant_age, set_participant_occupation, update_event,
                          set_participant_recorded, set_participant_role,
-                         edit_side_note, set_person_living, set_person_name, set_person_note, set_person_sex,
+                         edit_side_note, set_person_living, set_person_name, set_person_note, set_person_privacy, set_person_sex,
                          set_unnamed_parent, show_record, unlink_person_record, update_record,
                          upsert_registry)
 from .core.consistency import export_records
@@ -695,6 +695,13 @@ def build_parser() -> argparse.ArgumentParser:
                        "so birth and death dates decide")
     p_person_living.add_argument("id")
     p_person_living.add_argument("living", choices=("true", "false", "auto"))
+    p_person_privacy = person_sub.add_parser(
+        "privacy", help="Hide a person from the website whatever living_policy says (restricted), or lift that (default). "
+                        "Lists what disappears and which texts may still name them")
+    p_person_privacy.add_argument("id")
+    p_person_privacy.add_argument("privacy", choices=("restricted", "default"))
+    p_person_privacy.add_argument("--reason", default="", help="Kept in the log, never shown on the site")
+    p_person_privacy.add_argument("--dry-run", action="store_true")
     p_person_unp = person_sub.add_parser(
         "unnamed-parent", help="Mark a father or mother the records never name (the fan chart shows the line as ended)")
     p_person_unp.add_argument("id")
@@ -2403,6 +2410,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.person_cmd == "living":
                 res = set_person_living(root, args.id, {"true": True, "false": False, "auto": None}[args.living],
                                         db_path=db_path)
+            elif args.person_cmd == "privacy":
+                res = set_person_privacy(root, args.id, args.privacy, args.reason, args.dry_run, db_path=db_path)
             elif args.person_cmd == "unnamed-parent":
                 res = set_unnamed_parent(root, args.id, args.role, record_id=args.record, note=args.note,
                                          public=args.public, clear=args.clear, db_path=db_path)

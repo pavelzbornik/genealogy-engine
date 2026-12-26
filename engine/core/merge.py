@@ -183,8 +183,14 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
         if fs1 and fs2 and fs1 != fs2:
             raise ValueError('Conflicting FamilySearch IDs')
         conflicts = []
+        # A restriction on either side stays. Lifting it is a decision of its own (`person privacy`).
+        marks = [p.get('privacy') for p in (person, other) if (p.get('privacy') or 'default') != 'default']
+        if marks:
+            person['privacy'] = marks[0]
         for key, value in other.items():
             old = person.get(key)
+            if key == 'privacy':
+                continue
             if key in ('id', 'legacy_ids', 'given_name', 'surname', 'full_name', 'notes', 'name_variants',
                        'slug', 'years_text'):
                 continue

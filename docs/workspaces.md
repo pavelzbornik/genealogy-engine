@@ -76,6 +76,30 @@ The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts wha
 - Under `"show"`, the organisation, event role, source title, and direct register link (when one exists) display normally. All four categories (`health`, `religion`, `union`, `party`) follow the same rule and default to `"hide"` unless changed explicitly.
 - Existing workspace-specific approval keys (such as `citlive_schvaleno`) are left untouched.
 
+### Hiding one person
+
+`living_policy` decides about groups. When one person must not appear, whatever it says, mark them:
+
+```bash
+python -I -X utf8 -m engine person privacy <id> restricted --reason "..." --dry-run
+python -I -X utf8 -m engine person privacy <id> restricted --reason "..."
+python -I -X utf8 -m engine person privacy <id> default      # lift it
+```
+
+In a batch the step is `{"op": "person privacy", "person_id": "...", "privacy": "restricted", "reason": "..."}`.
+
+- The mark wins over every setting, for living and deceased people. The website, its search and the static build leave the person out, and so do books and GEDCOM. In a tree a neutral "Private person" keeps their place, without name, dates, link or real id.
+- Records that name them disappear from the site too, with their scans, also for the other people in them. So do their own events, and organisations known only through them.
+- Books that hold them go offline until the next build.
+- The answer lists the texts that contain the name (`sure`) or parts of it (`unsure`): stories, news, notes, records that are not linked to them. No rule can judge those, so edit them by hand.
+- A visitor can still see that there is a parent, partner or child at that place in the tree, and what other people's pages say about themselves.
+- Images can stay in a visitor's browser for an hour. A published static site changes only with the next deploy.
+- While someone is marked, the first page after each change of the data takes a few seconds, because the site then makes its filtered copy.
+- A merge keeps the mark when either person has it. `merge undo` gives both people back as they were.
+- The reason stands in the research log, which never shows that line on the site.
+
+`restricted_events` on a person, for example `["birth"]` from a GEDCOM import, hides only that kind of event with its date, place and record.
+
 ## Family branches
 
 The engine works out every lineage's branches from the relationships each time it builds the database. The website section, the branch pages, the [branch tree chart](couple-chart.md#branch-tree) and the [book page](book-export.md#family-branches-page) all use the result, so adding a child to a side branch updates them without an edit to `data/branches.json`.

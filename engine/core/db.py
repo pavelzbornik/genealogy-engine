@@ -792,7 +792,7 @@ def _log_values(rel_path, row):
 
 # Lines about the upkeep of the data. Their reasons are typed for the family, not for visitors.
 # The site leaves out the same kinds: PUBLIC_LOG_KINDS in engine/web/src/lib/db.ts.
-_INTERNAL_LOG_KINDS = ("removal", "merge")
+_INTERNAL_LOG_KINDS = ("removal", "merge", "privacy")
 
 
 def _insert_log(con, values):

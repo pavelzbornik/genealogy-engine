@@ -6,8 +6,11 @@ visitors' search index, which a view can't filter. tests/test_restricted_search.
 from __future__ import annotations
 
 import json
+import os
 import re
-from typing import FrozenSet, NamedTuple, Optional, Pattern, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Pattern, Set, Tuple
+
+from .calendars import fold_ascii
 
 # The person whose event it is. A parent, godparent or witness only takes part in it.
 SUBJECT = ("principal", "bride", "groom", "resident")
@@ -87,9 +90,11 @@ def _called(con, people: Set[str]) -> Optional[Pattern[str]]:
     return re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(map(re.escape, sorted(names)))) if names else None
 
 
-def restricted_ids(con) -> Optional[Restricted]:
-    """What to leave out, or None when nobody is marked."""
+def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
+    """What to leave out, or None when nobody is marked. `also` counts more people as marked."""
     people, kinds = _marks(con)
+    people |= set(also)
+    kinds = {(pid, kind) for pid, kind in kinds if pid not in people}
     if not people and not kinds:
         return None
     concerned = people | {pid for pid, _ in kinds}
@@ -126,3 +131,67 @@ def restricted_ids(con) -> Optional[Restricted]:
         if (called and called.search(text or "")) or _ids(person_ids) & people or _ids(record_ids) & records:
             log.add(lid)
     return Restricted(*map(frozenset, (people, events, records, blank, organizations, items, log)))
+
+
+# Texts that people write. No rule can tell whether a name in them means this person, so the command lists them.
+_TEXTS = (
+    ("story {}", "SELECT path, coalesce(title, '') || ' ' || coalesce(body, '') FROM stories", None),
+    ("person {}, notes", "SELECT id, notes FROM persons", "persons"),
+    ("event {}", "SELECT id, detail FROM events", "events"),
+    ("record {}", "SELECT id, coalesce(title, '') || ' ' || coalesce(summary, '') || ' ' || coalesce(orig_text, '') || ' ' "
+                  "|| coalesce(translation_text, '') FROM records WHERE private = 0", "records"),
+    ("place {}", "SELECT id, extra_json FROM places", None),
+    ("address {}", "SELECT id, coalesce(history_json, '') || ' ' || extra_json FROM addresses", None),
+    ("organization {}", "SELECT id, coalesce(name, '') || ' ' || coalesce(summary, '') FROM organizations", "organizations"),
+    ("branch {}", "SELECT id, coalesce(name, '') || ' ' || coalesce(description, '') FROM branches", None),
+    ("research item {}", "SELECT id, public_title FROM research_items WHERE public_flag = 1", "research_items"),
+    ("research event {}", "SELECT id, public_text FROM research_events", None),
+    ("document {}", "SELECT id, caption FROM documents", None),
+    ("project.json", "SELECT key, value FROM _meta WHERE key = 'project_json'", None),
+)
+MAX_UNSURE = 200
+
+
+def restriction_report(con, person_id: str, books_dir: str) -> Dict[str, Any]:
+    """What a mark on this person takes off the site, and the texts that may still name them."""
+    before, after = restricted_ids(con), restricted_ids(con, also=[person_id])
+    hides = {name: len(getattr(after, name) - (getattr(before, name) if before else frozenset()))
+             for name in ("events", "records", "organizations", "research_items", "search_log")}
+    slug, given, surname, maiden, full_name, variants = con.execute(
+        "SELECT slug, given_name, surname, maiden_surname, full_name, name_variants_json FROM persons WHERE id = ?", (person_id,)).fetchone()
+
+    def flat(text: Any) -> str:
+        return " ".join(fold_ascii(str(text or "")).split())
+
+    names = [full_name] + [v.get("name") if isinstance(v, dict) else v for v in json.loads(variants or "[]")]
+    names += [n for n in (person_id, slug) if n and not n.isalpha() and not n.isdigit()]
+    sure = {flat(n) for n in names if n and (" " in str(n).strip() or n in (person_id, slug))}
+    parts = {word for n in (given, surname, maiden, full_name) for word in re.findall(r"[a-z]{3,}", flat(n))}
+    whole = re.compile(r"(?<![a-z0-9])(?:%s)(?![a-z0-9])" % "|".join(map(re.escape, sorted(filter(None, sure))))) if any(sure) else None
+    found: List[Dict[str, Any]] = []
+    maybe: List[Dict[str, Any]] = []
+    for label, sql, table in _TEXTS:
+        gone = getattr(after, table) if table else frozenset()
+        for key, text in con.execute(sql):
+            if key in gone or not text:
+                continue
+            line = flat(text)
+            if whole and whole.search(line):
+                found.append({"in": label.format(key)})
+            elif parts:
+                words = sorted(parts & set(re.findall(r"[a-z]+", line)))
+                if words:
+                    maybe.append({"in": label.format(key), "words": words})
+    maybe.sort(key=lambda m: (-len(m["words"]), m["in"]))
+    mentions: Dict[str, Any] = {"sure": sorted(found, key=lambda m: m["in"]), "unsure": maybe[:MAX_UNSURE]}
+    if len(maybe) > MAX_UNSURE:
+        mentions["unsure_total"] = len(maybe)
+    books = None
+    try:
+        with open(os.path.join(books_dir, "catalog.json"), encoding="utf-8") as f:
+            guard = json.load(f).get("guard") or {}
+        if person_id in (guard.get("people") or []) or person_id in (guard.get("living") or []):
+            books = "All books of the site go offline until the next build."
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"hides": hides, "mentions": mentions, "books": books}

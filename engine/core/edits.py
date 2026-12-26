@@ -1,4 +1,5 @@
 """Locked edits to canonical registries and existing records."""
+import contextlib
 import datetime
 import glob
 import json
@@ -1042,6 +1043,44 @@ def set_person_living(root, person_id, living, db_path=None):
             write_json_atomic(path, persons)
         result = _sync_result(root, db_path)
     return dict({"id": person_id, "living_override": living, "previous": old}, **result)
+
+
+def set_person_privacy(root, person_id, privacy, reason="", dry_run=False, db_path=None):
+    """Hide one person from the website whatever `living_policy` says ("restricted"), or lift that ("default").
+
+    The answer says what disappears with them, and which texts may still name them and need an edit by hand."""
+    if privacy not in ("restricted", "default"):
+        raise ValueError("privacy must be restricted or default")
+    from .restricted import restriction_report
+    store = CanonicalStore(root)
+    with contextlib.nullcontext() if dry_run else workspace_lock(root):
+        path = store.person_shard_path(person_id)
+        persons = read_json(path, {})
+        if person_id not in persons:
+            raise ValueError("Unknown person: " + person_id)
+        old = persons[person_id].get("privacy") or "default"
+        result = {"id": person_id, "privacy": privacy, "previous": old}
+        target = db_path or default_db_path(root)
+        if privacy == "restricted" and os.path.isfile(target):
+            with contextlib.closing(connect_db(target, read_only=True)) as con:
+                if con.execute("SELECT 1 FROM persons WHERE id = ?", (person_id,)).fetchone():
+                    result.update(restriction_report(con, person_id, os.path.join(os.path.dirname(target), "books")))
+        if dry_run:
+            return dict(result, dry_run=True)
+        if privacy != old:
+            if privacy == "default":
+                del persons[person_id]["privacy"]
+            else:
+                persons[person_id]["privacy"] = privacy
+            check_changes(root, {path: persons}, db_path=db_path, allow_soft=True)
+            write_json_atomic(path, persons)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": datetime.date.today().isoformat(), "kind": "privacy",
+                   "persons": [], "person_ids": [person_id], "outcome": "unspecified",
+                   "text": f"Privacy of a person set to {privacy}." + (f" {reason.strip()}" if (reason or "").strip() else "")}
+            append_jsonl(store.log_month_path(row["date"][:7]), row)
+            result["log_id"] = row["id"]
+        return dict(result, **_sync_result(root, db_path))
 
 
 def set_unnamed_parent(root, person_id, role, record_id=None, note=None, public=False, clear=False, db_path=None):
