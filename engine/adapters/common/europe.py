@@ -109,7 +109,7 @@ SOURCES = [
     collection("at", "Wien", "civil", "Standesamt", "Civil birth and death", WIEN, "enquiry", 1939,
                note="From 1 January 1939."),
     collection("at", None, "parish", "Matricula", "Parish registers",
-               "https://data.matricula-online.eu/de/nutzungsbedingungen/", "manual citation only"),
+               "https://data.matricula-online.eu/de/nutzungsbedingungen/", "ask before automated retrieval"),
     collection("at", "Wien", "property", "Wien Geschichte Wiki", "Franziszeischer Kataster",
                "https://www.geschichtewiki.wien.gv.at/Franziszeischer_Kataster",
                "guide", note="Check the cadastral municipality and survey date. Hernals has a plan dated 1819."),

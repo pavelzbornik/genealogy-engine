@@ -149,7 +149,7 @@ def test_status_shows_policy_uses_and_group(isolated_cli, capsys):
 
     assert main(["access", "status"]) == 0
     rows = {line.split()[0]: line for line in capsys.readouterr().out.splitlines()}
-    assert "manual only" in rows["matricula"]
+    assert "needs the user's yes" in rows["matricula"]
     assert "needs the user's yes" in rows["geneanet"]
     assert "scripts allowed" in rows["nominatim"]
     assert "browser only" in rows["familysearch"] and "1 item = 1 person or plan item" in rows["familysearch"]
@@ -157,7 +157,7 @@ def test_status_shows_policy_uses_and_group(isolated_cli, capsys):
 
     assert main(["access", "status", "matricula", "--json"]) == 0
     row = json.loads(capsys.readouterr().out)[0]
-    assert row["policy"] == "manual_only" and "manual only" in row["policy_text"] and "terms" in row["policy_reason"]
+    assert row["policy"] == "consent_per_tool" and "terms" in row["policy_reason"]
     assert main(["access", "status", "familysearch", "--json"]) == 0
     row = json.loads(capsys.readouterr().out)[0]
     assert [u["name"] for u in row["uses"]] == ["image", "api"]
@@ -191,9 +191,9 @@ def test_wait_line_names_the_shared_queue(isolated_cli, capsys):
 def test_take_on_manual_only_source_refuses_with_the_reason(isolated_cli, capsys):
     from engine.__main__ import main
 
-    assert main(["access", "take", "matricula", "--count", "1"]) == 1
+    assert main(["access", "take", "findagrave", "--count", "1"]) == 1
     err = capsys.readouterr().err
-    assert "manual only" in err and "terms" in err
+    assert "manual only" in err and "robots.txt" in err
 
 
 def test_done_warns_on_an_overrun(isolated_cli, capsys):

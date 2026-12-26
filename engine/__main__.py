@@ -1100,7 +1100,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_page_check.add_argument("--reason", default="", help="Required with --allow: the user's answer, quoted")
     p_page_check.add_argument("--clear", action="store_true", help="End the portal's allowance now")
     p_page_check.add_argument("--list", action="store_true", help="List the live allowances")
-    p_page_layers = page_sub.add_parser("layers", help="The site's access layers (reader, robots, trawl, browser): last "
+    p_page_layers = page_sub.add_parser("layers", help="The site's access layers (reader, robots, script, trawl, browser): last "
                                                        "results, stops, the user's allowances and the layer to try next")
     p_page_layers.add_argument("site", nargs="?", help="Host or address of the site")
     p_page_layers.add_argument("--check", metavar="LAYER", help="Exit 0 when the layer may be used now, 2 when it needs "

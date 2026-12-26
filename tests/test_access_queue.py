@@ -503,11 +503,11 @@ def test_waiting_and_status_name_the_shared_queue(isolated_brake):
 def test_take_on_a_manual_only_source_gives_the_reason(isolated_brake):
     from engine.adapters.common import access
 
-    for name in ("matricula", "https://data.matricula-online.eu/en/", "findagrave"):
+    for name in ("findagrave", "https://www.findagrave.com/"):
         with pytest.raises(ValueError, match="manual only"):
             access.take(name, count=1, owner="a", now=1_000_000.0)
-    with pytest.raises(ValueError, match="terms"):
-        access.take("matricula", count=1, owner="a", now=1_000_000.0)
+    with pytest.raises(ValueError, match="robots.txt"):
+        access.take("findagrave", count=1, owner="a", now=1_000_000.0)
 
 
 def test_soa_trebon_grants_one_holder_at_a_time(isolated_brake):

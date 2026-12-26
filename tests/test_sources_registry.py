@@ -47,12 +47,14 @@ FROZEN_LIMITS = {
     "memoiredeshommes.defense.gouv.fr": (3.0, 3.0),
     "familysearch.org": (4.0, 4.0),
     "deces.matchid.io": (2.0, 2.0),
+    "matricula-online.eu": (10, 10),
 }
 
 FROZEN_BROWSER_LIMITS = {
     "arkotheque": (30, 600),
     "familysearch.org": (60, 120),
     "digi.ceskearchivy.cz": (120, 120),
+    "matricula-online.eu": (120, 120),
 }
 
 FROZEN_BANNED_PATTERNS = {
@@ -196,7 +198,7 @@ def test_browser_policies():
     trebon = sources.SOURCES["soa-trebon"].browser
     assert trebon == sources.BrowserPolicy(kind="download", batch_max=15, per_hour=120, batch_pause=120, item_gap=20,
                                            lease=900, needs_yes=True)
-    assert [s.name for s in sources.SOURCES.values() if s.browser and s.browser.needs_yes] == ["soa-trebon"]
+    assert [s.name for s in sources.SOURCES.values() if s.browser and s.browser.needs_yes] == ["soa-trebon", "matricula"]
 
     # Only sources with an agent sign-in policy declare credential slots, and those are a username and a password
     for src in sources.SOURCES.values():
@@ -226,7 +228,8 @@ def test_access_policy_comes_from_the_registry_fields():
         "scripts_allowed": ("nominatim", "ad69", "cgd", "mza", "as-torino"),
         "browser_only": ("familysearch", "ad38", "ad04", "ad83"),
         "browser_needs_yes": ("soa-trebon", "soa-praha", "ad01", "geneanet", "ahmp"),
-        "manual_only": ("matricula", "libramemoria", "billiongraves", "findagrave"),
+        "manual_only": ("libramemoria", "billiongraves", "findagrave"),
+        "consent_per_tool": ("matricula",),
     }
     for policy, names in want.items():
         for name in names:
@@ -243,13 +246,13 @@ def test_a_ticket_policy_that_needs_a_yes_is_not_an_own_route():
     assert own == {"familysearch", "ad38", "ad04", "ad83"}
 
 
-def test_matricula_is_manual_only():
+def test_matricula_shares_consent_between_book_and_scan_hosts():
     from engine.adapters.common import sources
 
     src = sources.source_for("https://data.matricula-online.eu/en/")
     assert src is not None and src.name == "matricula"
     assert sources.source_for("hosted-images.matricula-online.eu") == src
-    assert src.automated_browser is False and src.browser is None
+    assert src.automated_browser and src.browser.needs_yes and src.consent_per_tool
 
 
 def test_loire_is_browser_only_with_the_users_yes():
