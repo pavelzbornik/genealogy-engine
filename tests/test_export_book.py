@@ -1230,7 +1230,7 @@ def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
     root, db = _seed_book_workspace(tmp_path)
     output = db.parent / "books"
 
-    def render(job):
+    def render(job, press=None):
         _, _, dest, target, edition = job
         Path(dest).write_bytes(b"%PDF-")
         return {"slug": target, "edition": edition, "sources": []}
@@ -1250,7 +1250,7 @@ def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
     assert {v["edition"] for v in volumes} == {"general"}
     with sqlite3.connect(db) as con:
         con.execute("UPDATE _meta SET value=json_set(value,'$.living_policy.show_on_web',json('true')) WHERE key='project_json'")
-    monkeypatch.setattr(library, "_render", lambda job: 1 / 0)
+    monkeypatch.setattr(library, "_render", lambda job, press=None: 1 / 0)
     with pytest.raises(ZeroDivisionError):
         library.publish(root, db, jobs=1)
     assert manifest.read_bytes() == old
@@ -1259,21 +1259,33 @@ def test_book_library_is_atomic_and_obeys_visibility(tmp_path, monkeypatch):
     assert len(json.loads(manifest.read_text())["volumes"]) == 6
 
 
-def test_publisher_isolates_image_caches_per_volume(tmp_path, monkeypatch):
-    from engine.core import book_library as library
+def test_volumes_that_share_pictures_never_see_half_of_one(tmp_path, monkeypatch):
+    """Two processes make the same picture or map at the same time in one folder."""
+    from engine.core import book_geography, export_book as exporter
 
-    root, db = _seed_book_workspace(tmp_path)
-    caches = []
+    source, cache = tmp_path / "scan.jpg", tmp_path / "cache"
+    source.write_bytes(b"scan")
+    seen = []
 
-    def capture(*args, **kwargs):
-        caches.append(kwargs.get("thumb_dir"))
-        raise RuntimeError("stop before PDF generation")
+    def magick(command, **_options):
+        Path(command[-1]).write_bytes(b"half")
+        seen.extend(path.name for path in cache.iterdir())
+        Path(command[-1]).write_bytes(b"complete")
+        return type("Done", (), {"returncode": 0})()
 
-    monkeypatch.setattr(library, "export_book", capture)
-    for i in range(2):
-        with pytest.raises(RuntimeError, match="stop before PDF generation"):
-            library._render((root, db, tmp_path / f"{i}.pdf", None, "general"))
-    assert all(caches) and caches[0] != caches[1]
+    monkeypatch.setattr(exporter.shutil, "which", lambda name: name)
+    monkeypatch.setattr(exporter.subprocess, "run", magick)
+    uri = exporter._prepare_image_uri(str(source), str(cache))
+    final = Path(uri.removeprefix("file://"))
+    assert final.read_bytes() == b"complete" and len(seen) == 1 and final.name not in seen
+    assert [path.name for path in cache.iterdir()] == [final.name]
+
+    monkeypatch.setattr(book_geography, "_download_map", lambda url: b"\xff\xd8map\xff\xd9")
+    real, moved = book_geography.os.replace, []
+    monkeypatch.setattr(book_geography.os, "replace", lambda new, to: moved.append((Path(to).exists(), Path(new).read_bytes()))
+                        or real(new, to))
+    book_geography.static_map((0, 0, 1, 1), str(cache))
+    assert moved == [(False, b"\xff\xd8map\xff\xd9")]
 
 
 def test_cover_can_be_omitted_or_rendered_alone(tmp_path):

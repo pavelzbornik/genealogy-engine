@@ -1559,11 +1559,8 @@ def build_book_html(
 COVER_CHOICES = ("include", "omit", "only")
 
 
-def render_pdf_from_html(html_path: str, pdf_path: str, layout: Any = None) -> None:
+def render_pdf_from_html(html_path: str, pdf_path: str) -> None:
     """Render an HTML file to PDF via WeasyPrint (library, CLI, or uvx fallback)."""
-    if layout is not None:
-        layout.write(html_path, pdf_path)
-        return
     try:
         import weasyprint  # type: ignore
 
@@ -1652,7 +1649,7 @@ def export_book(
 
     pdf_abs: Optional[str] = None
     if wants_pdf:
-        render_pdf_from_html(html_abs, out_abs, layout)
+        (layout.write if layout is not None else render_pdf_from_html)(html_abs, out_abs)
         pdf_abs = out_abs
 
     return {
