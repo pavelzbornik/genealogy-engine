@@ -14,20 +14,28 @@ export function yearWord(precision?: string | null, locale?: string): string {
   return (WORDS[(locale || 'en').toLowerCase().split('-')[0]] ?? WORDS.en)[precision ?? ''] ?? '';
 }
 
-/** One year. A range is "1850/1855", because "1850–1855" next to a name reads as birth and death. */
-export function yearText([year, precision, yearEnd]: NonNullable<YearDate>, locale?: string): string {
+/** One year. A range is "1850/1855", because "1850–1855" next to a name reads as birth and death. With `short`, a sign
+ * stands for the word ("≈1850"); `signLegend` explains the signs. */
+export function yearText([year, precision, yearEnd]: NonNullable<YearDate>, locale?: string, short = false): string {
   if (year == null) return '';
   if (precision === 'range') return yearEnd && yearEnd !== year ? `${year}/${yearEnd}` : String(year);
+  if (short) return `${WORDS.signs[precision ?? ''] ?? ''}${year}`;
   const word = yearWord(precision, locale);
   return word ? `${word}${NBSP}${year}` : String(year);
 }
 
 /** Birth and death. The dash gets spaces only in front of a word. */
-export function lifeYears(birth: YearDate, death: YearDate, locale?: string, born = '*', died = '†'): string {
-  const b = yearText(birth ?? [], locale);
-  const d = yearText(death ?? [], locale);
-  if (b && d) return /^\d/.test(d) ? `${b}–${d}` : `${b}${NBSP}– ${d}`;
+export function lifeYears(birth: YearDate, death: YearDate, locale?: string, born = '*', died = '†', short = false): string {
+  const b = yearText(birth ?? [], locale, short);
+  const d = yearText(death ?? [], locale, short);
+  if (b && d) return short || /^\d/.test(d) ? `${b}–${d}` : `${b}${NBSP}– ${d}`;
   return b ? `${born}${NBSP}${b}` : d ? `${died}${NBSP}${d}` : '';
+}
+
+/** "≈ asi · < před" for the signs that the texts use, or an empty text. */
+export function signLegend(texts: Iterable<string>, locale?: string): string {
+  const all = [...texts].join(' ');
+  return Object.entries(WORDS.signs).filter(([, sign]) => all.includes(sign)).map(([precision, sign]) => `${sign} ${yearWord(precision, locale)}`).join(' · ');
 }
 
 /** The columns `personYears` reads, for a query with `person_computed pc`. */
@@ -38,7 +46,7 @@ export const YEAR_COLUMNS = `pc.birth_year, pc.birth_precision, pc.birth_year_en
  * The same for a row or object with the columns of `person_computed`. `written` is a text kept with the person, for
  * someone whose data gives no year.
  */
-export function personYears(p: Record<string, any>, locale?: string, written?: unknown): string {
-  const years = lifeYears([p.birth_year, p.birth_precision, p.birth_year_end], [p.death_year, p.death_precision, p.death_year_end], locale);
+export function personYears(p: Record<string, any>, locale?: string, written?: unknown, short = false): string {
+  const years = lifeYears([p.birth_year, p.birth_precision, p.birth_year_end], [p.death_year, p.death_precision, p.death_year_end], locale, '*', '†', short);
   return years || (p.is_living || !written ? '' : String(written));
 }

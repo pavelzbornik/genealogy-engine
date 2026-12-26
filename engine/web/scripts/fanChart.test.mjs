@@ -20,7 +20,8 @@ function makeDb(locale = 'cs', { consent = true } = {}) {
     CREATE TABLE person_computed (
       person_id TEXT PRIMARY KEY, is_direct_ancestor INTEGER, is_living INTEGER,
       primary_kekule INTEGER, all_kekules_json TEXT, derived_status TEXT,
-      birth_year INTEGER, death_year INTEGER
+      birth_year INTEGER, death_year INTEGER,
+      birth_precision TEXT, birth_year_end INTEGER, death_precision TEXT, death_year_end INTEGER
     );
     CREATE TABLE records (id TEXT PRIMARY KEY, kind TEXT, year INTEGER);
     CREATE TABLE relationships (id TEXT PRIMARY KEY, kind TEXT, from_person_id TEXT, to_person_id TEXT, role TEXT, status TEXT);
@@ -29,11 +30,11 @@ function makeDb(locale = 'cs', { consent = true } = {}) {
     id: 'test', name: 'Test', locale, url_policy: { ancestor_prefix: '/osoba/' },
   }));
   const insP = db.prepare('INSERT INTO persons VALUES (?,?,?,?,?,?)');
-  const insPC = db.prepare('INSERT INTO person_computed VALUES (?,?,?,?,?,?,?,?)');
+  const insPC = db.prepare('INSERT INTO person_computed VALUES (?,?,?,?,?,?,?,?,?,NULL,?,NULL)');
   const mark = (role, extra = {}) => JSON.stringify({ unnamed_parents: { [role]: { record_id: 'rec_b', ...extra } } });
-  const person = (id, k, slug, name, sex, extra, born) => {
+  const person = (id, k, slug, name, sex, extra, born, bornHow = 'year', died = null, diedHow = null) => {
     insP.run(id, name.split(' ')[0], name, slug, sex, extra);
-    insPC.run(id, 1, 0, k, `[${k}]`, 'doc', born, null);
+    insPC.run(id, 1, 0, k, `[${k}]`, 'doc', born, died, bornHow, diedHow);
   };
   person('p1', 1, 'eva-root', 'Eva Root', 'F', '{}', 1975);
   person('p2', 2, 'karel-father', 'Karel Father', 'M', mark('mother'), 1945);
@@ -135,5 +136,30 @@ test('poster legend has the unnamed entry in every locale', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test('rough years are words where they fit and signs with a legend where they do not', () => {
+  const { dir, dbPath } = makeDb('en');
+  try {
+    const db = new DatabaseSync(dbPath);
+    const set = (id, k, b, bp, d, dp) => {
+      db.prepare('DELETE FROM person_computed WHERE person_id = ?').run(id);
+      db.prepare("INSERT OR REPLACE INTO persons SELECT ?, given_name, full_name, ?, sex, '{}' FROM persons WHERE id = 'p8'").run(id, `s-${id}`);
+      db.prepare('INSERT INTO person_computed VALUES (?,1,0,?,?,?,?,?,?,NULL,?,NULL)').run(id, k, `[${k}]`, 'doc', b, d, bp, dp);
+    };
+    set('p4', 4, 1850, 'approx', 1902, 'before');
+    set('p600', 600, 1650, 'approx', 1702, 'before');
+    db.close();
+    for (const mode of ['web', 'poster']) {
+      const { svg } = renderFanChartSvg(mode, dbPath);
+      assert.ok(svg.includes('about\u00a01850\u00a0– before\u00a01902'), mode);
+      assert.ok(svg.includes('<title>about\u00a01650\u00a0– before\u00a01702</title>≈1650–&lt;1702'), mode);
+      assert.ok(svg.includes('≈ about · &lt; before<'), mode);
+      assert.ok(!/<1702/.test(svg), 'the sign is escaped');
+    }
+    assert.ok(renderFanChartSvg('web', dbPath).svg.includes('data-years="about\u00a01650\u00a0– before\u00a01702"'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
