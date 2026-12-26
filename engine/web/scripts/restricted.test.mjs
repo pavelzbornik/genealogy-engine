@@ -348,6 +348,7 @@ test('the finished map of an older branch goes when a marked person belongs to t
   map.points[0].label = '';
   assert.equal(of("privacy='restricted'", ['zork-quill']), undefined, 'a member');
   assert.deepEqual(of("privacy='restricted'", ['carl']), map, 'of others');
+  assert.equal(of("privacy='restricted', slug='quill'", ['quill']), undefined, 'a member whose page name is an ordinary word');
 });
 
 test('time windows that come from a restricted marriage are gone for both', (t) => {
@@ -359,13 +360,34 @@ test('notes with the restricted year and events known only from the hidden recor
   const file = (notes) => makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["death"]}', notes='${notes}' WHERE id='zork';
     INSERT INTO records(id,title,kind,private) VALUES ('act','Death of Zork','death',0),('census','Census','census',0);
     INSERT INTO events(id,kind,status,year) VALUES ('dies','death','accepted',1999),('lived','residence','accepted',1999),('counted','residence','accepted',1990),('both','residence','accepted',1991),('declared','residence','accepted',1999);
-    INSERT INTO event_participants(event_id,person_id,role) VALUES ('dies','zork','principal'),('lived','zork','principal'),('counted','zork','principal'),('both','zork','principal'),('declared','I2','principal');
+    INSERT INTO event_participants(event_id,person_id,role) VALUES ('dies','zork','principal'),('lived','zork','household_head'),('counted','zork','household_head'),('both','zork','principal'),('declared','I2','principal');
     INSERT INTO event_evidence(event_id,record_id) VALUES ('dies','act'),('lived','act'),('counted','census'),('both','act'),('both','census'),('declared','act')`);
   const now = dump(file('Died in 1999 at home'));
   assert.equal(now.persons.find((p) => p.id === 'zork').notes, '');
   assert.equal(dump(file('Kept bees since 1970')).persons.find((p) => p.id === 'zork').notes, 'Kept bees since 1970');
+  const found = (f, q) => plain(searchFts(q, undefined, 5, f));
+  const indexed = file('Died in 1999 at home');
+  const lagging = new DatabaseSync(indexed); lagging.exec("INSERT INTO visitor_fts VALUES ('person','zork','Zork Quill','zork quill died in 1999 at home','Zork Quill Died in 1999 at home','zork quill')"); lagging.close();
+  assert.equal(found(indexed, '1999'), '[]');
+  assert.match(found(indexed, 'zork'), /Zork Quill/);
+  assert.doesNotMatch(found(indexed, 'zork'), /1999/);
+  const married = dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["marriage"]}', notes='Married in 1975' WHERE id='zork'`));
+  assert.equal(married.persons.find((p) => p.id === 'zork').notes, '');
   const ids = now.events.map((e) => e.id);
   assert.deepEqual(['dies', 'lived', 'counted', 'both', 'declared'].filter((id) => ids.includes(id)), ['counted', 'both', 'declared']);
+});
+
+test('a blanked JSON field stays readable JSON', (t) => {
+  for (const mark of ["privacy='restricted'", `extra_json='{"restricted_events":["birth","death","marriage"]}'`]) {
+    const file = makeDb(t, `UPDATE persons SET ${mark} WHERE id='zork'; UPDATE records SET private=1 WHERE id='rec_w'`);
+    const before = dump(file, withUnfilteredDb);
+    for (const [table, rows] of Object.entries(dump(file))) {
+      for (const row of rows) for (const [column, value] of Object.entries(row)) {
+        if (!column.endsWith('_json') || value === null || before[table].some((r) => r[column] === value)) continue; // as the sync stored it
+        assert.doesNotThrow(() => JSON.parse(value), `${table}.${column} = ${JSON.stringify(value)}`);
+      }
+    }
+  }
 });
 
 test('small remains: stored address, undated restricted death, namesakes in old trees', (t) => {
@@ -374,6 +396,8 @@ test('small remains: stored address, undated restricted death, namesakes in old 
   const undated = (living) => dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["death"]}' WHERE id='zork'; UPDATE person_computed SET is_living=0, birth_year=NULL, est_birth_max=NULL WHERE person_id='zork'; UPDATE person_computed SET is_living=${living} WHERE person_id='I1'`)).person_computed.find((r) => r.person_id === 'zork').is_living;
   assert.deepEqual([undated(1), undated(0)], [1, 0], 'with and without a living child');
   const tree = [{ id: '@N1@', name: 'Zork Quill', slug: 'zork-quill-1820', href: '/osoba/zork-quill-1820/', years: '1820', spouses: [], children: [{ name: 'Zork Quill', slug: 'zork-quill-1947', href: '', years: '1947', spouses: [], children: [] }] }];
+  const byOldId = [{ id: '@N9@', name: 'Zork Quill', years: '1820', spouses: [], children: [] }];
+  assert.equal(JSON.parse(dump(makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; INSERT INTO persons(id,full_name) VALUES ('N1','Zork Quill'); INSERT INTO person_legacy_ids VALUES ('@N9@','N1','x'); UPDATE branches SET extra_json='${JSON.stringify({ tree: byOldId })}'`)).branches[0].extra_json).tree[0].name, 'Zork Quill');
   const old = JSON.parse(dump(makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; INSERT INTO persons(id,slug,full_name) VALUES ('N1','zork-quill-1820','Zork Quill'); UPDATE branches SET extra_json='${JSON.stringify({ tree })}'`)).branches[0].extra_json).tree;
   assert.deepEqual([old[0].name, old[0].children[0].name], ['Zork Quill', 'Private person']);
   const kept = JSON.stringify(dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["birth"]}' WHERE id='zork'; UPDATE branches SET extra_json='${JSON.stringify({ tree: tree[0].children })}'`)).branches);

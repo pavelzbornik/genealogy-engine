@@ -39,7 +39,7 @@ function newId(id: string): string {
 }
 
 /** The person whose event it is. A parent, godparent or witness only takes part in it. */
-const isSubject = (ep: string, e: string) => `(${ep}.role IN ('principal', 'bride', 'groom', 'resident') OR (${ep}.role = 'spouse' AND ${e}.kind IN ('marriage', 'banns', 'divorce')))`;
+const isSubject = (ep: string, e: string) => `(${ep}.role IN ('principal', 'bride', 'groom', 'resident', 'household_head') OR (${ep}.role = 'spouse' AND ${e}.kind IN ('marriage', 'banns', 'divorce')))`;
 const EVENTS_OF: Record<string, string[]> = { birth: ['birth', 'baptism'], baptism: ['birth', 'baptism'], death: ['death', 'burial', 'succession'], burial: ['death', 'burial', 'succession'] };
 
 /** `restricted_events` of a person, or null when the field can't be read. */
@@ -125,7 +125,9 @@ function withoutRoutes(raw: unknown, hidden: Set<string>, noYear: Set<string>, w
   // Older workspaces keep page names, and whole trees with names and years, beside the ids.
   const others = (list: unknown) => (Array.isArray(list) ? list.filter((slug) => !who.is(slug) && !who.noYear(slug)) : list);
   // A finished map gives names, years and places in words, so it goes with any marked person of the branch.
-  if (data?.map && who.concerns(JSON.stringify([data.map, data.member_slugs, data.person_map, data.tree]))) delete data.map;
+  const marked = (name: unknown) => who.is(name) !== undefined || ['birth', 'death'].some((kind) => who.kinds(name)?.has(kind));
+  const members = [...(Array.isArray(data?.member_slugs) ? data.member_slugs : []), ...Object.entries(data?.person_map ?? {}).flat()];
+  if (data?.map && (members.some(marked) || who.concerns(JSON.stringify([data.map, data.tree])))) delete data.map;
   if (data?.member_slugs) data.member_slugs = others(data.member_slugs);
   if (Array.isArray(data?.lineages)) for (const line of data.lineages) if (line?.surname_line) line.surname_line = others(line.surname_line);
   if (data?.tree) data.tree = withoutPeople(data.tree, who);
@@ -264,6 +266,8 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): Da
         if (has(table)) db.exec(`DELETE FROM main.visitor_fts WHERE entity_type = '${type}' AND entity_id NOT IN (SELECT id FROM main.${table})`);
       }
       db.exec("DELETE FROM main.visitor_fts WHERE entity_type = 'record' AND entity_id IN (SELECT id FROM blank_record)");
+      // Without the notes the name is left to search for.
+      db.exec("UPDATE main.visitor_fts SET body = title_terms, original = NULL WHERE entity_type = 'person' AND entity_id IN (SELECT id FROM quiet_person)");
     }
     if (has('_meta')) db.exec("DELETE FROM main._meta WHERE key = 'restricted_log'");
     // The site never reads these. They hold the texts of private records and of everyone.
@@ -350,7 +354,10 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
   const newIds = new Map([...noYear].filter((id) => YEAR.test(id)).map((id) => [id, newId(id)]));
   db.function('with_new_ids', { deterministic: true }, replacer(newIds) as (text: unknown) => string);
   const everyone = new Set<string>();
-  for (const r of db.prepare('SELECT id, slug FROM main.persons').all()) for (const name of [r.id, r.slug]) if (name) everyone.add(String(name));
+  const plainId = (name: unknown) => String(name ?? '').replace(/^@|@$/g, '');
+  for (const r of db.prepare(`SELECT id, slug FROM main.persons${oldIds ? ' UNION ALL SELECT legacy_id, NULL FROM main.person_legacy_ids' : ''}`).all()) {
+    for (const name of [r.id, r.slug]) if (name) everyone.add(plainId(name));
+  }
   const concerned = known.size ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${oneOf([...known].filter(([name, id]) => (hidden.has(id) || noYear.has(id)) && !words.has(name)).map(([name]) => name))})(?![\\p{L}\\p{N}_-])`, 'u') : null;
   const namedRecords = new Set<string>();
   const idOf = (name: unknown) => known.get(String(name ?? '')) ?? known.get(String(name ?? '').replace(/^@|@$/g, ''));
@@ -362,7 +369,7 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
     record: (id) => namedRecords.has(String(id)),
     tells: (text) => Boolean(called?.test(text)),
     concerns: (text) => Boolean(concerned?.test(text)),
-    isOther: (name) => { const key = String(name ?? '').replace(/^@|@$/g, ''); return key !== '' && everyone.has(key) && idOf(name) === undefined; },
+    isOther: (name) => { const key = plainId(name); return key !== '' && everyone.has(key) && idOf(name) === undefined; },
   };
   db.function('without_facts', (extra, id) => withoutFacts(extra, id, who) as string);
   let policy: Record<string, unknown> = {};
@@ -425,6 +432,16 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
   }
   if (has('research_item_persons')) db.exec('INSERT OR IGNORE INTO hidden_item SELECT rp.item_id FROM main.research_item_persons rp JOIN hidden_person h ON h.id = rp.person_id');
 
+  // Someone's notes go when they give the year of anything restricted about them.
+  db.exec('CREATE TEMP TABLE quiet_person(id TEXT PRIMARY KEY) WITHOUT ROWID;');
+  if (kinds.length && personColumns.includes('notes') && has('person_computed') && has('event_participants')) {
+    db.exec(`INSERT OR IGNORE INTO quiet_person SELECT p.id FROM main.persons p JOIN (
+        SELECT k.id, pc.birth_year AS year FROM hidden_kind k JOIN main.person_computed pc ON pc.person_id = k.id WHERE k.kind = 'birth'
+        UNION SELECT k.id, pc.death_year FROM hidden_kind k JOIN main.person_computed pc ON pc.person_id = k.id WHERE k.kind = 'death'
+        UNION SELECT k.id, e.year FROM hidden_kind k JOIN main.event_participants ep ON ep.person_id = k.id JOIN hidden_event h ON h.id = ep.event_id JOIN main.events e ON e.id = h.id
+      ) y ON y.id = p.id WHERE y.year IS NOT NULL AND instr(p.notes, y.year) > 0`);
+  }
+
   // A record that is private anyway stays as such, without its text: it is what keeps the events of others private.
   db.exec('CREATE TEMP TABLE blank_record(id TEXT PRIMARY KEY) WITHOUT ROWID;');
   if (columns('records').includes('private')) {
@@ -471,8 +488,6 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
   const eitherEnd = `(${isHidden('from_person_id')} OR ${isHidden('to_person_id')} OR t.from_person_id IN (SELECT id FROM hidden_kind) OR t.to_person_id IN (SELECT id FROM hidden_kind))`;
   const livingRelative = has('relationships') ? `EXISTS (SELECT 1 FROM main.relationships r JOIN main.person_computed o ON o.person_id IN (r.from_person_id, r.to_person_id) AND o.person_id <> t.person_id
     WHERE t.person_id IN (r.from_person_id, r.to_person_id) AND o.is_living)` : '0';
-  // Someone's notes go when they give the restricted year.
-  const ownYear = (kind: string, c: string) => (has('person_computed') ? `((t.id, '${kind}') IN (SELECT id, kind FROM hidden_kind) AND EXISTS (SELECT 1 FROM main.person_computed o WHERE o.person_id = t.id AND o.${kind}_year IS NOT NULL AND instr(t.${c}, o.${kind}_year) > 0))` : '0');
   const cutoff = new Date().getFullYear() - presumedYears;
   const blankRecord = 't.id IN (SELECT id FROM blank_record)';
   const noBirth = "(t.person_id, 'birth') IN (SELECT id, kind FROM hidden_kind)";
@@ -480,7 +495,7 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
     _meta: { set: { value: (c) => `CASE WHEN t.key = 'project_json' THEN ${routes(c)} ELSE t.${c} END` } },
     // `others`: a new column of this table is blank for a marked person until someone decides otherwise.
     persons: { set: { id, given_name: blank(ofPerson, label), full_name: blank(ofPerson, label), surname: blank(ofPerson, "''"), sex: blank(ofPerson, "'U'"),
-      notes: (c) => `CASE WHEN ${ofPerson} OR ${ownYear('birth', c)} OR ${ownYear('death', c)} THEN '' ELSE t.${c} END`, name_variants_json: blank(ofPerson, "'[]'"), external_ids_json: blank(ofPerson, "'{}'"), extra_json: (c) => `CASE WHEN ${ofPerson} THEN '{}' ELSE without_facts(t.${c}, t.id) END`,
+      notes: (c) => `CASE WHEN ${ofPerson} OR t.id IN (SELECT id FROM quiet_person) THEN '' ELSE t.${c} END`, name_variants_json: blank(ofPerson, "'[]'"), external_ids_json: blank(ofPerson, "'{}'"), extra_json: (c) => `CASE WHEN ${ofPerson} THEN '{}' ELSE without_facts(t.${c}, t.id) END`,
       slug: blank(`${ofPerson} OR (t.id IN (SELECT id FROM hidden_kind) AND t.slug GLOB '*[0-9][0-9][0-9][0-9]*')`), privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
     person_computed: { set: { person_id: id, ...Object.fromEntries(['in_main_component', 'is_direct_ancestor', 'primary_kekule', 'all_kekules_json', 'blood_relation', 'is_blood']
       .map((c) => [c, (column: string) => `t.${column}`])), 
@@ -526,8 +541,9 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
   return Object.entries(rules).flatMap(([table, rule]) => {
     const found = columns(table);
     if (!found.length) return [];
-    // A column that must not be empty gets an empty text or 0 where the rule blanks it.
-    const required = new Map(db.prepare(`SELECT name, type FROM pragma_table_xinfo(${quote(table)}, 'main') WHERE "notnull" = 1`).all().map((r) => [String(r.name), /INT|REAL/.test(String(r.type)) ? '0' : "''"]));
+    // A column that must not be empty gets its own default where the rule blanks it, so a JSON field stays readable.
+    const required = new Map(db.prepare(`SELECT name, type, dflt_value AS preset FROM pragma_table_xinfo(${quote(table)}, 'main') WHERE "notnull" = 1`).all()
+      .map((r) => [String(r.name), r.preset != null ? String(r.preset) : /INT|REAL/.test(String(r.type)) ? '0' : /_json$/.test(String(r.name)) ? "'{}'" : "''"]));
     const value = (c: string) => (rule.set?.[c] ?? rule.others ?? ((x: string) => `t.${x}`))(c);
     const select = found.map((c) => `${required.has(c) ? `coalesce(${value(c)}, ${required.get(c)})` : value(c)} AS "${c}"`);
     db.exec(`CREATE TEMP VIEW ${table} AS SELECT ${select.join(', ')} FROM main.${table} t${rule.keep ? ` WHERE ${rule.keep}` : ''}`);

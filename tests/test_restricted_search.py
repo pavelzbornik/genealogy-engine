@@ -118,6 +118,13 @@ def test_a_log_line_that_only_spells_the_person_out_leaves_too(ws):
     assert ws.found("logword") == ["l_b", "t_other", "t_word"]
 
 
+def test_the_index_holds_no_notes_with_a_restricted_year(ws):
+    ws.save(Zork={"restricted_events": ["marriage"], "notes": "Noteword from 1850"}, Bea={"notes": "Noteword from 1850"})
+    assert ws.found("noteword") == ["Bea"] and "Zork" in ws.found("zork")
+    ws.save(Zork={"restricted_events": ["marriage"], "notes": "Noteword about bees"})
+    assert ws.found("noteword") == ["Zork"]
+
+
 def test_a_private_record_counts_as_naming_the_person(ws):
     path = ws.store.record_shard_path("v")
     records = json.loads(Path(path).read_text(encoding="utf-8"))

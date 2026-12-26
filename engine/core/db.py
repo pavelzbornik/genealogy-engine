@@ -1821,7 +1821,7 @@ def _build_visitor_search(con, kinds):
     sens_policy = sensitive_organization_policy(lp)
     hidden_cats = sorted(k for k, v in sens_policy.items() if v != "show")
 
-    if kinds & {"persons"}:
+    if kinds & {"persons", "events"}:  # an event decides which notes give a restricted year
         con.execute("DELETE FROM visitor_new WHERE entity_type = 'person'")
         con.execute(
             "INSERT INTO visitor_new SELECT entity_type, entity_id, title, body, original, title_terms "
@@ -1829,6 +1829,8 @@ def _build_visitor_search(con, kinds):
         )
         if restricted:
             leave_out("person", restricted.persons)
+            con.executemany("UPDATE visitor_new SET body = title_terms, original = NULL WHERE entity_type = 'person' AND entity_id = ?",
+                            [(pid,) for pid in restricted.quiet_persons])
 
     # A relationship can change who counts as living.
     if kinds & {"organizations", "events", "persons", "relationships", "records", "volumes", "project"}:

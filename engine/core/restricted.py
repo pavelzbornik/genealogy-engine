@@ -10,7 +10,7 @@ import re
 from typing import FrozenSet, NamedTuple, Optional, Pattern, Set, Tuple
 
 # The person whose event it is. A parent, godparent or witness only takes part in it.
-SUBJECT = ("principal", "bride", "groom", "resident")
+SUBJECT = ("principal", "bride", "groom", "resident", "household_head")
 _COUPLE = ("marriage", "banns", "divorce")  # events of both spouses; elsewhere a spouse only takes part
 _EVENTS_OF = {"birth": ("birth", "baptism"), "baptism": ("birth", "baptism"),
               "death": ("death", "burial", "succession"), "burial": ("death", "burial", "succession")}
@@ -25,6 +25,7 @@ class Restricted(NamedTuple):
     organizations: FrozenSet[str]
     research_items: FrozenSet[str]
     search_log: FrozenSet[str]
+    quiet_persons: FrozenSet[str]  # they stay, but their notes give a restricted year
 
 
 def event_marks(extra: Optional[str]) -> Optional[FrozenSet[str]]:
@@ -81,6 +82,20 @@ def _cited(con, kinds: Set[Tuple[str, str]]) -> Set[str]:
             if not others:
                 found.add(rid)
     return found
+
+
+def _quiet(con, kinds: Set[Tuple[str, str]], events: Set[str]) -> Set[str]:
+    quiet = set()
+    for pid in {p for p, _ in kinds}:
+        notes = con.execute("SELECT notes FROM persons WHERE id = ?", (pid,)).fetchone()[0] or ""
+        born, died = con.execute("SELECT birth_year, death_year FROM person_computed WHERE person_id = ?", (pid,)).fetchone() or (None, None)
+        years = {born} if (pid, "birth") in kinds else set()
+        years |= {died} if (pid, "death") in kinds else set()
+        years |= {year for eid, year in con.execute(
+            "SELECT e.id, e.year FROM event_participants ep JOIN events e ON e.id = ep.event_id WHERE ep.person_id = ?", (pid,)) if eid in events}
+        if any(year is not None and str(year) in notes for year in years):
+            quiet.add(pid)
+    return quiet
 
 
 def _called(con, people: Set[str]) -> Optional[Pattern[str]]:
@@ -141,4 +156,4 @@ def restricted_ids(con) -> Optional[Restricted]:
     for lid, person_ids, record_ids, text in con.execute("SELECT id, person_ids_json, record_ids_json, text FROM search_log"):
         if (called and called.search(text or "")) or _ids(person_ids) & people or _ids(record_ids) & named:
             log.add(lid)
-    return Restricted(*map(frozenset, (people, events, records, blank, organizations, items, log)))
+    return Restricted(*map(frozenset, (people, events, records, blank, organizations, items, log, _quiet(con, kinds, events))))
