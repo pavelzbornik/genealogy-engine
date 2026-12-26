@@ -65,6 +65,12 @@ export function restrictedMediaIds(db: DatabaseSync): string[] {
   return db.prepare('SELECT id FROM hidden_media').all().map((r) => String(r.id));
 }
 
+/** Changes whenever someone is marked or a mark is lifted; '' while nobody is marked. For copies kept in memory. */
+export function restrictionState(db: DatabaseSync): string {
+  if (!db.prepare("SELECT 1 FROM sqlite_temp_master WHERE name = 'hidden_person'").get()) return '';
+  return JSON.stringify([db.prepare('SELECT alias FROM hidden_person ORDER BY alias').all(), db.prepare('SELECT * FROM hidden_kind ORDER BY id, kind').all()]);
+}
+
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 

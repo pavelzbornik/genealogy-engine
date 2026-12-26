@@ -1,39 +1,22 @@
 import type { APIRoute } from 'astro';
-import fs from 'node:fs';
-import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { getProjectConfig, resolveMediaRoot } from '../lib/db.ts';
+import { finishedPoster } from '../lib/fanPoster.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { getRoutes } from '../i18n/routes.ts';
 
-let cachedPng: Buffer | null = null;
-let cachedAt = 0;
-
 function renderPosterPng(): Buffer | null {
-  const mediaRoot = resolveMediaRoot();
-  for (const cand of [
-    path.join(mediaRoot, 'plakat-vejir.png'),
-    path.join(mediaRoot, 'web', 'public', 'plakat-vejir.png'),
-  ]) {
-    if (fs.existsSync(cand)) {
-      return fs.readFileSync(cand);
+  return finishedPoster(resolveMediaRoot(), () => {
+    const { svg } = renderFanChartSvg('poster');
+    for (const [cmd, args] of [
+      ['rsvg-convert', ['-w', '3508', '-f', 'png']],
+      ['magick', ['-density', '150', 'svg:-', 'png:-']],
+    ] as const) {
+      const res = spawnSync(cmd, args, { input: Buffer.from(svg, 'utf-8'), maxBuffer: 50 * 1024 * 1024 });
+      if (res.status === 0 && res.stdout && res.stdout.length > 100) return Buffer.from(res.stdout);
     }
-  }
-  const now = Date.now();
-  if (cachedPng && now - cachedAt < 300_000) return cachedPng;
-  const { svg } = renderFanChartSvg('poster');
-  for (const [cmd, args] of [
-    ['rsvg-convert', ['-w', '3508', '-f', 'png']],
-    ['magick', ['-density', '150', 'svg:-', 'png:-']],
-  ] as const) {
-    const res = spawnSync(cmd, args, { input: Buffer.from(svg, 'utf-8'), maxBuffer: 50 * 1024 * 1024 });
-    if (res.status === 0 && res.stdout && res.stdout.length > 100) {
-      cachedPng = Buffer.from(res.stdout);
-      cachedAt = now;
-      return cachedPng;
-    }
-  }
-  return null;
+    return null;
+  });
 }
 
 export const GET: APIRoute = () => {

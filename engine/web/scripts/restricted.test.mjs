@@ -205,6 +205,7 @@ const CALLS = {
   insights: { getOverviewInsights: (f) => lib.insights.getOverviewInsights(f), getPlaceTimeline: null },
   lineages: { getLineagePageData: (f) => lib.lineages.getLineagePageData('l', f), getBranchPageData: (f) => ['b-zork', 'main'].map((b) => lib.lineages.getBranchPageData('l', b, f)), retiredBranchPath: (f) => lib.lineages.retiredBranchPath('l', 'old', f) },
   metroTimeline: { getMetroTimeline: (f) => lib.metroTimeline.getMetroTimeline(f), getLineageHistoricalMaps: (f) => lib.metroTimeline.getLineageHistoricalMaps(null, f) },
+  fanPoster: { finishedPoster: null }, // its own test below
   mvcrCoverage: { mvcrCoverage: null }, inseeCoverage: { inseeCoverage: null }, // shares in per cent only
   views: {
     getMapData: (f) => { const m = lib.views.getMapData(f); return { ...m, places: 0 }; }, getFanChartNodes: (f) => lib.views.getFanChartNodes(6, f), getLineagesAndBranches: (f) => lib.views.getLineagesAndBranches(f),
@@ -243,6 +244,22 @@ for (const [name, functions] of Object.entries(CALLS)) {
     t.diagnostic(`${told} of ${Object.values(functions).filter(Boolean).length} functions name the person when nobody is marked`);
   });
 }
+
+test('a finished fan poster in the workspace is served only while nobody is marked, and a mark ends the kept copy', async (t) => {
+  const { finishedPoster } = await import('../src/lib/fanPoster.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-poster-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'plakat-vejir.png'), 'FINISHED');
+  let drawn = 0;
+  const poster = (file) => String(finishedPoster(root, () => Buffer.from(`DRAWN ${++drawn}`), file));
+  const marked = makeDb(t), unmarked = makeDb(t, null);
+  assert.equal(poster(unmarked), 'FINISHED');
+  assert.equal(poster(marked), 'DRAWN 1');
+  assert.equal(poster(marked), 'DRAWN 1'); // kept for a while
+  fs.rmSync(path.join(root, 'plakat-vejir.png'));
+  assert.equal(poster(unmarked), 'DRAWN 2'); // never the copy from before a change of marks
+  assert.equal(poster(marked), 'DRAWN 3');
+});
 
 test('the marked person as the start person of the site gives a neutral tree, no error and no name', (t) => {
   const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='I1'");
