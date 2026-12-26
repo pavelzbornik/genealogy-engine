@@ -116,6 +116,7 @@ It runs the reasoner check and writes an `event_merge` row to the research log t
 `merge undo <merge_id> [--reason "..."] [--dry-run] [--allow-soft]` puts the old entries back and leaves everything else as it is now, so a citation added to another event stays. It stops, names the entry and writes nothing when:
 
 - an entry the merge changed was changed again since. Undo later merges of the same people first.
+- a log line or list row without its own ID had identical copies after the merge, and their number changed since.
 - a renamed ID is used by something added after the rename.
 - the undo would leave a reference without its target, an event at another place than its address, a new error in the family graph, or two persons with one page name. Such faults may come back only if they were there before the merge.
 - the undo causes a new reasoner finding. `--allow-soft` allows soft ones.

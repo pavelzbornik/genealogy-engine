@@ -175,6 +175,30 @@ def test_undo_stops_when_it_would_point_at_a_person_renamed_since(tmp_path):
     assert _snapshot(tmp_path) == before
 
 
+def test_undo_stops_when_it_would_point_at_a_record_removed_since(tmp_path):
+    store = _people(tmp_path)
+    write_json_atomic(store.record_shard_path("v1"), {"r1": {"id": "r1"}, "r2": {"id": "r2"}})
+    write_json_atomic(store.legacy_record_links_path(), [
+        {"person_id": "keep", "record_id": "r1"}, {"person_id": "drop", "record_id": "r1"}])
+    merge_id = _merge(tmp_path)["merge_id"]
+    _edit(store.record_shard_path("v1"), lambda d: d.pop("r1"))
+    write_json_atomic(store.legacy_record_links_path(), [])
+    before = _snapshot(tmp_path)
+    with pytest.raises(ValueError, match="missing record r1"):
+        undo_merge(str(tmp_path), merge_id)
+    assert _snapshot(tmp_path) == before
+
+
+def test_an_edited_row_is_not_mistaken_for_an_equal_one(tmp_path):
+    """After the merge both rows are equal. One is edited, so nothing says which of the two is left."""
+    old = [{"id": "x", "p": "drop"}, {"id": "x", "p": "keep"}]
+    new = [{"id": "x", "p": "keep"}, {"id": "x", "p": "keep"}]
+    change = entry_changes(old, new)
+    assert revert_changes(new, change) == (old, [])
+    current = [{"id": "x", "p": "keep", "note": "Later"}, new[1]]
+    assert revert_changes(current, change)[1]
+
+
 def test_undo_stops_when_a_new_event_would_disagree_with_its_address(tmp_path):
     store = _workspace(tmp_path)
     merge_id = merge_place(store.root, "pl_hilltown", "pl_hilltown-dup")["merge_id"]
