@@ -19,7 +19,7 @@ for path in (ROOT, os.path.dirname(os.path.abspath(__file__))):
 import canopy_fixture  # noqa: E402
 import couple_fixture as fx  # noqa: E402
 import organic_fixture  # noqa: E402
-from engine.core.canopy_chart import MOST, STRINGS, Repeated, layout_canopy, recorded, shared_by_both  # noqa: E402
+from engine.core.canopy_chart import MOST, STRINGS, Repeated, layout_canopy, shared_by_both  # noqa: E402
 from engine.core.charts import render_chart  # noqa: E402
 from engine.core.couple_chart import ChartDoesNotFit  # noqa: E402
 from test_couple_chart import _can_render_pdf, _pdf_boxes  # noqa: E402
@@ -335,12 +335,6 @@ def test_a_long_list_gives_way_before_the_depth_does(tmp_path):
 
 
 # Dates and privacy -----------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("years,printed", [("1840–1901", "1840–1901"), ("~1840–1901", "+\u00a01901"),
-                                           ("°\u00a0~1840", ""), ("°\u00a01840", "°\u00a01840"), ("", "")])
-def test_an_earliest_possible_year_is_not_printed(years, printed):
-    assert recorded(years, "+") == printed
 
 
 def test_no_estimate_stands_on_the_sheet(wide, fr):

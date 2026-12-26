@@ -177,6 +177,31 @@ def test_a_restricted_birth_moves_no_dot(fr, tmp_path):
     assert pages[0].dots == pages[1].dots and [t.text for t in pages[0].texts] == [t.text for t in pages[1].texts]
 
 
+EVERY_CHART = [("couple", v) for v in ("boxed", "wings", "time", "tree", "canopy")] + \
+    [("bowtie", v) for v in ("rect", "curved", "time")] + [("family-bowtie", v) for v in ("boxed", "wings")] + \
+    [(k, None) for k in ("descendants", "lifelines", "hourglass", "fan", "pedigree")]
+
+
+@pytest.mark.parametrize("kind,variant", EVERY_CHART)
+def test_the_earliest_possible_birth_is_on_no_chart(fr, tmp_path, kind, variant):
+    """The records only rule out the years before it. In print it reads as the year of birth."""
+    root, con = fr
+    person, out = fid(con, "A"), tmp_path / "chart.html"
+    before = dict(con.execute("SELECT person_id, birth_year FROM person_computed").fetchall())
+    drawn = []
+    try:
+        con.execute("UPDATE person_computed SET birth_year = NULL WHERE is_living = 0")
+        for earliest in (1766, 1777):
+            con.execute("UPDATE person_computed SET est_birth_min = ? WHERE birth_year IS NULL", (earliest,))
+            report = render_chart(con, str(root), str(out), kind=kind, person=person, variant=variant)
+            assert not report["unsupported"]
+            drawn.append(out.read_text(encoding="utf-8"))
+    finally:
+        con.rollback()
+    assert dict(con.execute("SELECT person_id, birth_year FROM person_computed").fetchall()) == before
+    assert "1777" not in drawn[1] and "~" not in drawn[1].split("</style>")[-1] and drawn[0] == drawn[1]
+
+
 def test_a_repeated_ancestor_refers_to_a_number_on_the_sheet(fr):
     sheet = lay(fr[1], "couple", fid(fr[1], "A"), generations=4)
     text = words(sheet)

@@ -82,8 +82,8 @@ def test_lifelines_private_withheld_rows_have_a_label_and_no_bar(fr):
     _, con = fr
     chart = build_lifelines(con, fid(con, "A"))
     hidden = [r for r in chart.groups[2] if r.withheld]
-    assert [(r.name, r.birth, r.death, r.estimated, r.person_id) for r in hidden] == [
-        ("Personne protégée", None, None, False, None), ("Personne vivante", None, None, False, None)]
+    assert [(r.name, r.birth, r.death, r.person_id) for r in hidden] == [
+        ("Personne protégée", None, None, None), ("Personne vivante", None, None, None)]
 
 
 def test_lifelines_shared_leaves_withheld_rows_out(fr):
@@ -125,7 +125,7 @@ def test_lifelines_restricted_birth_removes_bar_start_and_estimate_and_leaves_th
         with _Extra(con, francois, {"restricted_events": ["birth"]}):
             chart = build_lifelines(con, fid(con, "A"))
             r = row(chart, "François Lavergne")
-            assert (r.birth, r.estimated, r.death) == (None, False, 1920)
+            assert (r.birth, r.death) == (None, 1920)
             # Joséphine (1862) is now the earliest printable year.
             assert axis_limits(chart) == (1860, 2020)
         chart = build_lifelines(con, fid(con, "A"))
@@ -134,21 +134,19 @@ def test_lifelines_restricted_birth_removes_bar_start_and_estimate_and_leaves_th
         con.execute("UPDATE person_computed SET est_birth_min = NULL WHERE person_id = ?", (francois,))
 
 
-def test_lifelines_estimated_birth_is_marked_and_dashed_only_when_not_restricted(fr):
+def test_lifelines_never_draw_the_earliest_possible_birth(fr):
+    """It reads as a real year although the birth may be decades later. The recorded death stands alone."""
     _, con = fr
     aime = fid(con, "B_F")
-    con.execute("UPDATE person_computed SET birth_year = NULL, est_birth_min = 1864 WHERE person_id = ?", (aime,))
+    con.execute("UPDATE person_computed SET birth_year = NULL, est_birth_min = 1764 WHERE person_id = ?", (aime,))
     try:
         chart = build_lifelines(con, fid(con, "A"))
         r = row(chart, "Aimé Morel")
-        assert (r.birth, r.estimated, r.death) == (1864, True, 1937)
+        assert (r.birth, r.death) == (None, 1937)
+        assert axis_limits(chart) == (1850, 2020)
         sheet = layout_lifelines(chart, "page")
         texts = [t.text for p in sheet.pages for t in p.texts]
-        assert "~1864" in texts
-        assert any(ln.dash for p in sheet.pages for ln in p.lines if ln.color == "gold")
-        with _Extra(con, aime, {"restricted_events": ["birth"]}):
-            r = row(build_lifelines(con, fid(con, "A")), "Aimé Morel")
-            assert (r.birth, r.estimated) == (None, False)
+        assert "+\u00a01937" in texts and not any("~" in t or "1764" in t for t in texts)
     finally:
         con.execute("UPDATE person_computed SET birth_year = 1866, est_birth_min = NULL WHERE person_id = ?",
                     (aime,))

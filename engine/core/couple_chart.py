@@ -239,10 +239,9 @@ def _hidden_events(p: Dict[str, Any]) -> Tuple[bool, bool]:
 
 
 def _years(p: Dict[str, Any], t: Dict[str, str]) -> str:
+    """The recorded years. The earliest possible birth is not among them: in print it reads as the year of birth."""
     no_birth, no_death = _hidden_events(p)
     b, d = (None if no_birth else p.get("birth_year")), (None if no_death else p.get("death_year"))
-    if not b and not no_birth and p.get("est_birth_min"):
-        b = f"~{p['est_birth_min']}"   # an estimate never stands in for a restricted birth
     if b and d:
         return f"{b}\u2013{d}"
     if b:

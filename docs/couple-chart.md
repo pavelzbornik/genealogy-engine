@@ -61,7 +61,7 @@ A chart follows the same rule as the book. A person is withheld if they are livi
 
 Before a shared file is written, the chart runs the engine's clearance check (`publication_privacy.clearance_problems`) on its HTML. If a withheld person's name or a proof-only label is found, the export raises `SharedEditionBlocked` and writes nothing. The report's `clearance` field is an empty list when the check passed.
 
-An event the source restricted, such as a birth marked `RESN` in GEDCOM, reads as unknown in both audiences. The chart shows neither its year nor its place, and no estimated year stands in for it.
+An event the source restricted, such as a birth marked `RESN` in GEDCOM, reads as unknown in both audiences. The chart shows neither its year nor its place.
 
 Withheld children are never drawn or counted on the artwork. The children's heading says "Children named on this chart", so readers don't take the list as complete. An unnamed-parent flag shows as a hatched "father not named" slot only under the fan chart's 100-year rule.
 
@@ -131,7 +131,7 @@ python -I -X utf8 -m engine --root ./tree export chart lifelines I12 --scope anc
 python -I -X utf8 -m engine --root ./tree export chart lifelines I12 --scope descendants --generations 6 --continue -o lifelines-all.pdf
 ```
 
-Only dates the chart may print take part in the drawing. The axis runs from the earliest to the latest printable year, marriage included, rounded out to the decade. A restricted birth or death reads as unknown, with no estimate. A person with only one printable year gets a dot at that year, and a person with none gets a name row with no bar. An estimated birth draws a dashed start marked "~1864", but never for a restricted birth. A withheld person's dates are never read. A private draft shows their row with a label and no bar, and a shared rendition leaves the row out. When a wider scope does not fit at the minimum type size, the chart keeps fewer generations and says so in the report. With `--continue`, the rows go onto further sheets with the same axis.
+Only dates the chart may print take part in the drawing. The axis runs from the earliest to the latest printable year, marriage included, rounded out to the decade. A missing or restricted birth or death reads as unknown, with no estimate. A person with only one printable year gets a dot at that year, and a person with none gets a name row with no bar. A withheld person's dates are never read. A private draft shows their row with a label and no bar, and a shared rendition leaves the row out. When a wider scope does not fit at the minimum type size, the chart keeps fewer generations and says so in the report. With `--continue`, the rows go onto further sheets with the same axis.
 
 ## Hourglass
 
@@ -240,7 +240,7 @@ python -I -X utf8 -m engine --root ./tree export chart couple I12 --variant cano
 
 `--preview` writes one web page that works offline. It has a button for each number of generations, from three to the deepest that fits the paper, with the number of people and the size of the names. Pick one and print it with `--generations`. The page follows the same privacy rules as the chart, `--shared` and `--name-living` included.
 
-Without `--generations` the chart draws the deepest tree that fits, up to seven. The type floor is 7 pt on A4, 8 pt on A3 and 8.5 pt on the poster and the larger sheets. Everyone who may be named has a name. Where there is no room for the years they are left out, and the report counts them in `years_left_out`. The canopy prints recorded years only and never the "~" of an earliest possible year.
+Without `--generations` the chart draws the deepest tree that fits, up to seven. The type floor is 7 pt on A4, 8 pt on A3 and 8.5 pt on the poster and the larger sheets. Everyone who may be named has a name. Where there is no room for the years they are left out, and the report counts them in `years_left_out`.
 
 An ancestor couple that the sheet reaches on several lines has the same circled number at every place. It is drawn in full once, and a list in the corner names it with its generations. When both partners descend from such a couple, a panel shows how, person by person, for up to three couples. `--no-link-panel` leaves the panel out. A repetition further back than the last generation drawn is not mentioned. The report lists all of them in `repeated_ancestors`, and `link_panel` says whether the panel is on the sheet.
 
