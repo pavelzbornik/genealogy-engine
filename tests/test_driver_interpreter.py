@@ -25,6 +25,13 @@ from engine.core.scaffold import init_workspace
 BASE = getattr(sys, "_base_executable", None) or sys.executable
 
 
+@pytest.fixture(autouse=True)
+def _a_test_folder_is_no_cache(tmp_path, monkeypatch):
+    """The suite's own folder may lie below ~/.cache. Only what a test puts below it counts."""
+    plain = interpreter._plain
+    monkeypatch.setattr(interpreter, "_plain", lambda path: plain(path).replace(plain(str(tmp_path)), "/box"))
+
+
 def _python(path: Path) -> Path:
     """An executable that is this Python, at the given place."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -250,6 +257,38 @@ def test_the_hooks_stop_when_a_merge_driver_cannot_start(tmp_path, monkeypatch, 
     if step == "continue":
         git(repo, "rebase", "--abort")
     assert git(repo, "rev-parse", "thread") == head
+
+
+@needs_git
+def test_the_hooks_are_harmless_while_the_drivers_work(tmp_path, monkeypatch):
+    """Amending, merging, rebasing and committing without a terminal go on as before, and other hooks stay."""
+    repo, _ = _diverged(tmp_path, Path(BASE), monkeypatch, dict(START, pl_n={"name": "from main"}),
+                        dict(START, pl_o={"name": "from thread"}))
+    others = {name: f"#!/bin/sh\n# {name}\nexit 0\n" for name in ("post-checkout", "post-commit", "post-merge", "pre-push")}
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    for name, text in others.items():
+        (hooks / name).write_text(text, encoding="utf-8")
+        (hooks / name).chmod(0o755)
+    install_hook(str(repo))
+    install_hook(str(repo))
+    (hooks / "pre-commit").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")   # only the guards are tested here
+
+    def run(*args):
+        result = subprocess.run(["git", "-C", str(repo), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                start_new_session=True, env=dict(os.environ, GIT_EDITOR="false", GIT_TERMINAL_PROMPT="0"))
+        assert result.returncode == 0 and "genealogy-engine:" not in result.stderr, result.stderr
+        return git(repo, "log", "-1", "--format=%B").strip()
+
+    (repo / "a.txt").write_text("a", encoding="utf-8")
+    run("add", "-A")
+    assert run("commit", "-m", "A subject\n\nA body.") == "A subject\n\nA body."
+    assert run("commit", "--amend", "--no-edit") == "A subject\n\nA body."
+    assert run("commit", "--amend", "-m", "Changed") == "Changed"
+    assert run("merge", "--no-edit", "main").startswith("Merge branch 'main'")
+    run("reset", "-q", "--hard", "HEAD^")
+    assert run("rebase", "main") == "Changed"
+    assert {name: (hooks / name).read_text(encoding="utf-8") for name in others} == others
 
 
 @needs_git
