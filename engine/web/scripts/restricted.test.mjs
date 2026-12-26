@@ -8,8 +8,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { getPersonProfile, getPersonUrlsByIds, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 
-// The engine's own schema, so a new column is checked too. NOT NULL goes, to keep the fixture short.
-const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replaceAll(' NOT NULL', '');
+// The engine's own schema, so a new column is checked too. Required columns get a default, to keep the fixture short.
+const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
 const project = { locale: 'en', name: 'T', root_person_id: 'I1', living_policy: { show_on_web: true }, lineages: [{ slug: 'l', root_person_id: 'zork' }],
   branch_redirects: { branches: {}, persons: { '/rod/l/old/zork-quill/': 'zork', '/rod/l/old/carl/': 'I3' } } };
 
@@ -29,8 +29,8 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
     INSERT INTO person_legacy_ids(legacy_id,person_id) VALUES ('@I77@','zork'),('@I1@','I1');
     INSERT INTO relationships(id,kind,from_person_id,to_person_id,status,proof_json,notes) VALUES ('r1','parent_child','zork','I1','accepted','{"t":"Zork"}','Zork'),('r2','parent_child','I3','zork','accepted','{}',''),('r3','parent_child','I2','I1','accepted','{}','kept');
     INSERT INTO relationship_evidence(relationship_id,record_id,note) VALUES ('r1','rec_a','Zork'),('r3','rec_b','kept');
-    INSERT INTO events(id,kind,status,year,place_id,detail,conflict_note,extra_json) VALUES ('birth_z','birth','accepted',1947,'p7','Zork',NULL,'{}'),('wed','marriage','accepted',1975,'p1','Zork and Bea','x','{"zork":1}'),
-      ('birth_a','birth','accepted',1980,'p1','kept',NULL,'{}'),('birth_c','birth','accepted',1920,'p1','kept',NULL,'{}');
+    INSERT INTO events(id,kind,status,year,place_id,detail,conflict_note,extra_json) VALUES ('birth_z','birth','accepted',1947,'p7','Zork','','{}'),('wed','marriage','accepted',1975,'p1','Zork and Bea','x','{"zork":1}'),
+      ('birth_a','birth','accepted',1980,'p1','kept','','{}'),('birth_c','birth','accepted',1920,'p1','kept','','{}');
     INSERT INTO event_participants(event_id,person_id,role,recorded_json) VALUES ('birth_z','zork','principal','{}'),('birth_z','I3','father','{"son":"Zork"}'),('wed','zork','groom','{}'),('wed','I2','bride','{"husband":"Zork"}'),('birth_a','I1','principal','{}'),('birth_a','zork','father','{}'),('birth_c','I3','principal','{}');
     INSERT INTO event_evidence(event_id,record_id,note) VALUES ('birth_z','rec_z','Zork'),('wed','rec_w','Zork'),('birth_a','rec_a','Zork'),('birth_c','rec_c','kept');
     INSERT INTO records(id,title,summary,orig_text,private) VALUES ('rec_z','Baptism of Zork','Zork','Zork',0),('rec_w','Wedding','Zork and Bea','Zork',0),('rec_a','Anna, daughter of Zork','Zork','Zork',0),('rec_b','Bea','kept','kept',0),('rec_c','Carl','kept','kept',0);
@@ -41,7 +41,7 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
     INSERT INTO organization_names(organization_id,name) VALUES ('o_zork_only','Zork Ltd'),('o_both','Mill');
     INSERT INTO address_events(address_id,event_id,year) VALUES ('a1','birth_z',1947),('a1','birth_c',1920);
     INSERT INTO branches(id,founder_ids_json,extra_json) VALUES ('b1','["zork","I3"]','{"person_map":{"zork-quill-1947":"zork","carl":"I3"}}');
-    INSERT INTO derived_branches(line_slug,slug,root_person_id,attach_person_id,name,auto_name,auto_slug,married_in_json) VALUES ('l','b-zork','zork','I3','Zork Quill 1947',1,'b-zork','["zork"]'),('l','main','I3',NULL,'Carl',0,'main','[]');
+    INSERT INTO derived_branches(position,line_slug,slug,root_person_id,attach_person_id,name,auto_name,auto_slug,married_in_json) VALUES (1,'l','b-zork','zork','I3','Zork Quill 1947',1,'b-zork','["zork"]'),(2,'l','main','I3',NULL,'Carl',0,'main','[]');
     INSERT INTO derived_branch_members(line_slug,person_id,parent_id,year) VALUES ('l','zork','I3',1947),('l','I1','zork',1980);
     INSERT INTO branch_drawings(line_slug,data_json) VALUES ('l','{"wide":{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]},"narrow":{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]},"trees":[{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]}],"clusters":[{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]}],"groups":[{"key":"line","color":"#000","people":1,"branches":[]},{"key":"b-zork","color":"#111","people":1,"branches":["b-zork"]}],"families":[{"key":"b-zork","color":"#111","people":1}]}');
     INSERT INTO research_items(id,public_title) VALUES ('q1','Where was Zork born?'),('q2','Where did Carl live?');
@@ -62,10 +62,10 @@ const TABLES = ['_meta', 'persons', 'person_computed', 'person_legacy_ids', 'rel
   'organizations', 'organization_names', 'research_items', 'research_item_persons', 'research_events', 'search_log', 'search_log_persons', 'documents', 'document_persons'];
 const dump = (file, open = withDb) => open((db) => Object.fromEntries(TABLES.map((t) => [t, db.prepare(`SELECT * FROM ${t}`).all().map((r) => ({ ...r }))])), file);
 
-test('without a mark every table reads as it is, and no view is made', (t) => {
+test('without a mark every table reads as it is, from the database itself', (t) => {
   const file = makeDb(t, null);
   assert.deepEqual(dump(file), dump(file, withUnfilteredDb));
-  assert.equal(withDb((db) => db.prepare('SELECT count(*) n FROM sqlite_temp_master').get().n, file), 0);
+  assert.equal(withDb((db) => db.location(), file), withUnfilteredDb((db) => db.location(), file));
 });
 
 test('no table shows the id, name, page name, old id or dates of a marked person', (t) => {
@@ -83,7 +83,7 @@ test('the position in the tree stays, under a neutral name', (t) => {
   assert.deepEqual([hidden.slug, hidden.surname, hidden.sex, hidden.notes], [null, '', 'U', '']);
   assert.equal(computed.find((c) => c.person_id === hidden.id).primary_kekule, 2);
   assert.deepEqual(relationships.map((r) => [r.from_person_id, r.to_person_id]), [[hidden.id, 'I1'], ['I3', hidden.id], ['I2', 'I1']]);
-  assert.deepEqual(relationships.map((r) => r.notes), [null, null, 'kept']);
+  assert.deepEqual(relationships.map((r) => r.notes || ''), ['', '', 'kept']);
 });
 
 test('names drawn next to the dots of a branch drawing are neutral too', (t) => {
@@ -145,8 +145,8 @@ test('a private record that names the person too stays as private evidence of th
   const file = makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; UPDATE records SET private=1 WHERE id='rec_w'`);
   const now = dump(file);
   const rec = now.records.find((r) => r.id === 'rec_w');
-  assert.deepEqual([rec.private, rec.title, rec.summary, rec.orig_text], [1, '', '', null]);
-  assert.deepEqual(now.event_evidence.filter((e) => e.event_id === 'wed').map((e) => [e.record_id, e.note]), [['rec_w', null]]);
+  assert.deepEqual([rec.private, rec.title, rec.summary, rec.orig_text || ''], [1, '', '', '']);
+  assert.deepEqual(now.event_evidence.filter((e) => e.event_id === 'wed').map((e) => [e.record_id, e.note || '']), [['rec_w', '']]);
   assert.deepEqual(now.person_records.filter((r) => r.record_id === 'rec_w').map((r) => r.person_id), ['I2']);
 });
 
@@ -269,6 +269,47 @@ test('the marked person as the start person of the site gives a neutral tree, no
   assert.match(lib.fanChart.renderFanChartSvg('web', file).svg, /Private person/);
 });
 
+test('pages stay fast in a large tree with a marked person, and a change of the data is seen at once', (t) => {
+  const file = makeDb(t);
+  const db = new DatabaseSync(file);
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 12000)
+    INSERT INTO persons(id, slug, full_name, sex, source_file) SELECT 'P' || i, 'p-' || i, 'Person ' || i, 'F', 'x' FROM n;
+    INSERT INTO person_computed(person_id, in_main_component, is_direct_ancestor, is_living) SELECT id, 1, 0, 0 FROM persons WHERE id LIKE 'P%';
+    INSERT INTO relationships(id, kind, from_person_id, to_person_id, status) SELECT 'x' || id, 'parent_child', id, 'P' || (substr(id, 2) + 1), 'accepted' FROM persons WHERE id LIKE 'P%';
+    INSERT INTO events(id, kind, status) SELECT 'ev' || id, 'birth', 'accepted' FROM persons WHERE id LIKE 'P%';
+    INSERT INTO event_participants(event_id, person_id, role) SELECT 'ev' || id, id, 'principal' FROM persons WHERE id LIKE 'P%';`);
+  getPersonProfile('p-500', file); // the first call may prepare something
+  const start = performance.now();
+  for (let i = 0; i < 20; i++) assert.equal(getPersonProfile(`p-${600 + i}`, file).person.id, `P${600 + i}`);
+  const each = (performance.now() - start) / 20;
+  assert.ok(each < 60, `${each.toFixed(0)} ms for one person`);
+  // These join all people at once.
+  for (const [name, whole] of Object.entries({ fan: () => lib.fanChart.renderFanChartSvg('web', file), tree: () => lib.familyTreeGraph.buildFullFamilyGraph(file) })) {
+    const from = performance.now();
+    whole();
+    assert.ok(performance.now() - from < 1500, `${(performance.now() - from).toFixed(0)} ms for the ${name}`);
+  }
+  db.exec("UPDATE persons SET privacy = 'restricted' WHERE id = 'P700'");
+  assert.equal(getPersonProfile('p-700', file), null, 'a new mark');
+  db.exec("UPDATE persons SET privacy = 'default', full_name = 'Changed' WHERE id = 'P700'");
+  assert.equal(getPersonProfile('p-700', file).person.full_name, 'Changed', 'a lifted mark');
+  db.exec("UPDATE persons SET privacy = 'default'");
+  assert.equal(getPersonProfile('zork-quill', file).person.full_name, 'Zork Quill', 'the last mark lifted');
+  db.close();
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => !/^test\.sqlite(-wal|-shm)?$/.test(f)), [], 'no file is left behind');
+});
+
+test('a page that is being made keeps its copy when the data changes meanwhile', (t) => {
+  const file = makeDb(t);
+  withDb((outer) => {
+    const db = new DatabaseSync(file);
+    db.exec("UPDATE persons SET full_name = 'Anna New' WHERE id = 'I1'");
+    db.close();
+    assert.equal(withDb((inner) => inner.prepare("SELECT full_name FROM persons WHERE id = 'I1'").get().full_name, file), 'Anna New');
+    assert.equal(outer.prepare("SELECT full_name FROM persons WHERE id = 'I1'").get().full_name, 'Anna Quill');
+  }, file);
+});
+
 test('a page waits for a short lock instead of failing', (t) => {
   const file = makeDb(t);
   const code = `const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1]);
@@ -284,7 +325,7 @@ test('nothing else on the site opens the database or reads around the filter', (
   const src = path.resolve(import.meta.dirname, '../src');
   const files = fs.readdirSync(src, { recursive: true }).filter((f) => /\.(ts|js|astro)$/.test(f)).map((f) => f.split(path.sep).join('/'));
   const found = (re) => files.filter((f) => re.test(fs.readFileSync(path.join(src, f), 'utf8')));
-  assert.deepEqual(found(/new DatabaseSync/), ['lib/db.ts']);
+  assert.deepEqual(found(/new DatabaseSync/).sort(), ['lib/db.ts', 'lib/restricted.ts']);
   assert.deepEqual(found(/withUnfilteredDb/).sort(), ['lib/bookLibrary.ts', 'lib/db.ts']);
   assert.deepEqual(found(/\b(FROM|JOIN|INTO)\s+(main|temp)\s*\./i), ['lib/restricted.ts']);
   assert.deepEqual(found(/\bATTACH\b|loadExtension|node:child_process.*sqlite/), []);

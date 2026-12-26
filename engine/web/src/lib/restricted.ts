@@ -1,14 +1,16 @@
 /** A person's own restriction (`privacy`, `restricted_events`) wins over every setting of the site.
  *
- *  `withDb` calls `hideRestricted` on each connection. When someone is marked, it puts a temporary view over every table
- *  that can tell something about them. The views have the tables' names, so all queries of the site see only what is
- *  left, also those written later. Without a mark it does nothing.
+ *  When someone is marked, `withDb` answers from a copy of the database that holds only what is left, so all queries
+ *  of the site are covered, also those written later. The copy is made once after each change of the data. Filtering on
+ *  every query instead was far too slow for the fan and the family tree. Without a mark the database itself is read.
  *
  *  The person stays as a position in the tree: a neutral label under a made-up id, because real ids can hold names.
  *  Records that name them are left out like in the books (core/publication_privacy.py, core/book_model.py).
  *  Not covered here: the search index, which the sync filters (visitor_fts in core/db.py), and free text by others. */
 import { randomBytes } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 // Random and kept for the running process, so links between two queries agree and nobody can work out the real id.
 const madeUp = new Map<string, string>();
@@ -74,13 +76,85 @@ export function restrictionState(db: DatabaseSync): string {
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
-export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
+/** Whether anyone is marked. Both conditions have a partial index (core/db.py), so the usual no costs nothing. */
+export function anyRestricted(db: DatabaseSync): boolean {
+  const has = db.prepare("SELECT count(*) AS n FROM pragma_table_xinfo('persons') WHERE name IN ('privacy', 'extra_json')").get() as { n: number };
+  return has.n === 2 && db.prepare(`SELECT 1 FROM persons WHERE privacy <> 'default' AND privacy <> ''
+    UNION ALL SELECT 1 FROM persons WHERE instr(extra_json, 'restricted_events') > 0 LIMIT 1`).get() !== undefined;
+}
+
+type Copy = { of: string; db: DatabaseSync; file: string };
+let copy: Copy | null = null;
+let running = 0; // calls that read a copy right now; one can start another
+const replaced: Copy[] = [];
+
+/** What the state of a database file is known by. A sync writes the file or its log. */
+const stateOf = (file: string) => [file, `${file}-wal`].map((f) => { const s = fs.statSync(f, { bigint: true, throwIfNoEntry: false }); return s ? `${f}:${s.ino}:${s.size}:${s.mtimeNs}` : ''; }).join('|');
+
+/** Replaced copies are closed when nobody reads them any more. */
+function closeReplaced() {
+  if (running) return;
+  for (const old of replaced.splice(0)) {
+    old.db.close();
+    fs.rmSync(old.file, { force: true });
+  }
+}
+
+/** Run `fn` on a copy of the database without the restricted people. */
+export function withFilteredCopy<T>(source: string, labelOf: (db: DatabaseSync) => string, fn: (db: DatabaseSync) => T): T {
+  running += 1;
+  try {
+    return fn(filteredCopy(source, labelOf));
+  } finally {
+    running -= 1;
+    closeReplaced();
+  }
+}
+
+/** A read-only connection to the copy, kept until the database changes. */
+function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): DatabaseSync {
+  const state = stateOf(source); // before copying: a change in between makes the next call copy again
+  if (copy?.of === state) return copy.db;
+  if (copy) replaced.push(copy);
+  copy = null;
+  // Beside the database, readable by the owner only. It holds less than the database does.
+  const file = path.join(path.dirname(source), `.filtered-${process.pid}-${randomBytes(4).toString('hex')}.sqlite`);
+  fs.writeFileSync(file, '', { mode: 0o600 });
+  try {
+    const from = new DatabaseSync(source, { readOnly: true, timeout: 5000 });
+    try { from.exec(`VACUUM INTO ${quote(file)}`); } finally { from.close(); }
+    const db = new DatabaseSync(file);
+    copy = { of: state, db, file };
+    db.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; BEGIN');
+    const views = hideRestricted(db, () => labelOf(db));
+    // Work out every table from the untouched data first, then put the results in place of the tables.
+    for (const { table } of views) db.exec(`CREATE TEMP TABLE left_${table} AS SELECT * FROM temp.${table}`);
+    for (const { table, columns } of views) {
+      db.exec(`DROP VIEW temp.${table}; DELETE FROM main.${table}; INSERT INTO main.${table}(${columns}) SELECT ${columns} FROM left_${table}; DROP TABLE left_${table}`);
+    }
+    // The site never reads these. They hold the texts of private records and of everyone.
+    for (const table of ['search_fts', 'private_record_texts', 'legacy_record_links', 'reasoner_findings', 'exceptions']) {
+      if (db.prepare("SELECT 1 FROM main.sqlite_master WHERE name = ?").get(table)) db.exec(`DELETE FROM main.${table}`);
+    }
+    db.exec('COMMIT; PRAGMA query_only = ON');
+    // The open connection keeps the file alive; without a name nothing is left behind, not even after a crash.
+    try { fs.rmSync(file); } catch { /* Windows keeps an open file; closeReplaced removes it */ }
+    return db;
+  } catch (error) {
+    if (copy) replaced.push(copy);
+    copy = null;
+    fs.rmSync(file, { force: true });
+    throw error; // no page rather than an unfiltered one
+  }
+}
+
+/** Puts temporary views that leave restricted people out over the tables, and returns which. */
+function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table: string; columns: string }> {
   // table_xinfo, because table_info leaves out calculated columns.
   const columns = (table: string) => db.prepare(`SELECT name FROM pragma_table_xinfo(${quote(table)}, 'main') WHERE hidden <> 1`).all().map((r) => String(r.name));
   const personColumns = columns('persons');
-  if (!personColumns.includes('privacy') || !personColumns.includes('extra_json')) return;
+  if (!personColumns.includes('privacy') || !personColumns.includes('extra_json')) return [];
 
-  // Both conditions have a partial index (core/db.py), so asking costs nothing when nobody is marked.
   const hidden = new Set(db.prepare("SELECT id FROM main.persons WHERE privacy <> 'default' AND privacy <> ''").all().map((r) => String(r.id)));
   const kinds: Array<[string, string]> = [];
   for (const r of db.prepare("SELECT id, extra_json FROM main.persons WHERE instr(extra_json, 'restricted_events') > 0").all()) {
@@ -88,7 +162,7 @@ export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
     if (!found) hidden.add(String(r.id));
     else if (!hidden.has(String(r.id))) for (const kind of found) kinds.push([String(r.id), kind]);
   }
-  if (!hidden.size && !kinds.length) return;
+  if (!hidden.size && !kinds.length) return [];
 
   const labelText = labelOf();
   const label = quote(labelText);
@@ -198,11 +272,16 @@ export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
     documents: { keep: `NOT ${lists('person_ids_json', 'hidden_person')}` },
     document_persons: { keep: 't.document_id NOT IN (SELECT d.document_id FROM main.document_persons d JOIN hidden_person h ON h.id = d.person_id)' },
   };
-  const views = Object.entries(rules).flatMap(([table, rule]) => {
+  return Object.entries(rules).flatMap(([table, rule]) => {
     const found = columns(table);
     if (!found.length) return [];
-    const select = found.map((c) => `${(rule.set?.[c] ?? rule.others ?? ((x: string) => `t.${x}`))(c)} AS "${c}"`);
-    return [`CREATE TEMP VIEW ${table} AS SELECT ${select.join(', ')} FROM main.${table} t${rule.keep ? ` WHERE ${rule.keep}` : ''};`];
+    // A column that must not be empty gets an empty text or 0 where the rule blanks it.
+    const required = new Map(db.prepare(`SELECT name, type FROM pragma_table_xinfo(${quote(table)}, 'main') WHERE "notnull" = 1`).all().map((r) => [String(r.name), /INT|REAL/.test(String(r.type)) ? '0' : "''"]));
+    const value = (c: string) => (rule.set?.[c] ?? rule.others ?? ((x: string) => `t.${x}`))(c);
+    const select = found.map((c) => `${required.has(c) ? `coalesce(${value(c)}, ${required.get(c)})` : value(c)} AS "${c}"`);
+    db.exec(`CREATE TEMP VIEW ${table} AS SELECT ${select.join(', ')} FROM main.${table} t${rule.keep ? ` WHERE ${rule.keep}` : ''}`);
+    // A calculated column can't be written; it follows from the others.
+    const own = db.prepare(`SELECT name FROM pragma_table_xinfo(${quote(table)}, 'main') WHERE hidden = 0`).all().map((r) => `"${r.name}"`);
+    return [{ table, columns: own.join(', ') }];
   });
-  db.exec(views.join('\n'));
 }
