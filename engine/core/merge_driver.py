@@ -19,7 +19,7 @@ import sys
 from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .interpreter import launch_command
+from .interpreter import launch_command, require_repository_top
 
 ABSENT = object()
 
@@ -417,12 +417,14 @@ _FALLBACK = (
 
 def driver_command(kind: str, root: str) -> str:
     """Shell command Git runs for a driver; uses a Python that stays and this engine checkout."""
-    return f"{launch_command(root)} merge-driver {kind} %O %A %B %P{_FALLBACK}"
+    registered = _git(root, "config", "--get", f"merge.genealogy-{kind}.driver").stdout.strip()
+    return f"{launch_command(root, registered)} merge-driver {kind} %O %A %B %P{_FALLBACK}"
 
 
-def install_merge_drivers(root: str) -> Dict[str, Any]:
+def install_merge_drivers(root: str, subfolder: bool = False) -> Dict[str, Any]:
     """Add the merge attributes to `.gitattributes` and register the drivers in `.git/config`."""
     root = os.path.abspath(root)
+    require_repository_top(root, "merge-driver install", subfolder)
     commands = {kind: driver_command(kind, root) for kind in DRIVERS}   # refuses before anything is written
     attrs_path = os.path.join(root, ".gitattributes")
     existing = _read(attrs_path)

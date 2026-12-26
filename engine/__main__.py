@@ -1189,7 +1189,10 @@ def build_parser() -> argparse.ArgumentParser:
     # merge-driver (Git merge drivers for workspace data)
     p_md = sub.add_parser("merge-driver", help="Install or run the Git merge drivers for data/ JSON, JSONL and news.md")
     md_sub = p_md.add_subparsers(dest="md_cmd", required=True)
-    md_sub.add_parser("install", help="Add merge attributes to .gitattributes and register the drivers in .git/config")
+    p_md_inst = md_sub.add_parser("install", help="Add merge attributes to .gitattributes and register the drivers in "
+                                  ".git/config")
+    p_md_inst.add_argument("--subfolder", action="store_true",
+                           help="The workspace is meant to be a subfolder of its Git repository")
     for kind in ("json", "jsonl", "news"):
         p_md_run = md_sub.add_parser(kind, help=f"Run the {kind} driver (Git calls this with %%O %%A %%B %%P)")
         p_md_run.add_argument("base")
@@ -1201,6 +1204,8 @@ def build_parser() -> argparse.ArgumentParser:
     hook_sub = p_hook.add_subparsers(dest="hook_cmd", required=True)
     p_hook_inst = hook_sub.add_parser("install", help="Install the managed Git pre-commit hook into .git/hooks/pre-commit")
     p_hook_inst.add_argument("--force", action="store_true", help="Overwrite an existing unmanaged pre-commit hook")
+    p_hook_inst.add_argument("--subfolder", action="store_true",
+                             help="The workspace is meant to be a subfolder of its Git repository")
     hook_sub.add_parser("uninstall", help="Remove the managed Git pre-commit hook")
     p_hook_chk = hook_sub.add_parser("check", help="Run the pre-commit check on staged changes (or --all for the working tree)")
     p_hook_chk.add_argument("--all", dest="check_all", action="store_true", help="Check the whole working tree instead of staged changes")
@@ -2893,6 +2898,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             root_sex=args.root_sex,
             root_birth_year=args.root_birth_year,
             overwrite=args.overwrite,
+            merge_drivers=True,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
@@ -2926,7 +2932,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         from .core.merge_driver import DRIVER_CONFLICT, install_merge_drivers, run_driver
         if args.md_cmd == "install":
             try:
-                res = install_merge_drivers(root)
+                res = install_merge_drivers(root, subfolder=args.subfolder)
             except RuntimeError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2
@@ -2939,7 +2945,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         from .core.hooks import check_staged, check_working_tree, format_hook_result, install_hook, uninstall_hook
         try:
             if args.hook_cmd == "install":
-                res = install_hook(root, force=args.force)
+                res = install_hook(root, force=args.force, subfolder=args.subfolder)
                 print(json.dumps(res, ensure_ascii=False, indent=2))
                 return 0
             if args.hook_cmd == "uninstall":

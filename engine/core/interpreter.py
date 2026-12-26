@@ -36,6 +36,16 @@ def is_temporary(path: str) -> bool:
         plain.startswith(_plain(root) + "/") for root in _temporary_roots())
 
 
+def _in_environment(path: str) -> bool:
+    """Whether the Python belongs to a virtual environment. Those come and go with a project folder or a worktree."""
+    folder = os.path.dirname(os.path.abspath(path))
+    return any(os.path.isfile(os.path.join(place, "pyvenv.cfg")) for place in (folder, os.path.dirname(folder)))
+
+
+def is_lasting(path: str) -> bool:
+    return not is_temporary(path) and not _in_environment(path)
+
+
 def _runs(path: str) -> bool:
     try:
         return subprocess.run([path, "-I", "-c", "import sys; sys.exit(sys.version_info < (3, 9))"],
@@ -45,20 +55,38 @@ def _runs(path: str) -> bool:
 
 
 def lasting_python() -> str:
-    """This Python, or the one below its environment, or the system's: the first that is no temporary copy."""
-    found = [getattr(sys, "_base_executable", None), sys.executable, *map(shutil.which, ("python3", "python"))]
-    for path in dict.fromkeys(p for p in found if p):
-        if not is_temporary(path) and _runs(path):
+    """The Python below this environment, or the system's: the first that starts and stays.
+
+    A Python that uv manages (in its data folder, not its cache) is the last choice. uv keeps it until it is uninstalled
+    or replaced by a newer patch release, so it lasts, but not as surely as the system's.
+    """
+    base = sys.base_prefix
+    found = [getattr(sys, "_base_executable", None), sys.executable, os.path.join(base, "bin", "python3"),
+             os.path.join(base, "python.exe"), *map(shutil.which, ("python3", "python"))]
+    paths = list(dict.fromkeys(p for p in found if p and os.path.isfile(p)))
+    for path in sorted(paths, key=lambda p: "/uv/python/" in _plain(p)):
+        if is_lasting(path) and _runs(path):
             return path
     raise RuntimeError(
-        f"Found no lasting Python for Git. {sys.executable} is in a temporary place or a cache, and Git could not start "
-        "it once that is emptied. Nothing was registered. Install Python on the system, or run the command with one that "
-        "stays, for example /usr/bin/python3.")
+        f"Found no lasting Python for Git. {sys.executable} is in a temporary place, a cache or a virtual environment, and "
+        "Git could not start it once that is gone. Nothing was registered. Install Python on the system, or run the command "
+        "with one that stays, for example /usr/bin/python3.")
 
 
-def launch_command(root: str) -> str:
-    """Shell command that starts this engine checkout for Git."""
-    py = shlex.quote(lasting_python().replace("\\", "/"))
+def require_repository_top(root: str, command: str, subfolder: bool = False) -> None:
+    """Refuse to change the settings of a repository that only surrounds the workspace."""
+    top = _git(root, "rev-parse", "--show-toplevel")
+    if top and not subfolder and os.path.realpath(top) != os.path.realpath(root):
+        raise RuntimeError(
+            f"{root} is not the top of its Git repository, {top} is. Registering here would change that repository for "
+            f"all its worktrees. If the workspace is meant to live in this folder of it, run `{command} --subfolder`.")
+
+
+def launch_command(root: str, registered: str = "") -> str:
+    """Shell command that starts this engine checkout for Git. The Python of a working `registered` command is kept."""
+    current = _first_word(registered) if registered else ""
+    keep = current and os.path.isfile(current) and is_lasting(current) and _runs(current)
+    py = shlex.quote((current if keep else lasting_python()).replace("\\", "/"))
     cli = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cli.py")
     if not os.path.isfile(cli):
         return f"{py} -I -X utf8 -m engine"
@@ -85,13 +113,17 @@ def hook_file(root: str, name: str) -> str:
     return path if not path or os.path.isabs(path) else os.path.join(root, path)
 
 
-def _hook_command(path: str) -> Optional[str]:
-    """The command a managed hook starts."""
+def _read_text(path: str) -> str:
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            text = f.read()
+            return f.read()
     except OSError:
-        return None
+        return ""
+
+
+def registered_hook_command(path: str) -> Optional[str]:
+    """The command a managed hook starts."""
+    text = _read_text(path)
     if HOOK_MARKER not in text:
         return None
     return next((line[len("exec "):] for line in text.splitlines() if line.startswith("exec ")), None)
@@ -104,15 +136,19 @@ def git_launch_findings(root: str) -> List[str]:
     if not hook:
         return []
     drivers = [_git(root, "config", "--get", f"merge.genealogy-{kind}.driver") for kind in DRIVER_KINDS]
-    hook_command = _hook_command(hook)
+    hook_command = registered_hook_command(hook)
     for what, repair, commands in (("merge drivers", "merge-driver install", drivers),
                                    ("pre-commit hook", "hook install", [hook_command])):
         for path in dict.fromkeys(_first_word(command) for command in commands if command):
             missing = not (os.path.isfile(path) or shutil.which(path))
-            if missing or is_temporary(path):
-                state = "does not exist" if missing else "is in a temporary place or a cache that may be emptied"
+            if missing or not is_lasting(path) or not _runs(path):
+                state = ("does not exist" if missing else "is in a temporary place, a cache or a virtual environment"
+                         if not is_lasting(path) else "does not start")
                 out.append(f"Git's {what} start {path}, which {state}. Until this is repaired, don't merge or rebase. "
                            f"Repair it with the system's Python: python3 -I -X utf8 -m engine {repair}")
+    if not any(drivers) and "merge=genealogy-" in _read_text(os.path.join(root, ".gitattributes")):
+        out.append("Git's merge drivers are not registered in this clone, so Git merges data files line by line and leaves "
+                   "conflict markers even in the logs. Register them: python3 -I -X utf8 -m engine merge-driver install")
     absent = [name for name in GUARD_HOOKS if not os.path.exists(hook_file(root, name))]
     if hook_command and any(drivers) and absent:
         out.append(f"Git's {' and '.join(absent)} hook is not installed. It stops a rebase whose merge driver can't "

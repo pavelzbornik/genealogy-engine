@@ -20,6 +20,7 @@ from engine.core import interpreter
 from engine.core.hooks import install_hook, uninstall_hook
 from engine.core.interpreter import git_launch_findings, lasting_python
 from engine.core.merge_driver import install_merge_drivers
+from engine.core.scaffold import init_workspace
 
 BASE = getattr(sys, "_base_executable", None) or sys.executable
 
@@ -62,15 +63,17 @@ def test_without_a_lasting_base_the_system_python_is_taken(places, monkeypatch):
 @needs_git
 def test_with_no_lasting_python_the_install_refuses_and_changes_nothing(places, monkeypatch):
     repo = make_repo(places)
-    install_merge_drivers(str(repo))
-    before = git(repo, "config", "--get", "merge.genealogy-json.driver")
+    before = (repo / ".git" / "config").read_text(encoding="utf-8"), (repo / ".gitattributes").read_text(encoding="utf-8")
+    monkeypatch.setattr(interpreter.sys, "base_prefix", str(places / "none"))
     cached = _python(places / "tmp" / "env" / "python")
     _running(monkeypatch, cached, None)
     with pytest.raises(RuntimeError, match="no lasting Python.*temporary"):
         install_merge_drivers(str(repo))
     with pytest.raises(RuntimeError, match="no lasting Python"):
         install_hook(str(repo))
-    assert git(repo, "config", "--get", "merge.genealogy-json.driver") == before
+    assert before == ((repo / ".git" / "config").read_text(encoding="utf-8"),
+                      (repo / ".gitattributes").read_text(encoding="utf-8"))
+    assert not (repo / ".git" / "hooks" / "pre-commit").exists()
 
 
 def test_uv_and_temporary_places_are_known(tmp_path, monkeypatch):
@@ -259,3 +262,86 @@ def test_a_hook_of_someone_else_stays(tmp_path):
     uninstall_hook(str(repo))
     assert own.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"
     assert not (repo / ".git" / "hooks" / "pre-rebase").exists()
+
+
+def test_a_python_of_a_virtual_environment_is_not_lasting(places, monkeypatch):
+    system = _python(places / "usr" / "bin" / "python3")
+    venv = _python(places / "worktree" / "venv" / "Scripts" / "python.exe")
+    (venv.parent.parent / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
+    _running(monkeypatch, venv, venv)
+    monkeypatch.setattr(interpreter.sys, "base_prefix", str(places / "usr"))
+    assert lasting_python() == str(system)
+
+
+def test_the_systems_python_goes_before_one_that_uv_manages(places, monkeypatch):
+    managed = _python(places / "share" / "uv" / "python" / "cpython-3.13" / "bin" / "python3")
+    _running(monkeypatch, managed, managed)
+    monkeypatch.setattr(interpreter.sys, "base_prefix", str(places / "none"))
+    assert lasting_python() == str(managed)
+    system = _python(places / "usr" / "bin" / "python3")
+    monkeypatch.setattr(interpreter.shutil, "which", lambda name, **kwargs: str(system))
+    assert lasting_python() == str(system)
+
+
+@needs_git
+def test_an_install_leaves_a_working_python_alone_and_replaces_a_dead_one(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    monkeypatch.setattr(interpreter, "_temporary_roots", lambda: [])
+    first, second = _python(tmp_path / "a" / "python3"), _python(tmp_path / "b" / "python3")
+    monkeypatch.setattr(interpreter, "lasting_python", lambda: str(first))
+    install_merge_drivers(str(repo))
+    install_hook(str(repo))
+    monkeypatch.setattr(interpreter, "lasting_python", lambda: str(second))
+    install_merge_drivers(str(repo))
+    install_hook(str(repo))
+    driver = lambda: git(repo, "config", "--get", "merge.genealogy-json.driver")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    assert str(first) in driver() and str(first) in hook.read_text(encoding="utf-8")
+    first.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")   # it exists, but it does not start
+    assert all("does not start" in m for m in git_launch_findings(str(repo))) and len(git_launch_findings(str(repo))) == 2
+    install_merge_drivers(str(repo))
+    install_hook(str(repo))
+    assert str(second) in driver() and str(second) in hook.read_text(encoding="utf-8")
+
+
+@needs_git
+def test_a_workspace_inside_a_repository_leaves_that_repository_alone(tmp_path, capsys):
+    repo = make_repo(tmp_path)
+    before = (repo / ".git" / "config").read_text(encoding="utf-8")
+    init_workspace(str(repo / "trial"), project_id="t", name="T", build_db=False)
+    result = init_workspace(str(repo / "fam"), project_id="t", name="T", build_db=False, merge_drivers=True)
+    assert "--subfolder" in result["merge_drivers"]["git_config"]
+    for command in (["merge-driver", "install"], ["hook", "install"]):
+        assert main(["--root", str(repo / "fam"), *command]) == 2
+        message = capsys.readouterr().err
+        assert "not the top of its Git repository" in message and "--subfolder" in message
+    assert (repo / ".git" / "config").read_text(encoding="utf-8") == before
+    assert not (repo / ".git" / "hooks" / "pre-commit").exists()
+    assert main(["--root", str(repo / "fam"), "merge-driver", "install", "--subfolder"]) == 0
+    assert "merge-driver json" in git(repo, "config", "--get", "merge.genealogy-json.driver")
+
+
+@needs_git
+def test_the_suite_notices_a_test_that_changes_a_surrounding_repository(tmp_path):
+    from conftest import _genealogy_git_settings
+
+    repo = make_repo(tmp_path)
+    (repo / "basetemp").mkdir()
+    read = _genealogy_git_settings(repo / "basetemp")
+    before = read()
+    git(repo, "config", "branch.x.remote", "origin")
+    assert read() == before   # someone else's setting
+    install_merge_drivers(str(repo))
+    changed = read()
+    assert changed != before
+    install_hook(str(repo))
+    assert read() != changed
+
+
+@needs_git
+def test_findings_say_when_no_driver_is_registered(tmp_path):
+    repo = make_repo(tmp_path)
+    assert git_launch_findings(str(repo)) == []
+    (repo / ".gitattributes").write_text("data/log/*.jsonl merge=genealogy-jsonl\n", encoding="utf-8")
+    message, = git_launch_findings(str(repo))
+    assert "not registered in this clone" in message and "merge-driver install" in message

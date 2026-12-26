@@ -327,7 +327,7 @@ def test_init_scaffolds_merge_attributes(tmp_path: Path):
     ws = tmp_path / "fam"
     ws.mkdir()
     subprocess.run(["git", "-C", str(ws), "init", "-q"], check=True)
-    res = init_workspace(str(ws), project_id="fam", name="Fam", build_db=False)
+    res = init_workspace(str(ws), project_id="fam", name="Fam", build_db=False, merge_drivers=True)
     attrs = (ws / ".gitattributes").read_text(encoding="utf-8")
     assert "merge=genealogy-jsonl" in attrs and "merge=lfs" in attrs
     assert res["merge_drivers"]["git_config"] == "registered"

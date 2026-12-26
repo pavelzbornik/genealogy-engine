@@ -9,6 +9,51 @@ def _ignore_exported_db_env(monkeypatch):
     monkeypatch.delenv("GENEALOGY_ENGINE_DB", raising=False)
 
 
+def _genealogy_git_settings(folder):
+    """What the engine can register in a repository: its merge drivers and its hooks."""
+    import subprocess
+    from pathlib import Path
+
+    try:
+        found = subprocess.run(["git", "-C", str(folder), "rev-parse", "--git-common-dir"], capture_output=True, text=True)
+    except OSError:
+        return lambda: None
+    if found.returncode:
+        return lambda: None
+    common = Path(folder, found.stdout.strip()).resolve()
+
+    def read():
+        # Only the engine's own part: other work may change the shared config while the suite runs.
+        out, ours = [], False
+        for line in (common / "config").read_text(encoding="utf-8", errors="replace").splitlines():
+            ours = line.startswith('[merge "genealogy-') if line.startswith("[") else ours
+            if ours:
+                out.append(line)
+        for name in ("pre-commit", "prepare-commit-msg", "pre-rebase"):
+            hook = common / "hooks" / name
+            out.append(hook.read_bytes() if hook.is_file() else None)
+        return out
+    return read
+
+
+@pytest.fixture(scope="session")
+def _surrounding_repositories(tmp_path_factory):
+    from pathlib import Path
+
+    return [_genealogy_git_settings(folder) for folder in (tmp_path_factory.getbasetemp(), Path(__file__).parent)]
+
+
+@pytest.fixture(autouse=True)
+def _leave_surrounding_repositories_alone(_surrounding_repositories):
+    """Fail a test that registers merge drivers or hooks outside its own temporary repository. The settings are shared by
+    all worktrees, and with `--basetemp` inside a checkout a test once left its own Python there for everybody."""
+    before = [read() for read in _surrounding_repositories]
+    yield
+    if [read() for read in _surrounding_repositories] != before:
+        pytest.fail("The test changed the merge drivers or hooks of a repository around it. Create the workspace without "
+                    "merge_drivers, or in a Git repository of its own.")
+
+
 @pytest.fixture(autouse=True)
 def _private_brake_state(tmp_path_factory, monkeypatch):
     """Keep the brake and the image cache off this machine's real folders (~/.cache/genealogy_brake,

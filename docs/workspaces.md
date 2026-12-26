@@ -14,6 +14,10 @@ python -I -X utf8 -m engine --root ./my-family-tree merge-driver install
 - `genealogy-jsonl` merges `data/**/*.jsonl` logs by appending the other side's new rows. It refuses when a side rewrote or removed an existing row, or when both sides added the same `id` with different content.
 - `genealogy-news` merges `data/news.md` and `data/novinky.md` entry by entry inside each `## <date>` section, so entries both sides added are all kept.
 
+Git keeps the path of the Python that starts the drivers, for all worktrees of the clone. The install registers one that stays: the Python below a virtual environment or uv, or the system's. It refuses when it finds only one in a cache, a temporary folder, or a virtual environment. A registered Python that still works is left alone, and running the install again replaces one that doesn't. The workspace must be the top of its repository. For a workspace that is meant to be a subfolder, add `--subfolder`.
+
+If a driver can't start, the file gets both sides with conflict markers and a message, and Git stops. Don't `git add` such a file. Run `git rebase --abort` or `git merge --abort`, then `merge-driver install` with the system's Python, and start again. `hook install` adds a pre-commit check, and `prepare-commit-msg` and `pre-rebase` hooks that stop a commit or a rebase, `git rebase --continue` included, while a driver can't start. `check` and `sync` report a registered Python that is gone, doesn't start or won't last, and a clone without registered drivers. In such a clone Git merges line by line and leaves markers even in the logs.
+
 When both sides changed the same key, row, or entry differently, the driver prints the keys involved, leaves conflict markers in the file, and Git stops the merge or rebase. It never picks a side on its own.
 
 ## Workspace folder names and migration

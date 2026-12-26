@@ -38,7 +38,8 @@ from .db import (
     default_db_path,
     sync_db,
 )
-from .interpreter import GUARD_HOOKS, GUARD_SCRIPT, HOOK_MARKER, hook_file, launch_command
+from .interpreter import (GUARD_HOOKS, GUARD_SCRIPT, HOOK_MARKER, hook_file, launch_command, registered_hook_command,
+                          require_repository_top)
 from .ontology import load_ontology
 from .reasoner import run_reasoner
 from .skills_sync import ENGINE_SKILLS_DIR, skills_drift
@@ -527,7 +528,7 @@ def check_working_tree(root: str, db_path: Optional[str] = None) -> Dict[str, An
 
 def hook_command(root: str) -> str:
     """Portable shell command Git runs for pre-commit; uses a Python that stays and this engine checkout."""
-    return f"{launch_command(root)} hook check"
+    return f"{launch_command(root, registered_hook_command(_hook_path(root)) or '')} hook check"
 
 
 _SKIP = ('if [ "${SKIP_GENEALOGY_HOOK:-0}" = "1" ]; then\n'
@@ -582,9 +583,10 @@ def _hook_path(root: str) -> str:
     return rel_or_abs if os.path.isabs(rel_or_abs) else os.path.join(root, rel_or_abs)
 
 
-def install_hook(root: str, force: bool = False) -> Dict[str, Any]:
+def install_hook(root: str, force: bool = False, subfolder: bool = False) -> Dict[str, Any]:
     """Install the managed Git pre-commit hook into `.git/hooks/pre-commit`."""
     root = os.path.abspath(root)
+    require_repository_top(root, "hook install", subfolder)
     path = _hook_path(root)
     if os.path.exists(path):
         with open(path, encoding="utf-8", errors="replace") as f:
