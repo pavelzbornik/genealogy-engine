@@ -90,7 +90,8 @@
     if (list.some((e) => e.status === 0 && onSite(e.url))) reasons.add('status-0-on-site');
     if (late) reasons.add('prepared-late');
     if (full || list.length >= SIZE) reasons.add('list-full');
-    if (first && (list[0]?.name !== first.name || list[0].start !== first.startTime)) cleared = true;
+    // Look at the whole list: requests that began before the first entry but ended later sort in front of it.
+    if (first && !list.some((e) => e.name === first.name && e.start === first.startTime)) cleared = true;
     if (cleared) reasons.add('list-cleared');
 
     if (checkedAddress !== null && checkedAddress !== address()) reasons.add('page-changed');

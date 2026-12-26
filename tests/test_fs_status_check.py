@@ -34,7 +34,8 @@ function makePage({ path = '/ark:/61903/3:1:TEST-AAAA?i=1&token=secret', nav = 2
     setResourceTimingBufferSize: (n) => { size = n; },
     clearResourceTimings: () => { list = []; },
     addEventListener: (type, fn) => { if (type === 'resourcetimingbufferfull') full.push(fn); },
-    getEntriesByType: (type) => (type === 'navigation' ? [navigation] : list.slice()),
+    // Like the browser: an entry is added when its request ends, and the list is sorted by when it began.
+    getEntriesByType: (type) => (type === 'navigation' ? [navigation] : [...list].sort((a, b) => a.startTime - b.startTime)),
   };
   const window = { performance, URL, URLSearchParams, setTimeout, document: { body: { innerText: 'Image viewer' } } };
   window.window = window;
@@ -43,10 +44,10 @@ function makePage({ path = '/ark:/61903/3:1:TEST-AAAA?i=1&token=secret', nav = 2
   const page = {
     window,
     tick: (ms) => { now += ms; },
-    add(url, status = 200) {
+    add(url, status = 200, began = null) {
       now += 1;
       if (list.length >= size) { full.forEach((fn) => fn()); return; }
-      const entry = { name: url.startsWith('http') ? url : SITE + url, startTime: now };
+      const entry = { name: url.startsWith('http') ? url : SITE + url, startTime: began ?? now };
       if (support) entry.responseStatus = status;
       list.push(entry);
     },
@@ -161,6 +162,33 @@ def test_what_is_not_proven_is_unknown(reason: str):
     case = "const window_check = (p) => p.window.fsStatus.check({ waitMs: 0 });" + UNKNOWN[reason]
     out = run(case)
     assert (out["verdict"], out["reasons"]) == ("unknown", [reason.strip()])
+
+
+LATE = "const p = makePage(); p.add('/first.css'); p.fill(4); p.load();"
+
+
+@needs_node
+def test_requests_that_began_earlier_and_ended_later_are_no_cleared_list():
+    out = run(LATE + "for (let i = 0; i < 5; i++) p.add('/late.css', 200, 50 + i); p.add(IMAGE); return p.check();")
+    assert (out["verdict"], out["reasons"]) == ("ok", [])
+
+
+@needs_node
+@pytest.mark.parametrize("clear", ["p.window.performance.clearResourceTimings()", "clear()"])
+@pytest.mark.parametrize("refill", ["", "p.add('/first.css');", "p.add('/first.css'); p.add('/late.css', 200, 50);"])
+def test_a_cleared_list_is_noticed_also_when_it_fills_up_again(clear: str, refill: str):
+    # clear() stands for a page that kept its own reference to the function from before the file ran.
+    out = run("const p = makePage(); const clear = p.window.performance.clearResourceTimings; p.add('/first.css');"
+              "p.fill(4); p.load(); p.add('/x', 503); %s; %s p.add(IMAGE); return p.check();" % (clear, refill))
+    assert (out["verdict"], out["reasons"]) == ("unknown", ["list-cleared"])
+
+
+@needs_node
+def test_an_empty_list_when_the_file_runs():
+    start = "const p = makePage(); p.load(); p.add('/late.css', 200, 50); p.add(IMAGE);"
+    assert run(start + "return p.check();")["verdict"] == "ok"
+    assert run(start + "p.window.performance.clearResourceTimings(); p.add(IMAGE); return p.check();"
+               )["reasons"] == ["list-cleared"]
 
 
 @needs_node
