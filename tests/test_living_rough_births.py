@@ -101,6 +101,20 @@ def test_a_baptism_range_without_its_end_is_no_latest_birth(tmp_path):
     assert _living(tmp_path, _date(CUTOFF - 6, "after"), late_record=True, baptism=_date(CUTOFF - 6, "range"))
 
 
+def test_a_database_of_the_old_rule_is_rebuilt_without_any_file_change(tmp_path):
+    assert _living(tmp_path, _date(CUTOFF - 6, "range", CUTOFF + 4))
+    path = default_db_path(str(tmp_path))
+    con = sqlite3.connect(path)
+    with con:   # what version 1.3.33, the last one with the old rule, had stored
+        con.execute("UPDATE _meta SET value = '1.3.33' WHERE key = 'schema_version'")
+        con.execute("UPDATE person_computed SET is_living = 0")
+    con.close()
+    assert sync_db(str(tmp_path))["full_rebuild"]
+    con = sqlite3.connect(path)
+    assert con.execute("SELECT is_living FROM person_computed").fetchall() == [(1,)]
+    con.close()
+
+
 def test_a_known_death_and_a_manual_setting_win(tmp_path):
     rough = _date(CUTOFF - 6, "range", CUTOFF + 4)
     assert not _living(tmp_path / "death", rough, late_record=True, death=True)
