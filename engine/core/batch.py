@@ -713,7 +713,9 @@ def _scratch_copy(root: str, db_path: str, scratch: str) -> str:
     if os.path.isfile(os.path.join(root, "project.json")):
         shutil.copy2(os.path.join(root, "project.json"), os.path.join(scratch, "project.json"))
     if os.path.isdir(os.path.join(root, "data")):
-        shutil.copytree(os.path.join(root, "data"), os.path.join(scratch, "data"))
+        # No step reads the undo records of earlier merges, and they can outweigh the data.
+        shutil.copytree(os.path.join(root, "data"), os.path.join(scratch, "data"),
+                        ignore=lambda folder, _names: {"merges"} if folder == os.path.join(root, "data") else set())
     os.makedirs(os.path.join(scratch, "work"), exist_ok=True)
     scratch_db = os.path.join(scratch, "work", "engine.sqlite")
     for suffix in ("", "-wal", "-shm"):   # WAL mode: the main file alone can be stale

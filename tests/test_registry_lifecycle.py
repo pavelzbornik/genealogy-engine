@@ -148,7 +148,8 @@ def test_address_merge_retargets_events(tmp_path, capsys):
         assert con.execute("SELECT address_id FROM events WHERE id='ev_birth'").fetchone() == ("addr_keep",)
         assert not con.execute("SELECT id FROM addresses WHERE id='addr_dup_4'").fetchall()
     audit = read_json(next((Path(store.data_dir) / "merges").glob("*.json")))
-    assert audit["before"]["data/addresses.json"] == addresses
+    old = {e["id"]: e["old"] for e in audit["changes"]["data/addresses.json"]["entries"]}
+    assert old == {k: addresses[k] for k in ("addr_keep", "addr_dup_4")}
 
 
 @pytest.mark.parametrize("conflict", ["place_id", "label", "cadastral.section", "unknown_link", "log"])

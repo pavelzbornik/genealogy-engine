@@ -109,6 +109,21 @@ The kept event gains the other's citations, its participants, and any field it l
 
 It runs the reasoner check and writes an `event_merge` row to the research log that holds the deleted event as it was. The row is written before any event file changes; if a later write fails, both events are put back, and the row stays in the log with a copy of the deleted event, even when putting it back fails. `--dry-run` runs the reasoner check too.
 
+### Undoing a merge or rename
+
+`person merge`, `person rename-id` and `registry merge places|addresses` return a `merge_id` and save a record in `data/merges/<merge_id>.json`. It holds only the entries that changed, each with its old and new value. `merge list [<id>]` shows the recorded merges with their state, for all entries or for one person, place or address.
+
+`merge undo <merge_id> [--reason "..."] [--dry-run] [--allow-soft]` puts the old entries back and leaves everything else as it is now, so a citation added to another event stays. It stops, names the entry and writes nothing when:
+
+- an entry the merge changed was changed again since. Undo later merges of the same people first.
+- a renamed ID is used by something added after the rename.
+- the undo would leave a reference without its target, an event at another place than its address, a new error in the family graph, or two persons with one page name. Such faults may come back only if they were there before the merge.
+- the undo causes a new reasoner finding. `--allow-soft` allows soft ones.
+
+Facts added to the kept person's events and relationships after the merge stay with the kept person. Check whether some belong to the restored one.
+
+The record then holds the time, the user and the reason of the undo, and a second undo is refused. For places and addresses the research log gets a line too, without the reason. Records written before this format hold whole files under `before` and can't be undone. Never copy those files back, because that wipes every later change in them. Merge records contain names, also of living people; no page, search index or export reads them.
+
 ### Stated ages and age backfill
 
 Set, change, or clear one participant's stated age with `person set-age <event_id> <person_id> "23"` (`--clear` removes it, `--role` picks one participation when the person takes part twice).

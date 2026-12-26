@@ -75,10 +75,14 @@ def _kind_for_rel(rel_path: str) -> str:
     return "story"
 
 
-def check_changes(root, changes, write_file=write_json_atomic, person_aliases=None, db_path=None, allow_soft=False):
-    """Fast dry-run ontology check: clones existing engine.sqlite (never mutates root) and applies delta."""
+def check_changes(root, changes, write_file=write_json_atomic, person_aliases=None, db_path=None, allow_soft=False,
+                  known=()):
+    """Fast dry-run ontology check: clones existing engine.sqlite (never mutates root) and applies delta.
+
+    Returns the findings the changes resolve, as [rule_id, entity_ids]; `known` takes such findings and lets them come back.
+    """
     if _DEFER_CHECKS.get():
-        return
+        return []
     store = CanonicalStore(root)
     proj = store.load_project()
     ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
@@ -113,7 +117,7 @@ def check_changes(root, changes, write_file=write_json_atomic, person_aliases=No
         base = {
             (f["rule_id"], tuple(sorted({aliases.get(entity, entity) for entity in f["entity_ids"]})))
             for f in before["hard"] + before["soft"]
-        }
+        } | {(rule_id, tuple(entity_ids)) for rule_id, entity_ids in known}
         new_hard = [f for f in after["hard"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
         if new_hard:
             raise ValueError("New hard violations: " + "; ".join(f["message"] for f in new_hard))
@@ -125,6 +129,9 @@ def check_changes(root, changes, write_file=write_json_atomic, person_aliases=No
                     + "; ".join(f["message"] for f in new_soft)
                     + " (pass --allow-soft or add a confirmed exception in data/exceptions.json)"
                 )
+        left = {(f["rule_id"], tuple(f["entity_ids"])) for f in after["hard"] + after["soft"]}
+        return sorted([rule_id, list(entity_ids)] for rule_id, entity_ids in
+                      {(f["rule_id"], tuple(f["entity_ids"])) for f in before["hard"] + before["soft"]} - left)
 
 
 def refresh_reasoner(root, db_path=None):
