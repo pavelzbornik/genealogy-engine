@@ -5,6 +5,7 @@
  * (ancestors, relatives, houses/addresses, places, records, lineages, search)
  * reads from the exact same canonical + computed tables in `engine.sqlite`.
  */
+import { personYears } from './yearText.ts';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -102,6 +103,7 @@ export interface PersonSummary {
   is_living: boolean;
   derived_status: string;
   birth_year: number | null;
+  years: string;
   death_year: number | null;
   profile_url: string;
 }
@@ -982,7 +984,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     const cfg = getProjectConfigFromDb(db);
     let pRow = db.prepare(`
       SELECT p.*, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
-             pc.is_blood, pc.is_living, pc.derived_status, pc.birth_year, pc.birth_date, pc.birth_place_id,
+             pc.is_blood, pc.is_living, pc.derived_status, pc.birth_year, pc.birth_date, pc.birth_place_id, pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end,
              pc.death_year, pc.death_date, pc.death_place_id,
              pc.est_birth_min, pc.est_birth_max, pc.est_death_min, pc.est_death_max,
              pc.has_conflict, pc.profile_url
@@ -999,7 +1001,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       if (leg) {
         pRow = db.prepare(`
           SELECT p.*, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
-                 pc.is_blood, pc.is_living, pc.derived_status, pc.birth_year, pc.birth_date, pc.birth_place_id,
+                 pc.is_blood, pc.is_living, pc.derived_status, pc.birth_year, pc.birth_date, pc.birth_place_id, pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end,
                  pc.death_year, pc.death_date, pc.death_place_id,
                  pc.est_birth_min, pc.est_birth_max, pc.est_death_min, pc.est_death_max,
                  pc.has_conflict, pc.profile_url
@@ -1310,12 +1312,14 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       derived_status: String(row.derived_status || 'unk'),
       birth_year: row.birth_year != null ? Number(row.birth_year) : null,
       death_year: row.death_year != null ? Number(row.death_year) : null,
+      years: personYears(row, cfg.locale),
       profile_url: personUrl({ id: String(row.id), slug: row.slug ? String(row.slug) : null, is_direct_ancestor: row.is_direct_ancestor }, cfg),
     });
 
     const parentRows = db.prepare(`
       SELECT r.id AS rel_id, r.role, r.proof_json, p.id, p.slug, p.full_name, p.sex,
-             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year
+             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
+             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
       FROM relationships r
       JOIN persons p ON p.id = r.from_person_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -1356,7 +1360,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     const childRows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.sex,
-             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year
+             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
+             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
       FROM relationships r
       JOIN persons p ON p.id = r.to_person_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -1367,7 +1372,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     const partnerRows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.sex,
-             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year
+             pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
+             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
       FROM (
         SELECT to_person_id AS partner_id FROM relationships WHERE from_person_id = ? AND kind = 'couple' AND status = 'accepted'
         UNION
@@ -1385,7 +1391,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       const ph = parentIds.map(() => '?').join(',');
       const siblingRows = db.prepare(`
         SELECT DISTINCT p.id, p.slug, p.full_name, p.sex,
-               pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year
+               pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
+             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
         FROM relationships r
         JOIN persons p ON p.id = r.to_person_id
         LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -1749,7 +1756,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       const phR = sideRefIds.map(() => '?').join(',');
       for (const r of db.prepare(`
         SELECT p.id, p.slug, p.full_name, p.sex,
-               pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year
+               pc.is_direct_ancestor, pc.primary_kekule, pc.is_living, pc.derived_status, pc.birth_year, pc.death_year,
+             pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end
         FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
         WHERE p.id IN (${phR})
       `).all(...sideRefIds) as Array<Record<string, any>>) {
@@ -1828,6 +1836,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         death_date: pRow.death_date ? String(pRow.death_date) : null,
         est_birth_min: pRow.est_birth_min != null ? Number(pRow.est_birth_min) : null,
         est_birth_max: pRow.est_birth_max != null ? Number(pRow.est_birth_max) : null,
+        years: personYears(pRow, cfg.locale),
         has_conflict: Boolean(pRow.has_conflict),
         profile_url: personUrl({ id: pid, slug: pRow.slug ? String(pRow.slug) : null, is_direct_ancestor: pRow.is_direct_ancestor }, cfg),
       },

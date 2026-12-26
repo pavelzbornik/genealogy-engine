@@ -21,15 +21,7 @@ const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
 const p = data.person;
 
-const yearsStr = p.years_text || (
-  p.birth_year && p.death_year
-    ? `${p.birth_year}–${p.death_year}`
-    : p.birth_year
-      ? `* ${p.birth_year}`
-      : p.death_year
-        ? `† ${p.death_year}`
-        : ''
-);
+const yearsStr = p.years || p.years_text;
 const statusBadge = personStatusBadge(p, t);
 
 function cleanPlaceUrl(placeId: string | null): string | null {
@@ -45,12 +37,7 @@ function cleanAddrUrl(addrId: string | null): string | null {
 }
 
 const relLabel = personRelationLabel(p, cfg, t);
-const fmtPersonYrs = (x: any) => {
-  if (x.birth_year && x.death_year) return `${x.birth_year}–${x.death_year}`;
-  if (x.birth_year) return `* ${x.birth_year}`;
-  if (x.death_year) return `† ${x.death_year}`;
-  return '';
-};
+const fmtPersonYrs = (x: any) => x.years;
 const formatEventDate = (ev: any) => formatPersonEventDate(ev, Boolean(p.is_living), t);
 const activeEvents = data.events.filter((e: any) => e.status !== 'superseded');
 const supersededEvents = data.events.filter((e: any) => e.status === 'superseded');

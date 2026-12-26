@@ -1,0 +1,31 @@
+import words from '../../../ontology/year_words.json' with { type: 'json' };
+
+/**
+ * Years as text with their certainty, for display only. The same as engine/core/year_text.py: both pass the cases in
+ * tests/fixtures/year_texts.json.
+ */
+type YearDate = [year?: number | null, precision?: string | null, yearEnd?: number | null] | null | undefined;
+
+const NBSP = '\u00a0';
+const WORDS = words as Record<string, Record<string, string>>;
+
+/** One year. A range is "1850/1855", because "1850–1855" next to a name reads as birth and death. */
+export function yearText([year, precision, yearEnd]: NonNullable<YearDate>, locale?: string): string {
+  if (year == null) return '';
+  if (precision === 'range') return yearEnd && yearEnd !== year ? `${year}/${yearEnd}` : String(year);
+  const word = (WORDS[(locale || 'en').toLowerCase().split('-')[0]] ?? WORDS.en)[precision ?? ''];
+  return word ? `${word}${NBSP}${year}` : String(year);
+}
+
+/** Birth and death. The dash gets spaces only in front of a word. */
+export function lifeYears(birth: YearDate, death: YearDate, locale?: string, born = '*', died = '†'): string {
+  const b = yearText(birth ?? [], locale);
+  const d = yearText(death ?? [], locale);
+  if (b && d) return /^\d/.test(d) ? `${b}–${d}` : `${b}${NBSP}– ${d}`;
+  return b ? `${born}${NBSP}${b}` : d ? `${died}${NBSP}${d}` : '';
+}
+
+/** The same for a row or object with the columns of `person_computed`. */
+export function personYears(p: Record<string, any>, locale?: string): string {
+  return lifeYears([p.birth_year, p.birth_precision, p.birth_year_end], [p.death_year, p.death_precision, p.death_year_end], locale);
+}

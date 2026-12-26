@@ -1,0 +1,17 @@
+[
+  {"birth": [1850, "exact"], "death": [1902, "year"], "cs": "1850–1902", "fr": "1850–1902", "en": "1850–1902"},
+  {"birth": [1850, "approx"], "death": [1902, "exact"], "cs": "asi 1850–1902", "fr": "vers 1850–1902", "en": "about 1850–1902"},
+  {"birth": [1850, "exact"], "death": [1902, "before"], "cs": "1850 – před 1902", "fr": "1850 – avant 1902", "en": "1850 – before 1902"},
+  {"birth": [1850, "approx"], "death": [1902, "before"], "cs": "asi 1850 – před 1902", "fr": "vers 1850 – avant 1902", "en": "about 1850 – before 1902"},
+  {"birth": [1850, "before"], "death": [1902, "after"], "cs": "před 1850 – po 1902", "fr": "avant 1850 – après 1902", "en": "before 1850 – after 1902"},
+  {"birth": [1850, "range", 1855], "death": [1902, "exact"], "cs": "1850/1855–1902", "fr": "1850/1855–1902", "en": "1850/1855–1902"},
+  {"birth": [1850, "exact"], "death": [1900, "range", 1905], "cs": "1850–1900/1905", "fr": "1850–1900/1905", "en": "1850–1900/1905"},
+  {"birth": [1850, "approx"], "death": null, "cs": "* asi 1850", "fr": "* vers 1850", "en": "* about 1850"},
+  {"birth": [1850, "range", 1855], "death": null, "cs": "* 1850/1855", "fr": "* 1850/1855", "en": "* 1850/1855"},
+  {"birth": [1850, "range", 1850], "death": null, "cs": "* 1850", "fr": "* 1850", "en": "* 1850"},
+  {"birth": [1850, "range"], "death": null, "cs": "* 1850", "fr": "* 1850", "en": "* 1850"},
+  {"birth": null, "death": [1902, "before"], "cs": "† před 1902", "fr": "† avant 1902", "en": "† before 1902"},
+  {"birth": [1850, "unknown"], "death": null, "cs": "* 1850", "fr": "* 1850", "en": "* 1850"},
+  {"birth": [1850, null], "death": null, "cs": "* 1850", "fr": "* 1850", "en": "* 1850"},
+  {"birth": null, "death": null, "cs": "", "fr": "", "en": ""}
+]

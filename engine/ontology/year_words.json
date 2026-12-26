@@ -1,0 +1,5 @@
+{
+  "cs": {"approx": "asi", "before": "před", "after": "po"},
+  "fr": {"approx": "vers", "before": "avant", "after": "après"},
+  "en": {"approx": "about", "before": "before", "after": "after"}
+}

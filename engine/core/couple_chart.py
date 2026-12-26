@@ -30,6 +30,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
 from .publication_privacy import is_restricted, is_withheld, restricted_events
+from .year_text import life_years
 
 SUPPORTED_LAYOUTS = ("poster", "spread", "a3", "a2", "a1", "a0")
 AUDIENCES = ("private", "shared")
@@ -241,14 +242,8 @@ def _hidden_events(p: Dict[str, Any]) -> Tuple[bool, bool]:
 def _years(p: Dict[str, Any], t: Dict[str, str]) -> str:
     """The recorded years. The earliest possible birth is not among them: in print it reads as the year of birth."""
     no_birth, no_death = _hidden_events(p)
-    b, d = (None if no_birth else p.get("birth_year")), (None if no_death else p.get("death_year"))
-    if b and d:
-        return f"{b}\u2013{d}"
-    if b:
-        return f"{t['born']}\u00a0{b}"
-    if d:
-        return f"{t['died']}\u00a0{d}"
-    return ""
+    birth, death = ((p.get(f"{k}_year"), p.get(f"{k}_precision"), p.get(f"{k}_year_end")) for k in ("birth", "death"))
+    return life_years(None if no_birth else birth, None if no_death else death, t.get("locale"), t["born"], t["died"])
 
 
 class _Tree:
@@ -290,6 +285,7 @@ class _Tree:
             cur = self.con.execute("""
                 SELECT p.id, p.full_name, p.given_name, p.surname, p.sex, p.privacy, p.extra_json,
                        pc.is_living, pc.derived_status, pc.primary_kekule, pc.birth_year, pc.death_year,
+                       pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end,
                        pc.est_birth_min, bp.name AS birth_place, dp.name AS death_place
                 FROM persons p JOIN person_computed pc ON pc.person_id = p.id
                 LEFT JOIN places bp ON bp.id = pc.birth_place_id
