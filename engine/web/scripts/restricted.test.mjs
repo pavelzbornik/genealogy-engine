@@ -6,9 +6,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { withDb, withUnfilteredDb } from '../src/lib/db.ts';
+import { getPersonProfile, getPersonUrlsByIds, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 
-const project = { locale: 'en', name: 'T', root_person_id: 'I1', living_policy: { show_on_web: true }, lineages: [{ slug: 'l', root_person_id: 'zork' }] };
+// The engine's own schema, so a new column is checked too. NOT NULL goes, to keep the fixture short.
+const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replaceAll(' NOT NULL', '');
+const project = { locale: 'en', name: 'T', root_person_id: 'I1', living_policy: { show_on_web: true }, lineages: [{ slug: 'l', root_person_id: 'zork' }],
+  branch_redirects: { branches: {}, persons: { '/rod/l/old/zork-quill/': 'zork', '/rod/l/old/carl/': 'I3' } } };
 
 /** zork (Zork Quill, id and page name "zork…") is the parent of I1; his own parent is I3. I2 is his wife. */
 function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zork'") {
@@ -16,62 +19,38 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'test.sqlite');
   const db = new DatabaseSync(file);
-  db.exec(`PRAGMA journal_mode=WAL;
-    CREATE TABLE _meta(key TEXT PRIMARY KEY, value TEXT);
-    CREATE TABLE persons(id TEXT PRIMARY KEY, slug, given_name, surname, maiden_surname, full_name, sex, familysearch_id, name_variants_json DEFAULT '[]', notes DEFAULT '', privacy DEFAULT 'default', extra_json DEFAULT '{}');
-    CREATE TABLE person_computed(person_id TEXT PRIMARY KEY, in_main_component, is_direct_ancestor, primary_kekule, is_living, birth_year, birth_date, birth_place_id, death_year, death_date, death_place_id, est_birth_min, est_birth_max, profile_url);
-    CREATE TABLE person_legacy_ids(legacy_id, person_id);
-    CREATE TABLE relationships(id TEXT PRIMARY KEY, kind, from_person_id, to_person_id, status, proof_json, notes);
-    CREATE TABLE relationship_evidence(relationship_id, record_id, note);
-    CREATE TABLE events(id TEXT PRIMARY KEY, kind, status, year, place_id, detail, conflict_note, extra_json DEFAULT '{}', organization_id);
-    CREATE TABLE organizations(id TEXT PRIMARY KEY, name, sources_json);
-    CREATE TABLE organization_names(organization_id, name);
-    CREATE TABLE event_participants(event_id, person_id, role, recorded_json);
-    CREATE TABLE event_evidence(event_id, record_id, note);
-    CREATE TABLE records(id TEXT PRIMARY KEY, title, summary, orig_text, private DEFAULT 0);
-    CREATE TABLE person_records(person_id, record_id);
-    CREATE TABLE address_events(address_id, event_id, year);
-    CREATE TABLE branches(id TEXT PRIMARY KEY, founder_ids_json);
-    CREATE TABLE derived_branches(line_slug, slug, root_person_id, attach_person_id, name, auto_name, auto_slug, married_in_json);
-    CREATE TABLE derived_branch_members(line_slug, person_id, parent_id, year);
-    CREATE TABLE branch_drawings(line_slug, data_json);
-    CREATE TABLE research_items(id TEXT PRIMARY KEY, public_title);
-    CREATE TABLE research_item_persons(item_id, person_id);
-    CREATE TABLE research_events(id, public_text, item_ids_json);
-    CREATE TABLE search_log(id TEXT PRIMARY KEY, person_ids_json, record_ids_json, text);
-    CREATE TABLE search_log_persons(log_id, person_id);
-    CREATE TABLE documents(id TEXT PRIMARY KEY, caption, person_ids_json);
-    CREATE TABLE document_persons(document_id, person_id);
+  db.exec('PRAGMA journal_mode=WAL;' + schema);
+  db.exec(`
     INSERT INTO persons(id,slug,given_name,surname,full_name,sex,notes) VALUES
       ('I1','anna','Anna','Quill','Anna Quill','F',''),('I2','bea','Bea','Moss','Bea Moss','F',''),('I3','carl','Carl','Quill','Carl Quill','M',''),
       ('zork','zork-quill','Zork','Quill','Zork Quill','M','Zork kept bees');
-    INSERT INTO person_computed VALUES ('I1',1,1,1,1,1980,'1980-01-01','p1',NULL,NULL,NULL,NULL,NULL,'/person/anna/'),('I2',1,1,3,0,1950,NULL,'p1',2001,NULL,'p1',NULL,NULL,NULL),
+    INSERT INTO person_computed(person_id,in_main_component,is_direct_ancestor,primary_kekule,is_living,birth_year,birth_date,birth_place_id,death_year,death_date,death_place_id,est_birth_min,est_birth_max,profile_url) VALUES ('I1',1,1,1,1,1980,'1980-01-01','p1',NULL,NULL,NULL,NULL,NULL,'/person/anna/'),('I2',1,1,3,0,1950,NULL,'p1',2001,NULL,'p1',NULL,NULL,NULL),
       ('I3',1,1,4,0,1920,'1920-02-02','p1',1990,NULL,'p1',NULL,NULL,NULL),('zork',1,1,2,1,1947,'1947-07-07','p7',1999,NULL,'p7',1946,1948,'/person/zork-quill/');
-    INSERT INTO person_legacy_ids VALUES ('@I77@','zork'),('@I1@','I1');
-    INSERT INTO relationships VALUES ('r1','parent_child','zork','I1','accepted','{"t":"Zork"}','Zork'),('r2','parent_child','I3','zork','accepted','{}',''),('r3','parent_child','I2','I1','accepted','{}','kept');
-    INSERT INTO relationship_evidence VALUES ('r1','rec_a','Zork'),('r3','rec_b','kept');
+    INSERT INTO person_legacy_ids(legacy_id,person_id) VALUES ('@I77@','zork'),('@I1@','I1');
+    INSERT INTO relationships(id,kind,from_person_id,to_person_id,status,proof_json,notes) VALUES ('r1','parent_child','zork','I1','accepted','{"t":"Zork"}','Zork'),('r2','parent_child','I3','zork','accepted','{}',''),('r3','parent_child','I2','I1','accepted','{}','kept');
+    INSERT INTO relationship_evidence(relationship_id,record_id,note) VALUES ('r1','rec_a','Zork'),('r3','rec_b','kept');
     INSERT INTO events(id,kind,status,year,place_id,detail,conflict_note,extra_json) VALUES ('birth_z','birth','accepted',1947,'p7','Zork',NULL,'{}'),('wed','marriage','accepted',1975,'p1','Zork and Bea','x','{"zork":1}'),
       ('birth_a','birth','accepted',1980,'p1','kept',NULL,'{}'),('birth_c','birth','accepted',1920,'p1','kept',NULL,'{}');
-    INSERT INTO event_participants VALUES ('birth_z','zork','principal','{}'),('birth_z','I3','father','{"son":"Zork"}'),('wed','zork','groom','{}'),('wed','I2','bride','{"husband":"Zork"}'),('birth_a','I1','principal','{}'),('birth_a','zork','father','{}'),('birth_c','I3','principal','{}');
-    INSERT INTO event_evidence VALUES ('birth_z','rec_z','Zork'),('wed','rec_w','Zork'),('birth_a','rec_a','Zork'),('birth_c','rec_c','kept');
-    INSERT INTO records VALUES ('rec_z','Baptism of Zork','Zork','Zork',0),('rec_w','Wedding','Zork and Bea','Zork',0),('rec_a','Anna, daughter of Zork','Zork','Zork',0),('rec_b','Bea','kept','kept',0),('rec_c','Carl','kept','kept',0);
-    INSERT INTO person_records VALUES ('zork','rec_z'),('zork','rec_w'),('I2','rec_w'),('zork','rec_a'),('I1','rec_a'),('I2','rec_b'),('I3','rec_c');
+    INSERT INTO event_participants(event_id,person_id,role,recorded_json) VALUES ('birth_z','zork','principal','{}'),('birth_z','I3','father','{"son":"Zork"}'),('wed','zork','groom','{}'),('wed','I2','bride','{"husband":"Zork"}'),('birth_a','I1','principal','{}'),('birth_a','zork','father','{}'),('birth_c','I3','principal','{}');
+    INSERT INTO event_evidence(event_id,record_id,note) VALUES ('birth_z','rec_z','Zork'),('wed','rec_w','Zork'),('birth_a','rec_a','Zork'),('birth_c','rec_c','kept');
+    INSERT INTO records(id,title,summary,orig_text,private) VALUES ('rec_z','Baptism of Zork','Zork','Zork',0),('rec_w','Wedding','Zork and Bea','Zork',0),('rec_a','Anna, daughter of Zork','Zork','Zork',0),('rec_b','Bea','kept','kept',0),('rec_c','Carl','kept','kept',0);
+    INSERT INTO person_records(person_id,record_id) VALUES ('zork','rec_z'),('zork','rec_w'),('I2','rec_w'),('zork','rec_a'),('I1','rec_a'),('I2','rec_b'),('I3','rec_c');
     INSERT INTO events(id,kind,status,organization_id) VALUES ('m1','membership','accepted','o_zork_only'),('m2','membership','accepted','o_both'),('m3','membership','accepted','o_both');
-    INSERT INTO event_participants VALUES ('m1','zork','principal','{}'),('m2','zork','principal','{}'),('m3','I2','principal','{}');
-    INSERT INTO organizations VALUES ('o_zork_only','Zork Ltd','[]'),('o_zork_source','Zork & Sons','["rec_z"]'),('o_both','Mill','["rec_z","rec_b"]'),('o_alone','Club','[]');
-    INSERT INTO organization_names VALUES ('o_zork_only','Zork Ltd'),('o_both','Mill');
-    INSERT INTO address_events VALUES ('a1','birth_z',1947),('a1','birth_c',1920);
-    INSERT INTO branches VALUES ('b1','["zork","I3"]');
-    INSERT INTO derived_branches VALUES ('l','b-zork','zork','I3','Zork Quill 1947',1,'b-zork','["zork"]'),('l','main','I3',NULL,'Carl',0,'main','[]');
-    INSERT INTO derived_branch_members VALUES ('l','zork','I3',1947),('l','I1','zork',1980);
-    INSERT INTO branch_drawings VALUES ('l','{"dots":[["zork",1,2],["I3",3,4]],"names":["b-zork"]}');
-    INSERT INTO research_items VALUES ('q1','Where was Zork born?'),('q2','Where did Carl live?');
-    INSERT INTO research_item_persons VALUES ('q1','zork'),('q2','I3');
-    INSERT INTO research_events VALUES ('e1','Zork found','["q1"]'),('e2','Carl found','["q2"]');
-    INSERT INTO search_log VALUES ('g1','["zork"]','[]','Looked for Zork'),('g2','["I3"]','[]','Looked for Carl'),('g3','[]','["rec_z"]','Read about Zork'),('g4','[]','[]','Read about Zork too');
-    INSERT INTO search_log_persons VALUES ('g1','zork'),('g2','I3'),('g4','zork');
-    INSERT INTO documents VALUES ('d1','Zork''s letter','["zork"]'),('d2','Carl''s letter','["I3"]');
-    INSERT INTO document_persons VALUES ('d1','zork'),('d2','I3');`);
+    INSERT INTO event_participants(event_id,person_id,role,recorded_json) VALUES ('m1','zork','principal','{}'),('m2','zork','principal','{}'),('m3','I2','principal','{}');
+    INSERT INTO organizations(id,name,sources_json) VALUES ('o_zork_only','Zork Ltd','[]'),('o_zork_source','Zork & Sons','["rec_z"]'),('o_both','Mill','["rec_z","rec_b"]'),('o_alone','Club','[]');
+    INSERT INTO organization_names(organization_id,name) VALUES ('o_zork_only','Zork Ltd'),('o_both','Mill');
+    INSERT INTO address_events(address_id,event_id,year) VALUES ('a1','birth_z',1947),('a1','birth_c',1920);
+    INSERT INTO branches(id,founder_ids_json,extra_json) VALUES ('b1','["zork","I3"]','{"person_map":{"zork-quill-1947":"zork","carl":"I3"}}');
+    INSERT INTO derived_branches(line_slug,slug,root_person_id,attach_person_id,name,auto_name,auto_slug,married_in_json) VALUES ('l','b-zork','zork','I3','Zork Quill 1947',1,'b-zork','["zork"]'),('l','main','I3',NULL,'Carl',0,'main','[]');
+    INSERT INTO derived_branch_members(line_slug,person_id,parent_id,year) VALUES ('l','zork','I3',1947),('l','I1','zork',1980);
+    INSERT INTO branch_drawings(line_slug,data_json) VALUES ('l','{"wide":{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]},"narrow":{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]},"trees":[{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]}],"clusters":[{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]}],"groups":[{"key":"line","color":"#000","people":1,"branches":[]},{"key":"b-zork","color":"#111","people":1,"branches":["b-zork"]}],"families":[{"key":"b-zork","color":"#111","people":1}]}');
+    INSERT INTO research_items(id,public_title) VALUES ('q1','Where was Zork born?'),('q2','Where did Carl live?');
+    INSERT INTO research_item_persons(item_id,person_id) VALUES ('q1','zork'),('q2','I3');
+    INSERT INTO research_events(id,public_text,item_ids_json) VALUES ('e1','Zork found','["q1"]'),('e2','Carl found','["q2"]');
+    INSERT INTO search_log(id,person_ids_json,record_ids_json,text) VALUES ('g1','["zork"]','[]','Looked for Zork'),('g2','["I3"]','[]','Looked for Carl'),('g3','[]','["rec_z"]','Read about Zork'),('g4','[]','[]','Read about Zork too');
+    INSERT INTO search_log_persons(log_id,person_id) VALUES ('g1','zork'),('g2','I3'),('g4','zork');
+    INSERT INTO documents(id,caption,person_ids_json) VALUES ('d1','Zork''s letter','["zork"]'),('d2','Carl''s letter','["I3"]');
+    INSERT INTO document_persons(document_id,person_id) VALUES ('d1','zork'),('d2','I3');`);
   db.prepare('INSERT INTO _meta VALUES (?,?)').run('project_json', JSON.stringify(project));
   if (mark) db.exec(mark);
   db.close();
@@ -107,6 +86,34 @@ test('the position in the tree stays, under a neutral name', (t) => {
   assert.deepEqual(relationships.map((r) => r.notes), [null, null, 'kept']);
 });
 
+test('names drawn next to the dots of a branch drawing are neutral too', (t) => {
+  const drawing = JSON.parse(dump(makeDb(t)).branch_drawings[0].data_json);
+  for (const d of [drawing.wide, drawing.narrow, drawing.trees[0], drawing.clusters[0]]) assert.deepEqual(d.names.map((n) => n[5]), ['Private person', 'Carl 1920']);
+});
+
+test('old addresses of a marked person are forgotten, those of others stay', (t) => {
+  const now = dump(makeDb(t));
+  assert.deepEqual(JSON.parse(now._meta[0].value).branch_redirects.persons, { '/rod/l/old/carl/': 'I3' });
+  assert.deepEqual(JSON.parse(now.branches[0].extra_json).person_map, { carl: 'I3' });
+});
+
+test('scans of a record or document that names the person are not served', (t) => {
+  const file = makeDb(t);
+  for (const name of ['rec_z.jpg', 'rec_w.jpg', 'REC_A.jpg', 'd1.jpg']) assert.equal(isPrivateRecordMedia(name, file), true, name);
+  for (const name of ['rec_b.jpg', 'rec_c.jpg', 'd2.jpg']) assert.equal(isPrivateRecordMedia(name, file), false, name);
+  assert.deepEqual([...hiddenRecordMediaIds(file)].sort(), ['d1', 'rec_a', 'rec_w', 'rec_z']);
+  assert.deepEqual([...hiddenRecordMediaIds(makeDb(t, null))], []);
+});
+
+test('the person has no page under any address, no static page and no link', (t) => {
+  const file = makeDb(t);
+  const madeUpId = dump(file).persons.find((p) => p.full_name === 'Private person').id;
+  for (const address of ['zork', 'zork-quill', '@I77@', 'I77', madeUpId]) assert.equal(getPersonProfile(address, file), null, address);
+  const slugs = withDb((db) => db.prepare('SELECT count(*) n FROM persons').get().n, file) && listStaticSlugs(file);
+  assert.deepEqual(slugs.ancestors.sort(), ['anna', 'bea', 'carl']);
+  assert.deepEqual(getPersonUrlsByIds(['I1', madeUpId], file), { I1: '/osoba/anna/' });
+});
+
 test('the made-up id is stable for the running site, random, and not worked out from the real one', (t) => {
   const idOf = (file) => dump(file).persons.find((p) => p.full_name === 'Private person').id;
   const file = makeDb(t);
@@ -137,9 +144,10 @@ test('what concerns only others stays as it is', (t) => {
 test('a private record that names the person too stays as private evidence of the events of others, without text', (t) => {
   const file = makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; UPDATE records SET private=1 WHERE id='rec_w'`);
   const now = dump(file);
-  assert.deepEqual(now.records.find((r) => r.id === 'rec_w'), { id: 'rec_w', title: '', summary: '', orig_text: null, private: 1 });
-  assert.deepEqual(now.event_evidence.filter((e) => e.event_id === 'wed'), [{ event_id: 'wed', record_id: 'rec_w', note: null }]);
-  assert.deepEqual(now.person_records.filter((r) => r.record_id === 'rec_w'), [{ person_id: 'I2', record_id: 'rec_w' }]);
+  const rec = now.records.find((r) => r.id === 'rec_w');
+  assert.deepEqual([rec.private, rec.title, rec.summary, rec.orig_text], [1, '', '', null]);
+  assert.deepEqual(now.event_evidence.filter((e) => e.event_id === 'wed').map((e) => [e.record_id, e.note]), [['rec_w', null]]);
+  assert.deepEqual(now.person_records.filter((r) => r.record_id === 'rec_w').map((r) => r.person_id), ['I2']);
 });
 
 test('a restricted event disappears with its date, a baptism with the birth, and the person stays', (t) => {
@@ -170,6 +178,78 @@ test('one connection sees one state, also when a sync marks someone meanwhile', 
   }, file);
   writer.close();
   assert.doesNotMatch(JSON.stringify(dump(file).persons), /zork/i);
+});
+
+// Everything that feeds a page or data file. A new exported function with a database must be added here.
+const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'views'];
+const viaDb = (fn) => (file) => withDb(fn, file);
+const CALLS = {
+  branchTree: { derivedBranches: viaDb((db, m) => lib.branchTree.derivedBranches(db)), branchTree: viaDb((db) => lib.branchTree.branchTree(db, 'l', { name: 'L', locale: 'en', base: '/lineage/l/', focus: '' })), hasDerivedBranches: viaDb((db) => lib.branchTree.hasDerivedBranches(db)) },
+  db: {
+    privateRecordIds: null, hiddenRecordMediaIds: null, isPrivateRecordMedia: null, withDb: null, withUnfilteredDb: null, // no output for visitors
+    isRecordHiddenBySensitiveOrg: null, isOrganizationSlugHidden: null, formatRecordTitleAndSummary: null, // helpers of the functions below
+    vitalRegisterDocIds: null,
+    areOrganizationsEnabled: (f) => lib.db.areOrganizationsEnabled(f), getProjectConfig: (f) => lib.db.getProjectConfig(f),
+    getPersonUrlsByIds: (f) => lib.db.getPersonUrlsByIds(['I1', 'I2', 'I3', 'zork'], f), getStats: (f) => lib.db.getStats(f),
+    getPersonProfile: (f) => ['anna', 'bea', 'carl', 'zork-quill', 'zork'].map((s) => lib.db.getPersonProfile(s, f)),
+    getAddressPage: (f) => lib.db.getAddressPage('a1', f), getPlacePage: (f) => ['p1', 'p7'].map((id) => { const page = lib.db.getPlacePage(id, f); if (page) delete page.place; return page; }),
+    getRecordPage: (f) => ['rec_a', 'rec_b', 'rec_c', 'rec_w', 'rec_z'].map((r) => lib.db.getRecordPage(r, f)),
+    listOrganizations: (f) => lib.db.listOrganizations(f), getOrganizationPage: (f) => ['o_both', 'o_zork_only', 'o_zork_source'].map((o) => lib.db.getOrganizationPage(o, f)),
+    listAddresses: (f) => lib.db.listAddresses(50, f), listPlaces: (f) => lib.db.listPlaces(f).map((p) => ({ ...p, id: 0, slug: 0, page_url: 0, url: 0 })), listRecords: (f) => lib.db.listRecords(50, 0, f),
+    listVisibleRecordsForPage: (f) => lib.db.listVisibleRecordsForPage(f), searchFts: null, // the index: tests/test_restricted_search.py
+    listStaticSlugs: (f) => { const s = lib.db.listStaticSlugs(f); delete s.places; return s; },
+  },
+  familyMapData: { getFamilyMapPayload: (f) => lib.familyMapData.getFamilyMapPayload(false, f) },
+  familyTreeGraph: { buildFullFamilyGraph: (f) => lib.familyTreeGraph.buildFullFamilyGraph(f) },
+  fanChart: { renderFanChartSvg: (f) => [lib.fanChart.renderFanChartSvg('web', f), lib.fanChart.renderFanChartSvg('poster', f), lib.fanChart.renderFanChartSvg('web', f, 'zork-quill')] },
+  insights: { getOverviewInsights: (f) => lib.insights.getOverviewInsights(f), getPlaceTimeline: null },
+  lineages: { getLineagePageData: (f) => lib.lineages.getLineagePageData('l', f), getBranchPageData: (f) => ['b-zork', 'main'].map((b) => lib.lineages.getBranchPageData('l', b, f)), retiredBranchPath: (f) => lib.lineages.retiredBranchPath('l', 'old', f) },
+  metroTimeline: { getMetroTimeline: (f) => lib.metroTimeline.getMetroTimeline(f), getLineageHistoricalMaps: (f) => lib.metroTimeline.getLineageHistoricalMaps(null, f) },
+  mvcrCoverage: { mvcrCoverage: null }, inseeCoverage: { inseeCoverage: null }, // shares in per cent only
+  views: {
+    getMapData: (f) => { const m = lib.views.getMapData(f); return { ...m, places: 0 }; }, getFanChartNodes: (f) => lib.views.getFanChartNodes(6, f), getLineagesAndBranches: (f) => lib.views.getLineagesAndBranches(f),
+    getBranchDetail: (f) => ['old', 'b-zork', 'main'].map((b) => lib.views.getBranchDetail('l', b, f)), getFullFamilyList: (f) => [lib.views.getFullFamilyList('', '', 200, f), lib.views.getFullFamilyList('zork', '', 200, f)],
+    listStories: null, getLineageStoryGroups: null, getMainStory: null, getStoryBySlug: null, getNews: null, getStructuredNews: null, getCuriosities: null, // free text, listed by `person privacy`
+    getResearchBadaniData: (f) => lib.views.getResearchBadaniData(f), getResearchTracker: (f) => lib.views.getResearchTracker('open', '', f), getGenerationCoverage: (f) => lib.views.getGenerationCoverage(f),
+    listAncestorsByGeneration: (f) => lib.views.listAncestorsByGeneration(f), getRecordsByIds: (f) => lib.views.getRecordsByIds(['rec_a', 'rec_b', 'rec_z'], f),
+    getFamilyPage: (f) => lib.views.listStaticFamilyIds(f).map((id) => lib.views.getFamilyPage(id, f)), listResearchLog: (f) => lib.views.listResearchLog(50, f), listAllDocuments: (f) => lib.views.listAllDocuments(f),
+    exportGedcom551: (f) => lib.views.exportGedcom551(f), listStaticFamilyIds: (f) => lib.views.listStaticFamilyIds(f), listStaticBranchPaths: (f) => lib.views.listStaticBranchPaths(f),
+  },
+};
+const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
+const plain = (value) => JSON.stringify(value, (key, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)) ?? '';
+
+test('every function that reads the database for the site is listed here', () => {
+  const dir = new URL('../src/lib/', import.meta.url);
+  const reading = {};
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.ts') && !['bookLibrary.ts', 'restricted.ts'].includes(f))) {
+    const source = fs.readFileSync(new URL(file, dir), 'utf8');
+    for (const m of source.matchAll(/^export (?:async )?function (\w+)(?:<[^>]*>)?\(([\s\S]*?)\)(?:: [^\n]*)? \{$/gm)) if (/dbPath|DatabaseSync/.test(m[2])) (reading[file.slice(0, -3)] ??= []).push(m[1]);
+  }
+  for (const [name, functions] of Object.entries(reading)) assert.deepEqual(functions.filter((f) => !(f in (CALLS[name] ?? {}))), [], name);
+});
+
+const TELLS = /zork|1947|I77/i;
+for (const [name, functions] of Object.entries(CALLS)) {
+  test(`${name}: no output tells anything about a marked person`, (t) => {
+    const marked = makeDb(t), unmarked = makeDb(t, null);
+    let told = 0;
+    for (const [fn, call] of Object.entries(functions)) {
+      if (!call) continue;
+      const text = plain(call(marked));
+      assert.doesNotMatch(text, TELLS, `${name}.${fn}: ${text.match(new RegExp(`.{0,120}(?:${TELLS.source}).{0,60}`, 'i'))?.[0]}`);
+      if (TELLS.test(plain(call(unmarked)))) told += 1;
+    }
+    t.diagnostic(`${told} of ${Object.values(functions).filter(Boolean).length} functions name the person when nobody is marked`);
+  });
+}
+
+test('the marked person as the start person of the site gives a neutral tree, no error and no name', (t) => {
+  const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='I1'");
+  for (const [name, functions] of Object.entries(CALLS)) {
+    for (const [fn, call] of Object.entries(functions)) if (call) assert.doesNotMatch(plain(call(file)), /\bAnna\b|"I1"|1980/, `${name}.${fn}`);
+  }
+  assert.match(lib.fanChart.renderFanChartSvg('web', file).svg, /Private person/);
 });
 
 test('nothing else on the site opens the database or reads around the filter', () => {

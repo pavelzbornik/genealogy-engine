@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDictionary } from '../i18n/index.ts';
-import { hideRestricted } from './restricted.ts';
+import { hideRestricted, isRestrictedId, restrictedMediaIds } from './restricted.ts';
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
@@ -219,6 +219,7 @@ export function hiddenRecordMediaIds(dbPath?: string): Set<string> {
         out.add(rid);
       }
     }
+    for (const id of restrictedMediaIds(db)) out.add(id);
     return out;
   }, dbPath);
 }
@@ -228,6 +229,7 @@ export function isPrivateRecordMedia(relPath: string, dbPath?: string): boolean 
   const id = mediaRecordId(relPath);
   // NOCASE: on a case-insensitive file system `<ID>.jpg` opens the same file.
   return withDb((db) => {
+    if (restrictedMediaIds(db).some((hidden) => hidden.toLowerCase() === id.toLowerCase())) return true;
     const row = db.prepare('SELECT id, private FROM records WHERE id = ? COLLATE NOCASE').get(id) as { id: string; private: number } | undefined;
     if (!row) return false;
     if (Number(row.private)) return true;
@@ -379,7 +381,8 @@ function addressSlug(id: string, extra?: Record<string, any> | null): string {
   return idx > 0 ? `${tail.slice(0, idx)}-${tail.slice(idx + 1)}` : tail;
 }
 
-function personUrl(p: { id: string; slug: string | null; is_direct_ancestor?: number | boolean }, cfg: ProjectConfig): string {
+function personUrl(p: { id: string; slug: string | null; is_direct_ancestor?: number | boolean }, cfg: ProjectConfig): string | undefined {
+  if (isRestrictedId(p.id)) return undefined; // Astro leaves out an attribute without a value, so no link is made
   const anc = cfg.url_policy?.ancestor_prefix || '/osoba/';
   const rel = cfg.url_policy?.relative_prefix || '/pribuzny/';
   const token = p.slug || p.id;
@@ -805,7 +808,7 @@ export function getPersonUrlsByIds(ids: string[], dbPath?: string): Record<strin
     `).all(...clean) as Array<Record<string, any>>;
     const out: Record<string, string> = {};
     for (const r of rows) {
-      out[String(r.id)] = personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg);
+      if (!isRestrictedId(r.id)) out[String(r.id)] = personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg)!;
     }
     return out;
   }, dbPath);
@@ -1023,7 +1026,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         `).get(leg.person_id) as Record<string, any> | undefined;
       }
     }
-    if (!pRow) return null;
+    if (!pRow || isRestrictedId(pRow.id)) return null;
 
     const pid = String(pRow.id);
 
@@ -3221,13 +3224,13 @@ export function listStaticSlugs(dbPath?: string) {
       SELECT COALESCE(p.slug, p.id) AS slug
       FROM persons p JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.is_direct_ancestor = 1
-    `).all() as Array<{ slug: string }>).map((r) => r.slug);
+    `).all() as Array<{ slug: string }>).map((r) => r.slug).filter((slug) => !isRestrictedId(slug));
 
     const relatives = (db.prepare(`
       SELECT COALESCE(p.slug, p.id) AS slug
       FROM persons p JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.in_main_component = 1 AND pc.is_direct_ancestor = 0
-    `).all() as Array<{ slug: string }>).map((r) => r.slug);
+    `).all() as Array<{ slug: string }>).map((r) => r.slug).filter((slug) => !isRestrictedId(slug));
 
     const addresses = (db.prepare('SELECT id, extra_json FROM addresses').all() as Array<{ id: string; extra_json?: string }>)
       .map((r) => addressSlug(r.id, parseJson<Record<string, any>>(r.extra_json, {})));

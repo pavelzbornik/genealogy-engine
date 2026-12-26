@@ -36,11 +36,41 @@ function restrictedKinds(extra: unknown): string[] | null {
   }
 }
 
+/** Old addresses hold the page names people had: drop those of marked people from a branch's `person_map` and from
+ *  `branch_redirects.persons` of the project, both {address: person id}. */
+function withoutRoutes(raw: unknown, hidden: Set<string>): unknown {
+  if (typeof raw !== 'string') return raw;
+  let data: any;
+  try { data = JSON.parse(raw); } catch { return '{}'; }
+  for (const map of [data?.person_map, data?.branch_redirects?.persons]) {
+    if (map && typeof map === 'object') for (const [address, id] of Object.entries(map)) if (hidden.has(String(id))) delete map[address];
+  }
+  return JSON.stringify(data);
+}
+
+/** A branch drawing holds the names beside its dots as finished text: [person, group, x, y, anchor, text, …]. */
+function withoutDrawnNames(raw: unknown, hidden: Set<string>, label: string): unknown {
+  if (typeof raw !== 'string') return raw;
+  let data: any;
+  try { data = JSON.parse(raw); } catch { return '{}'; }
+  for (const drawing of [data?.wide, data?.narrow, ...(data?.trees ?? []), ...(data?.clusters ?? [])]) {
+    for (const name of drawing?.names ?? []) if (hidden.has(String(name[0]))) name[5] = label;
+  }
+  return JSON.stringify(data);
+}
+
+/** Ids of records and documents that name a marked person. Their files under crops/ and sources/ stay off the site. */
+export function restrictedMediaIds(db: DatabaseSync): string[] {
+  if (!db.prepare("SELECT 1 FROM sqlite_temp_master WHERE name = 'hidden_media'").get()) return [];
+  return db.prepare('SELECT id FROM hidden_media').all().map((r) => String(r.id));
+}
+
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
-  const columns = (table: string) => db.prepare(`SELECT name FROM pragma_table_info(${quote(table)}, 'main')`).all().map((r) => String(r.name));
+  // table_xinfo, because table_info leaves out calculated columns.
+  const columns = (table: string) => db.prepare(`SELECT name FROM pragma_table_xinfo(${quote(table)}, 'main') WHERE hidden <> 1`).all().map((r) => String(r.name));
   const personColumns = columns('persons');
   if (!personColumns.includes('privacy') || !personColumns.includes('extra_json')) return;
 
@@ -54,7 +84,8 @@ export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
   }
   if (!hidden.size && !kinds.length) return;
 
-  const label = quote(labelOf());
+  const labelText = labelOf();
+  const label = quote(labelText);
   const alias = new Map([...hidden].map((id) => [id, madeUpId(id)]));
   // An id also stands inside JSON and in the page name of a derived branch ("b-" and the id in lower case).
   const names = new Map([...alias].flatMap(([id, to]) => [[id, to], [`b-${id.toLowerCase()}`, `b-${to}`]]));
@@ -62,6 +93,9 @@ export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
     ? new RegExp(`(?<![\\p{L}\\p{N}_@-])(?:${[...names.keys()].sort((a, b) => b.length - a.length).map(escape).join('|')})(?![\\p{L}\\p{N}_@-])`, 'gu') : null;
   db.function('without_ids', { deterministic: true }, (text) => (typeof text === 'string' && inText ? text.replace(inText, (m) => names.get(m)!) : text));
 
+  db.function('without_routes', { deterministic: true }, (text) => withoutRoutes(text, hidden) as string);
+
+  db.function('without_drawn_names', { deterministic: true }, (text) => withoutDrawnNames(text, hidden, labelText) as string);
   db.exec(`CREATE TEMP TABLE hidden_person(id TEXT PRIMARY KEY, alias TEXT NOT NULL) WITHOUT ROWID;
     CREATE TEMP TABLE hidden_kind(id TEXT, kind TEXT, PRIMARY KEY (id, kind)) WITHOUT ROWID;
     CREATE TEMP TABLE hidden_event(id TEXT PRIMARY KEY) WITHOUT ROWID;
@@ -91,6 +125,8 @@ export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
     db.exec(`INSERT INTO blank_record SELECT r.id FROM main.records r JOIN hidden_record h ON h.id = r.id WHERE r.private <> 0;
       DELETE FROM hidden_record WHERE id IN (SELECT id FROM blank_record);`);
   }
+  db.exec('CREATE TEMP TABLE hidden_media AS SELECT id FROM hidden_record UNION SELECT id FROM blank_record;');
+  if (has('document_persons')) db.exec('INSERT INTO hidden_media SELECT d.document_id FROM main.document_persons d JOIN hidden_person h ON h.id = d.person_id');
   // An organisation known only through the person goes too: its page would say that someone was left out.
   if (has('organizations') && columns('events').includes('organization_id') && has('event_participants')) {
     const gone = `(e.id IN (SELECT id FROM hidden_event) OR EXISTS (SELECT 1 FROM main.event_participants ep JOIN hidden_person h ON h.id = ep.person_id WHERE ep.event_id = e.id)
@@ -108,6 +144,7 @@ export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
   const noKind = (kind: string) => blank(`${isHidden('person_id')} OR (t.person_id, '${kind}') IN (SELECT id, kind FROM hidden_kind)`);
   const lists = (column: string, table: string) => `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.${column}) THEN t.${column} ELSE '[]' END) j WHERE j.value IN (SELECT id FROM ${table}))`;
   const text = (column: string) => `without_ids(t.${column})`;
+  const routes = (column: string) => `without_ids(without_routes(t.${column}))`;
 
   // For each table: what its columns turn into, and which rows stay. A column that is not named keeps its value.
   type Rule = { set?: Record<string, (column: string) => string>; others?: (column: string) => string; keep?: string };
@@ -116,7 +153,7 @@ export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
   const eitherEnd = `(${isHidden('from_person_id')} OR ${isHidden('to_person_id')})`;
   const blankRecord = 't.id IN (SELECT id FROM blank_record)';
   const rules: Record<string, Rule> = {
-    _meta: { set: { value: text } },
+    _meta: { set: { value: (c) => `CASE WHEN t.key = 'project_json' THEN ${routes(c)} ELSE t.${c} END` } },
     // `others`: a new column of this table is blank for a marked person until someone decides otherwise.
     persons: { set: { id, given_name: blank(ofPerson, label), full_name: blank(ofPerson, label), surname: blank(ofPerson, "''"), sex: blank(ofPerson, "'U'"),
       notes: blank(ofPerson, "''"), name_variants_json: blank(ofPerson, "'[]'"), external_ids_json: blank(ofPerson, "'{}'"), extra_json: blank(ofPerson, "'{}'"),
@@ -139,10 +176,10 @@ export function hideRestricted(db: DatabaseSync, labelOf: () => string): void {
       source_file: (c) => `t.${c}`, record_private: (c) => `t.${c}` }, others: blank(blankRecord), keep: 't.id NOT IN (SELECT id FROM hidden_record)' },
     person_records: { keep: `NOT ${isHidden('person_id')} AND t.record_id NOT IN (SELECT id FROM hidden_record)` },
     address_events: { keep: 't.event_id NOT IN (SELECT id FROM hidden_event)' },
-    branches: { set: { founder_ids_json: text } },
+    branches: { set: { founder_ids_json: text, extra_json: routes } },
     derived_branches: { set: { slug: text, root_person_id: id, attach_person_id: id, name: blank(isHidden('root_person_id'), label), auto_slug: text, parent_slug: text, married_in_json: text, entry_id: id } },
     derived_branch_members: { set: { person_id: id, parent_id: id, branch_slug: text, year: noKind('birth') } },
-    branch_drawings: { set: { data_json: text } },
+    branch_drawings: { set: { data_json: (c) => `without_ids(without_drawn_names(t.${c}))` } },
     organizations: { keep: 't.id NOT IN (SELECT id FROM hidden_organization)' },
     organization_names: { keep: 't.organization_id NOT IN (SELECT id FROM hidden_organization)' },
     organization_identifiers: { keep: 't.organization_id NOT IN (SELECT id FROM hidden_organization)' },

@@ -2,6 +2,7 @@
  * Overview statistics, inherited given names, implex summary, and non-living ancestor calendar
  * computed directly from engine.sqlite (ported from rodokmen-skill #243, #237, #240, #238).
  */
+import { isRestrictedId } from './restricted.ts';
 import { withDb, getProjectConfig } from './db.ts';
 
 export interface DemographicStats {
@@ -29,7 +30,7 @@ export interface ImplexEntry {
   primary_kekule: number;
   kekules: number[];
   paths: number;
-  profile_url: string;
+  profile_url: string | undefined;
 }
 
 export interface CalendarItem {
@@ -39,7 +40,7 @@ export interface CalendarItem {
   day: number;
   person_id: string;
   full_name: string;
-  profile_url: string;
+  profile_url: string | undefined;
 }
 
 export interface CalendarData {
@@ -159,7 +160,7 @@ export function computeImplexEntries(
     all_kekules: number[];
     birth_year: number | null;
     death_year: number | null;
-    profile_url: string;
+    profile_url: string | undefined;
   }>,
 ): ImplexEntry[] {
   return rows
@@ -185,7 +186,7 @@ export function computeCalendarEvents(
     full_name: string;
     is_living: number;
     any_living: number;
-    profile_url: string;
+    profile_url: string | undefined;
   }>,
 ): CalendarData {
   const byMonth: Record<number, Record<number, CalendarItem[]>> = {};
@@ -303,7 +304,7 @@ export function getOverviewInsights(dbPath?: string) {
           all_kekules: allK,
           birth_year: p.birth_year != null ? Number(p.birth_year) : null,
           death_year: p.death_year != null ? Number(p.death_year) : null,
-          profile_url: `${cfg.url_policy.ancestor_prefix}${p.slug || p.id}/`,
+          profile_url: isRestrictedId(p.id) ? undefined : `${cfg.url_policy.ancestor_prefix}${p.slug || p.id}/`,
         };
       }),
     );
@@ -315,7 +316,7 @@ export function getOverviewInsights(dbPath?: string) {
         full_name: String(r.full_name || r.person_id),
         is_living: Number(r.is_living || 0),
         any_living: Number(r.any_living || 0),
-        profile_url: `${cfg.url_policy.ancestor_prefix}${r.slug || r.person_id}/`,
+        profile_url: isRestrictedId(r.person_id) ? undefined : `${cfg.url_policy.ancestor_prefix}${r.slug || r.person_id}/`,
       })),
     );
 
@@ -332,7 +333,7 @@ export interface PlaceLifeBar {
   endEst: boolean;
   color: string;
   lineName: string;
-  profile_url: string;
+  profile_url: string | undefined;
 }
 
 const COLLATERAL_COLOR = '#a99f92';
@@ -401,7 +402,7 @@ export function getPlaceTimeline(
         endEst: dy == null,
         color,
         lineName,
-        profile_url: `${prefix}${r.slug || r.id}/`,
+        profile_url: isRestrictedId(r.id) ? undefined : `${prefix}${r.slug || r.id}/`,
       });
     }
     const minYear = bars.length ? Math.min(...bars.map((b) => b.start)) : 1750;

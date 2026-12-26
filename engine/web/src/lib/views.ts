@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { publicResearchFields, withDb, getProjectConfig, PUBLIC_LOG_KINDS, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl, formatRecordTitleAndSummary } from './db.ts';
+import { isRestrictedId } from './restricted.ts';
 import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
@@ -21,7 +22,8 @@ function parseJson<T>(raw: unknown, fallback: T): T {
   }
 }
 
-function personUrl(p: { id: string; slug: string | null; is_direct_ancestor?: number | boolean }, cfg: ProjectConfig): string {
+function personUrl(p: { id: string; slug: string | null; is_direct_ancestor?: number | boolean }, cfg: ProjectConfig): string | undefined {
+  if (isRestrictedId(p.id)) return undefined;
   const anc = cfg.url_policy?.ancestor_prefix || '/osoba/';
   const rel = cfg.url_policy?.relative_prefix || '/pribuzny/';
   const token = p.slug || p.id;
