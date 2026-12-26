@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS persons (
     extra_json TEXT NOT NULL DEFAULT '{}',
     source_file TEXT NOT NULL
 );
+-- The site asks on every connection whether anyone is marked (engine/web/src/lib/restricted.ts).
+CREATE INDEX IF NOT EXISTS idx_persons_restricted ON persons(id) WHERE privacy <> 'default' AND privacy <> '';
+CREATE INDEX IF NOT EXISTS idx_persons_restricted_events ON persons(id) WHERE instr(extra_json, 'restricted_events') > 0;
 
 CREATE TABLE IF NOT EXISTS person_legacy_ids (
     legacy_id TEXT NOT NULL,
@@ -837,6 +840,25 @@ def _sync_logs(con, root):
         if rows_to_copy:
             con.executemany("INSERT INTO visitor_fts VALUES (?,?,?,?,?,?)", rows_to_copy)
     return removed | {values[0] for values in written}
+
+
+def _hide_restricted_logs(con):
+    """Take log lines about a restricted person out of the visitors' index, and put back those of a lifted mark.
+
+    Runs after `_refresh_log_persons`, which finds the people a line names. `_meta` remembers what is out.
+    """
+    from .restricted import restricted_ids
+    restricted = restricted_ids(con)
+    hidden = set(restricted.search_log) if restricted else set()
+    row = con.execute("SELECT value FROM _meta WHERE key = 'restricted_log'").fetchone()
+    before = set(json.loads(row[0])) if row else set()
+    if not hidden and not before:
+        return
+    back = {r[0] for r in con.execute("SELECT id, kind FROM search_log") if r[0] in before - hidden and r[1] not in _INTERNAL_LOG_KINDS}
+    _delete_log_text(con, "visitor_fts", hidden | back)
+    con.executemany("INSERT INTO visitor_fts VALUES (?,?,?,?,?,?)", [r for r in con.execute(
+        "SELECT entity_type, entity_id, title, body, original, title_terms FROM search_fts WHERE entity_type = 'log'").fetchall() if r[1] in back])
+    con.execute("INSERT OR REPLACE INTO _meta(key, value) VALUES ('restricted_log', ?)", (json.dumps(sorted(hidden)),))
 
 
 def _iso_ymd(d: Dict[str, Any]) -> Tuple[Optional[int], Optional[int], Optional[int]]:
@@ -1785,6 +1807,12 @@ def _build_visitor_search(con, kinds):
     # FTS5 rank uses corpus-wide statistics. Keep working text out of the corpus entirely.
     # _sync_logs copies the log entries it writes.
     from .organizations import sensitive_organization_policy
+    from .restricted import restricted_ids
+
+    restricted = restricted_ids(con)
+
+    def leave_out(entity_type, ids):
+        con.executemany("DELETE FROM visitor_new WHERE entity_type = ? AND entity_id = ?", [(entity_type, i) for i in ids])
 
     proj_row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
     proj = json.loads(proj_row[0]) if proj_row and proj_row[0] else {}
@@ -1799,6 +1827,8 @@ def _build_visitor_search(con, kinds):
             "INSERT INTO visitor_new SELECT entity_type, entity_id, title, body, original, title_terms "
             "FROM search_fts WHERE entity_type = 'person'",
         )
+        if restricted:
+            leave_out("person", restricted.persons)
 
     # A relationship can change who counts as living.
     if kinds & {"organizations", "events", "persons", "relationships", "records", "volumes", "project"}:
@@ -1958,6 +1988,10 @@ def _build_visitor_search(con, kinds):
                        )
                      )"""
             )
+        # Before the news, which drop an item that links to a record or organisation left out here.
+        if restricted:
+            leave_out("record", restricted.records | restricted.blank_records)
+            leave_out("organization", restricted.organizations)
     if kinds & {"story", "organizations", "events", "persons", "relationships", "records", "volumes", "project"}:
         con.execute("DELETE FROM visitor_new WHERE entity_type = 'story'")
         con.execute(
@@ -2035,7 +2069,7 @@ def _build_visitor_search(con, kinds):
                         _fold_search(ntitle or npath),
                     ),
                 )
-    if "research" in kinds:
+    if kinds & {"research", "persons"}:
         con.execute("DELETE FROM visitor_new WHERE entity_type = 'research'")
         # Read the final rows after legacy duplicate IDs have been resolved.
         for key, title, raw in con.execute(
@@ -2047,6 +2081,8 @@ def _build_visitor_search(con, kinds):
             folded = _fold_search(body)
             con.execute("INSERT INTO visitor_new VALUES ('research', ?, ?, ?, ?, ?)",
                         (key, title, folded, body if folded != body else None, _fold_search(title)))
+        if restricted:
+            leave_out("research", restricted.research_items)
 
 
 _SKIP_FINDINGS: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_skip_stored_findings", default=False)
@@ -2174,6 +2210,7 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
                 _refresh_visitor_search(con, {existing[rel][0] for rel in deleted} | {row[2] for row in changed})
                 if persons_changed or logs_changed:
                     _refresh_log_persons(con, changed_logs, old_names)
+                _hide_restricted_logs(con)
                 if (needs_derived or privacy_changed) and not _SKIP_FINDINGS.get():
                     # Rebuilding person_computed clears the inferred search windows, and a full
                     # rebuild also clears the findings, so run the reasoner to restore both. It runs

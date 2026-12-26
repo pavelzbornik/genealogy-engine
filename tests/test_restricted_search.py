@@ -1,0 +1,134 @@
+"""A person's own restriction keeps them, and what names them, out of the visitors' search index."""
+from __future__ import annotations
+
+import json
+import shutil
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.core.db import sync_db  # noqa: E402
+from engine.core.restricted import restricted_ids  # noqa: E402
+from engine.core.storage import CanonicalStore, append_jsonl, write_json_atomic  # noqa: E402
+
+
+class Workspace:
+    """Zork is born (r_birth), marries Bea (r_wedding) and works at two companies. r_bea names only Bea."""
+
+    def __init__(self, root: Path, show_on_web: bool):
+        self.store = store = CanonicalStore(str(root))
+        self.db = str(root / "work" / "engine.sqlite")
+        store.save_project({"schema_version": 1, "id": "t", "locale": "en", "root_person_id": "Bea",
+                            "living_policy": {"show_on_web": show_on_web, "presumed_dead_after_years": 100}})
+        write_json_atomic(store.volumes_path(), {"v": {"title": "Register", "archive": "Archive"}})
+        write_json_atomic(store.organizations_path(), {
+            "org_z": {"id": "org_z", "name": "Quillworks", "kind": "company"},
+            "org_both": {"id": "org_both", "name": "Mossmill", "kind": "company"}})
+        write_json_atomic(store.record_shard_path("v"), {
+            rid: {"id": rid, "volume_id": "v", "kind": "other", "title": title, "summary": f"Registerword {title}"}
+            for rid, title in (("r_birth", "Zork baptism"), ("r_wedding", "Wedding of Zork"), ("r_bea", "Bea alone"))})
+
+        def event(eid, kind, people, record=None, org=None):
+            return {eid: {"id": eid, "kind": kind, "status": "accepted", **({"organization_id": org} if org else {}),
+                          "date": {"iso": "1850", "year": 1850, "precision": "year"},
+                          "participants": [{"person_id": p, "role": r} for p, r in people],
+                          "evidence": [{"record_id": record, "confidence": "doc"}] if record else []}}
+        write_json_atomic(store.event_shard_path({"volume_id": "v"}), {
+            **event("birth_z", "birth", [("Zork", "principal")], "r_birth"),
+            **event("wed", "marriage", [("Zork", "groom"), ("Bea", "bride")], "r_wedding"),
+            **event("birth_b", "birth", [("Bea", "principal")], "r_bea"),
+            **event("work_z", "occupation", [("Zork", "principal")], org="org_z"),
+            **event("work_z2", "occupation", [("Zork", "principal")], org="org_both"),
+            **event("work_b", "occupation", [("Bea", "principal")], org="org_both")})
+        write_json_atomic(str(Path(store.research_dir()) / "items.json"), {
+            "q_z": {"id": "q_z", "title": "x", "public": True, "public_title": "Questionword Zork", "person_ids": ["Zork"]},
+            "q_b": {"id": "q_b", "title": "x", "public": True, "public_title": "Questionword Bea", "person_ids": ["Bea"]}})
+        log = store.log_month_path("2026-01")
+        for lid, people, records in (("l_z", ["Zork"], []), ("l_r", [], ["r_birth"]), ("l_b", ["Bea"], [])):
+            append_jsonl(log, {"id": lid, "date": "2026-01-01", "text": f"Logword {lid}", "person_ids": people, "record_ids": records})
+        self.save()
+
+    def save(self, **marks):
+        for pid in ("Zork", "Bea"):
+            write_json_atomic(self.store.person_shard_path(pid), {})
+        for pid in ("Zork", "Bea"):
+            path = self.store.person_shard_path(pid)
+            shard = json.loads(Path(path).read_text(encoding="utf-8"))
+            shard[pid] = {"id": pid, "full_name": f"{pid} Quill", "sex": "U", "living_override": False, **marks.get(pid, {})}
+            write_json_atomic(path, shard)
+        sync_db(str(self.store.root), db_path=self.db)
+
+    def found(self, word):
+        with closing(sqlite3.connect(self.db)) as con:
+            return sorted(r[0] for r in con.execute("SELECT entity_id FROM visitor_fts WHERE visitor_fts MATCH ?", (word,)))
+
+    def index(self):
+        with closing(sqlite3.connect(self.db)) as con:
+            return sorted(tuple(map(str, r)) for r in con.execute("SELECT * FROM visitor_fts"))
+
+
+@pytest.fixture(params=[True, False], ids=["living shown", "living hidden"])
+def ws(tmp_path, request):
+    return Workspace(tmp_path, request.param)
+
+
+def test_a_marked_person_and_what_names_them_leave_the_index_and_come_back(ws):
+    before = ws.index()
+    assert ws.found("quill") == ["Bea", "Zork"] and ws.found("registerword") == ["r_bea", "r_birth", "r_wedding"]
+    assert ws.found("logword") == ["l_b", "l_r", "l_z"] and ws.found("questionword") == ["q_b", "q_z"]
+    assert ws.found("quillworks") == ["org_z"]
+    ws.save(Zork={"privacy": "restricted"})
+    assert ws.found("zork") == []
+    assert ws.found("quill") == ["Bea"]
+    assert ws.found("registerword") == ["r_bea"]
+    assert ws.found("logword") == ["l_b"]
+    assert ws.found("questionword") == ["q_b"]
+    assert ws.found("quillworks") == [] and ws.found("mossmill") == ["org_both"]
+    ws.save()
+    assert ws.index() == before
+
+
+def test_the_index_after_a_mark_is_the_one_a_rebuild_makes(ws):
+    ws.save(Zork={"privacy": "restricted"})
+    marked = ws.index()
+    sync_db(str(ws.store.root), db_path=ws.db, force=True)
+    assert ws.index() == marked
+
+
+def test_a_restricted_event_takes_its_record_out_and_leaves_the_person(ws):
+    ws.save(Zork={"restricted_events": ["birth"]})
+    assert ws.found("quill") == ["Bea", "Zork"]
+    assert ws.found("registerword") == ["r_bea", "r_wedding"]
+
+
+def test_a_new_log_line_about_a_marked_person_stays_out(ws):
+    ws.save(Zork={"privacy": "restricted"})
+    append_jsonl(ws.store.log_month_path("2026-02"), {"id": "l_new", "date": "2026-02-01", "text": "Logword new", "person_ids": ["Zork"]})
+    sync_db(str(ws.store.root), db_path=ws.db)
+    assert ws.found("logword") == ["l_b"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.parametrize("mark", [{"privacy": "restricted"}, {"privacy": "Whatever"}, {"restricted_events": ["baptism"]}])
+def test_the_site_hides_the_same_records_events_and_organisations(ws, mark):
+    ws.save(Zork=mark)
+    with closing(sqlite3.connect(ws.db)) as con:
+        con.row_factory = sqlite3.Row
+        ours = restricted_ids(con)
+        every = {t: {r[0] for r in con.execute(f"SELECT id FROM {t}")} for t in ("records", "events", "organizations", "research_items", "search_log")}
+    code = """const { withDb } = await import(process.argv[1]); console.log(JSON.stringify(withDb((db) => Object.fromEntries(
+      ['records', 'events', 'organizations', 'research_items', 'search_log'].map((t) => [t, db.prepare(`SELECT id FROM ${t}`).all().map((r) => r.id)])), process.argv[2])));"""
+    res = subprocess.run(["node", "--input-type=module", "-e", code, (ROOT / "engine/web/src/lib/db.ts").as_uri(), ws.db],
+                         capture_output=True, text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    site = json.loads(res.stdout)
+    for table, ids in every.items():
+        assert ids - set(site[table]) == set(getattr(ours, table)), table
