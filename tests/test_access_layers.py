@@ -299,6 +299,46 @@ def test_matricula_reader_checks_before_navigation(ws):
     assert _layers(ws, SITE, check="script")[0] == 2
 
 
+def test_matricula_reader_rechecks_consent_after_waiting_for_the_page(ws, monkeypatch):
+    from engine.adapters.common import brake, page_reader
+
+    url = "https://data.matricula-online.eu/en/"
+    assert _layers(ws, url, allow="reader", reason="yes")[0] == 0
+
+    def run(config, turn):
+        assert turn("robots.txt")
+        monkeypatch.setattr(brake, "wait_turn", lambda key: _layers(ws, url, clear="reader"))
+        assert not turn(url)
+        return {"stopped": True}
+
+    result = page_reader.read(str(ws), url, runner=run)
+    assert result.code == 2 and not result.accepted
+
+
+@pytest.mark.parametrize("client", ["http", "url"])
+def test_matricula_script_rechecks_consent_after_waiting(ws, monkeypatch, client):
+    import http.client
+    from engine.adapters.common import brake
+
+    host = "data.matricula-online.eu"
+    monkeypatch.chdir(ws)
+    assert _layers(ws, host, allow="script", reason="yes")[0] == 0
+    brake.wait_turn(host)
+    monkeypatch.setattr(brake.time, "sleep", lambda seconds: _layers(ws, host, clear="script"))
+    if client == "http":
+        # The HTTP hook may have been installed by the standalone import of brake.
+        hook = sys.modules[http.client.HTTPConnection.putrequest.__module__]
+        monkeypatch.setattr(hook, "_state_dir", brake._state_dir)
+        monkeypatch.setattr(hook, "_other_state_dirs", brake._other_state_dirs)
+        monkeypatch.setattr(hook, "_legacy_counterpart", brake._legacy_counterpart)
+        with pytest.raises(hook.Stopped):
+            http.client.HTTPSConnection(host).putrequest("GET", "/en/")
+    else:
+        with pytest.raises(brake.Stopped):
+            brake.wait_turn(f"https://{host}/en/")
+    assert _layers(ws, host, check="script")[0] == 2
+
+
 def test_matricula_script_cannot_reuse_another_workspace_or_expired_yes(ws, tmp_path, monkeypatch):
     from engine.adapters.common import brake
 

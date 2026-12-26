@@ -467,6 +467,8 @@ def wait_turn(url_or_host, image=None):
                 recheck = False
         if slot > now:
             time.sleep(slot - now)
+            if "://" in url_or_host:
+                check_banned(host, url_or_host)
         if not recheck:
             return
 
@@ -1177,6 +1179,8 @@ def _install_http_brake():
                 return None
             self._slusne_ulozit = full
         wait_turn(_host(self), self._slusne_obr)
+        # A workspace allowance can expire or be revoked while waiting for the slot.
+        check_banned(_host(self), url)
         return put(self, method, url, *a, **k)
 
     def putheader_(self, *a, **k):

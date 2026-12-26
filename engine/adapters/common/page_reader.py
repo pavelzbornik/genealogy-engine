@@ -255,12 +255,19 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
     if brake.stopped_until(key):   # before starting a browser for nothing
         return ReadResult(3, f"{group_name} is stopped in the brake; do other work and tell the user")
     stopped = []
+    denied = None
 
     def turn(_url: str) -> bool:
         """The brake turn right before each navigation (robots.txt, then the page), with a fresh stop check."""
+        nonlocal denied
         if group_name and _stopped(lambda: brake.wait_turn(key)):
             stopped.append(True)
             return False
+        if src is not None and src.consent_per_tool:
+            code, message, _ = layers(root, host, check="reader")
+            if code:
+                denied = ReadResult(code, message)
+                return False
         if override and not brake.override_for(site):   # ended or cleared during this read, the slot wait included
             stopped.append(True)
             return False
@@ -277,6 +284,8 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
               "robots_agents": list(ROBOTS_AGENTS), "ignore_robots": bool(robots_ov)}
     try:
         page = (runner or subprocess_runner)(config, turn)
+        if denied:
+            return denied
         res = _judge(url, host, src, key, group_name, page, stopped, want_html, route, brake_route)
         if res.code == 1 and res.accepted and solver_on:
             try:
@@ -288,6 +297,8 @@ def read(root: str, url: str, *, wait: float = 30.0, screenshot: Optional[str] =
             else:
                 res = _hand_off(url, host, src, key, group_name, page, res, turn, stopped, want_html, route,
                                 brake_route, base, via, wait, solver_fetch or solver_request)
+                if denied:
+                    return denied
         if override and res.output:
             res.output["override"] = {"until": override["until"], "reason": override.get("reason", "")}
         if robots_ov and res.output:
