@@ -118,6 +118,13 @@ def restricted_ids(con) -> Optional[Restricted]:
     named |= {rid for eid in events for (rid,) in con.execute(
         "SELECT record_id FROM event_evidence WHERE event_id = ? AND record_id IS NOT NULL", (eid,))}
     named |= _cited(con, kinds)
+    # An event of theirs that only a hidden record proves, such as the residence in a death certificate, has its date.
+    for eid in near:
+        kind = (con.execute("SELECT kind FROM events WHERE id = ?", (eid,)).fetchone() or (None,))[0]
+        parts = con.execute("SELECT person_id, role FROM event_participants WHERE event_id = ?", (eid,)).fetchall()
+        proofs = {r[0] for r in con.execute("SELECT record_id FROM event_evidence WHERE event_id = ?", (eid,))}
+        if proofs and proofs <= named and _subjects(kind, parts) & {pid for pid, _ in kinds}:
+            events.add(eid)
     blank = {rid for rid in named if (con.execute("SELECT private FROM records WHERE id = ?", (rid,)).fetchone() or (0,))[0]}
     records, gone = named - blank, events | only_theirs  # `named` holds the private ones too
 

@@ -355,6 +355,19 @@ test('time windows that come from a restricted marriage are gone for both', (t) 
   for (const id of ['zork', 'I2']) assert.deepEqual([now.find((r) => r.person_id === id).est_birth_min, now.find((r) => r.person_id === id).est_birth_max], [null, null], id);
 });
 
+test('notes with the restricted year and events known only from the hidden record go, others stay', (t) => {
+  const file = (notes) => makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["death"]}', notes='${notes}' WHERE id='zork';
+    INSERT INTO records(id,title,kind,private) VALUES ('act','Death of Zork','death',0),('census','Census','census',0);
+    INSERT INTO events(id,kind,status,year) VALUES ('dies','death','accepted',1999),('lived','residence','accepted',1999),('counted','residence','accepted',1990),('both','residence','accepted',1991),('declared','residence','accepted',1999);
+    INSERT INTO event_participants(event_id,person_id,role) VALUES ('dies','zork','principal'),('lived','zork','principal'),('counted','zork','principal'),('both','zork','principal'),('declared','I2','principal');
+    INSERT INTO event_evidence(event_id,record_id) VALUES ('dies','act'),('lived','act'),('counted','census'),('both','act'),('both','census'),('declared','act')`);
+  const now = dump(file('Died in 1999 at home'));
+  assert.equal(now.persons.find((p) => p.id === 'zork').notes, '');
+  assert.equal(dump(file('Kept bees since 1970')).persons.find((p) => p.id === 'zork').notes, 'Kept bees since 1970');
+  const ids = now.events.map((e) => e.id);
+  assert.deepEqual(['dies', 'lived', 'counted', 'both', 'declared'].filter((id) => ids.includes(id)), ['counted', 'both', 'declared']);
+});
+
 test('small remains: stored address, undated restricted death, namesakes in old trees', (t) => {
   const stored = dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["birth"]}', slug='zork-quill-1947' WHERE id='zork'; UPDATE person_computed SET profile_url='/osoba/zork-quill-1947/' WHERE person_id='zork'`));
   assert.doesNotMatch(JSON.stringify(stored.person_computed), /1947/);

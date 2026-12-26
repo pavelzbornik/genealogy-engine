@@ -45,6 +45,7 @@ class Workspace:
             **event("birth_z", "birth", [("Zork", "principal")], "r_birth"),
             **event("wed", "marriage", [("Zork", "groom"), ("Bea", "bride")], "r_wedding"),
             **event("birth_b", "birth", [("Bea", "principal")], "r_bea"),
+            **event("home_z", "residence", [("Zork", "principal")], "r_birth"),
             **event("work_z", "occupation", [("Zork", "principal")], org="org_z"),
             **event("work_z2", "occupation", [("Zork", "principal")], org="org_both"),
             **event("work_b", "occupation", [("Bea", "principal")], org="org_both")})

@@ -417,6 +417,12 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
       WHERE NOT EXISTS (SELECT 1 FROM main.event_evidence ee JOIN main.events e ON e.id = ee.event_id JOIN main.event_participants ep ON ep.event_id = e.id
         WHERE ee.record_id = r.id AND ep.person_id <> k.id AND ${isSubject('ep', 'e')} AND e.kind IN (SELECT kind FROM hidden_kind WHERE id = k.id))`);
   }
+  // An event of theirs that only a hidden record proves, such as the residence in a death certificate, has its date.
+  if (kinds.length && has('event_participants') && has('event_evidence')) {
+    db.exec(`INSERT OR IGNORE INTO hidden_event SELECT e.id FROM hidden_kind k JOIN main.event_participants ep ON ep.person_id = k.id JOIN main.events e ON e.id = ep.event_id
+      WHERE ${isSubject('ep', 'e')} AND EXISTS (SELECT 1 FROM main.event_evidence ee WHERE ee.event_id = e.id)
+        AND NOT EXISTS (SELECT 1 FROM main.event_evidence ee WHERE ee.event_id = e.id AND coalesce(ee.record_id, '') NOT IN (SELECT id FROM hidden_record))`);
+  }
   if (has('research_item_persons')) db.exec('INSERT OR IGNORE INTO hidden_item SELECT rp.item_id FROM main.research_item_persons rp JOIN hidden_person h ON h.id = rp.person_id');
 
   // A record that is private anyway stays as such, without its text: it is what keeps the events of others private.
@@ -465,6 +471,8 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
   const eitherEnd = `(${isHidden('from_person_id')} OR ${isHidden('to_person_id')} OR t.from_person_id IN (SELECT id FROM hidden_kind) OR t.to_person_id IN (SELECT id FROM hidden_kind))`;
   const livingRelative = has('relationships') ? `EXISTS (SELECT 1 FROM main.relationships r JOIN main.person_computed o ON o.person_id IN (r.from_person_id, r.to_person_id) AND o.person_id <> t.person_id
     WHERE t.person_id IN (r.from_person_id, r.to_person_id) AND o.is_living)` : '0';
+  // Someone's notes go when they give the restricted year.
+  const ownYear = (kind: string, c: string) => (has('person_computed') ? `((t.id, '${kind}') IN (SELECT id, kind FROM hidden_kind) AND EXISTS (SELECT 1 FROM main.person_computed o WHERE o.person_id = t.id AND o.${kind}_year IS NOT NULL AND instr(t.${c}, o.${kind}_year) > 0))` : '0');
   const cutoff = new Date().getFullYear() - presumedYears;
   const blankRecord = 't.id IN (SELECT id FROM blank_record)';
   const noBirth = "(t.person_id, 'birth') IN (SELECT id, kind FROM hidden_kind)";
@@ -472,7 +480,7 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
     _meta: { set: { value: (c) => `CASE WHEN t.key = 'project_json' THEN ${routes(c)} ELSE t.${c} END` } },
     // `others`: a new column of this table is blank for a marked person until someone decides otherwise.
     persons: { set: { id, given_name: blank(ofPerson, label), full_name: blank(ofPerson, label), surname: blank(ofPerson, "''"), sex: blank(ofPerson, "'U'"),
-      notes: blank(ofPerson, "''"), name_variants_json: blank(ofPerson, "'[]'"), external_ids_json: blank(ofPerson, "'{}'"), extra_json: (c) => `CASE WHEN ${ofPerson} THEN '{}' ELSE without_facts(t.${c}, t.id) END`,
+      notes: (c) => `CASE WHEN ${ofPerson} OR ${ownYear('birth', c)} OR ${ownYear('death', c)} THEN '' ELSE t.${c} END`, name_variants_json: blank(ofPerson, "'[]'"), external_ids_json: blank(ofPerson, "'{}'"), extra_json: (c) => `CASE WHEN ${ofPerson} THEN '{}' ELSE without_facts(t.${c}, t.id) END`,
       slug: blank(`${ofPerson} OR (t.id IN (SELECT id FROM hidden_kind) AND t.slug GLOB '*[0-9][0-9][0-9][0-9]*')`), privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
     person_computed: { set: { person_id: id, ...Object.fromEntries(['in_main_component', 'is_direct_ancestor', 'primary_kekule', 'all_kekules_json', 'blood_relation', 'is_blood']
       .map((c) => [c, (column: string) => `t.${column}`])), 
