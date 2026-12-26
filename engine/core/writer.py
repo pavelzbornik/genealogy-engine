@@ -465,6 +465,7 @@ def _normalize_date_field(raw: Any) -> Dict[str, Any]:
 
 # Date fields that some bundles put next to `date` instead of in it, where the engine doesn't see them.
 OUTSIDE_DATE_KEYS = ("iso", "date_iso", "year", "year_end", "month", "day", "precision")
+_EMPTY_DATE = {"precision": "unknown", "orig_calendar": "gregorian"}
 _OUTSIDE_PRECISIONS = {"about": "approx", "approx": "approx", "circa": "approx", "ca": "approx", "before": "before",
                        "after": "after", "range": "range", "exact": None, "year": None, "month": None}
 
@@ -493,7 +494,7 @@ def _move_outside_date(entry: Dict[str, Any], label: str) -> Tuple[Dict[str, Any
                  and not (key == "precision" and value in _OUTSIDE_PRECISIONS and _OUTSIDE_PRECISIONS[value] is None
                           and date.get(key) in ("exact", "month", "year"))]
         return error(f"`date` says otherwise about {', '.join(clash)}") if clash else (entry, [])
-    if any(value not in (None, "", "unknown", "gregorian") for value in date.values()):
+    if any(value not in (None, "", _EMPTY_DATE.get(key)) for key, value in date.items()):
         return error("`date` holds something else without a year")
     parts = re.match(r"(\d{4})(?:-(\d\d)(?:-(\d\d))?)?$", str(fields.get("date_iso", fields.get("iso", ""))))
     from_iso = {key: int(n) for key, n in zip(("year", "month", "day"), parts.groups()) if n} if parts else {}

@@ -78,6 +78,10 @@ def test_record_apply_moves_a_clear_date(tmp_path, fields, iso, precision, date)
     ({"year": 1772}, {"precision": "approx"}),
     ({"year": 1772}, {"orig_text": "about 1772"}),
     ({"year": 1772}, "blabla"),
+    ({"year": 1772}, "unknown"),
+    ({"year": 1772}, "gregorian"),
+    ({"year": 1772}, {"orig_text": "unknown"}),
+    ({"year": 1772}, {"orig_calendar": "republican"}),
     ({"year": 1772, "precision": "about"}, "1772"),
 ])
 def test_record_apply_refuses_an_unclear_date(tmp_path, fields, date):
@@ -103,11 +107,11 @@ def test_a_record_with_the_year_outside(tmp_path):
 
 
 def test_a_record_with_a_partial_date_and_the_year_outside_is_refused(tmp_path):
-    for date in ({"month": 3, "precision": "before"}, "blabla"):
+    for n, date in enumerate(({"month": 3, "precision": "before"}, "blabla", "unknown")):
         bundle = _bundle()
         bundle["record"].update(date=date, year=1772)
         with pytest.raises(ValidationError, match="Record 'rec_1'.*`date`"):
-            apply_record_bundle(_workspace(tmp_path / str(type(date).__name__)), bundle)
+            apply_record_bundle(_workspace(tmp_path / str(n)), bundle)
 
 
 def test_check_reports_a_precision_alone(tmp_path):
