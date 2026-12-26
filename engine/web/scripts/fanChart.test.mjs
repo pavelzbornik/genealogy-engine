@@ -79,14 +79,15 @@ test('fan hatches an unnamed parent slot and closes its wedge to the outermost r
   }
 });
 
-test('the mark of an old child who counts as living stays hidden', () => {
+test('the marks of children who count as living stay hidden', () => {
   const { dir, dbPath } = makeDb('cs');
   try {
     const db = new DatabaseSync(dbPath);
-    db.exec("UPDATE person_computed SET is_living = 1 WHERE person_id = 'p3'");
+    db.exec("UPDATE person_computed SET is_living = 1 WHERE person_id IN ('p3', 'p17')");
     db.close();
     const { svg } = renderFanChartSvg('web', dbPath);
-    assert.equal(count(svg, 'data-unnamed="1"'), 2);
+    assert.equal(count(svg, 'data-unnamed="1"'), 1);
+    assert.ok(!svg.includes('data-slug="rozalie-old" data-name="matka neuvedena"'));
     assert.ok(!svg.includes('data-slug="marie-mother" data-name="otec neuveden"'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

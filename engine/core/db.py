@@ -1623,7 +1623,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             # A birth counts by its latest possible year. Without one ("after 1920", or no birth date at all) the family
             # and the records decide.
             latest = [latest_year(x["year"], x["precision"], x["year_end"]) for x in births]
-            living = any(year is not None and year > cutoff for year in latest)
+            living = any((x["year"] if year is None else year) > cutoff for x, year in zip(births, latest))
             if not births or latest[0] is None:
                 living = living or pid in maybe_living
 

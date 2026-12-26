@@ -33,17 +33,17 @@ def _date(year, precision, year_end=None):
     return dict(date, year_end=year_end) if year_end else date
 
 
-def _living(root, birth, late_record=False, death=False, override=None):
+def _living(root, birth, late_record=False, death=False, override=None, status="accepted", baptism=None):
     store = CanonicalStore(str(root))
     store.save_project({"schema_version": 1, "id": "test", "living_policy": {"presumed_dead_after_years": 100}})
     person = {"id": "P1", "sex": "F", "full_name": "Ada Moss"}
     if override is not None:
         person["living_override"] = override
     write_json_atomic(store.person_shard_path("P1"), {"P1": person})
-    dates = {"birth": birth, "residence": _date(CUTOFF + 30, "year") if late_record else None,
+    dates = {"birth": birth, "baptism": baptism, "residence": _date(CUTOFF + 30, "year") if late_record else None,
              "death": _date(CUTOFF + 40, "year") if death else None}
-    events = {kind: {"id": kind, "kind": kind, "status": "accepted", "date": date, "evidence": [],
-                     "participants": [{"person_id": "P1", "role": "principal"}]}
+    events = {kind: {"id": kind, "kind": kind, "status": status if kind == "birth" else "accepted", "date": date,
+                     "evidence": [], "participants": [{"person_id": "P1", "role": "principal"}]}
               for kind, date in dates.items() if date}
     if events:
         write_json_atomic(store.event_shard_path(next(iter(events.values()))), events)
@@ -85,6 +85,15 @@ def test_what_stays_as_it_is(tmp_path, birth, late_record, living):
     assert _living(tmp_path, birth, late_record) is living
 
 
+@pytest.mark.parametrize("precision", ["after", "range"])
+def test_a_disputed_birth_after_the_cutoff_still_protects(tmp_path, precision):
+    assert _living(tmp_path, _date(CUTOFF + 4, precision), status="disputed")
+
+
+def test_a_baptism_range_without_its_end_is_no_latest_birth(tmp_path):
+    assert _living(tmp_path, _date(CUTOFF - 6, "after"), late_record=True, baptism=_date(CUTOFF - 6, "range"))
+
+
 def test_a_known_death_and_a_manual_setting_win(tmp_path):
     rough = _date(CUTOFF - 6, "range", CUTOFF + 4)
     assert not _living(tmp_path / "death", rough, late_record=True, death=True)
@@ -124,9 +133,12 @@ def test_nobody_goes_from_living_to_dead(tmp_path):
     second = [None, _date(CUTOFF - 20, "year"), _date(CUTOFF + 2, "approx"), _date(CUTOFF - 3, "after")]
     mothers = [None, _date(CUTOFF - 25, "year"), _date(CUTOFF + 5, "year")]
     deaths = [None, _date(CUTOFF + 40, "year")]
-    cases = [*itertools.product(births, second, (None, "accepted", "disputed"), (False, True), mothers, deaths, (None,)),
-             *itertools.product(births, (None,), (None,), (False, True), (None,), deaths, (True, False))]
-    cases = [case for case in cases if (case[1] is None) == (case[2] is None)]
+    cases = [*itertools.product(births, second, (None, "accepted", "disputed"), (False, True), mothers, deaths, (None,),
+                                ("accepted", "disputed")),
+             *itertools.product(births, (None,), (None,), (False, True), (None,), deaths, (True, False),
+                                ("accepted", "disputed"))]
+    # Two disputed births: which one ranks first is not what this test is about.
+    cases = [case for case in cases if (case[1] is None) == (case[2] is None) and not case[2] == case[7] == "disputed"]
 
     store = CanonicalStore(str(tmp_path))
     store.save_project({"schema_version": 1, "id": "test", "living_policy": {"presumed_dead_after_years": 100}})
@@ -137,7 +149,7 @@ def test_nobody_goes_from_living_to_dead(tmp_path):
         events[eid] = {"id": eid, "kind": kind, "status": status, "date": date, "evidence": [],
                        "participants": [{"person_id": pid, "role": "principal"}]}
 
-    for n, (birth, other, status, record, mother, death, override) in enumerate(cases):
+    for n, (birth, other, status, record, mother, death, override, birth_status) in enumerate(cases):
         for pid in (f"P{n}", f"U{n}"):   # U has the same family and records but no birth: what the second check says
             persons[pid] = {"id": pid, "sex": "F", "full_name": "Ada Moss",
                             **({"living_override": override} if override is not None else {})}
@@ -152,7 +164,7 @@ def test_nobody_goes_from_living_to_dead(tmp_path):
         if mother:
             add(f"M{n}", "birth", mother)
         if birth:
-            add(f"P{n}", "birth", birth)
+            add(f"P{n}", "birth", birth, birth_status)
         if other:
             add(f"P{n}", "birth", other, status)
     for entries, path in ((persons, store.person_shard_path("P0")), (relationships, store.relationship_shard_path("r")),
@@ -165,9 +177,9 @@ def test_nobody_goes_from_living_to_dead(tmp_path):
     con.close()
 
     lost, gained = [], 0
-    for n, (birth, other, status, record, mother, death, override) in enumerate(cases):
+    for n, (birth, other, _, _, _, death, override, birth_status) in enumerate(cases):
         # The old rule used the year the database shows, or that of a disputed birth when there is no accepted one.
-        year = shown[f"P{n}"] or (other or {}).get("year")
+        year = shown[f"P{n}"] or ((birth if birth_status == "disputed" else None) or other or {}).get("year")
         old = _old_rule(year, override, death, bool(living[f"U{n}"]))
         new = bool(living[f"P{n}"])
         if old and not new:
@@ -181,3 +193,6 @@ def test_the_parents_nobody_named_stay_hidden_for_a_living_child():
     child = {"extra_json": '{"unnamed_parents": {"father": {}}}', "birth_year": CUTOFF - 1, "primary_kekule": 1}
     assert _unnamed_visible(dict(child, is_living=0), "father", THIS_YEAR) is True
     assert _unnamed_visible(dict(child, is_living=1), "father", THIS_YEAR) is False
+    undated = dict(child, birth_year=None, primary_kekule=17)
+    assert _unnamed_visible(dict(undated, is_living=0), "father", THIS_YEAR) is True
+    assert _unnamed_visible(dict(undated, is_living=1), "father", THIS_YEAR) is False

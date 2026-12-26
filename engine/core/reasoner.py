@@ -198,8 +198,9 @@ def life_bounds(
                 tighten_max(b_max, b_max_why, pid, y, f"baptism={y} ({ev['id']})")
                 tighten_min(d_min, d_min_why, pid, y, f"alive at baptism={y} ({ev['id']})")
             elif role == "principal" and k == "baptism" and prec in ("before", "range"):
-                y_hi = int(ev["year_end"]) if prec == "range" and ev.get("year_end") else y
-                tighten_max(b_max, b_max_why, pid, y_hi, f"baptism<={y_hi} ({ev['id']})")
+                y_hi = latest_year(y, prec, ev.get("year_end"))
+                if y_hi is not None:
+                    tighten_max(b_max, b_max_why, pid, y_hi, f"baptism<={y_hi} ({ev['id']})")
             elif role == "principal" and k == "death":
                 if prec in ("exact", "month", "year"):
                     tighten_min(d_min, d_min_why, pid, y, f"death={y} ({ev['id']})")
@@ -217,9 +218,9 @@ def life_bounds(
             elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("exact", "month", "year"):
                 tighten_max(d_max, d_max_why, pid, y, f"{k}={y} ({ev['id']})")
             elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("before", "range", "approx"):
-                y_hi = (int(ev["year_end"]) if prec == "range" and ev.get("year_end")
-                        else y + ABOUT_MARGIN if prec == "approx" else y)
-                tighten_max(d_max, d_max_why, pid, y_hi, f"{k}<={y_hi} ({ev['id']})")
+                y_hi = latest_year(y, prec, ev.get("year_end"))
+                if y_hi is not None:
+                    tighten_max(d_max, d_max_why, pid, y_hi, f"{k}<={y_hi} ({ev['id']})")
             elif prec in ("exact", "month", "year"):
                 r_spec = ont.participant_roles.get(role, {})
                 if r_spec.get("must_be_alive"):

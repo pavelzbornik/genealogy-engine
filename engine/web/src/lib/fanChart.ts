@@ -324,9 +324,9 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   const unnamedSlots = new Map<number, FanPerson>();
   for (const [k, child] of activeByK) {
     if (!child.unnamed) continue;
-    const old = child.birthYear != null
-      ? child.birthYear <= buildYear - UNNAMED_PRIVATE_YEARS && !child.living
-      : genOf(child.origK) >= 4;
+    const old = !child.living && (child.birthYear != null
+      ? child.birthYear <= buildYear - UNNAMED_PRIVATE_YEARS
+      : genOf(child.origK) >= 4);
     for (const [role, slot] of [['father', 2 * k], ['mother', 2 * k + 1]] as const) {
       const mark = child.unnamed[role];
       if (!mark || activeByK.has(slot) || genOf(slot) >= RINGS.length || !(old || mark.public)) continue;
