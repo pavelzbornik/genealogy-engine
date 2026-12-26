@@ -38,6 +38,7 @@ from .descendant_fan import _pack
 from .descendant_layout import PlateChart
 from .publication_privacy import is_restricted, is_withheld
 from .radial import EPS, LabelRow, Wedge, fit_label
+from .year_text import short_years
 
 MAX_GENERATIONS = 12
 FAN_LINEAGES = ("accent", "gold", "branch-3", "branch-4", "branch-5", "branch-6", "branch-7", "branch-8")
@@ -262,6 +263,8 @@ class _FanLayout:
             tail = [ref] if slot.kind == "repeat" else ([(slot.years, "sans", det, "regular", "ink-soft", 0.0)]
                                                          if slot.years else [])
             out.append([num] + names + tail)
+            if slot.kind != "repeat" and short_years(slot.years) != slot.years:
+                out.append([num] + names + [(short_years(slot.years), "sans", det, "regular", "ink-soft", 0.0)])
             if slot.kind != "repeat" and slot.years:
                 out.append([num] + names)
         if slot.kind == "repeat":

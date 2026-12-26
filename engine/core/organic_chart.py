@@ -31,6 +31,7 @@ from .descendants import DCard, DescendantChart, DNode, _descendants, build_desc
 from .organic_layout import Arrangement, Node, Tune, arrange, tunes
 from .publication_privacy import is_withheld
 from .wing_layout import footer_surnames, wing_strings
+from .year_text import short_years
 
 # The four family lines, father's before mother's, and the descendants.
 _COLORS = {"line": COLORS["line"], "desc": BRANCH_COLORS[4],
@@ -193,7 +194,8 @@ def _person_texts(name: str, years: str, number: str = "", given: str = "", part
         if years and not number:
             out.append((given, _short(years)))
     out.append((" \u00b7 ".join(p for p in (row(given or name, _short(years)), number) if p),))
-    return list(dict.fromkeys(out))
+    # Each text with words is followed by the same one with signs, before anything is left out.
+    return list(dict.fromkeys(tuple(short(row_) for row_ in rows) for rows in out for short in (str, short_years)))
 
 
 class _Builder:

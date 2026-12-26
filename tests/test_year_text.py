@@ -14,7 +14,7 @@ if str(ROOT) not in sys.path:
 from engine.core.book_model import strings_for
 from engine.core.couple_chart import _years
 from engine.core.book_model import _person_date
-from engine.core.year_text import life_years, year_text
+from engine.core.year_text import fitting_years, life_years, short_years, sign_legend, year_text
 
 CASES = json.loads((ROOT / "tests" / "fixtures" / "year_texts.json").read_text(encoding="utf-8"))
 
@@ -49,3 +49,18 @@ def test_a_books_vital_line_says_how_certain_the_date_is(locale, date, precision
 
 def test_a_book_without_a_date_shows_no_word():
     assert _person_date({"death_date": None, "death_year": None, "death_precision": "before"}, "death", "cs") == ""
+
+
+def test_a_text_takes_signs_only_where_its_words_do_not_fit():
+    words = life_years((1850, "approx", None), (1902, "before", None), "cs", "*", "†")
+    assert fitting_years(words, len, len(words)) == words
+    assert fitting_years(words, len, len(words) - 1) == "≈1850–<1902"
+    assert short_years("*\u00a01850") == "*\u00a01850" and fitting_years("", len, 0) == ""
+    assert sign_legend(["≈1850–<1902", "1850"], "fr") == "≈ vers · < avant" and sign_legend(["1850"], "fr") == ""
+
+
+@pytest.mark.parametrize("locale", ["cs", "fr", "en"])
+def test_the_signs_are_the_same_from_the_text_and_from_the_dates(locale):
+    for case in CASES:
+        words = life_years(case["birth"], case["death"], locale, "*", "†")
+        assert short_years(words) == life_years(case["birth"], case["death"], locale, "*", "†", short=True)

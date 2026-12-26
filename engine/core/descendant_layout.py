@@ -20,6 +20,7 @@ from .chart_text import line_height_mm
 from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings, generations_label, living_shown, privacy_notes
 from .couple_layout import EPS, Box, Line, Page, Sheet, _fonts, drawn_depth
 from .descendants import DCard, DescendantChart, DNode
+from .year_text import fitting_years, short_years
 
 _WORDS = re.compile(r"\S+?-(?=\S)|\S+")   # the units chart_text.wrap breaks between
 
@@ -235,7 +236,8 @@ class _Composer:
             raise Fit()
         out: List[Row] = [("serif", p.name_pt, name_style, name_color, line) for line in lines]
         if card.years:
-            out.append(("sans", p.det_pt, "regular", "ink-soft", card.years))
+            years = fitting_years(card.years, lambda t: plate.measure(t, "sans", p.det_pt), inner)
+            out.append(("sans", p.det_pt, "regular", "ink-soft", years))
         if p.places and getattr(card, "place", "") and \
                 plate.measure(card.place, "sans", p.det_pt) <= inner:
             out.append(("sans", p.det_pt, "regular", "ink-soft", card.place))
@@ -600,9 +602,11 @@ def _natural_width(ctx: _Ctx, cards: Sequence[Any], name_pt: float) -> Tuple[flo
         else:
             ref = c.repeat_of or (c.number if c.paths > 1 else None)
             ref_text = f"= {prefix}{ref}" if ref else ""
-        for text in (c.years, ref_text):
+        for text in (short_years(c.years), ref_text):
             if text:
                 extra = max(extra, plate.measure(text, "sans", det))
+        if c.years:
+            longest = max(longest, plate.measure(c.years, "sans", det))
         for text in ctx.marks.get(id(c), []):
             longest = max(longest, plate.measure(text, "sans", det))
             extra = max(extra, max(plate.measure(w, "sans", det) for w in text.split()))

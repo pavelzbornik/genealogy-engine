@@ -30,6 +30,7 @@ from .descendants import DCard
 from .organic_chart import _COLORS, _UNKNOWN, _WITHHELD, _depths, _Family, _Selection, report_organic
 from .organic_layout import Node
 from .publication_privacy import is_withheld
+from .year_text import short_years
 
 MOST, USUAL = 9, 7              # ancestor generations: at most, and at most without being asked
 _FLOOR = 8.5                    # names stand close together and are read from near, so no paper needs more
@@ -677,7 +678,7 @@ class _Canvas:
         raise _DoesNotFit
 
     def descendant(self, node: Node, entry: Any, card: Optional[DCard], factor: float,
-                   taken: Room, mates_below: bool) -> Optional[Tuple[List[Tuple[_Row, Block]], bool]]:
+                   taken: Room, mates_below: bool, signs: bool = False) -> Optional[Tuple[List[Tuple[_Row, Block]], bool]]:
         """The first free place for the name, and whether it says the partner's as well."""
         x, y = self.got.spots[node.id]
         r = self.radius[node.id] + 1.4 * self.k
@@ -691,6 +692,7 @@ class _Canvas:
             name, years = card.name, card.years
             years = " \u00b7 ".join(t for t in (years, card.number if card.show_number else "") if t)
             given, last = _split(name, card.surname)
+        words, years = years, short_years(years) if signs else years
         dates = [_Row(years, small)] if years else []
         found = []
         if node.kids:
@@ -717,6 +719,8 @@ class _Canvas:
             for blocks, partner in found:
                 if self.fits(blocks, branches) and all(taken.free(b, False) for _, b in blocks):
                     return blocks, partner
+        if short_years(words) != years:   # the words have no room: the same with signs
+            return self.descendant(node, entry, card, factor, taken, mates_below, True)
         return None
 
     def mates(self, entry: Any, size: float, limit: float) -> List[_Row]:
@@ -818,13 +822,13 @@ class _Canvas:
                 below = -(half + line_height_mm(small, .86) / 2 + .12 * pt * PT_MM)
                 deep = -(half + line_height_mm(pt, .86) / 2 + .12 * pt * PT_MM)
                 kinds: List[Tuple[bool, List[Any]]] = []
-                if years:
-                    kinds += [(True, [row(whole, pt, above, color, bold), row(years, small, below, "ink-soft")]),
-                              (True, [row(f"{whole} {years}", pt, above, color, bold)]),
-                              (True, [row(f"{whole} {years}", pt, deep, color, bold)])]
+                for text in dict.fromkeys((years, short_years(years))) if years else ():
+                    kinds += [(True, [row(whole, pt, above, color, bold), row(text, small, below, "ink-soft")]),
+                              (True, [row(f"{whole} {text}", pt, above, color, bold)]),
+                              (True, [row(f"{whole} {text}", pt, deep, color, bold)])]
                     if two:
                         kinds.append((True, [row(one, pt, above, color, bold),
-                                             row(f"{two} {years}", pt, deep, color, bold)]))
+                                             row(f"{two} {text}", pt, deep, color, bold)]))
                 bare = [[row(whole, pt, above, color, bold)], [row(whole, pt, deep, color, bold)]]
                 if two:
                     bare.append([row(one, pt, above, color, bold), row(two, pt, deep, color, bold)])
