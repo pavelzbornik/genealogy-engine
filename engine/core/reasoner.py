@@ -28,6 +28,8 @@ _US_DETAIL_RE = re.compile(
 _EUROPEAN_COUNTRIES = frozenset({"CZ", "AT", "DE", "SK", "FR", "IT", "PL", "HU"})
 
 INF = 100000
+# Years on either side that an "about" date may be off.
+ABOUT_MARGIN = 10
 
 
 @dataclass
@@ -113,6 +115,15 @@ def _load_exceptions(con: sqlite3.Connection) -> Dict[Tuple[str, Tuple[str, ...]
     return exc
 
 
+def latest_year(year: int, precision: Optional[str], year_end: Optional[int] = None) -> Optional[int]:
+    """The latest year a date can mean, None when it has no such limit. Older bundles stored "about" and "circa"."""
+    if precision == "after":
+        return None
+    if precision == "range":
+        return max(year, year_end) if year_end else None
+    return year + ABOUT_MARGIN if precision in ("approx", "about", "circa") else year
+
+
 class LifeBounds(NamedTuple):
     """Bounds per person id, -INF or INF where nothing is known, each with the reason for it."""
     b_min: Dict[str, int]
@@ -181,8 +192,8 @@ def life_bounds(
                     tighten_min(b_min, b_min_why, pid, y, f"birth>={y} ({ev['id']})")
                     tighten_max(b_max, b_max_why, pid, int(ev["year_end"]), f"birth<={ev['year_end']} ({ev['id']})")
                 elif prec == "approx":
-                    tighten_min(b_min, b_min_why, pid, y - 10, f"birth~{y} ({ev['id']})")
-                    tighten_max(b_max, b_max_why, pid, y + 10, f"birth~{y} ({ev['id']})")
+                    tighten_min(b_min, b_min_why, pid, y - ABOUT_MARGIN, f"birth~{y} ({ev['id']})")
+                    tighten_max(b_max, b_max_why, pid, y + ABOUT_MARGIN, f"birth~{y} ({ev['id']})")
             elif role == "principal" and k == "baptism" and prec in ("exact", "month", "year"):
                 tighten_max(b_max, b_max_why, pid, y, f"baptism={y} ({ev['id']})")
                 tighten_min(d_min, d_min_why, pid, y, f"alive at baptism={y} ({ev['id']})")
@@ -201,13 +212,13 @@ def life_bounds(
                     tighten_min(d_min, d_min_why, pid, y, f"death>={y} ({ev['id']})")
                     tighten_max(d_max, d_max_why, pid, int(ev["year_end"]), f"death<={ev['year_end']} ({ev['id']})")
                 elif prec == "approx":
-                    tighten_min(d_min, d_min_why, pid, y - 10, f"death~{y} ({ev['id']})")
-                    tighten_max(d_max, d_max_why, pid, y + 10, f"death~{y} ({ev['id']})")
+                    tighten_min(d_min, d_min_why, pid, y - ABOUT_MARGIN, f"death~{y} ({ev['id']})")
+                    tighten_max(d_max, d_max_why, pid, y + ABOUT_MARGIN, f"death~{y} ({ev['id']})")
             elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("exact", "month", "year"):
                 tighten_max(d_max, d_max_why, pid, y, f"{k}={y} ({ev['id']})")
             elif role == "principal" and (k == "burial" or ont.event_kinds.get(k, {}).get("sets_life_bound") == "post_death") and prec in ("before", "range", "approx"):
                 y_hi = (int(ev["year_end"]) if prec == "range" and ev.get("year_end")
-                        else y + 10 if prec == "approx" else y)
+                        else y + ABOUT_MARGIN if prec == "approx" else y)
                 tighten_max(d_max, d_max_why, pid, y_hi, f"{k}<={y_hi} ({ev['id']})")
             elif prec in ("exact", "month", "year"):
                 r_spec = ont.participant_roles.get(role, {})

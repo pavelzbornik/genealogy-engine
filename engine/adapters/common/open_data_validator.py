@@ -16,6 +16,7 @@ from ...core.organizations import (
     normalize_sensitive_category,
     sensitive_organization_category,
 )
+from ...core.reasoner import latest_year
 
 ALLOWED_OPEN_DATA_CONFIDENCES = frozenset({"prob", "fam", "mh", "unk"})
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -368,7 +369,7 @@ def compute_default_living(
     current_year: Optional[int] = None,
     presumed_dead_after_years: int = DEFAULT_PRESUMED_DEAD_YEARS,
 ) -> bool:
-    """Default open-data persons to living unless death is recorded or birth is beyond cutoff."""
+    """Default open-data persons to living unless death is recorded or the latest possible birth is beyond cutoff."""
     if person.get("death_date") or person.get("death_year"):
         return False
     now_y = current_year if current_year is not None else datetime.date.today().year
@@ -378,7 +379,7 @@ def compute_default_living(
         if parsed:
             by = parsed[0]
     if isinstance(by, int) and not isinstance(by, bool):
-        if by <= now_y - presumed_dead_after_years:
+        if latest_year(by, "approx" if person.get("birth_approx") else "year") <= now_y - presumed_dead_after_years:
             return False
     return True
 

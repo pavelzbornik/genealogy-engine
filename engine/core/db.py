@@ -1528,7 +1528,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
     has_death_event: Set[str] = set()
 
     for row in con.execute("""
-        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.precision, e.place_id, ep.person_id, ep.role
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision, e.place_id, ep.person_id, ep.role
         FROM events e
         JOIN event_participants ep ON ep.event_id = e.id
         WHERE e.status <> 'superseded'
@@ -1550,6 +1550,8 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
                 "status": row["status"],
                 "date_iso": row["date_iso"],
                 "year": ev_year,
+                "year_end": row["year_end"],
+                "precision": row["precision"],
                 "place_id": row["place_id"],
                 "conf": conf,
                 "rank": ont.confidence_rank.get(conf, 99),
@@ -1566,9 +1568,9 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             return abs(a["year"] - b["year"]) <= 1
         return True
 
-    def pick_vital(items: List[Dict[str, Any]], kind: str) -> Tuple[Optional[int], Optional[str], Optional[str], bool, Optional[int], bool]:
+    def pick_vital(items: List[Dict[str, Any]], kind: str) -> Tuple[Optional[int], Optional[str], Optional[str], bool, List[Dict[str, Any]], bool]:
         if not items:
-            return None, None, None, False, None, False
+            return None, None, None, False, [], False
         ranked = sorted(items, key=lambda x: (
             x["status"] != "accepted", x["rank"], x["vague"], x["kind"] != kind, not x["date_iso"],
         ))
@@ -1576,7 +1578,8 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         direct = [x for x in accepted if x["kind"] == kind]
         rite = [x for x in accepted if x["kind"] != kind]
         top = direct[0] if direct else None
-        year = top["year"] if top and top["year"] is not None else (rite[0]["year"] if rite else None)
+        dated = top if top and top["year"] is not None else rite[0] if rite else None
+        year = dated["year"] if dated else None
         conflict = any(x["status"] == "disputed" for x in items)
         for group in (direct, rite):
             if group:
@@ -1594,7 +1597,10 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             if len(places) == 1:
                 place, derived = places.pop(), True
         # A disputed birth year can still trigger living-person redaction.
-        return year, top["date_iso"] if top else None, place, conflict, ranked[0]["year"], derived
+        sources = [x for x in (dated, ranked[0]) if x and x["year"] is not None]
+        return year, top["date_iso"] if top else None, place, conflict, sources, derived
+
+    from .reasoner import latest_year
 
     cutoff = today_year - presumed_dead_years
     maybe_living = _possibly_living(con, ont, persons, parents_by_child, spouses, cutoff, today_year)
@@ -1602,7 +1608,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
     con.execute("DELETE FROM person_computed")
     rows_to_insert = []
     for pid, p in persons.items():
-        b_yr, b_iso, b_pl, b_conf, previous_birth_year, b_derived = pick_vital(vitals[pid]["birth"], "birth")
+        b_yr, b_iso, b_pl, b_conf, births, b_derived = pick_vital(vitals[pid]["birth"], "birth")
         d_yr, d_iso, d_pl, d_conf, _, d_derived = pick_vital(vitals[pid]["death"], "death")
         ks = sorted(kekules.get(pid, ()))
         primary_k = ks[0] if ks else None
@@ -1614,8 +1620,12 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         elif pid in has_death_event:
             living = False
         else:
-            born = [year for year in (b_yr, previous_birth_year) if year is not None]
-            living = any(year > cutoff for year in born) if born else pid in maybe_living
+            # A birth counts by its latest possible year. Without one ("after 1920", or no birth date at all) the family
+            # and the records decide.
+            latest = [latest_year(x["year"], x["precision"], x["year_end"]) for x in births]
+            living = any(year is not None and year > cutoff for year in latest)
+            if not births or latest[0] is None:
+                living = living or pid in maybe_living
 
         all_confs = all_ev_confs_by_person.get(pid, []) + rel_confs_by_person.get(pid, [])
         d_status = _best_confidence(all_confs, ont) if all_confs else "unk"

@@ -164,6 +164,7 @@ interface FanPerson {
   slug: string;
   origK: number;
   birthYear?: number | null;
+  living?: boolean;
   unnamed?: Partial<Record<ParentRole, UnnamedMark>>;
   popYears?: string;
 }
@@ -269,7 +270,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
         if (g < RINGS.length) {
           map.set(k, {
             name, years: yrs, st, href, slug: token, origK: k,
-            birthYear: r.birth_year != null ? Number(r.birth_year) : null, unnamed,
+            birthYear: r.birth_year != null ? Number(r.birth_year) : null, living: Boolean(r.is_living), unnamed,
           });
         }
       }
@@ -324,7 +325,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   for (const [k, child] of activeByK) {
     if (!child.unnamed) continue;
     const old = child.birthYear != null
-      ? child.birthYear <= buildYear - UNNAMED_PRIVATE_YEARS
+      ? child.birthYear <= buildYear - UNNAMED_PRIVATE_YEARS && !child.living
       : genOf(child.origK) >= 4;
     for (const [role, slot] of [['father', 2 * k], ['mother', 2 * k + 1]] as const) {
       const mark = child.unnamed[role];

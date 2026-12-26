@@ -79,6 +79,20 @@ test('fan hatches an unnamed parent slot and closes its wedge to the outermost r
   }
 });
 
+test('the mark of an old child who counts as living stays hidden', () => {
+  const { dir, dbPath } = makeDb('cs');
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec("UPDATE person_computed SET is_living = 1 WHERE person_id = 'p3'");
+    db.close();
+    const { svg } = renderFanChartSvg('web', dbPath);
+    assert.equal(count(svg, 'data-unnamed="1"'), 2);
+    assert.ok(!svg.includes('data-slug="marie-mother" data-name="otec neuveden"'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('without consent a recent mark stays hidden', () => {
   const { dir, dbPath } = makeDb('cs', { consent: false });
   try {
