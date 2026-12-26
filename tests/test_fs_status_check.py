@@ -1,0 +1,263 @@
+"""The FamilySearch status check (engine/skills/genealogy-fs/fs-status-check.js) in a fake window."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from engine.core.skills_sync import sync_skills  # noqa: E402
+
+SKILL = ROOT / "engine" / "skills" / "genealogy-fs"
+SCRIPT = SKILL / "fs-status-check.js"
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+
+FAKE_WINDOW = r"""
+const vm = require('node:vm');
+const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
+const SITE = 'https://www.familysearch.org';
+const IMAGE = '/records/images/orchestration/';
+function makePage({ path = '/ark:/61903/3:1:TEST-AAAA?i=1&token=secret', nav = 200, support = true } = {}) {
+  let now = 100, size = 250, list = [], full = [];
+  const navigation = { name: SITE + path, responseStatus: nav };
+  if (!support) delete navigation.responseStatus;
+  const performance = {
+    now: () => now,
+    setResourceTimingBufferSize: (n) => { size = n; },
+    clearResourceTimings: () => { list = []; },
+    addEventListener: (type, fn) => { if (type === 'resourcetimingbufferfull') full.push(fn); },
+    getEntriesByType: (type) => (type === 'navigation' ? [navigation] : list.slice()),
+  };
+  const window = { performance, URL, URLSearchParams, setTimeout, document: { body: { innerText: 'Image viewer' } } };
+  window.window = window;
+  window.location = new URL(SITE + path);
+  vm.createContext(window);
+  const page = {
+    window,
+    tick: (ms) => { now += ms; },
+    add(url, status = 200) {
+      now += 1;
+      if (list.length >= size) { full.forEach((fn) => fn()); return; }
+      const entry = { name: url.startsWith('http') ? url : SITE + url, startTime: now };
+      if (support) entry.responseStatus = status;
+      list.push(entry);
+    },
+    fill(n, url = 'https://assets.example.org/a.js', status = 200) { for (let i = 0; i < n; i++) page.add(url, status); },
+    load: () => vm.runInContext(source, window),
+    go: (to) => { window.location = new URL(SITE + to); },
+    crumbs: (items) => {
+      window.__SENTRY__ = { '9.0.0': { defaultIsolationScope: { _breadcrumbs: items.map((data) => ({ data })) } } };
+    },
+    check: (request = IMAGE) => window.fsStatus.check({ request, waitMs: 0 }),
+  };
+  return page;
+}
+(async () => {
+  const result = await (async () => { __CASE__ })();
+  console.log(JSON.stringify(result));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def run(case: str):
+    res = subprocess.run(
+        ["node", "-e", FAKE_WINDOW.replace("__CASE__", case), str(SCRIPT)],
+        capture_output=True, text=True, encoding="utf-8", timeout=30,
+    )
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout)
+
+
+GOOD = "const p = makePage(); p.load(); p.fill(20); p.add(IMAGE + 'x');"
+
+
+@needs_node
+def test_a_page_with_its_own_request_at_200_is_ok():
+    out = run(GOOD + "return p.check();")
+    assert out["verdict"] == "ok"
+    assert out["reasons"] == []
+    assert out["sentry"] is False  # no Sentry on the page is no obstacle
+
+
+@needs_node
+def test_requests_sent_before_the_file_was_loaded_count():
+    assert run("const p = makePage(); p.add(IMAGE); p.fill(100); p.load(); return p.check();")["verdict"] == "ok"
+
+
+@needs_node
+def test_a_503_as_entry_300_is_refused():
+    out = run("const p = makePage(); p.load(); p.add(IMAGE); p.fill(298);"
+              "p.add('/records/images/orchestration/?access_token=secret', 503); p.fill(5); return p.check();")
+    assert out["verdict"] == "refused"
+    assert out["refusals"] == [
+        {"status": 503, "url": "https://www.familysearch.org/records/images/orchestration/", "seen": "request"}
+    ]
+
+
+@needs_node
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_a_refused_page_or_other_host_is_refused(status: int):
+    out = run("const p = makePage({ nav: %d }); p.load(); return p.check();" % status)
+    assert (out["verdict"], out["refusals"][0]["status"], out["refusals"][0]["seen"]) == ("refused", status, "page")
+    out = run(GOOD + "p.add('https://images.example.org/tile', %d); return p.check();" % status)
+    assert out["verdict"] == "refused"
+
+
+@needs_node
+def test_a_sentry_breadcrumb_with_an_error_is_refused():
+    out = run(GOOD + "p.crumbs([{ status_code: 200, url: '/a' }, { status_code: 429, url: '/service/tree?sid=secret' }]);"
+              "return p.check();")
+    assert out["verdict"] == "refused"
+    assert out["refusals"] == [{"status": 429, "url": "https://www.familysearch.org/service/tree", "seen": "sentry"}]
+    ok = run(GOOD + "p.crumbs([{ status_code: 200, url: '/a' }]); return p.check();")
+    assert (ok["verdict"], ok["sentry"]) == ("ok", True)
+
+
+@needs_node
+def test_a_refusal_wins_over_an_unknown():
+    out = run("const p = makePage(); p.fill(250); p.load(); p.add('/x', 429); return p.check();")
+    assert out["verdict"] == "refused"
+    assert "prepared-late" in out["reasons"]
+
+
+UNKNOWN = {
+    "own-request-missing": "const p = makePage(); p.load(); p.fill(20); return p.check();",
+    "own-request-not-200": "const p = makePage(); p.load(); p.add(IMAGE, 204); return p.check();",
+    "status-0-on-site": GOOD + "p.add('/service/tree', 0); return p.check();",
+    "no-request-named": GOOD + "return window_check(p);",
+    "page-status-unknown": "const p = makePage({ nav: 0 }); p.load(); p.add(IMAGE); return p.check();",
+    # The browser's default list was full before the file ran, so entries may be gone already.
+    "prepared-late": "const p = makePage(); p.add(IMAGE); p.fill(260); p.load(); return p.check();",
+    "list-full": "const p = makePage(); p.window.performance.setResourceTimingBufferSize = () => {};"
+                 "p.load(); p.add(IMAGE); p.fill(260); return p.check();",
+    "list-cleared": "const p = makePage(); p.fill(5); p.load(); p.window.performance.clearResourceTimings();"
+                    "p.add(IMAGE); p.fill(20); return p.check();",
+    # The page kept its own reference to the clearing function before the file ran.
+    " list-cleared": "const p = makePage(); p.fill(5); const clear = p.window.performance.clearResourceTimings;"
+                     "p.load(); p.add('/x', 503); clear(); p.add(IMAGE); return p.check();",
+    # Nothing was listed yet when the file ran.
+    "list-cleared ": "const p = makePage(); p.load(); p.add('/x', 503); p.window.performance.clearResourceTimings();"
+                     "p.add(IMAGE); return p.check();",
+    "block-text": GOOD + "p.window.document.body.innerText = 'Too many requests'; return p.check();",
+    "page-text-unreadable": GOOD + "p.window.document.body = null; return p.check();",
+    "sentry-unreadable": GOOD + "p.crumbs([{ status_code: 'n/a', url: '/a' }]); return p.check();",
+    # A Sentry whose breadcrumbs are kept somewhere this file doesn't know.
+    "sentry-unreadable ": GOOD + "p.window.__SENTRY__ = { hub: { scopes: [] } }; return p.check();",
+    "page-changed": GOOD + "p.go('/ark:/61903/3:1:TEST-BBBB?i=2'); return p.check();",
+}
+
+
+@needs_node
+@pytest.mark.parametrize("reason", sorted(UNKNOWN))
+def test_what_is_not_proven_is_unknown(reason: str):
+    case = "const window_check = (p) => p.window.fsStatus.check({ waitMs: 0 });" + UNKNOWN[reason]
+    out = run(case)
+    assert (out["verdict"], out["reasons"]) == ("unknown", [reason.strip()])
+
+
+@needs_node
+def test_a_browser_without_response_status_is_unknown():
+    out = run("const p = makePage({ support: false }); p.load(); p.add(IMAGE); return p.check();")
+    assert out["verdict"] == "unknown"
+    assert {"page-status-unknown", "status-0-on-site"} <= set(out["reasons"])
+
+
+@needs_node
+@pytest.mark.parametrize("request_js", ["''", "'/'", "'records'", "[]", "['/a', '']", "'/a?b=1'", "7", "null"])
+def test_a_request_name_that_proves_nothing_is_unknown(request_js: str):
+    out = run(GOOD + "return p.check(%s);" % request_js)
+    assert (out["verdict"], out["reasons"]) == ("unknown", ["no-request-named"])
+
+
+@needs_node
+def test_status_0_on_other_hosts_is_counted_but_does_not_block():
+    out = run(GOOD + "p.fill(126, 'https://images.example.org/tile', 0); return p.check();")
+    assert (out["verdict"], out["otherHostsZero"]) == ("ok", 126)
+
+
+@needs_node
+def test_the_own_request_counts_only_on_the_site_and_in_the_path():
+    for url in ("https://other.example.org/records/images/orchestration/", "/log?u=/records/images/orchestration/",
+                "/log/records/images/orchestration/"):
+        out = run("const p = makePage(); p.load(); p.add(%s); return p.check();" % json.dumps(url))
+        assert out["reasons"] == ["own-request-missing"], url
+
+
+@needs_node
+def test_a_named_request_matches_whole_path_parts():
+    case = "const p = makePage(); p.load(); p.add('%s'); return p.check('/service/one');"
+    assert run(case % "/service/one-extra")["reasons"] == ["own-request-missing"]
+    for path in ("/service/one", "/service/one/", "/service/one/5?x=1"):
+        assert run(case % path)["verdict"] == "ok", path
+
+
+@needs_node
+def test_every_named_request_must_be_there():
+    case = "const p = makePage({ path: '/some/page' }); p.load(); p.add('/service/one'); %s return p.check(['/service/one', '/service/two']);"
+    assert run(case % "")["reasons"] == ["own-request-missing"]
+    assert run(case % "p.add('/service/two');")["verdict"] == "ok"
+
+
+@needs_node
+def test_an_earlier_image_does_not_vouch_for_the_next_one():
+    move = GOOD + "await p.check(); p.tick(50); p.window.fsStatus.prepare(); p.tick(50); p.go('/ark:/61903/3:1:TEST-BBBB?i=2');"
+    assert run(move + "return p.check();")["reasons"] == ["own-request-missing"]
+    assert run(move + "p.add(IMAGE); return p.check();")["verdict"] == "ok"
+    # Without a new prepare() the check can't tell the two images apart.
+    assert run(GOOD + "await p.check(); p.go('/ark:/61903/3:1:TEST-BBBB?i=2'); p.add(IMAGE); return p.check();"
+               )["reasons"] == ["page-changed"]
+    # After a prepared move was checked, a second move needs its own prepare().
+    assert run(move + "p.add(IMAGE); await p.check(); p.go('/ark:/61903/3:1:TEST-CCCC?i=3'); return p.check();"
+               )["reasons"] == ["page-changed"]
+
+
+@needs_node
+def test_the_same_page_can_be_checked_twice():
+    assert run(GOOD + "await p.check(); return p.check();")["verdict"] == "ok"
+
+
+@needs_node
+def test_loading_the_file_twice_keeps_what_the_first_load_saw():
+    # 260 entries are no late prepare when the first load already enlarged the list.
+    out = run("const p = makePage(); p.load(); p.add(IMAGE); p.fill(260); p.load(); return p.check();")
+    assert out["reasons"] == ["own-request-missing"]  # the second load starts a new image
+    out = run("const p = makePage(); p.fill(250); p.load(); p.load(); p.add(IMAGE); return p.check();")
+    assert out["reasons"] == ["prepared-late"]
+
+
+@needs_node
+def test_a_refusal_while_the_check_waits_is_seen():
+    out = run(GOOD + "const c = p.window.fsStatus.check({ request: IMAGE, waitMs: 30 }); p.add('/x', 503); return c;")
+    assert out["verdict"] == "refused"
+
+
+@needs_node
+def test_the_result_holds_no_query_token_page_text_or_person():
+    out = run("const p = makePage({ path: '/tree/person/details/ABCD-123?token=secret', nav: 403 }); p.load();"
+              "p.window.document.body.innerText = 'Jana Testova, too many requests';"
+              "p.add('/service/tree/ABCD-123/Jana%20Testova/eyJhbGciOi.J9?sessionId=secret#frag', 403);"
+              "p.add('/service/persons/jana-testova/abcdefghijklmnop', 403);"
+              "p.add('https://user:secret@www.familysearch.org/x', 403);"
+              "p.crumbs([{ status_code: 403, url: '/service/persons/ABCD-123?cookie=secret' }]);"
+              "return [p.load(), await p.check('/service/persons')];")
+    text = json.dumps(out)
+    for leak in ("secret", "ABCD", "Jana", "Testova", "jana", "testova", "abcdef", "eyJ", "frag", "user:", "?"):
+        assert leak not in text, leak
+    assert "https://www.familysearch.org/service/tree/*/*/*" in text
+
+
+def test_the_check_and_its_note_reach_the_workspace(tmp_path: Path):
+    sync_skills(str(tmp_path), adapters=["global"])
+    synced = tmp_path / ".agents" / "skills" / "genealogy-fs"
+    for name in ("fs-status-check.js", "status-check.md"):
+        assert (synced / name).read_bytes() == (SKILL / name).read_bytes()
+        assert f"skills/genealogy-fs/{name}" in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "`status-check.md`" in (synced / "SKILL.md").read_text(encoding="utf-8")
