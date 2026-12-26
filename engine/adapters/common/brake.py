@@ -1619,7 +1619,7 @@ _USAGE = {
     "status": "status\n  Show the limits, the stopped sites and the live allowances.",
     "unblock": "unblock [site]\n  Lift the stop on one site, or every stop without a site. Only when you know why it "
                "happened.\n  For a mistaken entry whose name looks like an option: unblock -- --help",
-    "stop": "stop <site or address> [reason] [--layer reader|robots|trawl|browser]\n  Record by hand that the archive "
+    "stop": "stop <site or address> [reason] [--layer reader|robots|script|trawl|browser]\n  Record by hand that the archive "
             "refused us (HTTP 403, 429, 503). It stops every process on the machine,\n  for that access layer and the "
             "ones below it (default reader).",
     "book": "book <site or address> <number of views>\n  Book a batch of browser downloads in the shared budget. "
@@ -1668,7 +1668,7 @@ def main(argv):
             if layer not in LAYER_RANK:
                 sys.exit(f"brake: --layer is one of {', '.join(LAYERS)}")
         if not rest:
-            sys.exit("brake.py stop <site or address> [reason] [--layer reader|robots|trawl|browser], "
+            sys.exit("brake.py stop <site or address> [reason] [--layer reader|robots|script|trawl|browser], "
                      "e.g. stop ebadatelna.soapraha.cz \"HTTP 403 in the browser\"")
         site = _cli_site(rest[0])
         if not _site_group(site)[0]:

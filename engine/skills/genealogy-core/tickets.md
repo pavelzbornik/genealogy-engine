@@ -1,5 +1,5 @@
 # Access tickets (`engine access`)
-Browser sources with a budget (FamilySearch, the Arkothèque portals, SOA Třeboň and Matricula) share one queue per source, or per group of sources, across every thread and workspace on the machine. Wait for a ticket before loading a page in the browser.
+FamilySearch, the Arkothèque portals and SOA Třeboň require a granted ticket before any request, even a page load. Matricula requires a ticket for an agent-driven browser and separate consent for each access layer. All threads and workspaces on the machine share the queue for a source or group.
 
 ## Before you assign or start work
 `python -I -X utf8 -m engine access status [<source>]` shows how each source may be read:

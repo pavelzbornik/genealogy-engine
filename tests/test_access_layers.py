@@ -299,6 +299,25 @@ def test_matricula_reader_checks_before_navigation(ws):
     assert _layers(ws, SITE, check="script")[0] == 2
 
 
+def test_matricula_script_cannot_reuse_another_workspace_or_expired_yes(ws, tmp_path, monkeypatch):
+    from engine.adapters.common import brake
+
+    host = "data.matricula-online.eu"
+    other = tmp_path / "other"
+    other.mkdir()
+    _settings(other, layer_consent="ask")
+    assert _layers(ws, host, allow="script", hours=1, reason="yes")[0] == 0
+    monkeypatch.chdir(other)
+    with pytest.raises(brake.Stopped):
+        brake.check_banned(host, "/book/")
+    monkeypatch.chdir(ws)
+    brake.check_banned(host, "/book/")
+    later = brake.time.time() + 3601
+    monkeypatch.setattr(brake.time, "time", lambda: later)
+    with pytest.raises(brake.Stopped):
+        brake.check_banned(host, "/book/")
+
+
 def test_matricula_script_checks_permission_and_stops_before_fetch(ws, monkeypatch):
     from engine.adapters.common import brake
 
