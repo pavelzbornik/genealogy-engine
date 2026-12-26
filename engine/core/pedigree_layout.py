@@ -25,7 +25,7 @@ from .couple_chart import Card, ChartDoesNotFit, chart_strings
 from .couple_layout import EPS, Box, Shape, Sheet, _fonts
 from .descendant_layout import PlateChart, generations_label
 from .wing_layout import _finish, footer_surnames, notes, stack, wing_strings
-from .year_text import fitting_years, short_years
+from .year_text import explains_signs, fitting_years, short_years
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -202,6 +202,7 @@ class _Pedigree:
         return "" if self.compact else short_years(card.years)
 
 
+@explains_signs
 def layout_pedigree(chart: AncestorChart, layout: str = "poster", theme: Optional[str] = None, auto: bool = True,
                     colors: Optional[Dict[int, str]] = None) -> Sheet:
     """Lay the pedigree out at final size. With `auto` it keeps as many of the chart's generations as fit;

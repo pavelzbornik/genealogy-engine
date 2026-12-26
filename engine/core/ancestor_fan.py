@@ -38,7 +38,7 @@ from .descendant_fan import _pack
 from .descendant_layout import PlateChart
 from .publication_privacy import is_restricted, is_withheld
 from .radial import EPS, LabelRow, Wedge, fit_label
-from .year_text import short_years
+from .year_text import explains_signs, narrow_years, short_years
 
 MAX_GENERATIONS = 12
 FAN_LINEAGES = ("accent", "gold", "branch-3", "branch-4", "branch-5", "branch-6", "branch-7", "branch-8")
@@ -252,6 +252,7 @@ class _FanLayout:
             return [[num, (slot.name, "serif", size, "italic", "ink-soft", 0.0)]]
         ref = (f"= {self.fan.prefix}\u00a0{slot.repeat_of}", "sans", det, "regular", "accent", 0.0)
         out: List[List[LabelRow]] = []
+        undated: List[List[LabelRow]] = []
         style = "regular" if slot.kind == "repeat" else "bold"
         for lines in (1, 2, 3):
             wrapped = self.plate.wrap(slot.name, "serif", size, 1e9 if lines == 1 else self._wrap_width(slot, size,
@@ -264,9 +265,13 @@ class _FanLayout:
                                                          if slot.years else [])
             out.append([num] + names + tail)
             if slot.kind != "repeat" and short_years(slot.years) != slot.years:
-                out.append([num] + names + [(short_years(slot.years), "sans", det, "regular", "ink-soft", 0.0)])
+                for rows in ([short_years(slot.years)], narrow_years(slot.years)):
+                    out.append([num] + names + [(row, "sans", det, "regular", "ink-soft", 0.0) for row in rows])
             if slot.kind != "repeat" and slot.years:
-                out.append([num] + names)
+                undated.append([num] + names)
+                if short_years(slot.years) == slot.years:
+                    out.append(undated.pop())
+        out += undated   # a rough year stays while a name in more lines leaves room for its sign
         if slot.kind == "repeat":
             out.append([num, ref])
         return out
@@ -422,6 +427,7 @@ def _notes(fan: AncestorFan, depth: int) -> List[str]:
     return out
 
 
+@explains_signs
 def layout_fan(fan: AncestorFan, layout: str = "poster", theme: Optional[str] = None, auto: bool = True) -> Sheet:
     """Lay the ancestor fan out at final size: as many of its generations as fit at the minimum type size with
     `auto`, else exactly its generations or ChartDoesNotFit."""

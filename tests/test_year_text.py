@@ -14,7 +14,8 @@ if str(ROOT) not in sys.path:
 from engine.core.book_model import strings_for
 from engine.core.couple_chart import _years
 from engine.core.book_model import _person_date
-from engine.core.year_text import fitting_years, life_years, short_years, sign_legend, year_text
+from engine.core.year_text import (fitting_years, life_years, narrow_years, short_years, sign_legend, year_rows,
+                                   year_text)
 
 CASES = json.loads((ROOT / "tests" / "fixtures" / "year_texts.json").read_text(encoding="utf-8"))
 
@@ -64,3 +65,11 @@ def test_the_signs_are_the_same_from_the_text_and_from_the_dates(locale):
     for case in CASES:
         words = life_years(case["birth"], case["death"], locale, "*", "†")
         assert short_years(words) == life_years(case["birth"], case["death"], locale, "*", "†", short=True)
+
+
+def test_rough_years_break_after_the_dash_only_when_the_signs_are_too_wide():
+    words = "asi\u00a01850\u00a0– před\u00a01902"
+    assert year_rows(words, len, 30) == [words] and year_rows(words, len, 11) == ["≈1850–<1902"]
+    assert year_rows(words, len, 10) == narrow_years(words) == ["≈1850–", "<1902"]
+    assert year_rows("1850–1902", len, 5) == narrow_years("1850–1902") == ["1850–1902"] and year_rows("", len, 5) == []
+    assert narrow_years("*\u00a0asi\u00a01850") == ["*\u00a0≈1850"]

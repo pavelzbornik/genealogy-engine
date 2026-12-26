@@ -29,7 +29,7 @@ from .couple_layout import EPS, Box, Line, Page, Sheet, _fonts
 from .descendant_layout import PlateChart, generations_label
 from .descendants import DescendantChart, DNode, build_descendants
 from .publication_privacy import is_restricted, is_withheld
-from .year_text import fitting_years, short_years
+from .year_text import explains_signs, fitting_years, short_years
 
 DEFAULT_UP = 2
 DEFAULT_DOWN = 2
@@ -631,6 +631,7 @@ def _natural(plate: Plate, cards: Sequence[Any], name_pt: float, det: float) -> 
     return max(longest, word, extra) + frame, max(word, extra) + frame
 
 
+@explains_signs
 def layout_hourglass(chart: Hourglass, layout: str = "poster", theme: Optional[str] = None) -> Sheet:
     """Lay the hourglass out at final size: the largest type and widest cards that fit, then fewer descendant
     generations, then fewer ancestor generations. Never below the format's minimum type size."""
