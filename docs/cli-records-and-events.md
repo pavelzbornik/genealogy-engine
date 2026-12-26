@@ -31,9 +31,11 @@ python -I -X utf8 -m engine --root ./my-family-tree extraction eval
 
 `record show` prints the stored JSON, including private family text. Keep its output local.
 
-Pass `record update` an inline JSON object or a file such as `work/patch.json`. Remove `--dry-run` to save the listed changes. You can edit `title`, `summary`, `url`, `scan`, `kind`, `date` (a date string), and `transcription`. Use `null` to clear an optional field. The record ID and volume stay fixed. A volume change lists the files and events that would need to move.
+Pass `record update` an inline JSON object or a file such as `work/patch.json`. Remove `--dry-run` to save the listed changes. You can edit `title`, `summary`, `url`, `scan`, `kind`, `date` (a date string), `transcription`, and `extraction_state`. Use `null` to clear an optional field. The record ID and volume stay fixed. A volume change lists the files and events that would need to move.
 
 A transcription string edits only `orig`. An object such as `{"transcription":{"translation":null,"orig_lang":"fr"}}` removes the translation and sets the language. Omitted fields stay as they were. A changed transcription clears `extraction_verified`. Check the scan again before running `record verify`.
+
+`extraction_state` takes `complete` or `partial`. `complete` prints the warnings `record apply` gives about people, ages and occupations left in the text. `partial` clears `extraction_verified`. The engine sets `cited` and `legacy_backfill` on records nobody has extracted here. `record update` can't set or replace those states. Read the source and use `record apply` instead.
 
 Use `record apply` for a full extraction. It refuses a bundle that omits stored metadata, including review notes, causes of death, and crop details. Copy those fields from `record show` or clear them explicitly. Re-extraction clears verification. Relocating events with an unchanged record keeps it.
 
