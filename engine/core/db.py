@@ -14,7 +14,7 @@ import os
 import re
 import sqlite3
 import unicodedata
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from .ontology import Ontology, load_ontology
@@ -1748,7 +1748,39 @@ def _index_text(con, kind, key, path, title, body):
                 (kind, key, path, title, folded, body if folded != body else None, _fold_search(title)))
 
 
+_VISITOR_COLUMNS = "entity_type, entity_id, title, body, original, title_terms"
+_VISITOR_KINDS = frozenset({"persons", "organizations", "events", "relationships", "records", "volumes", "project",
+                            "story", "research"})
+
+
 def _refresh_visitor_search(con, kinds):
+    """Update the visitors' search index, writing only the rows that differ.
+
+    Indexing the text again is the slow part, and one changed record can hide or show any other row. So the rows are
+    worked out in a plain table and then compared with the index. Log entries stay as `_sync_logs` left them.
+    """
+    if not kinds & _VISITOR_KINDS:
+        return
+    con.execute(f"CREATE TEMP TABLE visitor_new AS SELECT {_VISITOR_COLUMNS} FROM visitor_fts WHERE entity_type <> 'log'")
+    try:
+        con.execute("CREATE INDEX temp.visitor_new_id ON visitor_new(entity_type, entity_id)")
+        _build_visitor_search(con, kinds)
+        missing = Counter(tuple(row) for row in con.execute(f"SELECT {_VISITOR_COLUMNS} FROM visitor_new"))
+        stale = []
+        for rowid, *row in con.execute(
+                f"SELECT rowid, {_VISITOR_COLUMNS} FROM visitor_fts WHERE entity_type <> 'log'"):
+            if missing[tuple(row)] > 0:
+                missing[tuple(row)] -= 1
+            else:
+                stale.append((rowid,))
+        con.executemany("DELETE FROM visitor_fts WHERE rowid = ?", stale)
+        con.executemany("INSERT INTO visitor_fts VALUES (?,?,?,?,?,?)", list(missing.elements()))
+    finally:
+        con.execute("DROP TABLE IF EXISTS temp.visitor_new")
+
+
+def _build_visitor_search(con, kinds):
+    """Bring the plain table `visitor_new` up to date with the changed kinds."""
     # FTS5 rank uses corpus-wide statistics. Keep working text out of the corpus entirely.
     # _sync_logs copies the log entries it writes.
     from .organizations import sensitive_organization_policy
@@ -1761,9 +1793,9 @@ def _refresh_visitor_search(con, kinds):
     hidden_cats = sorted(k for k, v in sens_policy.items() if v != "show")
 
     if kinds & {"persons"}:
-        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'person'")
+        con.execute("DELETE FROM visitor_new WHERE entity_type = 'person'")
         con.execute(
-            "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+            "INSERT INTO visitor_new SELECT entity_type, entity_id, title, body, original, title_terms "
             "FROM search_fts WHERE entity_type = 'person'",
         )
 
@@ -1792,9 +1824,9 @@ def _refresh_visitor_search(con, kinds):
             "f.entity_id IN (" + ",".join("?" for _ in ep_records) + ")"
             if ep_records else "0"
         )
-        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'record'")
+        con.execute("DELETE FROM visitor_new WHERE entity_type = 'record'")
         con.execute(
-            f"""INSERT INTO visitor_fts
+            f"""INSERT INTO visitor_new
                 SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
                 FROM search_fts f
                 WHERE f.entity_type = 'record'
@@ -1828,7 +1860,7 @@ def _refresh_visitor_search(con, kinds):
                   )""",
             hidden_cats + list(ep_records.keys()),
         )
-        # Enrich visitor_fts for visible election_party records (when party is shown, or a participant is deceased).
+        # Enrich the rows of visible election_party records (when party is shown, or a participant is deceased).
         party_hidden = "party" in hidden_cats
         for rid_ep, ep_obj in ep_records.items():
             if party_hidden:
@@ -1845,7 +1877,7 @@ def _refresh_visitor_search(con, kinds):
                 if not has_dead:
                     continue
             row_fts = con.execute(
-                "SELECT title, body, original FROM visitor_fts WHERE entity_type='record' AND entity_id=?",
+                "SELECT title, body, original FROM visitor_new WHERE entity_type='record' AND entity_id=?",
                 (rid_ep,),
             ).fetchone()
             if not row_fts:
@@ -1854,18 +1886,18 @@ def _refresh_visitor_search(con, kinds):
             orig_body = row_fts[2] if row_fts[2] is not None else (row_fts[1] or "")
             new_body = format_election_party_summary(orig_body, ep_obj)
             folded_body = _fold_search(new_body)
-            con.execute("DELETE FROM visitor_fts WHERE entity_type='record' AND entity_id=?", (rid_ep,))
+            con.execute("DELETE FROM visitor_new WHERE entity_type='record' AND entity_id=?", (rid_ep,))
             con.execute(
-                "INSERT INTO visitor_fts VALUES ('record', ?, ?, ?, ?, ?)",
+                "INSERT INTO visitor_new VALUES ('record', ?, ?, ?, ?, ?)",
                 (rid_ep, new_title, folded_body, new_body if folded_body != new_body else None, _fold_search(new_title)),
             )
 
         # Refresh organizations: omit organisations referenced exclusively by hidden living/private roles.
-        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'organization'")
+        con.execute("DELETE FROM visitor_new WHERE entity_type = 'organization'")
         if show_on_web:
             # When living people are shown on web, only hidden sensitive categories hide living members.
             con.execute(
-                f"""INSERT INTO visitor_fts
+                f"""INSERT INTO visitor_new
                     SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
                     FROM search_fts f
                     JOIN organizations o ON o.id = f.entity_id
@@ -1897,7 +1929,7 @@ def _refresh_visitor_search(con, kinds):
         else:
             # When show_on_web is false, omit organisations referenced exclusively by living/private persons or private records.
             con.execute(
-                """INSERT INTO visitor_fts
+                """INSERT INTO visitor_new
                    SELECT f.entity_type, f.entity_id, f.title, f.body, f.original, f.title_terms
                    FROM search_fts f
                    WHERE f.entity_type = 'organization'
@@ -1926,9 +1958,9 @@ def _refresh_visitor_search(con, kinds):
                      )"""
             )
     if kinds & {"story", "organizations", "events", "persons", "relationships", "records", "volumes", "project"}:
-        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'story'")
+        con.execute("DELETE FROM visitor_new WHERE entity_type = 'story'")
         con.execute(
-            "INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+            "INSERT INTO visitor_new SELECT entity_type, entity_id, title, body, original, title_terms "
             "FROM search_fts WHERE entity_type = 'story' AND entity_id NOT IN ('data/novinky.md', 'data/news.md')"
         )
         news_rows = con.execute(
@@ -1938,13 +1970,13 @@ def _refresh_visitor_search(con, kinds):
             hidden_rids = {
                 r[0] for r in con.execute(
                     "SELECT id FROM records WHERE COALESCE(private, 0) = 0 AND id NOT IN "
-                    "(SELECT entity_id FROM visitor_fts WHERE entity_type = 'record')"
+                    "(SELECT entity_id FROM visitor_new WHERE entity_type = 'record')"
                 )
             }
             hidden_org_slugs = set()
             for oid, slug in con.execute(
                 "SELECT id, slug FROM organizations WHERE id NOT IN "
-                "(SELECT entity_id FROM visitor_fts WHERE entity_type = 'organization')"
+                "(SELECT entity_id FROM visitor_new WHERE entity_type = 'organization')"
             ):
                 if oid:
                     hidden_org_slugs.add(oid)
@@ -1992,7 +2024,7 @@ def _refresh_visitor_search(con, kinds):
                 filtered_body = "\n".join(out_lines)
                 folded_body = _fold_search(filtered_body)
                 con.execute(
-                    "INSERT INTO visitor_fts VALUES (?,?,?,?,?,?)",
+                    "INSERT INTO visitor_new VALUES (?,?,?,?,?,?)",
                     (
                         "story",
                         npath,
@@ -2003,7 +2035,7 @@ def _refresh_visitor_search(con, kinds):
                     ),
                 )
     if "research" in kinds:
-        con.execute("DELETE FROM visitor_fts WHERE entity_type = 'research'")
+        con.execute("DELETE FROM visitor_new WHERE entity_type = 'research'")
         # Read the final rows after legacy duplicate IDs have been resolved.
         for key, title, raw in con.execute(
             "SELECT id, public_title, extra_json FROM research_items WHERE public_flag = 1 ORDER BY id"
@@ -2012,7 +2044,7 @@ def _refresh_visitor_search(con, kinds):
             step = extra.get("public_remaining") if isinstance(extra, dict) else None
             body = title + (" " + step if isinstance(step, str) and step.strip() else "")
             folded = _fold_search(body)
-            con.execute("INSERT INTO visitor_fts VALUES ('research', ?, ?, ?, ?, ?)",
+            con.execute("INSERT INTO visitor_new VALUES ('research', ?, ?, ?, ?, ?)",
                         (key, title, folded, body if folded != body else None, _fold_search(title)))
 
 
