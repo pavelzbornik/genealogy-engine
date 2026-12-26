@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 
 from engine.core.book_model import strings_for
 from engine.core.couple_chart import _years
+from engine.core.book_model import _person_date
 from engine.core.year_text import life_years, year_text
 
 CASES = json.loads((ROOT / "tests" / "fixtures" / "year_texts.json").read_text(encoding="utf-8"))
@@ -36,3 +37,15 @@ def test_a_word_never_leaves_its_year_and_other_locales_read_english():
     assert year_text(1850, "approx", None, "fr") == "vers\u00a01850"
     assert year_text(1850, "approx", None, "fr-CA") == "vers\u00a01850"
     assert year_text(1850, "before", None, "de") == "before\u00a01850"
+
+
+@pytest.mark.parametrize("locale,date,precision,text", [
+    ("cs", None, "approx", "asi 1847"), ("cs", "1847-03", "before", "před 3/1847"), ("fr", "1847-03", "after", "après 03/1847"),
+    ("en", "1847-03-05", "exact", "5 Mar 1847"), ("cs", None, "range", "1847/1850"), ("cs", None, "year", "1847")])
+def test_a_books_vital_line_says_how_certain_the_date_is(locale, date, precision, text):
+    person = {"birth_date": date, "birth_year": 1847, "birth_precision": precision, "birth_year_end": 1850}
+    assert _person_date(person, "birth", locale).replace("\u00a0", " ") == text
+
+
+def test_a_book_without_a_date_shows_no_word():
+    assert _person_date({"death_date": None, "death_year": None, "death_precision": "before"}, "death", "cs") == ""

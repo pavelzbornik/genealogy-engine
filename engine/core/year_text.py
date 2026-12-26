@@ -15,6 +15,11 @@ with open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "ontology", "
     _WORDS = json.load(_f)
 
 
+def year_word(precision: Optional[str], locale: Optional[str]) -> str:
+    """"asi", "avant" ... for a rough date, or an empty text."""
+    return _WORDS.get((locale or "en").lower().split("-")[0], _WORDS["en"]).get(precision or "", "")
+
+
 def year_text(year: Optional[int], precision: Optional[str], year_end: Optional[int], locale: Optional[str],
               short: bool = False) -> str:
     """One year. A range is "1850/1855", because "1850–1855" next to a name reads as birth and death.
