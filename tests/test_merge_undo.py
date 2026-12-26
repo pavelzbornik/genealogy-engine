@@ -342,3 +342,14 @@ def test_merge_records_reach_neither_the_database_nor_the_rehearsal(tmp_path):
     _scratch_copy(store.root, db, str(scratch))
     assert (scratch / "data" / "persons").is_dir() and not (scratch / "data" / "merges").exists()
     assert CanonicalStore(str(scratch)).load_project() == store.load_project()
+
+
+def test_undo_a_merge_of_two_different_names(tmp_path):
+    store = _people(tmp_path)
+    _edit(store.person_shard_path("keep"), lambda d: d["keep"].update(given_name="Jan", surname="Moss"))
+    start = _data(tmp_path)
+    merge_id = _merge(tmp_path)["merge_id"]
+    kept = read_json(store.person_shard_path("keep"))["keep"]
+    assert "full_name" not in kept and kept["name_variants"] == [{"name": "Jan Test"}]
+    undo_merge(str(tmp_path), merge_id)
+    assert _data(tmp_path) == start

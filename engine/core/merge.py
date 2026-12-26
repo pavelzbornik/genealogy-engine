@@ -85,6 +85,30 @@ def _fill_fields(target, source, owner_id, role, prefix, conflicts):
                               'kept': target[key], 'dropped': value})
 
 
+def _shown_name(person):
+    return person.get('full_name') or ' '.join(filter(None, (person.get('given_name'), person.get('surname'))))
+
+
+def _name_fields_to_fill(person, other):
+    """The name fields the kept person may take from the other one.
+
+    A person with a name of their own never takes `full_name`, which is the name shown. Next to a stored `full_name`,
+    a missing part is taken only when the parts then spell exactly that name.
+    """
+    own = {key: (person.get(key) or '').strip() for key in ('given_name', 'surname', 'full_name')}
+    if not any(own.values()):
+        return set(own)
+    missing = [key for key in ('given_name', 'surname') if not own[key] and other.get(key)]
+    if not own['full_name']:
+        return set(missing)
+    for fill in (missing, ['surname'], ['given_name']):
+        if fill and set(fill) <= set(missing):
+            parts = [other[key] if key in fill else own[key] for key in ('given_name', 'surname')]
+            if ' '.join(' '.join(parts).split()) == ' '.join(own['full_name'].split()):
+                return set(fill)
+    return set()
+
+
 def _graph_errors(relationships):
     parents, graph = defaultdict(set), defaultdict(set)
     for rel in relationships:
@@ -178,8 +202,9 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
                 conflicts.append(key)
         if conflicts:
             raise ValueError('Conflicting person fields: ' + ', '.join(sorted(conflicts)))
-        other_name = other.get('full_name') or ' '.join(filter(None, (other.get('given_name'), other.get('surname'))))
-        if other_name and other_name != person.get('full_name'):
+        fill_names = _name_fields_to_fill(person, other)
+        other_name = _shown_name(other)
+        if other_name and other_name != _shown_name(person):
             person['name_variants'] = _unique((person.get('name_variants') or []) + [{'name': other_name}])
         notes = _unique([note for note in (person.get('notes'), other.get('notes')) if note])
         if notes:
@@ -193,6 +218,8 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
                                            + (other.get('legacy_ids') or []))
         for key, value in other.items():
             if key in ('id', 'legacy_ids', 'notes'):
+                continue
+            if key in ('given_name', 'surname', 'full_name') and key not in fill_names:
                 continue
             if person.get(key) is None or person.get(key) == '' or (key == 'sex' and person[key] == 'U'):
                 person[key] = copy.deepcopy(value)

@@ -15,7 +15,7 @@ if ROOT not in sys.path:
 import engine.core.merge as merge_module
 from engine.core import write_checks
 from engine.core.calendars import parse_date
-from engine.core.merge import merge_person
+from engine.core.merge import merge_person, rename_person
 from engine.core.storage import CanonicalStore, append_jsonl, read_json, read_jsonl, write_json_atomic
 from engine.core.db import default_db_path
 
@@ -388,3 +388,69 @@ def test_merge_refuses_invalid_graph(tmp_path, persons, relationships):
     assert result.returncode != 0
     assert 'invalid choice' not in result.stderr
     assert before == {str(p): p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
+
+
+def _named(root, keep, drop):
+    """keep and drop with these name fields and nothing else."""
+    store = make_workspace(root, {'keep': 'M', 'drop': 'M'})
+    for pid, names in (('keep', keep), ('drop', drop)):
+        path = store.person_shard_path(pid)
+        people = read_json(path)
+        people[pid].update(names)
+        write_json_atomic(path, people)
+    return store
+
+
+def _merged_names(root, store):
+    merge_person(str(root), 'keep', 'drop')
+    person = read_json(store.person_shard_path('keep'))['keep']
+    db = sqlite3.connect(default_db_path(str(root)))
+    shown = db.execute("SELECT full_name FROM persons WHERE id = 'keep'").fetchone()[0]
+    db.close()
+    return person, shown
+
+
+OTHER = {'given_name': 'B.', 'surname': 'Orle', 'full_name': 'B. Orle'}
+
+
+@pytest.mark.parametrize('keep,shown', [
+    ({'given_name': 'B.', 'surname': 'Moss'}, 'B. Moss'),
+    ({'given_name': 'B.', 'surname': 'Moss', 'full_name': ''}, 'B. Moss'),
+    ({'surname': 'Moss'}, 'B. Moss'),
+    ({'given_name': 'Bert'}, 'Bert Orle'),
+])
+def test_merge_never_takes_the_other_display_name_over_an_own_name(tmp_path, keep, shown):
+    store = _named(tmp_path, keep, OTHER)
+    person, name = _merged_names(tmp_path, store)
+    assert name == shown and not person.get('full_name')
+    assert person['name_variants'] == [{'name': 'B. Orle'}]
+
+
+def test_merge_gives_a_nameless_person_the_whole_name_of_the_other(tmp_path):
+    store = _named(tmp_path, {'surname': ''}, OTHER)
+    person, name = _merged_names(tmp_path, store)
+    assert name == 'B. Orle' and {k: person[k] for k in OTHER} == OTHER
+
+
+@pytest.mark.parametrize('keep,expected', [
+    ({'full_name': 'B. Orle'}, {'given_name': 'B.', 'surname': 'Orle'}),
+    ({'full_name': 'B. Orle', 'given_name': 'B.'}, {'given_name': 'B.', 'surname': 'Orle'}),
+    ({'full_name': 'Orle'}, {'surname': 'Orle'}),
+    ({'full_name': 'Orle', 'surname': 'Orle'}, {'surname': 'Orle'}),
+    ({'full_name': 'B. Moss'}, {}),
+    ({'full_name': 'Bert Orle'}, {}),
+    ({'full_name': 'Father B. Orle'}, {}),
+])
+def test_merge_fills_name_parts_only_when_they_spell_the_kept_full_name(tmp_path, keep, expected):
+    store = _named(tmp_path, keep, OTHER)
+    person, name = _merged_names(tmp_path, store)
+    assert name == keep['full_name'] == person['full_name']
+    assert {k: person[k] for k in ('given_name', 'surname') if person.get(k)} == expected
+
+
+def test_rename_keeps_a_name_without_full_name(tmp_path):
+    store = _named(tmp_path, {}, {'given_name': 'B.', 'surname': 'Orle'})
+    rename_person(str(tmp_path), 'drop', 'renamed')
+    person = read_json(store.person_shard_path('renamed'))['renamed']
+    assert (person['given_name'], person['surname']) == ('B.', 'Orle')
+    assert 'full_name' not in person and 'name_variants' not in person
