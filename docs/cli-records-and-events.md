@@ -39,6 +39,21 @@ A transcription string edits only `orig`. An object such as `{"transcription":{"
 
 Use `record apply` for a full extraction. It refuses a bundle that omits stored metadata, including review notes, causes of death, and crop details. Copy those fields from `record show` or clear them explicitly. Re-extraction clears verification. Relocating events with an unchanged record keeps it.
 
+### Dates as text
+
+`record apply`, `record update`, `person correct-event` and `event update` read a date text such as `1716`, `4. 1716`, `May 1716`, `5 May 1716` or `1716-05-05`. A word in front keeps the uncertainty:
+
+| Meaning | English | Czech | French | German |
+| --- | --- | --- | --- | --- |
+| about | about, around, circa, ca., perhaps | asi, kolem, okolo, možná | vers, environ, peut-être | um, etwa, gegen, vielleicht |
+| before | before, until | před, do | avant, jusqu'en | vor, bis |
+| after | after, since | po, od | après, depuis | nach, seit |
+| between | between ... and | mezi ... a | entre ... et | zwischen ... und |
+
+Accents and full stops don't matter. These commands refuse a text with a word they don't know and name the word. Imports keep such a date with its original text and the precision `approx`. `date <text>` shows how a text is read. An object such as `{"year": 1716, "precision": "approx", "orig_text": "..."}` keeps any original wording in `record apply` and `person correct-event`.
+
+Put the date in `date`. When a bundle has `year`, `month`, `day`, `year_end`, `precision`, `iso` or `date_iso` next to an empty `date`, `record apply` moves them into it, or refuses them when they make no clear date or contradict `date`. `check` reports stored events and records of this kind as `date_outside_date_field`. Setting their `date` removes the misplaced fields.
+
 ### Register pages kept as text
 
 A record of kind `page_text` holds one whole register page as text when its entries are about strangers. It needs `scan`, `summary` and a transcription, and refuses events, persons and relationships. House numbers in its text need no address. The site shows it as "Page text" with its volume, and `report volume --scan` lists it as already read. [`page-text.md`](../engine/skills/genealogy-core/page-text.md) has an example.

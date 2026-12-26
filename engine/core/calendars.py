@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime
 import re
 import unicodedata
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # Exact historical start dates (1 Vendemiaire) for Republican Years I..XIV
 REPUBLICAN_YEAR_START: Dict[int, datetime.date] = {
@@ -117,31 +117,77 @@ _REP_RE = re.compile(
 _ISO_RE = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")
 _DMY_NUM_RE = re.compile(r"^(\d{1,2})\.\s*(?:\(\?\)\s*)?(\d{1,2})\.\s*(?:\(\?\)\s*)?(\d{4})\b")
 _MY_NUM_RE = re.compile(r"^(\d{1,2})[/.]\s*(\d{4})\b")
-_DMY_WORD_RE = re.compile(r"^(\d{1,2})\.?\s+([a-z]+)\.?\s+(\d{4})\b")
+_DMY_WORD_RE = re.compile(r"^(\d{1,2})(?:\.|er|st|nd|rd|th|ten|te)?\s+(?:of\s+|de\s+)?([a-z]+)\.?\s+(\d{4})\b")
 _MY_WORD_RE = re.compile(r"^([a-z]+)\.?\s+(\d{4})\b")
-_BET_RE = re.compile(r"^(?:bet|mezi|entre|from)\s+.*?(\d{4})\s+(?:and|a|et|to|-|–)\s+.*?(\d{4})\b", re.I)
-_RANGE_RE = re.compile(r"^(\d{4})\s*[–-]\s*(\d{4})\b")
+_BET_RE = re.compile(r"^(?:bet|between|mezi|entre|zwischen|from|od|de|von)\b\.?\s+.*?(\d{4})"
+                     r"(?:\s+(?:and|a|et|und|to|do|bis)\s+|\s*-\s*).*?(\d{4})\b", re.I)
+_RANGE_RE = re.compile(r"^(\d{4})\s*-\s*(\d{4})\b")
 _YEAR_RE = re.compile(r"\b(1[4-9]\d{2}|20\d{2})\b")
 
 
-def parse_date(text: Optional[str]) -> Dict[str, Any]:
-    """Parse free-form historical date into canonical structured date dict.
+# Words in front of a date, folded: Czech, French, English, German and GEDCOM.
+_DATE_WORDS: Dict[str, str] = {word: precision for precision, words in {
+    "approx": "abt about approx approximately around c ca cca circa cirka zirka cal calculated est estimated int "
+              "perhaps maybe possibly probably "
+              "asi kol kolem okolo priblizne zhruba mozna snad pravdepodobne "
+              "alentours autour env environ environs vers peut-etre probablement "
+              "etwa gegen um ungefahr vielleicht vermutlich wahrscheinlich",
+    "before": "bef before prior until till to pred do av avant jusque jusqu vor bis",
+    "after": "aft after since from po od ap apres depuis nach seit",
+}.items() for word in words.split()}
+# Words that say nothing about precision: "v roce 1716", "en l'an 1716", "im Jahre 1716".
+_DATE_FILLERS = frozenset("in on of the year v ve dne r rok roce roku rokem lety letech en le la l an annee du de d aux "
+                          "im am den dem der jahr jahre anno".split())
+_RANGE_WORDS = frozenset("bet between mezi entre zwischen von and a et und".split())
+_LEAD_WORD_RE = re.compile(r"(peut-etre|[^\W\d_]+)(?:\.\s*|\s+|'|(?=\d))")
+# Letters that belong to the number in front of them ("1er", "2nd", "5ten") are no words.
+_WORD_RE = re.compile(r"(?<=\d)(?:er|e|st|nd|rd|th|ten|te)\b|(peut-etre|[^\W\d_]+)")
 
-    Returns dict with keys:
-      iso, year, month, day, precision, orig_calendar, orig_text, year_end (for ranges)
-    """
+
+def _fold_date(text: str) -> str:
+    """Folded text that keeps letters outside ASCII, so a word in another script still counts as a word."""
+    text = re.sub(r"[≈~±]", " ca ", text).replace("’", "'")
+    text = re.sub(r"[‐‑‒–—−]", "-", text)
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if c.isascii() or c.isalpha()).lower()
+
+
+def _read_date(text: Optional[str]) -> Tuple[Dict[str, Any], List[str]]:
+    """The date in a text as far as it can be read, and the folded words that were not understood."""
     raw = (text or "").strip()
     empty: Dict[str, Any] = {
         "iso": None, "year": None, "month": None, "day": None,
         "precision": "unknown", "orig_calendar": "gregorian", "orig_text": raw,
     }
     if not raw:
-        return empty
+        return empty, []
 
-    folded = fold_ascii(raw)
+    folded = _fold_date(raw).lstrip(" ([")
 
-    # 1. French Republican calendar (e.g. "14 Nivose An VII", "9 thermidor an II")
-    m = _REP_RE.match(folded)
+    # Qualifiers and fillers in front of the date. A second bound ("after before") is not understood.
+    body, bound, about = folded, None, False
+    while True:
+        m = _LEAD_WORD_RE.match(body)
+        meaning = _DATE_WORDS.get(m.group(1)) if m else None
+        if not m or (meaning is None and m.group(1) not in _DATE_FILLERS):
+            break
+        if meaning == "approx":
+            about = True
+        elif meaning:
+            if bound not in (None, meaning):
+                break
+            bound = meaning
+        body = body[m.end():].strip()
+
+    between = _BET_RE.match(folded)
+    known = set(MONTH_NAMES) | {"of", "de"} | {w for w, meaning in _DATE_WORDS.items() if meaning == "approx"}
+    if between:
+        known |= set(_DATE_WORDS) | _DATE_FILLERS | _RANGE_WORDS
+    words = [m.group(1) for m in _WORD_RE.finditer(folded if between else body) if m.group(1)]
+    about = about or any(_DATE_WORDS.get(w) == "approx" for w in words)
+    qualifier = bound or ("approx" if about else None)
+
+    # French Republican calendar (e.g. "14 Nivose An VII", "9 thermidor an II")
+    m = _REP_RE.match(body)
     if m:
         day_n = int(m.group(1))
         mon_name = m.group(2).lower()
@@ -155,34 +201,48 @@ def parse_date(text: Optional[str]) -> Dict[str, Any]:
                 "year": g.year,
                 "month": g.month,
                 "day": g.day,
-                "precision": "exact",
+                "precision": qualifier or "exact",
                 "orig_calendar": "republican",
                 "orig_text": raw,
-            }
+            }, []
 
-    # Detect qualifier prefixes
-    qualifier = None
-    body = folded
-    for pref, qual in (
-        ("abt ", "approx"), ("est ", "approx"), ("cal ", "approx"), ("asi ", "approx"),
-        ("kolem ", "approx"), ("okolo ", "approx"), ("cca ", "approx"), ("vers ", "approx"), ("env ", "approx"),
-        ("bef ", "before"), ("pred ", "before"), ("avant ", "before"), ("av ", "before"),
-        ("aft ", "after"), ("po ", "after"), ("apres ", "after"), ("ap ", "after"),
-        # GEDCOM period bounds: a lone "TO y" / "FROM y" only limits the date from one side
-        ("to ", "before"), ("from ", "after"),
-    ):
-        if body.startswith(pref):
-            qualifier = qual
-            body = body[len(pref):].strip()
-            break
-    if body.startswith("≈"):
-        qualifier = "approx"
-        body = body[1:].strip()
+    return _read_gregorian(raw, body, between, qualifier) or empty, [w for w in words if w not in known]
 
+
+def parse_date(text: Optional[str]) -> Dict[str, Any]:
+    """Parse free-form historical date into canonical structured date dict.
+
+    Returns dict with keys:
+      iso, year, month, day, precision, orig_calendar, orig_text, year_end (for ranges)
+
+    A text with a word that is not understood never gives a firm date: its precision is "approx".
+    Commands that store what a user typed refuse such a text instead (`date_text_error`).
+    """
+    date, unknown = _read_date(text)
+    if unknown and date["precision"] in ("exact", "month", "year"):
+        date["precision"] = "approx"
+    return date
+
+
+def date_text_error(text: str) -> Optional[str]:
+    """Why a date text can't be stored: it has words that are not understood. None when it can."""
+    unknown = _read_date(text)[1]
+    if not unknown:
+        return None
+    named = [w for w in re.findall(r"[^\W\d_]+", unicodedata.normalize("NFC", text)) if _fold_date(w) in unknown]
+    return (f"Unrecognized date \"{text}\". The engine doesn't know "
+            + ", ".join(f'"{w}"' for w in dict.fromkeys(named or unknown))
+            + ". Write 1716, 4. 1716, May 1716, 5 May 1716 or 1716-05-05. In front of it you can put about, before, after, "
+              "between ... and; asi, před, po, mezi ... a; vers, avant, après, entre ... et; "
+              "um, vor, nach, zwischen ... und. Leave the date out when it is not known.")
+
+
+def _read_gregorian(raw: str, body: str, between: Optional["re.Match[str]"],
+                    qualifier: Optional[str]) -> Optional[Dict[str, Any]]:
     uncertain = "?" in raw
 
     # Range ("BET 1620 AND 1630", "1620-1630")
-    m = _BET_RE.match(folded) or _RANGE_RE.match(body)
+    m = between or _RANGE_RE.match(body)
     if m:
         y1, y2 = int(m.group(1)), int(m.group(2))
         return {
@@ -265,7 +325,7 @@ def parse_date(text: Optional[str]) -> Dict[str, Any]:
             "precision": prec, "orig_calendar": "gregorian", "orig_text": raw,
         }
 
-    return empty
+    return None
 
 
 def to_ordinal_date(date_obj: Optional[Dict[str, Any]]) -> Optional[datetime.date]:
@@ -313,7 +373,7 @@ def baptism_date_from_birth_pair(date_iso: Optional[str], date_text: str = "", t
         return None
     for part in re.split(r"[;,]", fold_ascii(date_text or "")):
         if _BAPTISED_RE.search(part):
-            parsed = parse_date(re.sub(r"\(.*?\)", "", part).strip())
+            parsed, _ = _read_date(re.sub(r"\(.*?\)", "", part).strip())
             iso = parsed.get("iso")
             if parsed.get("precision") == "exact" and iso and iso != first.isoformat():
                 try:

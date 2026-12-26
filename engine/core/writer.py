@@ -18,7 +18,7 @@ import unicodedata
 import uuid
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-from .calendars import fold_ascii, parse_date, to_ordinal_date
+from .calendars import date_text_error, fold_ascii, parse_date, to_ordinal_date
 from .consistency import new_form_warnings, recorded_error
 from .db import connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
@@ -426,7 +426,12 @@ def _normalize_transcription(tr: Any) -> Any:
 
 
 def validate_date_dict(raw: Any, label: str) -> List[Dict[str, Any]]:
-    """Reject unknown keys in a structured date object (e.g. `raw` instead of `iso` / `orig_text`)."""
+    """Reject unknown words in a date text and unknown keys in a structured date object (e.g. `raw` instead of `iso` /
+    `orig_text`)."""
+    if isinstance(raw, str):
+        message = date_text_error(raw)
+        return [{"severity": "hard", "code": "unknown_date_word", "message": f"{label[:1].upper()}{label[1:]}: {message}"}
+                ] if message else []
     if not isinstance(raw, dict):
         return []
     allowed = sorted(ALLOWED_DATE_KEYS)
@@ -456,6 +461,104 @@ def _normalize_date_field(raw: Any) -> Dict[str, Any]:
     if isinstance(raw, str):
         return parse_date(raw)
     return parse_date("")
+
+
+# Date fields that some bundles put next to `date` instead of in it, where the engine doesn't see them.
+OUTSIDE_DATE_KEYS = ("iso", "date_iso", "year", "year_end", "month", "day", "precision")
+_OUTSIDE_PRECISIONS = {"about": "approx", "approx": "approx", "circa": "approx", "ca": "approx", "before": "before",
+                       "after": "after", "range": "range", "exact": None, "year": None, "month": None}
+
+
+def outside_date_fields(entry: Dict[str, Any]) -> Dict[str, Any]:
+    """The date fields an event or record has next to its `date`."""
+    return {key: entry[key] for key in OUTSIDE_DATE_KEYS if entry.get(key) is not None}
+
+
+def _move_outside_date(entry: Dict[str, Any], label: str) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Move date fields written next to `date` into it. An error when they contradict it or make no clear date."""
+    fields = outside_date_fields(entry)
+    raw = entry.get("date")
+    if not fields or not isinstance(raw, (dict, str, type(None))):
+        return entry, []
+
+    def error(why: str) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+        shown = ", ".join(f"{key}={value!r}" for key, value in fields.items())
+        return entry, [{"severity": "hard", "code": "date_outside_date_field",
+                        "message": f"{label[:1].upper()}{label[1:]} has {shown} next to `date`, and {why}. "
+                                   "Put the whole date in `date`, for example \"about 1716\"."}]
+
+    date = _normalize_date_field(raw)
+    if date.get("year") is not None or date.get("iso"):
+        clash = [key for key, value in fields.items() if date.get("iso" if key == "date_iso" else key) != value
+                 and not (key == "precision" and value in _OUTSIDE_PRECISIONS and _OUTSIDE_PRECISIONS[value] is None
+                          and date.get(key) in ("exact", "month", "year"))]
+        return error(f"`date` says otherwise about {', '.join(clash)}") if clash else (entry, [])
+    parts = re.match(r"(\d{4})(?:-(\d\d)(?:-(\d\d))?)?$", str(fields.get("date_iso", fields.get("iso", ""))))
+    from_iso = {key: int(n) for key, n in zip(("year", "month", "day"), parts.groups()) if n} if parts else {}
+    year, month, day = (fields.get(key, from_iso.get(key)) for key in ("year", "month", "day"))
+    end = fields.get("year_end")
+    precision = fields.get("precision", "year")
+    if any(type(n) is not int for n in (year, month, day, end) if n is not None) or year is None:
+        return error("they make no clear date")
+    if not isinstance(precision, str) or precision not in _OUTSIDE_PRECISIONS or (day is not None and month is None):
+        return error("they make no clear date")
+    precision = _OUTSIDE_PRECISIONS[precision]
+    if (precision == "range") != (end is not None) or (end is not None and end < year):
+        return error("they make no clear date")
+    try:
+        datetime.date(year, 1 if month is None else month, 1 if day is None else day)
+    except ValueError:
+        return error("they make no valid date")
+    iso = "-".join([f"{year:04d}"] + [f"{n:02d}" for n in (month, day) if n is not None])
+    if any(fields.get(key, iso) != iso for key in ("iso", "date_iso")):
+        return error("they contradict each other")
+    moved = {key: value for key, value in entry.items() if key not in OUTSIDE_DATE_KEYS}
+    moved["date"] = dict(
+        date, iso=iso,
+        year=year, month=month, day=day, precision=precision or ("exact" if day else "month" if month else "year"),
+        **({"year_end": end} if end is not None else {}))
+    return moved, []
+
+
+def outside_date_findings(store: CanonicalStore) -> List[Dict[str, Any]]:
+    """`check` finding for stored events and records whose year is next to an empty `date`. Soft, so existing data
+    does not fail."""
+    found: Dict[str, List[str]] = {}
+    for kind, pattern in (("event", ("events", "*")), ("record", ("records",))):
+        ids = [eid for path in glob.glob(os.path.join(store.data_dir, *pattern, "*.json"))
+               for eid, entry in (read_json(path, {}) or {}).items()
+               if outside_date_fields(entry).keys() & {"iso", "date_iso", "year"}
+               and not ((entry.get("date") or {}).get("year") or (entry.get("date") or {}).get("iso"))]
+        if ids:
+            found[kind] = sorted(set(ids))
+    if not found:
+        return []
+    ids = [eid for group in found.values() for eid in group]
+    counts = " and ".join(f"{len(group)} {kind}{'s' if len(group) > 1 else ''}" for kind, group in found.items())
+    return [{"severity": "soft", "rule_id": "date_outside_date_field", "entity_ids": ids,
+             "message": f"Year next to an empty `date`, so the engine sees no date: {counts} "
+                        f"({', '.join(ids[:10])}{', ...' if len(ids) > 10 else ''}). Set the date with "
+                        "`person correct-event` or `record update`. `check --json` lists every ID.",
+             "explanation_chain": []}]
+
+
+def _move_outside_dates(bundle: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """The bundle with every misplaced date moved into `date`."""
+    errors: List[Dict[str, Any]] = []
+
+    def move(entry: Any, kind: str) -> Any:
+        if not isinstance(entry, dict):
+            return entry
+        moved, found = _move_outside_date(entry, f"{kind} '{entry.get('id')}'")
+        errors.extend(found)
+        return moved
+
+    out = dict(bundle)
+    if "record" in bundle:
+        out["record"] = move(bundle["record"], "record")
+    if isinstance(bundle.get("events"), list):
+        out["events"] = [move(ev, "event") for ev in bundle["events"]]
+    return out, errors
 
 
 def _detect_unresolved_address(bundle: Dict[str, Any], ont: Ontology, places: Dict[str, Any]) -> List[str]:
@@ -576,6 +679,9 @@ def validate_record_bundle(
                                   "place, status, conflict_note or detail of one existing event, use "
                                   "`person correct-event <person_id> <event_id> changes.json` instead."})
         raise ValidationError(errors)
+    bundle, misplaced = _move_outside_dates(bundle)
+    errors.extend(misplaced)
+    rec = bundle["record"]
     if "transcription" in rec:
         raw_tr = rec.get("transcription")
         if raw_tr is not None and not isinstance(raw_tr, (dict, str)):
@@ -618,6 +724,8 @@ def validate_record_bundle(
         incoming.setdefault("extraction_state", "complete")
     if stored.get("date") == _normalize_date_field(None):
         incoming.setdefault("date", stored["date"])
+    if _normalize_date_field(rec.get("date")).get("year") is not None:   # the bundle's date replaces a misplaced one
+        stored = {key: value for key, value in stored.items() if key not in OUTSIDE_DATE_KEYS}
     dropped = list(_omitted_fields(stored, incoming))
     if dropped:
         errors.append({"severity": "hard", "code": "record_fields_dropped",
@@ -1088,6 +1196,7 @@ def apply_record_bundle(
                     "message": "Relocation requires one complete bundle entry for each event ID.",
                 }])
         validate_record_bundle(store, bundle, db_path=target_db, allow_homonym=allow_homonym)
+        bundle, _ = _move_outside_dates(bundle)
 
         rec = dict(bundle["record"])
         rec["date"] = _normalize_date_field(rec.get("date"))
