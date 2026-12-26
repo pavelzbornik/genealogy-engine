@@ -325,6 +325,48 @@ test('an id that holds the restricted year of birth is replaced everywhere, and 
   assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 'data/j.md'").get().body, file), 'Jon and again');
 });
 
+test('the branch of someone whose id holds a restricted year keeps working under a new address', (t) => {
+  const drawing = (own) => ({ box: [0, 0, 9, 9], center: [1, 1], dots: [[own, 1, 2, 1, 'b-quill-jon-1947']], curves: [], rings: [], names: [] });
+  const file = makeDb(t, `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}'),('quill_jon_1947-son','Jon Son','{}'); INSERT INTO person_computed(person_id,is_living) VALUES ('quill_jon_1947',0);
+    UPDATE derived_branches SET root_person_id='quill_jon_1947', slug='b-quill-jon-1947', auto_slug='b-quill-jon-1947', name='Jon' WHERE slug='b-zork'; INSERT INTO derived_branch_members(line_slug,person_id,part,branch_slug) VALUES ('l','quill_jon_1947','side','b-quill-jon-1947');
+    UPDATE branch_drawings SET data_json='${JSON.stringify({ wide: drawing('quill_jon_1947'), narrow: null, trees: [], clusters: [], groups: [{ key: 'b-quill-jon-1947', color: '#111', people: 1, branches: ['b-quill-jon-1947'] }], families: [{ key: 'b-quill-jon-1947', color: '#111', people: 1 }] })}';
+    UPDATE stories SET body='[his branch](/rod/l/b-quill-jon-1947/)'`);
+  const now = dump(file);
+  assert.doesNotMatch(JSON.stringify([now.derived_branches, now.derived_branch_members, now.branch_drawings]), /1947/);
+  assert.doesNotMatch(withDb((db) => db.prepare('SELECT body FROM stories').get().body, file), /1947/);
+  const slug = now.derived_branches.find((b) => b.name === 'Jon').slug;
+  assert.ok(JSON.stringify(now.branch_drawings).includes(slug), 'the drawing and the branch agree');
+  assert.doesNotMatch(plain(CALLS.branchTree.branchTree(file)), /1947/);
+  assert.ok(now.persons.some((p) => p.id === 'quill_jon_1947-son'), 'a longer id is another person');
+});
+
+test('the finished map of an older branch goes when a marked person belongs to the branch', (t) => {
+  const map = { points: [{ year: 1947, name: 'Town', lat: 50, lon: 14, label: 'Zork Quill (birth)' }], summary: 'From Town' };
+  const of = (mark, members) => JSON.parse(dump(makeDb(t, `UPDATE persons SET ${mark} WHERE id='zork'; UPDATE branches SET extra_json='${JSON.stringify({ map, member_slugs: members })}'`)).branches[0].extra_json).map;
+  assert.equal(of("privacy='restricted'", ['carl']), undefined, 'named in the map');
+  assert.equal(of(`extra_json='{"restricted_events":["birth"]}'`, ['carl']), undefined, 'named with a restricted birth');
+  map.points[0].label = '';
+  assert.equal(of("privacy='restricted'", ['zork-quill']), undefined, 'a member');
+  assert.deepEqual(of("privacy='restricted'", ['carl']), map, 'of others');
+});
+
+test('time windows that come from a restricted marriage are gone for both', (t) => {
+  const now = dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["marriage"]}' WHERE id='zork'; UPDATE person_computed SET birth_year=NULL, est_birth_min=1900, est_birth_max=1956 WHERE person_id IN ('zork','I2')`)).person_computed;
+  for (const id of ['zork', 'I2']) assert.deepEqual([now.find((r) => r.person_id === id).est_birth_min, now.find((r) => r.person_id === id).est_birth_max], [null, null], id);
+});
+
+test('small remains: stored address, undated restricted death, namesakes in old trees', (t) => {
+  const stored = dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["birth"]}', slug='zork-quill-1947' WHERE id='zork'; UPDATE person_computed SET profile_url='/osoba/zork-quill-1947/' WHERE person_id='zork'`));
+  assert.doesNotMatch(JSON.stringify(stored.person_computed), /1947/);
+  const undated = (living) => dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["death"]}' WHERE id='zork'; UPDATE person_computed SET is_living=0, birth_year=NULL, est_birth_max=NULL WHERE person_id='zork'; UPDATE person_computed SET is_living=${living} WHERE person_id='I1'`)).person_computed.find((r) => r.person_id === 'zork').is_living;
+  assert.deepEqual([undated(1), undated(0)], [1, 0], 'with and without a living child');
+  const tree = [{ id: '@N1@', name: 'Zork Quill', slug: 'zork-quill-1820', href: '/osoba/zork-quill-1820/', years: '1820', spouses: [], children: [{ name: 'Zork Quill', slug: 'zork-quill-1947', href: '', years: '1947', spouses: [], children: [] }] }];
+  const old = JSON.parse(dump(makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; INSERT INTO persons(id,slug,full_name) VALUES ('N1','zork-quill-1820','Zork Quill'); UPDATE branches SET extra_json='${JSON.stringify({ tree })}'`)).branches[0].extra_json).tree;
+  assert.deepEqual([old[0].name, old[0].children[0].name], ['Zork Quill', 'Private person']);
+  const kept = JSON.stringify(dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["birth"]}' WHERE id='zork'; UPDATE branches SET extra_json='${JSON.stringify({ tree: tree[0].children })}'`)).branches);
+  assert.doesNotMatch(kept, /1947/);
+});
+
 test('a link to the branch of the person goes, and lineage pages do not link to them', (t) => {
   const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='zork'; UPDATE stories SET body='[his branch](/rod/l/b-zork/) and [the line](/rod/l/)'");
   assert.equal(withDb((db) => db.prepare('SELECT body FROM stories').get().body, file), 'his branch and [the line](/rod/l/)');
