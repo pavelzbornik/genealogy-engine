@@ -1,6 +1,6 @@
 # Status check for FamilySearch pages
 
-`fs-status-check.js`, beside this file, tells whether FamilySearch answered a page you loaded in the browser without a refusal. Use it after every page you load yourself, image pages and others. Don't write your own check: an empty error list proves nothing. The file only reads what the browser already recorded and sends no request. You still need a ticket for the page (genealogy-core `tickets.md`).
+`fs-status-check.js`, beside this file, tells whether FamilySearch answered a page you loaded in the browser without a refusal. Use it after every page you load yourself, image pages and others. Don't write your own check: an empty error list proves nothing. The file reads what the browser already recorded and sends no request. You still need a ticket for the page (genealogy-core `tickets.md`).
 
 ## Use
 1. Load the page. Right after the load, evaluate the whole content of `fs-status-check.js` in the tab. Every new document needs this again, also after a sign-in, a redirect or a reload. The browser keeps 250 requests by default and one image page makes about 248, so a late start misses entries.
@@ -10,7 +10,7 @@
    ```
 3. On an image page, also look at a snapshot and confirm that the image is visible. Requests to other hosts always read status 0, so a refusal from the image host can't show in the list. `ok` without a visible image is not enough.
 
-`request` is the path, or a list of paths, of the requests on `www.familysearch.org` that must be there with status 200. The path above is the one for an image page. For other pages, name a request you have seen that page make for the content you need. None is documented here, because only an image page was tested. Don't guess: without a name the verdict is `unknown`.
+`request` is the path, or a list of paths, of the requests on `www.familysearch.org` that must be there with status 200. A path counts from its start and in whole parts: `/a/b` matches `/a/b/5` but not `/a/bc`. The path above is the one for an image page. For other pages, name a request you have seen that page make for the content you need. None is documented here, because only an image page was tested. Don't guess: without a name the verdict is `unknown`.
 
 If `fsStatus` is not defined, the document is new. Its state is unknown: evaluate the file and check again.
 
@@ -33,9 +33,9 @@ If `fsStatus` is not defined, the document is new. Its state is unknown: evaluat
 | `list-cleared` | something emptied the list after the file ran |
 | `page-changed` | the tab went to another image or page without `prepare()` |
 | `block-text` | the page text reads like a block or a CAPTCHA page. Look at the snapshot |
-| `page-text-unreadable`, `sentry-unreadable` | the page text or the site's own error log could not be read |
+| `page-text-unreadable`, `sentry-unreadable` | the page text could not be read, or the page has a Sentry error log whose entries this file can't find |
 
-URLs come back without query strings, and `*` replaces every path part that is not a plain word, because it could be a person ID, a name or a token. The result holds no page text.
+URLs come back without query strings, and `*` replaces every path part except a few known words such as `records`, because it could be a person ID, a name or a token. The result holds no page text.
 
 ## From image to image inside a page
 Load each image as a new page. The in-page way is not tested on the real site. For a test, evaluate `fsStatus.prepare()` right before you move to the next image, then check as above. Only requests after `prepare()` count as the next image's own. An earlier refusal in the same document stays `refused`.

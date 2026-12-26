@@ -113,10 +113,10 @@ def test_a_refused_page_or_other_host_is_refused(status: int):
 
 @needs_node
 def test_a_sentry_breadcrumb_with_an_error_is_refused():
-    out = run(GOOD + "p.crumbs([{ status_code: 200, url: '/a' }, { status_code: 429, url: '/service/x?sid=secret' }]);"
+    out = run(GOOD + "p.crumbs([{ status_code: 200, url: '/a' }, { status_code: 429, url: '/service/tree?sid=secret' }]);"
               "return p.check();")
     assert out["verdict"] == "refused"
-    assert out["refusals"] == [{"status": 429, "url": "https://www.familysearch.org/service/x", "seen": "sentry"}]
+    assert out["refusals"] == [{"status": 429, "url": "https://www.familysearch.org/service/tree", "seen": "sentry"}]
     ok = run(GOOD + "p.crumbs([{ status_code: 200, url: '/a' }]); return p.check();")
     assert (ok["verdict"], ok["sentry"]) == ("ok", True)
 
@@ -140,9 +140,14 @@ UNKNOWN = {
                  "p.load(); p.add(IMAGE); p.fill(260); return p.check();",
     "list-cleared": "const p = makePage(); p.fill(5); p.load(); p.window.performance.clearResourceTimings();"
                     "p.add(IMAGE); p.fill(20); return p.check();",
+    # Nothing was listed yet when the file ran.
+    "list-cleared ": "const p = makePage(); p.load(); p.add('/x', 503); p.window.performance.clearResourceTimings();"
+                     "p.add(IMAGE); return p.check();",
     "block-text": GOOD + "p.window.document.body.innerText = 'Too many requests'; return p.check();",
     "page-text-unreadable": GOOD + "p.window.document.body = null; return p.check();",
     "sentry-unreadable": GOOD + "p.crumbs([{ status_code: 'n/a', url: '/a' }]); return p.check();",
+    # A Sentry whose breadcrumbs are kept somewhere this file doesn't know.
+    "sentry-unreadable ": GOOD + "p.window.__SENTRY__ = { hub: { scopes: [] } }; return p.check();",
     "page-changed": GOOD + "p.go('/ark:/61903/3:1:TEST-BBBB?i=2'); return p.check();",
 }
 
@@ -152,7 +157,7 @@ UNKNOWN = {
 def test_what_is_not_proven_is_unknown(reason: str):
     case = "const window_check = (p) => p.window.fsStatus.check({ waitMs: 0 });" + UNKNOWN[reason]
     out = run(case)
-    assert (out["verdict"], out["reasons"]) == ("unknown", [reason])
+    assert (out["verdict"], out["reasons"]) == ("unknown", [reason.strip()])
 
 
 @needs_node
@@ -177,9 +182,18 @@ def test_status_0_on_other_hosts_is_counted_but_does_not_block():
 
 @needs_node
 def test_the_own_request_counts_only_on_the_site_and_in_the_path():
-    for url in ("https://other.example.org/records/images/orchestration/", "/log?u=/records/images/orchestration/"):
+    for url in ("https://other.example.org/records/images/orchestration/", "/log?u=/records/images/orchestration/",
+                "/log/records/images/orchestration/"):
         out = run("const p = makePage(); p.load(); p.add(%s); return p.check();" % json.dumps(url))
         assert out["reasons"] == ["own-request-missing"], url
+
+
+@needs_node
+def test_a_named_request_matches_whole_path_parts():
+    case = "const p = makePage(); p.load(); p.add('%s'); return p.check('/service/one');"
+    assert run(case % "/service/one-extra")["reasons"] == ["own-request-missing"]
+    for path in ("/service/one", "/service/one/", "/service/one/5?x=1"):
+        assert run(case % path)["verdict"] == "ok", path
 
 
 @needs_node
@@ -227,11 +241,12 @@ def test_the_result_holds_no_query_token_page_text_or_person():
     out = run("const p = makePage({ path: '/tree/person/details/ABCD-123?token=secret', nav: 403 }); p.load();"
               "p.window.document.body.innerText = 'Jana Testova, too many requests';"
               "p.add('/service/tree/ABCD-123/Jana%20Testova/eyJhbGciOi.J9?sessionId=secret#frag', 403);"
+              "p.add('/service/persons/jana-testova/abcdefghijklmnop', 403);"
               "p.add('https://user:secret@www.familysearch.org/x', 403);"
               "p.crumbs([{ status_code: 403, url: '/service/persons/ABCD-123?cookie=secret' }]);"
               "return [p.load(), await p.check('/service/persons')];")
     text = json.dumps(out)
-    for leak in ("secret", "ABCD", "Jana", "Testova", "eyJ", "frag", "user:", "?"):
+    for leak in ("secret", "ABCD", "Jana", "Testova", "jana", "testova", "abcdef", "eyJ", "frag", "user:", "?"):
         assert leak not in text, leak
     assert "https://www.familysearch.org/service/tree/*/*/*" in text
 
