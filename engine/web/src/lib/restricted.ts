@@ -248,6 +248,10 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): Da
       db.exec(`DROP VIEW temp.${table}; DELETE FROM main.${table}; INSERT INTO main.${table}(${columns}) SELECT ${columns} FROM left_${table}; DROP TABLE left_${table}`);
     }
     // Links to the person can stand in any text: stories, places, the log, the search.
+    // Without the notes the name is left to search for. Before the ids change below.
+    if (views.length && db.prepare("SELECT 1 FROM main.sqlite_master WHERE name = 'visitor_fts'").get()) {
+      db.exec("UPDATE main.visitor_fts SET body = title_terms, original = NULL WHERE entity_type = 'person' AND entity_id IN (SELECT id FROM quiet_person)");
+    }
     const renamed = views.length ? db.prepare('SELECT id FROM renamed_person').all() as Array<{ id: string }> : [];
     if (views.length) for (const { name } of db.prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND (name = 'visitor_fts' OR name NOT LIKE '%\\_fts%' ESCAPE '\\')").all() as Array<{ name: string }>) {
       for (const c of db.prepare(`SELECT name FROM pragma_table_xinfo(${quote(name)}, 'main') WHERE hidden = 0 AND (type = 'TEXT' OR type = '')`).all()) {
@@ -266,8 +270,6 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): Da
         if (has(table)) db.exec(`DELETE FROM main.visitor_fts WHERE entity_type = '${type}' AND entity_id NOT IN (SELECT id FROM main.${table})`);
       }
       db.exec("DELETE FROM main.visitor_fts WHERE entity_type = 'record' AND entity_id IN (SELECT id FROM blank_record)");
-      // Without the notes the name is left to search for.
-      db.exec("UPDATE main.visitor_fts SET body = title_terms, original = NULL WHERE entity_type = 'person' AND entity_id IN (SELECT id FROM quiet_person)");
     }
     if (has('_meta')) db.exec("DELETE FROM main._meta WHERE key = 'restricted_log'");
     // The site never reads these. They hold the texts of private records and of everyone.

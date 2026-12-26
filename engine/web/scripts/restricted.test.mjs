@@ -8,6 +8,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { getPersonProfile, getPersonUrlsByIds, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 
+// g8 in the log only looks similar and has to stay.
+const plain = (value) => (JSON.stringify(value, (key, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)) ?? '').replaceAll('Zorkville and I770', '');
+
 // The engine's own schema, so a new column is checked too. Required columns get a default, to keep the fixture short.
 const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
 const project = { locale: 'en', name: 'T', root_person_id: 'I1', living_policy: { show_on_web: true }, lineages: [{ slug: 'l', root_person_id: 'zork' }],
@@ -316,12 +319,14 @@ test('time windows worked out from the person are gone from undated relatives', 
 test('an id that holds the restricted year of birth is replaced everywhere, and the page stays', (t) => {
   const file = makeDb(t, `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}'); INSERT INTO person_computed(person_id,is_living,in_main_component,is_direct_ancestor) VALUES ('quill_jon_1947',0,1,0);
     INSERT INTO person_legacy_ids VALUES ('jon-1947','quill_jon_1947','x'); INSERT INTO relationships(id,kind,from_person_id,to_person_id,status) VALUES ('j1','parent_child','I3','quill_jon_1947','accepted');
-    INSERT INTO event_participants(event_id,person_id,role) VALUES ('birth_c','quill_jon_1947','witness'); INSERT INTO visitor_fts VALUES ('person','quill_jon_1947','Jon Quill','jon quill',NULL,'jon');
+    INSERT INTO event_participants(event_id,person_id,role) VALUES ('birth_c','quill_jon_1947','witness'); UPDATE persons SET notes='Born in 1947' WHERE id='quill_jon_1947'; UPDATE person_computed SET birth_year=1947 WHERE person_id='quill_jon_1947';
+    INSERT INTO visitor_fts VALUES ('person','quill_jon_1947','Jon Quill','jon quill born in 1947','Jon Quill Born in 1947','jon quill');
     INSERT INTO stories(path,title,body) VALUES ('data/j.md','J','[Jon](/osoba/jon-1947/) and [again](/osoba/quill_jon_1947/)')`);
   assert.doesNotMatch(JSON.stringify(dump(file)), /quill_jon|jon-1947/);
   const id = dump(file).persons.find((p) => p.full_name === 'Jon Quill').id;
   assert.equal(getPersonProfile(id, file).person.full_name, 'Jon Quill');
   assert.match(plain(searchFts('jon', undefined, 5, file)), new RegExp(id));
+  assert.doesNotMatch(plain(searchFts('jon', undefined, 5, file)), /1947/);
   assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 'data/j.md'").get().body, file), 'Jon and again');
 });
 
@@ -476,8 +481,6 @@ const CALLS = {
   },
 };
 const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
-// g8 in the log only looks similar and has to stay.
-const plain = (value) => (JSON.stringify(value, (key, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)) ?? '').replaceAll('Zorkville and I770', '');
 
 test('every function that reads the database for the site is listed here', () => {
   const dir = new URL('../src/lib/', import.meta.url);
