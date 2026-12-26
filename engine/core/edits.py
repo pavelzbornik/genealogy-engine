@@ -18,6 +18,8 @@ from .writer import (
     _normalize_person_names,
     _normalize_transcription,
     _principal_birth_years,
+    coverage_warnings,
+    extraction_warnings,
     id_error,
     validate_relationship_fields,
     person_slug,
@@ -289,9 +291,29 @@ def _patch_transcription(current, patch):
     return result
 
 
+def _check_extraction_state(record_id, old, new):
+    """Allow only complete and partial, and keep the states that say nobody has extracted the record here yet."""
+    states = ("complete", "partial")
+    if new not in states:
+        raise ValueError("Invalid extraction_state: use complete or partial. The engine sets the other states itself.")
+    if (old or "complete") not in states:
+        raise ValueError(f"Record {record_id} has extraction_state {old}, which the engine set because the record was "
+                         "not extracted in this workspace. Read the source and apply a bundle with record apply.")
+
+
+def _completeness_warnings(store, rec, events, ont):
+    """What `record apply` warns about when a record is marked complete."""
+    exceptions = read_json(store.exceptions_path(), [])
+    exceptions = list(exceptions.values()) if isinstance(exceptions, dict) else exceptions
+    bundle = {"events": events}
+    return extraction_warnings(bundle, rec, ont, exceptions) + coverage_warnings(
+        bundle, rec, ont, lambda pid: read_json(store.person_shard_path(pid), {}).get(pid), exceptions)
+
+
 def update_record(root, record_id, patch, dry_run=False, db_path=None):
     """Patch one record under the workspace lock. Keep all graph shards untouched."""
-    fields = {"title", "summary", "url", "scan", "kind", "date", "transcription", "volume_id", "private"}
+    fields = {"title", "summary", "url", "scan", "kind", "date", "transcription", "volume_id", "private",
+              "extraction_state"}
     if not isinstance(patch, dict) or not patch or set(patch) - fields:
         raise ValueError("Expected a non-empty record patch with only: " + ", ".join(sorted(fields)))
     store = CanonicalStore(root)
@@ -301,7 +323,10 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
         rec = dict(old)
         ont = load_ontology(store.load_project().get("adapters") or ("cz", "fr"))
         for key, value in patch.items():
-            if value is None and key not in ("kind", "volume_id"):
+            if key == "extraction_state":
+                _check_extraction_state(record_id, old.get(key), value)
+                rec[key] = value
+            elif value is None and key not in ("kind", "volume_id"):
                 rec.pop(key, None)
             elif key == "private":
                 if type(value) is not bool:
@@ -355,9 +380,12 @@ def update_record(root, record_id, patch, dry_run=False, db_path=None):
         if errors:
             raise ValueError(f"Record {record_id}: " + ", ".join(sorted({code for code, _ in errors})))
         changed = sorted(k for k in patch if (k in old) != (k in rec) or old.get(k) != rec.get(k))
-        if "transcription" in changed and rec.pop("extraction_verified", None):
+        if ("transcription" in changed or patch.get("extraction_state") == "partial") and rec.pop(
+                "extraction_verified", None):
             changed.append("extraction_verified")
         result = {"id": record_id, "file": record_file, "changed": changed, "dry_run": dry_run}
+        if patch.get("extraction_state") == "complete":
+            result["warnings"] = _completeness_warnings(store, dict(rec, id=record_id), events, ont)
         records[record_id] = rec
         check_changes(root, {path: records}, db_path=db_path)
         if changed and not dry_run:
