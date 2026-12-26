@@ -11,7 +11,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.core.db import sync_db  # noqa: E402
-from engine.core.reasoner import run_reasoner  # noqa: E402
+from engine.core.reasoner import _inferred_given_name_sex, run_reasoner  # noqa: E402
 from engine.core.scaffold import init_workspace  # noqa: E402
 from engine.core.storage import CanonicalStore, write_json_atomic  # noqa: E402
 
@@ -142,3 +142,36 @@ def test_french_unisex_names_get_no_guess(tmp_path: Path):
     # must not judge a name French lists as either.
     ws = _setup_family(tmp_path, father_name="Camille", mother_name="Marie", subdir="cs_camille", adapters=["cz"])
     assert _name_sex_hits(run_reasoner(ws)) == []
+
+
+# German and Austrian women's names that the Czech ending rule takes for men's names.
+GERMAN_WOMEN = (
+    "Gertraud Gertraut Gerdraut Gertrudis Waltraud Waltraut Edeltraud Irmtraud Ehrentraud Hiltrud Ermentrud "
+    "Mechthild Mechtild Mathild Brunhild Kriemhild Gerhild Reinhild Klothild Irmgard Irmengard Luitgard "
+    "Adelgund Hildegund Cunigund Kunegund Radegund Rosamund Walburg Waldburg Walpurg Walpurgis Notburg Gerburg "
+    "Ingeborg Ingeburg Kreszenz Crescenz Emerenz Elsbeth Elspeth Lisbeth Elisabet Elisabethe Margaret Margret "
+    "Margreth Margarethe Magdalen Theres Dorothee Agathe Käthe Grethe Kathrin Katrin Karin Kerstin Gudrun "
+    "Sigrun Heidrun Rosalind Gerlind Sieglind Adelhaid Adelheit Gretchen Gretel Liesel Rahel Salome Almut"
+).split()
+
+
+def test_german_womens_names_read_as_female():
+    languages = ["cs", "la", "de"]
+    wrong = [n for n in GERMAN_WOMEN if _inferred_given_name_sex(n, languages) != "F"]
+    assert wrong == []
+
+
+def test_german_names_also_used_for_men_are_not_listed_as_female():
+    female = json.loads((ROOT / "engine/ontology/coverage/de.json").read_text(encoding="utf-8"))["given_name_sex"]["female"]
+    assert not set(female) & {"christel", "friedel", "gustel", "inge", "helge", "gerd", "gert", "eike", "toni", "sepp"}
+    assert female == sorted(set(female))
+
+
+def test_gertraud_as_mother_and_as_father(tmp_path: Path):
+    for i, name in enumerate(("Gertraud", "Maria Gertraud", "Mechthild", "Walburg")):
+        ws = _setup_family(tmp_path, father_name="Jan", mother_name=name, subdir=f"de_ok{i}")
+        assert _name_sex_hits(run_reasoner(ws)) == [], name
+    for i, name in enumerate(("Gertraud", "Mechthild", "Walburg")):
+        ws = _setup_family(tmp_path, father_name=name, mother_name="Marie", subdir=f"de_swap{i}")
+        hits = [f for f in run_reasoner(ws)["soft"] if f["rule_id"] == "parent_name_sex_mismatch"]
+        assert [f["entity_ids"][0] for f in hits] == ["p_father"], name
