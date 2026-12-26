@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import random
 import re
 import shutil
@@ -30,8 +29,8 @@ LOG_ID = re.compile(r"log_(?:\d{8}T\d+|[0-9a-f]{32})")
 
 
 def _bundle(n, **event):
-    return {"record": {"id": f"rec_{n}", "volume_id": "vol", "kind": "other", "date": "1890-03-02", "title": f"Entry {n}",
-                       "summary": f"Entry {n}."},
+    return {"record": {"id": f"rec_{n}", "volume_id": "vol", "kind": "other", "date": "1890-03-02",
+                       "title": f"Entry {n}", "summary": f"Entry {n}."},
             "events": [{"id": f"ev_{n}", "kind": "other", "date": "1890-03-02", "place_id": "pl_a",
                         "participants": [{"person_id": "I1", "role": "principal"}], **event}]}
 
@@ -45,7 +44,8 @@ def start(tmp_path_factory):
     root = tmp_path_factory.mktemp("start") / "ws"
     init_workspace(str(root), project_id="ws", name="WS", locale="en", root_name="Ada Moss", root_sex="F",
                    root_birth_year=1850)
-    steps = [{"op": "registry upsert", "kind": "volumes", "id": "vol", "entry": {"archive": "A", "portal": "iiif", "title": "V"}},
+    steps = [{"op": "registry upsert", "kind": "volumes", "id": "vol",
+              "entry": {"archive": "A", "portal": "iiif", "title": "V"}},
              {"op": "registry upsert", "kind": "places", "id": "pl_a", "entry": {"name": "Hill", "country": "FR"}},
              _org("a"), _org("b", from_year=1880),
              *({"op": "record apply", "bundle": _bundle(n)} for n in range(3)),
@@ -119,7 +119,8 @@ READ = {"op": "record reading", "record_id": "rec_0", "confidence": "uncertain"}
 
 @pytest.mark.parametrize("steps,ok", [
     ([READ, dict(READ, record_id="rec_1"), dict(READ, record_id="rec_2", review="ok")], None),
-    ([_org(1), _org(2, from_year=1950), {"op": "organization edit", "id": "org_1", "entry": {"kind": "company"}}], True),
+    ([_org(1), _org(2, from_year=1950), {"op": "organization edit", "id": "org_1", "entry": {"kind": "company"}}],
+     True),
     ([_org(1), {"op": "event update", "event_id": "ev_1", "entry": {"organization_id": "org_1"}}, READ], True),
     # a later step uses what an earlier one created, merged or removed
     ([_org(1), {"op": "organization merge", "keep_id": "org_a", "drop_id": "org_1"},
@@ -134,7 +135,8 @@ READ = {"op": "record reading", "record_id": "rec_0", "confidence": "uncertain"}
     ([{"op": "event update", "event_id": "ev_loose", "entry": {"detail": "Dale (?)"}},
       {"op": "organization merge", "keep_id": "org_b", "drop_id": "org_a"}, READ], True),
     # a value the database refuses, put right again after a joined step
-    ([{"op": "registry upsert", "kind": "places", "id": "pl_x", "entry": {"name": "X", "country": "FR", "lat": "far", "lon": 1}},
+    ([{"op": "registry upsert", "kind": "places", "id": "pl_x",
+       "entry": {"name": "X", "country": "FR", "lat": "far", "lon": 1}},
       _org(1), {"op": "registry upsert", "kind": "places", "id": "pl_x", "entry": {"lat": 1.5}}], None),
     ([_org(1), _org(1)], False),
     ([_org(1, from_year="old"), READ], False),
@@ -145,36 +147,90 @@ def test_chosen_batches(start, tmp_path, monkeypatch, steps, ok):
     assert ok is None or result["ok"] is ok, result
 
 
-def _random_step(rng):
-    n, org, rec = rng.randrange(5), f"org_{rng.choice('ab0123')}", f"rec_{rng.randrange(5)}"
-    bad = rng.random() < 0.06
-    return rng.choice([
-        lambda: _org(n, **({"from_year": "x"} if bad else {"from_year": rng.choice([1870, 1950])})),
-        lambda: {"op": "organization edit", "id": org, "entry": {"summary": f"Text {n}"}},
-        lambda: {"op": "organization merge", "keep_id": org, "drop_id": f"org_{n}"},
-        lambda: {"op": "organization remove", "id": org, "force": rng.random() < 0.7, "reason": "x"},
-        lambda: dict(READ, record_id="nobody" if bad else rec),
-        lambda: dict(READ, record_id=rec, confidence="clear", note=f"Note {n}"),
-        lambda: {"op": "record cause", "record_id": rec, "status": "blank"},
-        lambda: {"op": "record boxes", "record_id": rec, "boxes": [[0.1, 0.1, 0.5, 2 if bad else 0.5]]},
-        lambda: {"op": "record update", "record_id": rec, "patch": {"summary": f"New {n}"}},
-        lambda: {"op": "record apply", "bundle": _bundle(n, detail=f"D{n}")},
-        lambda: {"op": "registry upsert", "kind": "places", "id": f"pl_{n}",
-                 "entry": {"name": f"P{n}", "country": "FR", "lat": "far" if bad else 45.0, "lon": 5.0}},
-        lambda: {"op": "event update", "event_id": f"ev_{n}", "entry": {"organization_id": org}},
+def random_steps(rng, wrong=0.03):
+    """Mixed steps that refer to what earlier ones created, merged and removed. Each may be `wrong` with that chance."""
+    orgs, used, records, events = ["org_a", "org_b"], {"org_a"}, [0, 1, 2], [0, 1, 2]
+    new = iter(range(10, 1000))
+    steps = []
+
+    def org():
+        return "org_none" if rng.random() < wrong else rng.choice(orgs)
+
+    def rec():
+        return "rec_none" if rng.random() < wrong else f"rec_{rng.choice(records)}"
+
+    def add_org():
+        n = next(new)
+        orgs.append(f"org_{n}")
+        return _org(n, from_year="old" if rng.random() < wrong else rng.choice([1870, 1885, 1950]))
+
+    def merge_org():
+        if len(orgs) < 2:
+            return add_org()
+        keep, drop = rng.sample(orgs, 2)
+        orgs.remove(drop)
+        if drop in used:
+            used.add(keep)
+        return {"op": "organization merge", "keep_id": keep, "drop_id": drop}
+
+    def remove_org():
+        free = [o for o in orgs if o not in used]
+        gone = rng.choice(orgs if rng.random() < wrong or not free else free)
+        if len(orgs) > 1:
+            orgs.remove(gone)
+        return {"op": "organization remove", "id": gone, "force": gone in used and rng.random() > wrong, "reason": "x"}
+
+    def apply():
+        n = next(new)
+        records.append(n)
+        events.append(n)
+        return {"op": "record apply", "bundle": _bundle(n, detail=f"D{n}")}
+
+    def remove_record():
+        if len(records) < 2:
+            return apply()
+        n = records.pop(rng.randrange(len(records)))
+        events.remove(n)
+        return {"op": "record remove", "record_id": f"rec_{n}", "keep_media": True, "cascade": True, "reason": "x"}
+
+    def link():
+        target = org()
+        used.add(target)
+        return {"op": "event update", "event_id": f"ev_{rng.choice(events)}", "entry": {"organization_id": target}}
+
+    makers = [
+        add_org, add_org, merge_org, remove_org, apply, remove_record, link, link,
+        lambda: {"op": "organization edit", "id": org(), "entry": {"summary": f"Text {rng.randrange(9)}"}},
+        lambda: {"op": "organization edit", "id": org(), "entry": {"from_year": rng.choice([1860, 1950])}},
+        lambda: dict(READ, record_id=rec()),
+        lambda: dict(READ, record_id=rec(), confidence="clear", note=f"Note {rng.randrange(9)}"),
+        lambda: dict(READ, record_id=rec()),
+        lambda: {"op": "record cause", "record_id": rec(), "status": "blank"},
+        lambda: {"op": "record boxes", "record_id": rec(),
+                 "boxes": [[0.1, 0.1, 0.5, 2 if rng.random() < wrong else 0.5]]},
+        lambda: {"op": "record update", "record_id": rec(), "patch": {"summary": f"New {rng.randrange(9)}"}},
+        lambda: {"op": "registry upsert", "kind": "places", "id": f"pl_{rng.randrange(4)}",
+                 "entry": {"name": "P", "country": "FR", "lat": "far" if rng.random() < wrong else 45.0, "lon": 5.0}},
         lambda: {"op": "event update", "event_id": "ev_loose", "entry": {"detail": rng.choice(["Hill (?)", "Hill"])}},
-        lambda: {"op": "event update", "event_id": f"ev_{n}", "entry": {"date": "1990" if bad else "1891"}},
-        lambda: {"op": "person living", "person_id": "I1", "living": rng.choice(["true", "auto"])},
-        lambda: {"op": "person name-variant", "person_id": "I1", "name": f"Ada {n}"},
-        lambda: {"op": "log add", "entry": {"date": "2026-12-05", "text": f"Note {n}"}},
-    ])()
+        # 1990 is past the person's possible life: a hard finding
+        lambda: {"op": "event update", "event_id": f"ev_{rng.choice(events)}",
+                 "entry": {"date": "1990" if rng.random() < wrong else "1891"}},
+        lambda: {"op": "person living", "person_id": "I1", "living": rng.choice([True, False, None])},
+        lambda: {"op": "person name-variant", "person_id": "I1", "name": f"Ada {next(new)}"},
+        lambda: {"op": "log add", "entry": {"date": "2026-12-05", "text": f"Note {rng.randrange(9)}"}},
+    ]
+    # Without event steps the rules are checked at the end of each run, with them once at the end of the batch.
+    if rng.random() < 0.5:
+        makers = [m for m in makers if m is not link][:6] + makers[8:17] + makers[19:]
+    for _ in range(rng.randrange(3, 12)):
+        steps.append(rng.choice(makers)())
+    return steps
 
 
-@pytest.mark.parametrize("seed", range(int(os.environ.get("BATCH_SEEDS", 12))))
+@pytest.mark.parametrize("seed", range(20))
 def test_random_batches(start, tmp_path, monkeypatch, seed):
     rng = random.Random(seed)
-    steps = [_random_step(rng) for _ in range(rng.randrange(2, 9))]
-    _both(start, tmp_path, steps, monkeypatch, dry_run=rng.random() < 0.2, allow_soft=rng.random() < 0.3)
+    _both(start, tmp_path, random_steps(rng), monkeypatch, dry_run=rng.random() < 0.15, allow_soft=rng.random() < 0.6)
 
 
 def test_joined_steps_sync_once(start, tmp_path, monkeypatch):
@@ -183,7 +239,8 @@ def test_joined_steps_sync_once(start, tmp_path, monkeypatch):
     calls = []
     real = db._recompute_derived
     monkeypatch.setattr(db, "_recompute_derived", lambda *a: calls.append(1) or real(*a))
-    steps = [_org(1), _org(2), READ, dict(READ, record_id="rec_1"), {"op": "organization edit", "id": "org_1", "entry": {"kind": "company"}}]
+    steps = [_org(1), _org(2), READ, dict(READ, record_id="rec_1"),
+             {"op": "organization edit", "id": "org_1", "entry": {"kind": "company"}}]
     assert run_manifest(str(root), {"steps": steps})["ok"]
     assert len(calls) == 2   # once in the rehearsal, once on the workspace
 
