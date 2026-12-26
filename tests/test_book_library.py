@@ -28,7 +28,7 @@ def workspace(tmp_path, monkeypatch):
         con.execute("UPDATE records SET private=0")
         con.execute("""UPDATE places SET maps_json='[{"img": "survey.1840"}]' WHERE id='PL1'""")
 
-    def render(job):
+    def render(job, press=None):
         _, _, dest, target, edition = job
         Path(dest).write_bytes(b"%PDF-")
         return {"slug": target, "edition": edition, "file": Path(dest).name, "images": [], "size": 5,
@@ -109,7 +109,7 @@ def test_a_withdrawn_scan_starts_a_build_although_no_data_changed(workspace, mon
     root, db = workspace
     library.publish(root, db, jobs=1)
     real = library._render
-    monkeypatch.setattr(library, "_render", lambda job: {**real(job), "sources": []})
+    monkeypatch.setattr(library, "_render", lambda job, press=None: {**real(job), "sources": []})
     (root / "crops" / "rec_1750_bapt.jpg").unlink()
     assert library.publish(root, db, jobs=1)
     assert holds(root, db)
@@ -212,7 +212,7 @@ def test_the_guard_reads_one_state_of_the_database(workspace, monkeypatch):
 def _during_render(monkeypatch, action):
     real = library._render
 
-    def render(job):
+    def render(job, press=None):
         action()
         return real(job)
     monkeypatch.setattr(library, "_render", render)

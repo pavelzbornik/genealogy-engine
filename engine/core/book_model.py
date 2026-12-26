@@ -14,6 +14,7 @@ import sqlite3
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
@@ -687,11 +688,22 @@ def cited_records(paragraph: str) -> List[str]:
     return linked_ids(paragraph, RECORD_ROUTE)
 
 
+@lru_cache(maxsize=8)
+def _by_opening(names):
+    """{the first three letters: the casefolded names that start with them}. Shorter names stand under ''."""
+    result = defaultdict(list)
+    for name in {name.casefold() for name in names if name}:
+        result[name[:3] if len(name) >= 3 else ""].append(name)
+    return dict(result)
+
+
 def _private_text(text, names, slugs):
-    folded = text.casefold()
-    return any(part in slugs for part in re.findall(r"/([^/\s?#)]+)", text)) or any(
-        name and name.casefold() in folded for name in names
-    )
+    """`names` is best a frozenset: it is prepared once for the whole book."""
+    if any(part in slugs for part in re.findall(r"/([^/\s?#)]+)", text)):
+        return True
+    folded, openings = text.casefold(), _by_opening(frozenset(names))
+    found = {folded[i:i + 3] for i in range(len(folded) - 2)} & openings.keys()
+    return any(name in folded for opening in (*found, "") for name in openings.get(opening, ()))
 
 
 def _parse_story_markdown(
@@ -1085,7 +1097,7 @@ def build_book_model(
         dict(r) for r in con.execute("SELECT path, title, body FROM stories ORDER BY path")
     ]
 
-    living_only_names = living_names - deceased_names
+    living_only_names = frozenset(living_names - deceased_names)
     root_pid = str(cfg.get("root_person_id") or "")
     proband_given_names: Set[str] = set()
     if root_pid in persons and persons[root_pid]["withheld"] and persons[root_pid]["given_name"]:

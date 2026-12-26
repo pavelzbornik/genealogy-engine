@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import subprocess
+from contextvars import ContextVar
 from itertools import groupby
 from pathlib import Path
 
@@ -107,8 +108,13 @@ def paginate(numbers, heights, families):
         room = 247
 
 
+MEASURE = ContextVar("measure", default=None)  # a library build measures through its `BookLayout`
+
+
 def _measure(markup):
     """Use the same renderer as the PDF. Only the register text goes to stdin."""
+    if MEASURE.get():
+        return MEASURE.get()(markup)
     try:
         import weasyprint
     except ImportError:

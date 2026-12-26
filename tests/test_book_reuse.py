@@ -1,0 +1,204 @@
+"""An unchanged book is taken over from the set online. It must never outlive a change of what may be shown."""
+import json
+import shutil
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+from engine.core import book_geography, book_library as library  # noqa: E402
+from test_export_book import _seed_book_workspace  # noqa: E402
+
+JPEG = b"\xff\xd8\xff\xd9"
+
+
+class Printer:
+    """Writes the HTML's text as the "PDF" and remembers which books it printed."""
+
+    def __init__(self):
+        self.printed = []
+
+    def write(self, html_path, pdf_path):
+        Path(pdf_path).write_bytes(b"%PDF-" + Path(html_path).read_bytes())
+        self.printed.append(int(Path(pdf_path).stem))
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE records SET private=0")
+        con.execute("UPDATE _meta SET value=json_set(value, '$.living_policy.show_on_web', json('true')) "
+                    "WHERE key='project_json'")
+    printer = Printer()
+    monkeypatch.setattr(library, "_layout", lambda: printer)
+    monkeypatch.setattr(library, "_previews", lambda dest: (3, []))
+    monkeypatch.setattr(library, "_renderer", lambda: "renderer 1")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    monkeypatch.setattr("engine.core.export_book.shutil.which", lambda name: None)
+    return root, db, printer
+
+
+def build(site, *statements, **options):
+    """Change the data, publish, and return the books that were printed again."""
+    root, db, printer = site
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) "
+                    "VALUES ('data/x.json', 'records', 0, 0, hex(randomblob(4)))")
+        for sql in statements:
+            con.execute(sql)
+    printer.printed.clear()
+    assert library.publish(root, db, jobs=1, **options)
+    return sorted(printer.printed)
+
+
+def online(site):
+    books = site[1].parent / "books"
+    catalog = json.loads((books / "catalog.json").read_text(encoding="utf-8"))
+    return catalog, books / catalog["id"]
+
+
+ALL = list(range(6))  # the family and two lineages, two editions each
+
+
+def test_unchanged_books_are_taken_over_whole(site):
+    assert build(site) == ALL
+    catalog, folder = online(site)
+    before = {path.name: path.read_bytes() for path in folder.glob("*.pdf")}
+    assert build(site) == []
+    now, folder = online(site)
+    assert now["id"] != catalog["id"]
+    assert now["volumes"] == catalog["volumes"]
+    assert {path.name: path.read_bytes() for path in folder.glob("*.pdf")} == before
+    assert build(site) == []  # a set made of reused books can be reused too
+
+
+def test_a_new_ancestor_elsewhere_does_not_print_every_book_again(site):
+    build(site)
+    assert build(site, "INSERT INTO persons(id, full_name, source_file) VALUES ('I900', 'Adam Mill', 'p')",
+                 "INSERT INTO person_computed(person_id, is_living) VALUES ('I900', 0)") == []
+
+
+def test_only_the_books_with_a_changed_text_are_printed(site):
+    build(site)
+    again = build(site, "UPDATE persons SET full_name='Tomas Novacek' WHERE id='I6'")
+    assert again and again != ALL
+
+
+@pytest.mark.parametrize("sql", [
+    pytest.param("DELETE FROM persons WHERE id='I32'", id="removed"),
+    pytest.param("DELETE FROM persons WHERE id='I32'; INSERT INTO person_legacy_ids VALUES ('I32', 'I16', 'p')", id="merged"),
+    pytest.param("UPDATE persons SET privacy='private' WHERE id='I32'", id="private"),
+    pytest.param("UPDATE person_computed SET is_living=1 WHERE person_id='I32'", id="living by calculation"),
+    pytest.param("DELETE FROM person_computed WHERE person_id='I32'", id="unknown whether living"),
+    pytest.param("UPDATE person_computed SET is_living=0 WHERE person_id='I102'", id="no longer living"),
+    pytest.param("UPDATE persons SET extra_json='{\"restricted_events\": [\"birth\"]}' WHERE id='I32'", id="event private"),
+    pytest.param("UPDATE records SET private=1 WHERE id='rec_1780_marr'", id="record private"),
+    pytest.param("DELETE FROM records WHERE id='rec_1780_marr'", id="record removed"),
+    pytest.param("UPDATE _meta SET value=json_set(value, '$.living_policy.presumed_dead_after_years', 120) "
+                 "WHERE key='project_json'", id="policy"),
+    pytest.param("UPDATE _meta SET value=json_set(value, '$.living_policy.sensitive_organizations', "
+                 "json('{\"political\": \"hide\"}')) WHERE key='project_json'", id="sensitive organisations"),
+])
+def test_a_change_of_what_may_be_shown_prints_every_book_again(site, sql):
+    build(site)
+    assert build(site, *sql.split("; ")) == ALL
+    assert build(site) == []
+
+
+def test_a_restriction_that_is_lifted_prints_every_book_again(site):
+    build(site, "UPDATE persons SET privacy='private' WHERE id='I32'")
+    assert build(site, "UPDATE persons SET privacy='default' WHERE id='I32'") == ALL
+
+
+@pytest.mark.parametrize("part", ["_engine_code", "_renderer"])
+def test_another_engine_or_renderer_prints_every_book_again(site, monkeypatch, part):
+    build(site)
+    monkeypatch.setattr(library, part, lambda: "another")
+    assert build(site) == ALL
+
+
+def test_the_engine_code_is_read_from_its_files(tmp_path, monkeypatch):
+    core = tmp_path / "engine" / "core"
+    shutil.copytree(Path(library.__file__).parent, core, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(library, "__file__", str(core / "book_library.py"))
+    before = library._engine_code()
+    assert before == library._engine_code()
+    with open(core / "book_trees.py", "a", encoding="utf-8") as f:
+        f.write("\n# changed\n")
+    assert library._engine_code() != before
+
+
+def test_a_withdrawn_or_replaced_scan_prints_its_books_again(site):
+    root, _, _ = site
+    build(site)
+    scan = root / "crops" / "rec_1750_bapt.jpg"
+    scan.write_bytes(b"\xff\xd8another\xff\xd9")
+    assert build(site)
+    catalog, folder = online(site)
+    scan.unlink()
+    assert build(site)
+    _, folder = online(site)
+    assert not any(b"rec_1750_bapt.jpg" in path.read_bytes() for path in folder.glob("*.pdf"))
+
+
+def test_force_reuses_nothing(site):
+    build(site)
+    assert build(site, force=True) == ALL
+
+
+@pytest.mark.parametrize("damage", [
+    lambda folder: (folder / "reuse.json").unlink(),
+    lambda folder: (folder / "reuse.json").write_text("{"),
+    lambda folder: (folder / "reuse.json").write_text("[]"),
+    lambda folder: (folder / "reuse.json").write_text('{"engine": 7}'),
+    lambda folder: [path.write_bytes(b"%PDF-broken") for path in folder.glob("*.pdf")],
+    lambda folder: [path.unlink() for path in folder.glob("*.pdf")],
+])
+def test_a_damaged_set_is_printed_again(site, damage):
+    build(site)
+    damage(online(site)[1])
+    assert build(site) == ALL
+
+
+def test_a_failed_print_keeps_the_old_set_and_its_books(site, monkeypatch):
+    root, db, printer = site
+    build(site)
+    before = online(site)[0]
+    monkeypatch.setattr(printer, "write", lambda *paths: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        build(site, "UPDATE persons SET privacy='private' WHERE id='I32'")
+    assert online(site)[0] == before
+    assert len(list(online(site)[1].glob("*.pdf"))) == 6
+
+
+def test_maps_are_downloaded_once(site, monkeypatch):
+    root, db, _ = site
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE places SET lat=49.1, lon=14.2 WHERE id='PL1'")
+        con.execute("UPDATE places SET lat=49.6, lon=15.2 WHERE id='PL2'")
+        con.execute("UPDATE places SET lat=50.6, lon=16.2 WHERE id='PL3'")
+    urls = []
+    monkeypatch.setattr(book_geography, "_download_map", lambda url: urls.append(url) or JPEG)
+    build(site)
+    assert urls and len(urls) == len(set(urls))
+    first = len(urls)
+    build(site)
+    assert len(urls) == first
+    build(site, force=True)
+    assert len(urls) == 2 * first
+
+
+def test_names_are_found_in_texts_as_before():
+    """The quick check must find what a plain search for each name finds."""
+    from engine.core.book_model import _private_text
+    names = {"Jan Novák", "Eva", "Li", "", "STRASSE", "Ø"}
+    texts = ["Přišel JAN NOVÁKOVI naproti.", "Jan a Novák", "Slevami", "Oliva", "in der Straße", "in der Strase", "", "Li",
+             "Ev", "s Ø", "[x](/osoba/jan-novak)", "/relative/eva"]
+    for text in texts:
+        plain = any(name and name.casefold() in text.casefold() for name in names)
+        assert _private_text(text, names, set()) == plain, text
+    assert _private_text("[x](/osoba/jan-novak)", set(), {"jan-novak"})
+    assert not _private_text("Eva", set(), set())

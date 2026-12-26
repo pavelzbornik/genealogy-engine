@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
@@ -114,7 +115,9 @@ def static_map(bbox, cache):
         if path is None:
             return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        new = path.with_name(f"{path.name}.{os.getpid()}")
+        new.write_bytes(data)
+        os.replace(new, path)  # another process may be waiting for the same map
     return path.resolve().as_uri()
 
 

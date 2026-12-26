@@ -4,9 +4,9 @@ import json
 import sys
 
 
-def row_heights(weasyprint, markup):
+def row_heights(weasyprint, markup, **options):
     heights = {}
-    for page in weasyprint.HTML(string=markup).render().pages:
+    for page in weasyprint.HTML(string=markup).render(**options).pages:
         for box in page._page_box.descendants():
             if box.element is None:
                 continue

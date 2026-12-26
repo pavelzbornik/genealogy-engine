@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from functools import lru_cache
 from typing import Optional, Tuple, Union
 
 PathLike = Union[str, "os.PathLike[str]"]
@@ -33,13 +34,21 @@ CZECH_MARKERS = ("zdroje", "vyrezy", "dokumenty", os.path.join("data", "novinky.
                  "pracovni")
 
 
+@lru_cache(maxsize=32)
+def _says_english(path: str, *_state: int) -> bool:
+    """Whether this version of a project.json names the English layout. A book asks once for each record."""
+    with open(path, encoding="utf-8-sig") as f:
+        project = json.load(f)
+    return isinstance(project, dict) and project.get("layout") == "english"
+
+
 def is_unmigrated(root: PathLike) -> bool:
     """True while the workspace still uses the Czech names (see the module docstring for the rule)."""
     root = os.fspath(root)
+    path = os.path.join(root, "project.json")
     try:
-        with open(os.path.join(root, "project.json"), encoding="utf-8-sig") as f:
-            project = json.load(f)
-        return not (isinstance(project, dict) and project.get("layout") == "english")
+        state = os.stat(path)
+        return not _says_english(path, state.st_mtime_ns, state.st_size, state.st_ino)
     except FileNotFoundError:
         pass   # no project.json: decide from the folders
     except (OSError, ValueError):
