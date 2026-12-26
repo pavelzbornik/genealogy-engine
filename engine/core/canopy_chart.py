@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from .book_themes import get_theme
+from .branch_tones import tones
 from .canopy_layout import arrange
 from .chart_plate import PLATE_FORMATS
 from .chart_text import PT_MM, family_for, line_height_mm, width_mm, wrap
@@ -289,6 +290,7 @@ class _Canvas:
         self.fonts = _fonts(theme)
         self.sans, self.serif = family_for(self.fonts["sans"]), family_for(self.fonts["serif"])
         self.paper = get_theme(theme).css_vars.get("--paper", "#FBF9F5")
+        self.tones = tones((n.id for n in family.up.walk()), _COLORS)
         self.cards = {c.pos: c for c in with_names([people.couple.partner_a, people.couple.partner_b, *cards])}
         self.repeated = repeated_ancestors(cards, self.hidden)
         self.who = persons(list(self.cards.values()))
@@ -353,8 +355,8 @@ class _Canvas:
     def fits(self, blocks: Sequence[Tuple[_Row, Block]], branches: bool) -> bool:
         return all(self.room.free(b, branches) for _, b in blocks)
 
-    def dark(self, group: str) -> str:
-        return _mix(_COLORS[group], "#000000", .5)
+    def dark(self, group: str, node: str = "") -> str:
+        return _mix(self.tones[node].color if node in self.tones else _COLORS[group], "#000000", .5)
 
     # Frame -------------------------------------------------------------------------------------------------------
 
@@ -554,15 +556,16 @@ class _Canvas:
 
     # The drawing -------------------------------------------------------------------------------------------------
 
-    def tint(self, group: str) -> str:
-        return _mix(_COLORS[group], self.paper, _TINT)
+    def tint(self, group: str, node: str = "") -> str:
+        tone = self.tones.get(node)
+        return _mix(tone.color, self.paper, tone.share) if tone else _mix(_COLORS[group], self.paper, _TINT)
 
     def draw_branches(self) -> None:
         k, got = self.k, self.got
         for c in got.curves:
             points, width = c.sample(24), max(c.width, .28)
             dash = (width + 1.6 * k, width * .4 + 1.8 * k) if c.dashed else None
-            self.lines.append(Line(points, self.tint(c.group), width / PT_MM, dash=dash))
+            self.lines.append(Line(points, self.tint(c.group, c.child), width / PT_MM, dash=dash))
             self.room.take_line(points, width / 2)
         a, b = got.spots["a2"], got.spots["a3"]
         self.lines.append(Line([a, b], self.tint("line"), max(5 * k, .8) / PT_MM))
@@ -586,7 +589,8 @@ class _Canvas:
             self.room.take_point(x, y, r + .3 * k, True)
             kind = entry.kind if entry is not None else "person"
             self.dots.append((x, y, r + .45 * k, "paper"))
-            color = _WITHHELD if kind == "withheld" else _UNKNOWN if kind == "unknown" else _COLORS[node.group]
+            color = _WITHHELD if kind == "withheld" else _UNKNOWN if kind == "unknown" else \
+                self.tones[node.id].color if node.id in self.tones else _COLORS[node.group]
             self.dots.append((x, y, r, color))
             if kind == "unknown":
                 self.dots.append((x, y, r * .6, "paper"))
@@ -728,7 +732,7 @@ class _Canvas:
                 continue
             x, y = self.got.spots[node.id]
             r = self.radius[node.id] + 2.6 * self.k
-            years, color = card.years if entry.kind == "person" else "", self.dark(node.group)
+            years, color = card.years if entry.kind == "person" else "", self.dark(node.group, node.id)
             first, last = self.parts(card)
             inner = 1 if x < self.got.cx else -1
             done = False
@@ -790,7 +794,7 @@ class _Canvas:
         nx, ny = sin, -cos                                      # up, as it is read
         away = self.radius[node.id] + max(1.1 * self.k, .3)
         half = max(curve.width, .28) / 2
-        color = self.dark(node.group)
+        color = self.dark(node.group, node.id)
         bold = "bold" if node.gen == 3 else "regular"
         years = card.years if card.kind == "person" else ""
         first, last = self.parts(card) if not optional else (card.name, "")

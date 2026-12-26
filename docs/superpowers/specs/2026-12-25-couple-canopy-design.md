@@ -32,6 +32,7 @@ Tier: low. The variant keeps the dots, colours, fonts and paper of the organic c
 - Names and years run along the branch and are never upside down. The type grows when there are few people.
 - Text gives way in this order: the years move to the name's line, the name breaks into given name and surname, the years go, the type shrinks to the floor, further given names go. If a name still has no place, the depth does not fit. The whole sheet uses up to 30% smaller type when that saves enough years.
 - A year is printed only when it is recorded. The canopy never prints "~" with an earliest possible year.
+- Each family keeps its colour. The line that hands down the surname is dark, and the four great-grandparent branches have soft tones of that colour. The place alone decides the tone, so it says nothing about a withheld person.
 - Probable links are dashed, unknown parents are open dots, and withheld people follow the rules of the other organic variants.
 
 ### The descendants

@@ -206,7 +206,7 @@ python -I -X utf8 -m engine --root ./tree export chart couple I12 --variant wing
 | `time` | birth year, an arc every 50 years | two wings |
 | `tree` | birth year, an arc every 50 years | the ancestors rise as a crown |
 
-Four family lines have a colour each: the person's grandparents on the bowtie and the family bowtie, the partners' parents on the couple chart. The surname and, when there are several, the number of known ancestors stand beside each line. A branch is thicker the more lines end in it. Descendants are green. A dashed branch is a probable link. An open dot is a person drawn elsewhere, with the number to look for, or an unknown parent.
+Four family lines have a colour each: the person's grandparents on the bowtie and the family bowtie, the partners' parents on the couple chart. Inside a line, the branch that hands down the surname, father to father, is dark and strong. The four great-grandparent branches have soft tones of the same colour, so that one can be followed outwards. The canopy uses the same tones. The surname and, when there are several, the number of known ancestors stand beside each line. A branch is thicker the more lines end in it. Descendants are green. A dashed branch is a probable link. An open dot is a person drawn elsewhere, with the number to look for, or an unknown parent.
 
 On the family bowtie the partner stands below the person, as on the boxed one. On the couple chart the partners stand left and right of their marriage, each with their own ancestors, and the children hang between them. Without `--descendants` it draws the children. Other marriages are listed in the footer.
 
