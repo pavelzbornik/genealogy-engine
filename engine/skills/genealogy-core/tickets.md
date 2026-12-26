@@ -1,5 +1,5 @@
 # Access tickets (`engine access`)
-Browser sources with a budget (FamilySearch, the Arkothèque portals, SOA Třeboň) share one queue per source, or per group of sources, across every thread and workspace on the machine. A ticket is a lock: send nothing to the source, not even a page load, without a granted one.
+Browser sources with a budget (FamilySearch, the Arkothèque portals, SOA Třeboň and Matricula) share one queue per source, or per group of sources, across every thread and workspace on the machine. Wait for a ticket before loading a page in the browser.
 
 ## Before you assign or start work
 `python -I -X utf8 -m engine access status [<source>]` shows how each source may be read:
@@ -8,6 +8,7 @@ Browser sources with a budget (FamilySearch, the Arkothèque portals, SOA Třebo
 |---|---|
 | `scripts_allowed` | engine tools may fetch it at the listed spacing (for some sources only certain pages) |
 | `browser_only` | read it in a browser under a ticket |
+| `consent_per_tool` | Matricula requires a yes per tool and a browser ticket (`archives-at`) |
 | `browser_needs_yes` | the user reads it in their own browser; an agent drives one only after the user's yes (`trawl.md`), and also under a ticket where the text says "with a ticket" (SOA Třeboň) |
 | `manual_only` | no scripts, no `trawl`, no automated browser: the user opens it and gives you the citation or a screenshot. `take` refuses with the reason |
 
@@ -21,13 +22,14 @@ It also shows the shared queue. AD38, AD04 and AD83 are one queue (`arkotheque`)
 | familysearch | `image` | 1 film or record image | 20 s | 20 s |
 | familysearch | `api` | 1 person or plan item, however many requests it takes | 4 s | 4 s |
 | soa-trebon | `image` | 1 scan | 20 s | 20 s |
+| matricula | `image` | 1 scan | 10 s | 10 s |
 | ad38, ad04, ad83 | `image` | 1 view | 3 s (`fr arko fetch` uses 6 s) | 3 s |
 
 Both FamilySearch uses share the queue, 10 items per ticket and 60 items per hour. `access take --help` prints this list from the registry. `access next <ticket>` sleeps the item gap of the ticket's own use, then counts one item; you space the requests within an item yourself. A ticket keeps its use: to change it, release it and take another.
 
 ## Releasing
 - `access done <ticket> --used M` with the real number, also when you went over. The surplus is charged to the hourly budget and a warning is printed. Don't under-report, and don't burn the next ticket to correct the count.
-- The pause before the next ticket (FamilySearch and SOA Třeboň 2 minutes, Arkothèque 10) applies even after `--used 0`, so check what you can (tab, script, item list) before you take a ticket.
+- The pause before the next ticket (FamilySearch, Matricula and SOA Třeboň 2 minutes, Arkothèque 10) applies even after `--used 0`, so check what you can (tab, script, item list) before you take a ticket.
 
 ## SOA Třeboň: a ticket and the user's yes
 A ticket is the lock and the budget. It is not the yes, and the yes is not a ticket; you need both. At most 15 scans per ticket and 120 per hour, and a ticket lives 15 minutes.

@@ -270,6 +270,53 @@ def _rung(out, name):
     return next(r for r in out["layers"] if r["layer"] == name)
 
 
+@pytest.mark.parametrize("layer", ["script", "reader", "trawl", "browser"])
+def test_matricula_requires_a_separate_live_yes_per_layer(ws, layer, monkeypatch):
+    from engine.adapters.common import brake
+
+    host = "data.matricula-online.eu"
+    image = "hosted-images.matricula-online.eu"
+    assert _layers(ws, host)[2]["next"]["ask"]
+    assert _layers(ws, host, check=layer)[0] == 2
+    assert _layers(ws, host, allow=layer, reason="yes", hours=1, source="chat")[0] == 0
+    assert _layers(ws, image, check=layer)[0] == 0
+    assert _layers(ws, image, check="script" if layer != "script" else "browser")[0] == 2
+    _settings(ws)
+    assert _layers(ws, host, check=layer)[0] == 2
+    _settings(ws, layer_consent="ask")
+    later = brake.time.time() + 3601
+    monkeypatch.setattr(brake.time, "time", lambda: later)
+    assert _layers(ws, host, check=layer)[0] == 2
+
+
+def test_matricula_reader_checks_before_navigation(ws):
+    url = "https://data.matricula-online.eu/en/"
+    assert _read(ws, dict(PAGE, final_url=url), url).code == 2
+    assert _layers(ws, url, allow="reader", reason="yes")[0] == 0
+    assert _read(ws, dict(PAGE, final_url=url), url).code == 0
+    assert _layers(ws, SITE, allow="reader", reason="yes")[0] == 2
+    assert _layers(ws, SITE, allow="script", reason="yes")[0] == 2
+    assert _layers(ws, SITE, check="script")[0] == 2
+
+
+def test_matricula_script_checks_permission_and_stops_before_fetch(ws, monkeypatch):
+    from engine.adapters.common import brake
+
+    host = "img.data.matricula-online.eu"
+    monkeypatch.chdir(ws)
+    with pytest.raises(brake.Stopped):
+        brake.check_banned(host, "/scan.jpg")
+    assert _layers(ws, host, allow="script", reason="yes")[0] == 0
+    brake.check_banned(host, "/scan.jpg")
+    _stop(host)
+    assert _layers(ws, host, check="script")[0] == 3
+    with pytest.raises(brake.Stopped):
+        brake.wait_turn("https://" + host + "/scan.jpg")
+    _layers(ws, host, clear="script")
+    with pytest.raises(brake.Stopped):
+        brake.check_banned(host, "/scan.jpg")
+
+
 def test_after_a_refusal_the_ladder_suggests_trawl_and_asks(ws):
     assert _read(ws, dict(PAGE, status=403)).code == 3
     code, _, out = _layers(ws)
