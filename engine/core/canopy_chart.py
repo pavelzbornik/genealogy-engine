@@ -30,7 +30,7 @@ from .descendants import DCard
 from .organic_chart import _COLORS, _UNKNOWN, _WITHHELD, _depths, _Family, _Selection, report_organic
 from .organic_layout import Node
 from .publication_privacy import is_withheld
-from .year_text import short_years
+from .year_text import explains_signs, short_years, sign_notes
 
 MOST, USUAL = 9, 7              # ancestor generations: at most, and at most without being asked
 _FLOOR = 8.5                    # names stand close together and are read from near, so no paper needs more
@@ -368,6 +368,13 @@ class _Canvas:
         numbers = [self.s["numbers"]] if self.repeated else []
         for note in (self.family.caption, *numbers, *self.family.notes):
             lines += wrap(note, self.sans, size, self.safe.w, max_lines=6) or [note]
+        for legend in sign_notes():   # at the end of a line with room for it
+            at = next((i for i, line in enumerate(lines)
+                       if self.measure(f"{line} \u00b7 {legend}", size) <= self.safe.w), None)
+            if at is None:
+                lines.append(legend)
+            else:
+                lines[at] += f" \u00b7 {legend}"
         lh = line_height_mm(size)
         y = top = self.safe.bottom - lh * len(lines)
         for line in lines:
@@ -898,6 +905,7 @@ def _people(con: sqlite3.Connection, person: str, partner: Optional[str], genera
                    measure=descendants is not None, name_living=name_living)
 
 
+@explains_signs
 def layout_canopy(con: sqlite3.Connection, person: str, partner: Optional[str] = None, layout: str = "poster",
                   generations: Optional[int] = None, descendants: Optional[int] = None, theme: Optional[str] = None,
                   locale: Optional[str] = None, audience: str = "private", name_living: bool = False,

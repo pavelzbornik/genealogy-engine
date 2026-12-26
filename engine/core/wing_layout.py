@@ -26,7 +26,7 @@ from .couple_layout import EPS, Box, Line, Sheet, _fonts
 from .descendant_layout import (_WORDS, PlateChart, _Composer, _Ctx, _arrangement, _natural_width, _params,
                                 generations_label)
 from .descendants import DCard, DNode, build_descendants
-from .year_text import fitting_years, short_years
+from .year_text import explains_signs, fitting_years, short_years
 
 VARIANTS = ("rect", "curved")
 
@@ -455,6 +455,7 @@ def _drawable(chart: AncestorChart) -> int:
     return max(1, min(chart.generations, _deepest(chart)))
 
 
+@explains_signs
 def layout_bowtie(chart: AncestorChart, layout: str = "poster", variant: str = "rect", theme: Optional[str] = None,
                   auto: bool = True) -> Sheet:
     """Lay the bowtie out at final size. With `auto` it keeps fewer generations when the chart's do not fit;
@@ -670,6 +671,7 @@ class _FamilyBowtie(_Bowtie):
         return out
 
 
+@explains_signs
 def layout_family_bowtie(con, person: str, partner: Optional[str] = None, layout: str = "poster",
                          descendants: int = 2, generations: Optional[int] = None, theme: Optional[str] = None,
                          locale: Optional[str] = None, audience: str = "private") -> Sheet:

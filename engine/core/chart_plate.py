@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .chart_text import PT_MM, family_for, line_height_mm, width_mm, wrap
 from .couple_layout import EPS, Box, Line, Page, Shape, Text, _fonts
+from .year_text import sign_notes
 
 # Branch colours by card side, as couple_render paints the card bar: "a" terracotta, "b" gold, "" grey.
 BRANCH_SIDES = ("a", "b")
@@ -201,12 +202,16 @@ class Plate:
         left, right = max(self.inset, f.margin), min(f.width - self.inset, f.width - f.margin)
         tracking = size * 0.045
         sur_w = self.measure(surnames, "sans", size, "bold", tracking) if surnames else 0.0
-        cap_lines = self.wrap(caption, "sans", size, right - left - sur_w - 3 * em(size), max_lines=2) \
+        room = right - left - sur_w - 3 * em(size)
+        signs = sign_notes()
+        if signs and self.measure(joined := " \u00b7 ".join(filter(None, (caption, *signs))), "sans", size) <= room:
+            caption, signs = joined, []   # no line of its own, which could cost a generation
+        cap_lines = self.wrap(caption, "sans", size, room, max_lines=2) \
             if caption else []
         if cap_lines is None:
             raise Fit()
         note_lines: List[str] = []
-        for note in notes:
+        for note in (*notes, *signs):
             wrapped = self.wrap(note, "sans", size, right - left, max_lines=4)
             if wrapped is None:
                 raise Fit()

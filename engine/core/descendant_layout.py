@@ -20,7 +20,7 @@ from .chart_text import line_height_mm
 from .couple_chart import Card, ChartDoesNotFit, CoupleChart, chart_strings, generations_label, living_shown, privacy_notes
 from .couple_layout import EPS, Box, Line, Page, Sheet, _fonts, drawn_depth
 from .descendants import DCard, DescendantChart, DNode
-from .year_text import fitting_years, short_years
+from .year_text import explains_signs, narrow_years, year_rows
 
 _WORDS = re.compile(r"\S+?-(?=\S)|\S+")   # the units chart_text.wrap breaks between
 
@@ -236,8 +236,8 @@ class _Composer:
             raise Fit()
         out: List[Row] = [("serif", p.name_pt, name_style, name_color, line) for line in lines]
         if card.years:
-            years = fitting_years(card.years, lambda t: plate.measure(t, "sans", p.det_pt), inner)
-            out.append(("sans", p.det_pt, "regular", "ink-soft", years))
+            out += [("sans", p.det_pt, "regular", "ink-soft", years)
+                    for years in year_rows(card.years, lambda t: plate.measure(t, "sans", p.det_pt), inner)]
         if p.places and getattr(card, "place", "") and \
                 plate.measure(card.place, "sans", p.det_pt) <= inner:
             out.append(("sans", p.det_pt, "regular", "ink-soft", card.place))
@@ -602,7 +602,7 @@ def _natural_width(ctx: _Ctx, cards: Sequence[Any], name_pt: float) -> Tuple[flo
         else:
             ref = c.repeat_of or (c.number if c.paths > 1 else None)
             ref_text = f"= {prefix}{ref}" if ref else ""
-        for text in (short_years(c.years), ref_text):
+        for text in (*narrow_years(c.years), ref_text):
             if text:
                 extra = max(extra, plate.measure(text, "sans", det))
         if c.years:
@@ -670,6 +670,7 @@ def _notes(ctx: _Ctx, cut_refs: List[str], see_tree: bool) -> List[str]:
     return out
 
 
+@explains_signs
 def layout_descendants(chart: DescendantChart, layout: str = "poster", theme: Optional[str] = None,
                        auto: bool = True, continue_sheets: bool = False,
                        reselect: Optional[Callable[[int], DescendantChart]] = None) -> Sheet:
@@ -824,6 +825,7 @@ def layout_descendants(chart: DescendantChart, layout: str = "poster", theme: Op
     return sheet
 
 
+@explains_signs
 def layout_extended_couple(con: Any, partner_a: str, partner_b: Optional[str], layout: str = "poster",
                            descendants: int = 2, generations: int = 1, theme: Optional[str] = None,
                            locale: Optional[str] = None, audience: str = "private",

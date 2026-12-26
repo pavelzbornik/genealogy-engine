@@ -5,10 +5,12 @@ web/src/lib/yearText.ts. Both read ontology/year_words.json and pass the cases i
 """
 from __future__ import annotations
 
+import contextvars
+import functools
 import json
 import os
 import re
-from typing import Callable, Iterable, Optional, Sequence
+from typing import Any, Callable, Iterable, List, Optional, Sequence
 
 NBSP = "\u00a0"
 
@@ -50,6 +52,26 @@ def fitting_years(text: str, measure: Callable[[str], float], width: float) -> s
     return text if not text or measure(text) <= width else short_years(text)
 
 
+def year_rows(text: str, measure: Callable[[str], float], width: float) -> List[str]:
+    """The years for a card: in words, with signs, or broken after the dash where not even the signs fit in one line.
+
+    A text without a rough year stays whole, as it always did.
+    """
+    fitting = fitting_years(text, measure, width)
+    if fitting == text or measure(fitting) <= width:
+        return [fitting] if fitting else []
+    return narrow_years(text)
+
+
+def narrow_years(text: str) -> List[str]:
+    """The narrowest rows for the years, to find the least width of a card."""
+    short = short_years(text)
+    if not text or short == text or "\u2013" not in short:
+        return [short] if short else []
+    birth, death = short.split("\u2013", 1)
+    return [f"{birth}\u2013", death]
+
+
 def sign_legend(texts: Iterable[str], locale: Optional[str]) -> str:
     """"≈ asi · < před" for the signs that the texts use, or an empty text."""
     used = " ".join(texts)
@@ -68,3 +90,30 @@ def life_years(birth: Optional[Sequence], death: Optional[Sequence], locale: Opt
     if b and d:
         return f"{b}\u2013{d}" if short or d[0].isdigit() else f"{b}{NBSP}\u2013 {d}"
     return f"{born}{NBSP}{b}" if b else f"{died}{NBSP}{d}" if d else ""
+
+
+_LEGEND = contextvars.ContextVar("sign_legend", default=None)
+
+
+def sign_notes() -> List[str]:
+    """What the footer of a printed chart adds to its notes while `explains_signs` draws the sheet."""
+    return [_LEGEND.get()] if _LEGEND.get() else []
+
+
+def explains_signs(layout: Callable) -> Callable:
+    """For a function that lays out a sheet: when years took signs, draw it once more with their legend in the footer."""
+    @functools.wraps(layout)
+    def draw(*args: Any, **kwargs: Any) -> Any:
+        if _LEGEND.get() is not None:   # a layout inside another one
+            return layout(*args, **kwargs)
+        token = _LEGEND.set("")
+        try:
+            sheet = layout(*args, **kwargs)
+            legend = sign_legend((text.text for page in sheet.pages for text in page.texts), sheet.chart.locale)
+            if not legend:
+                return sheet
+            _LEGEND.set(legend)
+            return layout(*args, **kwargs)
+        finally:
+            _LEGEND.reset(token)
+    return draw

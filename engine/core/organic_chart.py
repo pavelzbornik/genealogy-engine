@@ -31,7 +31,7 @@ from .descendants import DCard, DescendantChart, DNode, _descendants, build_desc
 from .organic_layout import Arrangement, Node, Tune, arrange, tunes
 from .publication_privacy import is_withheld
 from .wing_layout import footer_surnames, wing_strings
-from .year_text import short_years
+from .year_text import explains_signs, short_years
 
 # The four family lines, father's before mother's, and the descendants.
 _COLORS = {"line": COLORS["line"], "desc": BRANCH_COLORS[4],
@@ -842,6 +842,7 @@ def _depths(up: int, down: int, fixed: bool) -> List[Tuple[int, int]]:
     return pairs + [(u, 0) for u in ups]
 
 
+@explains_signs
 def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, partner: Optional[str] = None,
                    layout: str = "poster", generations: Optional[int] = None, descendants: Optional[int] = None,
                    theme: Optional[str] = None, locale: Optional[str] = None, audience: str = "private",
