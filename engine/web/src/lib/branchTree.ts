@@ -3,6 +3,7 @@
  * Positions, groups and counts come from the derived tables; nothing here counts from data/branches.json.
  */
 import type { DatabaseSync } from 'node:sqlite';
+import { yearText } from './yearText.ts';
 
 type Locale = 'cs' | 'en' | 'fr';
 export interface Link { name: string; href: string }
@@ -118,8 +119,8 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
     .map((e) => ({ id: String(e.id), name: String(e.name || e.slug), href: href(String(e.slug)) }));
   const row = db.prepare('SELECT data_json FROM branch_drawings WHERE line_slug = ?').get(lineSlug) as { data_json: string } | undefined;
   const strip = ({ name, href }: Link): Link => ({ name, href });
-  const members = db.prepare(`SELECT m.person_id AS id, m.part, m.year, m.estimated, p.full_name AS name
-    FROM derived_branch_members m LEFT JOIN persons p ON p.id = m.person_id WHERE m.line_slug = ?`).all(lineSlug) as Array<Record<string, any>>;
+  const members = db.prepare(`SELECT m.person_id AS id, m.part, m.year, m.estimated, p.full_name AS name, pc.birth_precision, pc.birth_year_end
+    FROM derived_branch_members m LEFT JOIN persons p ON p.id = m.person_id LEFT JOIN person_computed pc ON pc.person_id = m.person_id WHERE m.line_slug = ?`).all(lineSlug) as Array<Record<string, any>>;
   const onLine = members.filter((m) => m.part === 'line');
   const known = onLine.filter((m) => m.year != null && !m.estimated).map((m) => Number(m.year));
   const line = { people: onLine.length, from: known.length ? Math.min(...known) : null };
@@ -132,7 +133,7 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
   const people: Record<string, { name: string; tip: string }> = {};
   for (const m of members) {
     const who = String(m.name || '');
-    people[m.id] = { name: who, tip: who && m.year != null ? `${who}, ${m.estimated ? `${L.about} ` : ''}${m.year}` : who };
+    people[m.id] = { name: who, tip: who && m.year != null ? `${who}, ${m.estimated ? `${L.about} ${m.year}` : yearText([Number(m.year), m.birth_precision, m.birth_year_end], locale)}` : who };
   }
   const bySlug = new Map(branches.filter((b) => b.kind !== 'part').map((b) => [b.slug, b]));
   // The last of the direct line stands furthest from the root.

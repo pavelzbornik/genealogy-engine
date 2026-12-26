@@ -1,5 +1,10 @@
 {
   "signs": {"approx": "≈", "before": "<", "after": ">"},
+  "left_out": {
+    "cs": "Na listu chybí roky, počet lidí: {n}",
+    "fr": "Années absentes de la feuille, personnes : {n}",
+    "en": "Years missing on this sheet, people: {n}"
+  },
   "cs": {"approx": "asi", "before": "před", "after": "po"},
   "fr": {"approx": "vers", "before": "avant", "after": "après"},
   "en": {"approx": "about", "before": "before", "after": "after"}

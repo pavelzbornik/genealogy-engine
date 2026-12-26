@@ -674,6 +674,9 @@ def layout_hourglass(chart: Hourglass, layout: str = "poster", theme: Optional[s
                               warnings)
                 sheet.descendant_generations = down
                 sheet.people_ids = sorted(comp.drawn)
+                # The unboxed last generation has first names only.
+                sheet.years_left_out = len({n.card.person_id for n in chart.descendants.root.walk()
+                                            if down >= 2 and n.card.gen == down and n.card.years and n.card.person_id})
                 return sheet
     raise ChartDoesNotFit(f"The hourglass does not fit the {layout} at {fmt.min_pt} pt or larger. "
                           "Use the poster layout or fewer generations.")

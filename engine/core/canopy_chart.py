@@ -868,13 +868,13 @@ def _draw(people: _People, up: int, down: int, layout: str, theme: Optional[str]
           link_panel: bool) -> Optional[Tuple[_Canvas, Dict[str, Any]]]:
     """The best of a few sizes of type: the one that leaves out the fewest years, then the largest."""
     best: Optional[Tuple[int, _Canvas, Dict[str, Any]]] = None
-    # Words for rough years first. Where they cost a name or a year, the whole sheet is tried with signs as well.
-    for signs in (False, True):
-        for shrink in (1.0, .9, .8, .7):
+    rough = [*people.chart.limited(up).ancestors, people.couple.partner_a, people.couple.partner_b,
+             *people.select(down).cards()]
+    tries = (False, True) if any(short_years(card.years) != card.years for card in rough) else (False,)
+    for shrink in (1.0, .9, .8, .7):
+        for signs in tries:   # words where they cost no name and no year at this size
             family, facts = people.family(up, down)             # anew: a try fills in what it prints
             cards = people.chart.limited(up).ancestors
-            if signs and all(short_years(card.years) == card.years for card in cards):
-                return best[1:] if best else None
             try:
                 canvas = _Canvas(people, family, cards, up, layout, theme, shrink, link_panel, signs)
             except _DoesNotFit:
@@ -882,9 +882,7 @@ def _draw(people: _People, up: int, down: int, layout: str, theme: Optional[str]
             if best is None or canvas.years_left_out < best[0]:
                 best = canvas.years_left_out, canvas, facts
             if not canvas.years_left_out:
-                break
-        if best and not best[1].years_left_out:
-            break
+                return best[1:]
     return best[1:] if best else None
 
 
@@ -899,6 +897,7 @@ def _sheet(people: _People, canvas: _Canvas, facts: Dict[str, Any], up: int, dow
     sheet.selection, sheet.descendants = people, facts["dchart"]
     sheet.shown, sheet.names = _shown(canvas)
     sheet.canvas = canvas
+    sheet.years_left_out = canvas.years_left_out
     return sheet
 
 

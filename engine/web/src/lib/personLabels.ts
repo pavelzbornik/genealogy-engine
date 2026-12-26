@@ -3,7 +3,7 @@
  * database volume labels, and locale-formatted record dates.
  */
 import { formatIsoDate, kekuleRelation } from '../i18n/index.ts';
-import { yearText, yearWord } from './yearText.ts';
+import { withYearWord, yearText } from './yearText.ts';
 import type { Dictionary, Locale } from '../i18n/types.ts';
 
 export interface LineageLike {
@@ -243,9 +243,7 @@ export function formatPersonEventDate(
   }
   const date = formatIsoDate(ev.date_iso ?? null, t.locale, ev.orig_date ?? undefined, ev.orig_calendar ?? undefined)
     || (ev.year != null ? String(ev.year) : '—');
-  const word = /^\d/.test(date) ? yearWord(ev.precision, t.locale) : '';
-  const said = date.toLowerCase().split(/[^\p{L}]+/u).includes(word);
-  return word && !said ? `${word}\u00a0${date}` : date;
+  return withYearWord(date, ev.precision, t.locale);
 }
 
 /** Whether a detail such as "asi 1786" only repeats the date that is shown above it. */

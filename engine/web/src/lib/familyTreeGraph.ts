@@ -5,7 +5,7 @@
 import { withDb, getProjectConfig } from './db.ts';
 import { formatIsoDate, getDictionary, type Locale } from '../i18n/index.ts';
 import { MARRIAGE_ROLES, sqlRoleList } from './roles.ts';
-import { YEAR_COLUMNS, personYears } from './yearText.ts';
+import { YEAR_COLUMNS, personYears, withYearWord, yearText } from './yearText.ts';
 
 function bloodLabel(a: number, b: number, male: boolean, locale: Locale): string {
   if (locale === 'fr') {
@@ -159,7 +159,7 @@ export function buildFullFamilyGraph(dbPath?: string) {
 
     // Populate marriage date/place onto spouse links from marriage events
     const marrRows = db.prepare(`
-      SELECT ep.event_id, ep.person_id, e.date_iso, e.orig_date, e.place_id
+      SELECT ep.event_id, ep.person_id, e.date_iso, e.orig_date, e.precision, e.place_id
       FROM event_participants ep
       JOIN events e ON e.id = ep.event_id
       WHERE e.kind = 'marriage' AND e.status = 'accepted' AND ep.role IN (${sqlRoleList(MARRIAGE_ROLES)})
@@ -173,7 +173,7 @@ export function buildFullFamilyGraph(dbPath?: string) {
       if (!entry) {
         entry = {
           pids: [],
-          date: fmtIsoDate(m.date_iso ? String(m.date_iso) : null, m.orig_date ? String(m.orig_date) : null),
+          date: withYearWord(fmtIsoDate(m.date_iso ? String(m.date_iso) : null, m.orig_date ? String(m.orig_date) : null), m.precision, locale),
           place: m.place_id ? placeNames.get(String(m.place_id)) || '' : '',
         };
         marrByEv.set(eid, entry);
@@ -301,11 +301,13 @@ export function buildFullFamilyGraph(dbPath?: string) {
         via,
         living,
         birth: [
-          fmtIsoDate(r.birth_date ? String(r.birth_date) : null, by ? String(by) : null),
+          r.birth_precision === 'range' ? yearText([by, 'range', r.birth_year_end], locale)
+            : withYearWord(fmtIsoDate(r.birth_date ? String(r.birth_date) : null, by ? String(by) : null), r.birth_precision, locale),
           r.birth_place_id ? placeNames.get(String(r.birth_place_id)) || '' : '',
         ],
         death: [
-          fmtIsoDate(r.death_date ? String(r.death_date) : null, dy ? String(dy) : null),
+          r.death_precision === 'range' ? yearText([dy, 'range', r.death_year_end], locale)
+            : withYearWord(fmtIsoDate(r.death_date ? String(r.death_date) : null, dy ? String(dy) : null), r.death_precision, locale),
           r.death_place_id ? placeNames.get(String(r.death_place_id)) || '' : '',
         ],
         parents: parentsMap.get(id) ?? [],

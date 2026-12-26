@@ -61,7 +61,7 @@ def _life(person, entry, locale, date):
     for i, event in enumerate(("birth", "death")):
         year = person[event + "_year"]
         iso = person[event + "_date"]
-        if not (year or iso):
+        if not (year or iso) or person.get(event + "_precision") in ("approx", "before", "after", "range"):
             return entry.vital_line
         when = date(iso, year, locale)
         place = person[event + "_place"]

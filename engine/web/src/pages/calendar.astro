@@ -52,7 +52,7 @@ const kindGlyph = (k: string) =>
                 <div class="small" style="font-weight:700;color:var(--accent);margin-bottom:0.25rem">{day}. {monthName}</div>
                 {items.map((ev) => (
                   <div class="small" style="margin:0.15rem 0;line-height:1.3">
-                    <span>{kindGlyph(ev.kind)} {ev.year}</span>{' '}
+                    <span>{kindGlyph(ev.kind)} {ev.year_text}</span>{' '}
                     <a href={ev.profile_url}>{ev.full_name}</a>
                   </div>
                 ))}

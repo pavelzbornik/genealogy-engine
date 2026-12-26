@@ -203,9 +203,13 @@ class Plate:
         tracking = size * 0.045
         sur_w = self.measure(surnames, "sans", size, "bold", tracking) if surnames else 0.0
         room = right - left - sur_w - 3 * em(size)
-        signs = sign_notes()
-        if signs and self.measure(joined := " \u00b7 ".join(filter(None, (caption, *signs))), "sans", size) <= room:
-            caption, signs = joined, []   # no line of its own, which could cost a generation
+        signs = []
+        for note in sign_notes():   # no line of its own where it fits, which could cost a generation
+            joined = f"{caption} \u00b7 {note}" if caption else note
+            if self.measure(joined, "sans", size) <= room:
+                caption = joined
+            else:
+                signs.append(note)
         cap_lines = self.wrap(caption, "sans", size, room, max_lines=2) \
             if caption else []
         if cap_lines is None:

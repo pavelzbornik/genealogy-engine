@@ -3,6 +3,7 @@
  * computed directly from engine.sqlite (ported from rodokmen-skill #243, #237, #240, #238).
  */
 import { withDb, getProjectConfig } from './db.ts';
+import { YEAR_COLUMNS, personYears, yearText } from './yearText.ts';
 
 export interface DemographicStats {
   lifespanCount: number;
@@ -24,6 +25,7 @@ export interface GivenNameStat {
 export interface ImplexEntry {
   id: string;
   full_name: string;
+  years: string;
   birth_year: number | null;
   death_year: number | null;
   primary_kekule: number;
@@ -35,6 +37,8 @@ export interface ImplexEntry {
 export interface CalendarItem {
   kind: string;
   year: number;
+  /** The year with its certainty. */
+  year_text: string;
   month: number;
   day: number;
   person_id: string;
@@ -157,6 +161,7 @@ export function computeImplexEntries(
     full_name: string;
     primary_kekule: number | null;
     all_kekules: number[];
+    years: string;
     birth_year: number | null;
     death_year: number | null;
     profile_url: string;
@@ -167,6 +172,7 @@ export function computeImplexEntries(
     .map((r) => ({
       id: r.id,
       full_name: r.full_name,
+      years: r.years,
       birth_year: r.birth_year,
       death_year: r.death_year,
       primary_kekule: r.primary_kekule!,
@@ -181,12 +187,14 @@ export function computeCalendarEvents(
   rows: Array<{
     kind: string;
     date_iso: string | null;
+    precision?: string | null;
     person_id: string;
     full_name: string;
     is_living: number;
     any_living: number;
     profile_url: string;
   }>,
+  locale?: string,
 ): CalendarData {
   const byMonth: Record<number, Record<number, CalendarItem[]>> = {};
   const seen = new Set<string>();
@@ -207,6 +215,7 @@ export function computeCalendarEvents(
     byMonth[month][day].push({
       kind: r.kind,
       year,
+      year_text: yearText([year, r.precision], locale),
       month,
       day,
       person_id: r.person_id,
@@ -241,7 +250,7 @@ export function getOverviewInsights(dbPath?: string) {
     const personRows = db.prepare(`
       SELECT p.id, p.given_name, p.full_name, p.slug, p.sex,
              pc.is_direct_ancestor, pc.is_living, pc.primary_kekule, pc.all_kekules_json,
-             pc.birth_year, pc.death_year
+             ${YEAR_COLUMNS}
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.is_direct_ancestor = 1
@@ -267,7 +276,7 @@ export function getOverviewInsights(dbPath?: string) {
     `).all() as Array<Record<string, any>>;
 
     const calRows = db.prepare(`
-      SELECT e.kind, e.date_iso, p.id AS person_id, p.full_name, p.slug,
+      SELECT e.kind, e.date_iso, e.precision, p.id AS person_id, p.full_name, p.slug,
              pc.is_direct_ancestor, pc.is_living,
              COALESCE((
                SELECT MAX(pc2.is_living)
@@ -301,6 +310,7 @@ export function getOverviewInsights(dbPath?: string) {
           full_name: String(p.full_name || p.id),
           primary_kekule: p.primary_kekule != null ? Number(p.primary_kekule) : null,
           all_kekules: allK,
+          years: personYears(p, cfg.locale),
           birth_year: p.birth_year != null ? Number(p.birth_year) : null,
           death_year: p.death_year != null ? Number(p.death_year) : null,
           profile_url: `${cfg.url_policy.ancestor_prefix}${p.slug || p.id}/`,
@@ -311,12 +321,14 @@ export function getOverviewInsights(dbPath?: string) {
       calRows.map((r) => ({
         kind: String(r.kind),
         date_iso: r.date_iso ? String(r.date_iso) : null,
+        precision: r.precision ? String(r.precision) : null,
         person_id: String(r.person_id),
         full_name: String(r.full_name || r.person_id),
         is_living: Number(r.is_living || 0),
         any_living: Number(r.any_living || 0),
         profile_url: `${cfg.url_policy.ancestor_prefix}${r.slug || r.person_id}/`,
       })),
+      cfg.locale,
     );
 
     return { demographics, givenNames, implex, calendar };

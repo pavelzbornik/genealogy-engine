@@ -110,7 +110,7 @@ def life(p: Person, hidden: Collection[str]) -> str:
     born, died = years(p, hidden)
     if died is None:
         return "" if born is None else str(born)
-    return f"†{died}" if born is None else f"{born}–{died}"
+    return f"†{died}" if born is None else f"{born}–{died}" if str(died)[0].isdigit() else f"{born}\u00a0– {died}"
 
 
 def full_line(p: Person, hidden: Collection[str]) -> str:

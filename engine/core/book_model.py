@@ -1002,10 +1002,10 @@ def build_book_model(
         # A restricted event is unknown here, so nothing derived from it (an estimate, an era) can stand in for it.
         kinds = d["restricted_kinds"] = restricted_events(d)
         if kinds & {"birth", "baptism"}:
-            d.update(birth_year=None, birth_date=None, birth_place=None, birth_place_id=None, birth_country=None,
+            d.update(birth_precision=None, birth_year_end=None, birth_year=None, birth_date=None, birth_place=None, birth_place_id=None, birth_country=None,
                      birth_admin=None, est_birth_min=None, est_birth_max=None)
         if kinds & {"death", "burial"}:
-            d.update(death_year=None, death_date=None, death_place=None, death_place_id=None)
+            d.update(death_precision=None, death_year_end=None, death_year=None, death_date=None, death_place=None, death_place_id=None)
         if d["withheld"]:
             if d["full_name"] and " " in str(d["full_name"]).strip():
                 living_names.add(str(d["full_name"]).strip())
@@ -1635,7 +1635,7 @@ def build_book_model(
 
     def area(pids, origin):
         return geography(places, [persons[pid] for pid in pids if pid in persons],
-                         root_str, origin, seen_maps, safe_text, reserved)
+                         root_str, origin, seen_maps, safe_text, reserved, locale=locale)
 
     parsed_stories: List[Tuple[str, StoryBlock]] = []
     for sr in stories_rows:

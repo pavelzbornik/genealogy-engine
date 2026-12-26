@@ -7,7 +7,6 @@ ends at them, the same as at an unknown parent, or runs on without a dot when a 
 """
 from __future__ import annotations
 
-import re
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -32,7 +31,7 @@ from .descendants import DCard, DescendantChart, DNode, _descendants, build_desc
 from .organic_layout import Arrangement, Node, Tune, arrange, tunes
 from .publication_privacy import is_withheld
 from .wing_layout import footer_surnames, wing_strings
-from .year_text import explains_signs, narrow_years, short_years
+from .year_text import count_years, explains_signs, narrow_years, short_years
 
 # The four family lines, father's before mother's, and the descendants.
 _COLORS = {"line": COLORS["line"], "desc": BRANCH_COLORS[4],
@@ -116,9 +115,6 @@ def _count(s: Dict[str, str], key: str, n: int) -> str:
 
 
 Texts = List[Tuple[str, ...]]
-
-
-_YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
 
 
 @dataclass
@@ -627,10 +623,8 @@ def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, pa
 
 def _without_years(sheet: _Attempt) -> List[str]:
     """The dots whose text on the sheet has fewer years than the full one."""
-    def years(rows: Sequence[str]) -> int:
-        return len(_YEAR.findall(" ".join(rows)))
-
-    return [n.ask.id for n in sheet.names if years([line[0] for line in n.lines]) < years(n.ask.texts[0])]
+    return [n.ask.id for n in sheet.names
+            if count_years(" ".join(line[0] for line in n.lines)) < count_years(" ".join(n.ask.texts[0]))]
 
 
 def _with_more_years(made: _Attempt, family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str) -> _Attempt:
@@ -638,21 +632,27 @@ def _with_more_years(made: _Attempt, family: _Family, fmt: PlateFormat, theme: O
     instead of words for everybody."""
     best, lost = made, _without_years(made)
     words = {key: entry.texts for key, entry in family.entries.items()}
-    for signs in (False, True):
-        if signs:
-            for entry in family.entries.values():
-                entry.texts = [rows for rows in entry.texts if all(short_years(row) == row for row in rows)] or entry.texts
-        first: Counter = Counter(lost)
-        for tune in tunes(bool(family.down and family.down.kids))[:6]:   # later ones rarely save another year
-            if not lost:
-                break
-            sheet = _Attempt(family, fmt, theme, shape, tune, first)
-            left = _without_years(sheet)
-            if not _missing(sheet) and len(left) < len(lost):
-                best, lost = sheet, left
-            first.update([*sheet.unnamed, *left])
-    for key, texts in words.items():
-        family.entries[key].texts = texts
+    signs = {key: [rows for rows in texts if all(short_years(row) == row for row in rows)] or texts
+             for key, texts in words.items()}
+    try:
+        for texts in (words, signs) if signs != words else (words,):
+            for key, entry in family.entries.items():
+                entry.texts = texts[key]
+            first: Counter = Counter(lost)
+            for tune in tunes(bool(family.down and family.down.kids))[:6]:   # later ones rarely save another year
+                if not lost:
+                    return best
+                try:
+                    sheet = _Attempt(family, fmt, theme, shape, tune, first)
+                except Fit:
+                    continue
+                left = _without_years(sheet)
+                if not _missing(sheet) and len(left) < len(lost):
+                    best, lost = sheet, left
+                first.update([*sheet.unnamed, *left])
+    finally:
+        for key, entry in family.entries.items():
+            entry.texts = words[key]
     return best
 
 
@@ -921,6 +921,7 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
                       warnings + small_tree_warnings(fmt, [laid_out]))
         entries = family.entries.values()
         sheet.unnamed = made.unnamed
+        sheet.years_left_out = len(_without_years(made))
         sheet.placed = made.names if scale == 1.0 else [_printed_name(n, scale) for n in made.names]
         sheet.descendant_generations = d
         sheet.requested = (want, want_down)

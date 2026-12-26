@@ -16,6 +16,7 @@ from typing import AbstractSet, Any, Dict, FrozenSet, Iterable, List, Mapping, O
 
 from .calendars import fold_ascii
 from .publication_privacy import is_restricted, restricted_events
+from .year_text import written_year
 
 GENERATION = 30         # years between a parent and a child, for estimated years only
 UNLINKED_MIN = 15       # an unlinked family from this size gets its own tree and page
@@ -499,15 +500,17 @@ def load_inputs(con: sqlite3.Connection) -> Inputs:
     places = dict(con.execute("SELECT id, name FROM places").fetchall())
     people: Dict[str, Person] = {}
     by_kekule: Dict[int, str] = {}
-    for pid, slug, name, surname, maiden, sex, privacy, extra, year, place, living, kekules, given, death in con.execute(
+    for pid, slug, name, surname, maiden, sex, privacy, extra, year, place, living, kekules, given, death, *rough in con.execute(
             "SELECT p.id, p.slug, p.full_name, p.surname, p.maiden_surname, p.sex, p.privacy, p.extra_json, "
-            "pc.birth_year, pc.birth_place_id, pc.is_living, pc.all_kekules_json, p.given_name, pc.death_year "
+            "pc.birth_year, pc.birth_place_id, pc.is_living, pc.all_kekules_json, p.given_name, pc.death_year, "
+            "pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end "
             "FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id ORDER BY p.id"):
         people[pid] = Person(
-            id=pid, name=name or "", surname=surname or "", maiden=maiden or "", sex=sex or "U", year=year,
+            id=pid, name=name or "", surname=surname or "", maiden=maiden or "", sex=sex or "U",
+            year=written_year(year, rough[0], rough[1], project.get("locale")),
             slug=slug or pid, place=places.get(place) or "", living=bool(living),
             restricted=is_restricted({"privacy": privacy}), hidden_events=_hidden_events(extra),
-            given=given or "", death=death)
+            given=given or "", death=written_year(death, rough[2], rough[3], project.get("locale")))
         for k in json.loads(kekules or "[]"):
             by_kekule.setdefault(k, pid)
     evidence: Dict[str, Set[str]] = defaultdict(set)

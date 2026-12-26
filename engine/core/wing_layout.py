@@ -667,6 +667,7 @@ class _FamilyBowtie(_Bowtie):
             raise Fit()
         out: List[Row] = [("serif", size, style, "ink-soft" if withheld else "ink", line) for line in lines]
         if years:
+            years = fitting_years(years, lambda t: self.plate.measure(t, "sans", self.det_pt), width)
             out.append(("sans", self.det_pt, "regular", "ink-soft", years))
         return out
 

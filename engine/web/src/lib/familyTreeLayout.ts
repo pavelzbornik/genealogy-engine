@@ -409,7 +409,7 @@ export function svg(P: Record<string, Person>, L: ReturnType<typeof layout>, col
       : p.k
       ? 'stroke="var(--doc)" stroke-width="2"'
       : 'stroke="#d8cfc2" stroke-width="1"';
-    const years = p.living ? (p.by ? `* ${p.by}` : '') : p.years || '';
+    const years = p.years || '';
     const where = !c.stub
       ? ''
       : c.sosa

@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig, getRecordPage, listStaticSlugs } from '../../lib/db.ts';
 import { readingBadge } from '../../lib/readingBadge.ts';
-import { formatPersonEventDate, formatRecordDate, isDatabaseVolume } from '../../lib/personLabels.ts';
+import { formatPersonEventDate, formatRecordDate, isDatabaseVolume, repeatsDate } from '../../lib/personLabels.ts';
 import { getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -206,8 +206,8 @@ const fmtAge = (ageText: string | null | undefined) => {
               {ev.place_name && <span>{ev.place_name}</span>}
               {ev.address_url && ev.address_label && <a href={ev.address_url}>{ev.address_label}</a>}
             </div>
-            {(ev.occupation || ev.detail) && (
-              <div class="small muted">{[ev.occupation, ev.detail].filter(Boolean).join(' · ')}</div>
+            {(ev.occupation || (ev.detail && !repeatsDate(ev.detail, formatPersonEventDate(ev, false, t)))) && (
+              <div class="small muted">{[ev.occupation, repeatsDate(ev.detail, formatPersonEventDate(ev, false, t)) ? '' : ev.detail].filter(Boolean).join(' · ')}</div>
             )}
             {ev.participants?.length > 0 && (
               <ul class="small" style="margin:0.3rem 0 0;padding-left:1.1rem">

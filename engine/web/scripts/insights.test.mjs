@@ -88,9 +88,9 @@ test('SQLite integration: URLs use ancestor_prefix, cfg.lineages populates names
     CREATE TABLE person_computed (
       person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 1, is_direct_ancestor INTEGER, is_living INTEGER,
       primary_kekule INTEGER, all_kekules_json TEXT, derived_status TEXT,
-      birth_year INTEGER, death_year INTEGER
+      birth_year INTEGER, death_year INTEGER, birth_precision TEXT, birth_year_end INTEGER, death_precision TEXT, death_year_end INTEGER
     );
-    CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT, date_iso TEXT, year INTEGER, place_id TEXT);
+    CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT, date_iso TEXT, precision TEXT, year INTEGER, place_id TEXT);
     CREATE TABLE event_participants (event_id TEXT, person_id TEXT, role TEXT, occupation TEXT);
     CREATE TABLE records (id TEXT PRIMARY KEY, kind TEXT, year INTEGER);
     CREATE TABLE relationships (id TEXT PRIMARY KEY, kind TEXT, from_person_id TEXT, to_person_id TEXT, role TEXT, status TEXT);
@@ -119,7 +119,7 @@ test('SQLite integration: URLs use ancestor_prefix, cfg.lineages populates names
   insP.run('p8', 'Jan', 'Jan Novák', 'jan-novak', 'M', '{}');
   insPC.run('p8', 1, 0, 8, '[8,16]', 'doc', 1824, 1896);
 
-  db.prepare('INSERT INTO events VALUES (?,?,?,?,?,?)').run('e1', 'birth', 'accepted', '1824-05-03', 1824, 'pl_1');
+  db.prepare('INSERT INTO events (id, kind, status, date_iso, year, place_id) VALUES (?,?,?,?,?,?)').run('e1', 'birth', 'accepted', '1824-05-03', 1824, 'pl_1');
   db.prepare('INSERT INTO event_participants VALUES (?,?,?,?)').run('e1', 'p8', 'principal', 'sedlák');
   db.close();
 

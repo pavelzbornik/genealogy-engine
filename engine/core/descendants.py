@@ -27,6 +27,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
 from .couple_chart import _MARRYING_ROLES, AUDIENCES, _Tree, _choose_partner, _hidden_events, _years, chart_strings
 from .publication_privacy import is_restricted, is_withheld, restricted_events
+from .year_text import written_year
 
 MAX_GENERATIONS = 40
 
@@ -111,17 +112,17 @@ def _sort_key(card: DCard) -> Tuple[int, int, str]:
     return (0, card.sort_year, card.name) if card.sort_year is not None else (1, 0, card.name)
 
 
-def _marriages(con: sqlite3.Connection) -> Dict[frozenset, List[Tuple[Optional[int], str]]]:
+def _marriages(con: sqlite3.Connection, locale: Optional[str] = None) -> Dict[frozenset, List[Tuple[Optional[int], str]]]:
     """Accepted marriage events by the two people marrying, earliest first. Witnesses, parents and other
     participants are not the couple: a wedding keeps its date when they are recorded, and a wedding two people
     only witnessed is not theirs."""
     events: Dict[str, Tuple[Optional[int], str, Set[str]]] = {}
-    for eid, year, place, pid in con.execute(f"""
-            SELECT e.id, e.year, pl.name, x.person_id FROM events e
+    for eid, year, place, pid, precision, year_end in con.execute(f"""
+            SELECT e.id, e.year, pl.name, x.person_id, e.precision, e.year_end FROM events e
             JOIN event_participants x ON x.event_id = e.id AND x.role IN {_MARRYING_ROLES}
             LEFT JOIN places pl ON pl.id = e.place_id
             WHERE e.kind = 'marriage' AND e.status = 'accepted'"""):
-        events.setdefault(eid, (year, place or "", set()))[2].add(pid)
+        events.setdefault(eid, (written_year(year, precision, year_end, locale), place or "", set()))[2].add(pid)
     pairs: Dict[frozenset, List[Tuple[Optional[int], str]]] = defaultdict(list)
     for year, place, people in events.values():
         if len(people) == 2:
@@ -170,7 +171,7 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
         person, partner = partner, person
         rows.reverse()
 
-    marriages = _marriages(con)
+    marriages = _marriages(con, locale)
     couple_rels: Counter = Counter(frozenset(pair) for pair in con.execute(
         "SELECT from_person_id, to_person_id FROM relationships WHERE kind IN ('couple', 'spouse') "
         "AND status = 'accepted'"))

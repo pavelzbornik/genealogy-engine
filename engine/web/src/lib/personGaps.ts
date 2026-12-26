@@ -18,6 +18,7 @@ export interface GapEvent {
   role: string;
   year: number | null;
   date_iso: string | null;
+  precision?: string;
   age_text: string | null;
   /** The event has at least one evidence row. */
   documented: boolean;
@@ -91,7 +92,7 @@ export function personGaps(input: GapInput): Gap[] {
     .filter((ev) => OWN_AGE_ROLES.has(ev.role))
     .map((ev) => ({ ev, year: eventYear(ev), age: parseAge(ev.age_text) }))
     .filter((x): x is { ev: GapEvent; year: number; age: number } => x.year != null && x.age != null)
-    .map(({ ev, year, age }) => ({ kind: ev.kind, date_iso: ev.date_iso, year, age, born: year - age }));
+    .map(({ ev, year, age }) => ({ kind: ev.kind, date_iso: ev.date_iso, ...(ev.precision ? { precision: ev.precision } : {}), year, age, born: year - age }));
   if (entries.length > 0) {
     const borns = entries.map((e) => e.born);
     const spread = Math.max(...borns) - Math.min(...borns);

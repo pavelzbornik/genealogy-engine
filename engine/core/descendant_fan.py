@@ -26,6 +26,7 @@ from .couple_layout import Line, Page, Sheet, _fonts
 from .descendant_layout import PlateChart, desc_strings, generations_label
 from .descendants import DCard, DescendantChart, DNode
 from .radial import EPS, LabelRow, Wedge, allocate, fit_label, min_span, text_polygon
+from .year_text import explains_signs
 
 ROMAN = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII")
 # Share of the branch colour over the paper, ring by ring from the centre.
@@ -455,6 +456,7 @@ def _notes(chart: DescendantChart, depth: int) -> List[str]:
     return out
 
 
+@explains_signs
 def layout_descendant_fan(chart: DescendantChart, layout: str = "poster", theme: Optional[str] = None,
                           auto: bool = True) -> Sheet:
     """Lay the descendant fan out at final size. With `auto` the fan keeps as many of the chart's generations as
@@ -485,9 +487,14 @@ def layout_descendant_fan(chart: DescendantChart, layout: str = "poster", theme:
                 warnings.append(f"Showing {depth} of the {want} generations of descendants so the type stays at "
                                 f"{fmt.min_pt} pt or larger.")
             min_pt = min(t.size_pt for t in page.texts)
-            return Sheet(fmt.name, [page], (int(fmt.width), int(fmt.height)), fmt.bleed, depth, min_pt,
-                         PlateChart(fan_strings(chart.locale)["title"], chart.locale, chart.project_name,
-                                    chart.audience), fonts, warnings)
+            sheet = Sheet(fmt.name, [page], (int(fmt.width), int(fmt.height)), fmt.bleed, depth, min_pt,
+                          PlateChart(fan_strings(chart.locale)["title"], chart.locale, chart.project_name,
+                                     chart.audience), fonts, warnings)
+            # This fan has first names only. The couple in its centre is named by surname.
+            sheet.years_left_out = len({n.card.person_id for n in chart.root.walk()
+                                        if (n is not chart.root or chart.root_partner is None) and n.card.gen <= depth
+                                        and n.card.years and n.card.person_id})
+            return sheet
     raise ChartDoesNotFit(
         f"{want} generations of descendants do not fit the {layout} fan at {fmt.min_pt} pt or larger. "
         "Use fewer --generations or the poster layout.")

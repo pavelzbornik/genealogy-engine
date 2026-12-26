@@ -14,6 +14,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .layout import find_media
+from .year_text import written_year
 
 
 @dataclass
@@ -26,7 +27,7 @@ class Geography:
     journeys: list = field(default_factory=list)
 
 
-def geography(places, people, root, origin, seen, safe_text, reserved=()):
+def geography(places, people, root, origin, seen, safe_text, reserved=(), locale=None):
     """Select an overview and documented endpoints, never infer a family route."""
     counts = Counter()
     pairs = []
@@ -37,7 +38,8 @@ def geography(places, people, root, origin, seen, safe_text, reserved=()):
         counts.update(k for k in (a, b) if k in places)
         if (a and b and a != b and p["birth_year"] and p["death_year"]
                 and p["birth_year"] <= p["death_year"] and p["full_name"]):
-            pairs.append((p["birth_year"], p["death_year"], p["full_name"], a, b))
+            born, died = (written_year(p[f"{k}_year"], p.get(f"{k}_precision"), p.get(f"{k}_year_end"), locale) for k in ("birth", "death"))
+            pairs.append((born, died, p["full_name"], a, b))
 
     start = origin.get("place_id")
     if start and start not in places:

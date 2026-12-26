@@ -5,7 +5,7 @@
  * (ancestors, relatives, houses/addresses, places, records, lineages, search)
  * reads from the exact same canonical + computed tables in `engine.sqlite`.
  */
-import { YEAR_COLUMNS, personYears } from './yearText.ts';
+import { YEAR_COLUMNS, personYears, yearText } from './yearText.ts';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1823,7 +1823,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         death_date: pRow.death_date ? String(pRow.death_date) : null,
         est_birth_min: pRow.est_birth_min != null ? Number(pRow.est_birth_min) : null,
         est_birth_max: pRow.est_birth_max != null ? Number(pRow.est_birth_max) : null,
-        years: personYears(pRow, cfg.locale),
+        years: personYears(pRow, cfg.locale, pExtra.years_text),
         has_conflict: Boolean(pRow.has_conflict),
         profile_url: personUrl({ id: pid, slug: pRow.slug ? String(pRow.slug) : null, is_direct_ancestor: pRow.is_direct_ancestor }, cfg),
       },
@@ -1884,7 +1884,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
     const hasSensAddr = hasOrgsAddr && hasOrgSensitiveCategoryColumn(db);
     const evRowsRaw = (hasOrgsAddr
       ? db.prepare(`
-        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date, e.detail,
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.precision, e.orig_calendar, e.orig_date, e.detail,
                e.organization_id,
                ${hasSensAddr ? 'o.sensitive_category' : "''"} AS org_sensitive_category,
                ep.person_id, ep.role,
@@ -1899,7 +1899,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
         ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
       `).all(addressId)
       : db.prepare(`
-        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.orig_calendar, e.orig_date, e.detail,
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.precision, e.orig_calendar, e.orig_date, e.detail,
                NULL AS organization_id, '' AS org_sensitive_category,
                ep.person_id, ep.role,
                p.full_name, p.slug, pc.is_direct_ancestor, ${YEAR_COLUMNS}, pc.is_living
@@ -1974,6 +1974,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
           kind: String(r.kind),
           date_iso: r.date_iso ? String(r.date_iso) : null,
           year: r.year != null ? Number(r.year) : null,
+          precision: String(r.precision || 'unknown'),
           orig_calendar: String(r.orig_calendar || 'gregorian'),
           orig_date: String(r.orig_date || ''),
           detail: String(r.detail || ''),
@@ -2002,7 +2003,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
           }
           const resObj = residentsMap.get(pObj.id);
           if (r.year != null) resObj.event_years.push(Number(r.year));
-          const lbl = `${kindShort[String(r.kind)] ?? String(r.kind)}${r.year != null ? ` ${r.year}` : ''}`;
+          const lbl = `${kindShort[String(r.kind)] ?? String(r.kind)}${r.year != null ? ` ${yearText([Number(r.year), r.precision], cfg.locale)}` : ''}`;
           if (!resObj.event_labels.includes(lbl)) resObj.event_labels.push(lbl);
         }
       }
@@ -2799,6 +2800,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
           date_iso: ev.date_iso ? String(ev.date_iso) : null,
           year: ev.year != null ? Number(ev.year) : null,
           year_end: ev.year_end != null ? Number(ev.year_end) : null,
+          precision: String(ev.precision || 'unknown'),
           orig_calendar: String(ev.orig_calendar || 'gregorian'),
           orig_date: String(ev.orig_date || ''),
           place_name: ev.place_name ? String(ev.place_name) : null,

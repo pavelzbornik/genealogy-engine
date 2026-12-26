@@ -30,7 +30,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
 from .publication_privacy import is_restricted, is_withheld, restricted_events
-from .year_text import life_years
+from .year_text import life_years, written_year
 
 SUPPORTED_LAYOUTS = ("poster", "spread", "a3", "a2", "a1", "a0")
 AUDIENCES = ("private", "shared")
@@ -362,7 +362,7 @@ def _choose_partner(tree: _Tree, a: str) -> Optional[str]:
 _MARRYING_ROLES = "('bride', 'groom', 'principal')"
 
 
-def _union(con: sqlite3.Connection, a: str, b: str) -> Tuple[Optional[int], str]:
+def _union(con: sqlite3.Connection, a: str, b: str, locale: Optional[str] = None) -> Tuple[Optional[int], str]:
     """Year and place of the marriage of `a` and `b`. A spouse whose source restricts marriage events (GEDCOM
     RESN on MARR) makes it read as unknown, with no year or place."""
     for pid in (a, b):
@@ -370,13 +370,13 @@ def _union(con: sqlite3.Connection, a: str, b: str) -> Tuple[Optional[int], str]
         if row and "marriage" in restricted_events({"extra_json": row[0]}):
             return None, ""
     row = con.execute("""
-        SELECT e.year, pl.name FROM events e
+        SELECT e.year, pl.name, e.precision, e.year_end FROM events e
         JOIN event_participants x ON x.event_id = e.id AND x.person_id = ? AND x.role IN {roles}
         JOIN event_participants y ON y.event_id = e.id AND y.person_id = ? AND y.role IN {roles}
         LEFT JOIN places pl ON pl.id = e.place_id
         WHERE e.kind = 'marriage' AND e.status = 'accepted' ORDER BY e.year LIMIT 1""".format(roles=_MARRYING_ROLES),
                       (a, b)).fetchone()
-    return (row[0], row[1] or "") if row else (None, "")
+    return (written_year(row[0], row[2], row[3], locale), row[1] or "") if row else (None, "")
 
 
 def _unnamed_visible(row: Dict[str, Any], role: str, today: int) -> Optional[bool]:
@@ -648,7 +648,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
                 # Only a public spouse, and no count that could include a withheld child.
                 if prow is not None and not is_withheld(prow):
                     entries.append((_print_name(prow["full_name"]) or t["unknown_name"],
-                                    _union(con, pid, partner)[0], 0))
+                                    _union(con, pid, partner, loc)[0], 0))
                 continue
             if prow is None:
                 entries.append((s["other_parent_unrecorded"], None, n))
@@ -659,10 +659,10 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
             label = (t["living_person"] if prow["is_living"] else t.get("restricted_person", "")) \
                 if is_withheld(prow) else (_print_name(prow["full_name"]) or t["unknown_name"])
             # A marriage date belongs to both spouses, so it is left out when either is withheld.
-            entries.append((label, None if hidden else _union(con, pid, partner)[0], n))
+            entries.append((label, None if hidden else _union(con, pid, partner, loc)[0], n))
         other_unions[side] = sorted(entries, key=lambda e: (e[1] or 9999, e[0]))
 
-    union_year, union_place = _union(con, partner_a, partner_b)
+    union_year, union_place = _union(con, partner_a, partner_b, loc)
     if any(is_withheld(r) for r in rows.values()):
         union_year, union_place = None, ""
         title = str(cfg.get("name") or "")

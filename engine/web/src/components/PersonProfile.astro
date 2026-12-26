@@ -14,7 +14,7 @@ import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { readingBadge } from '../lib/readingBadge.ts';
 import { eventTimelineYear, formatPersonEventDate, formatRecordDate, isDatabaseVolume, isUsefulBirthWindow, personRelationLabel, personStatusBadge, repeatsDate } from '../lib/personLabels.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../i18n/index.ts';
-import { yearText } from '../lib/yearText.ts';
+import { withYearWord, yearText } from '../lib/yearText.ts';
 
 const { data } = Astro.props;
 const cfg = getProjectConfig();
@@ -22,7 +22,7 @@ const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
 const p = data.person;
 
-const yearsStr = p.years || p.years_text;
+const yearsStr = p.years;
 const statusBadge = personStatusBadge(p, t);
 
 function cleanPlaceUrl(placeId: string | null): string | null {
@@ -94,7 +94,7 @@ const gapRows = (data.gaps ?? []).map((g: any) => {
       const spread = Math.max(...borns) - Math.min(...borns);
       const lines = d.entries.map((e: any) => fill(t.gaps.ageEntry, {
         event: (t.eventKinds as Record<string, string>)[e.kind] ?? e.kind,
-        date: formatIsoDate(e.date_iso, t.locale) || e.year,
+        date: withYearWord(formatIsoDate(e.date_iso, t.locale) || String(e.year), e.precision, t.locale),
         age: e.age,
         born: e.born,
       }));
@@ -122,7 +122,7 @@ for (const ev of activeEvents) {
   if (seenLife.has(key)) continue;
   seenLife.add(key);
   const isEndOnly = ev.year == null && !ev.date_iso && ev.year_end != null;
-  const dateLbl = isEndOnly ? formatEventDate(ev) : yearText([y, ev.precision], t.locale);
+  const dateLbl = isEndOnly ? formatEventDate(ev) : ev.year_end != null && ev.year_end !== ev.year ? formatEventDate(ev) : yearText([y, ev.precision], t.locale);
   const detailDate = ev.date_iso || ev.orig_date || isEndOnly ? formatEventDate(ev) : '';
   lifeEvents.push({
     sym,

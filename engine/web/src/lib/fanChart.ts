@@ -5,7 +5,7 @@
  */
 import { withDb, getProjectConfig } from './db.ts';
 import { getDictionary, tpl } from '../i18n/index.ts';
-import { YEAR_COLUMNS, personYears, signLegend } from './yearText.ts';
+import { YEAR_COLUMNS, leftOutNote, personYears, signLegend } from './yearText.ts';
 
 const RINGS: Array<[number, number]> = [
   [0, 240],
@@ -375,6 +375,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   const texts: string[] = [];
   const links: string[] = [];
   const signed: string[] = [];
+  let yearsLeftOut = 0;
   // Words that would shrink below this share of their size give way to signs.
   const MIN_SHRINK = 0.75;
   const withTitle = (p: FanPerson, shown: string): string => {
@@ -493,6 +494,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
       if (!wordsFit && arc < (f1 + f2) * 1.15) f2 = ymin;
       const two = Boolean(years && arc >= (f1 + f2) * 1.15);
       if (!two) f1 = Math.min(f1, arc / 1.25);
+      if (!two && p.years) yearsLeftOut += 1;
       const rot = (am % 360) < 180 ? am - 90 : am + 90;
       const [x, y] = pt(rm, am);
       const tw = `transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${rot.toFixed(2)})"`;
@@ -520,7 +522,8 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     return { svg, names, count: knownCount, rootLabel };
   }
 
-  // Poster mode (full title, legend, footer)
+  // Poster mode (full title, legend, footer). On the website the pop-up shows the years that have no room.
+  const posterSigns = [signs, leftOutNote(yearsLeftOut, cfg.locale)].filter(Boolean).join(' · ');
   const rootName = (byK.get(1)?.name || 'Root').split(' ')[0];
   const subText = tpl(dict.fan.posterSubtitle, {
     known: knownCount,
@@ -558,7 +561,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     `<rect x="${lx + 1500}" y="${sy - 34}" width="44" height="44" rx="6" fill="${UNNAMED_FILL}"/>` +
     `<text x="${lx + 1564}" y="${sy}" font-size="36" font-style="italic" fill="#3B2E22">${esc(dict.fan.posterUnnamed)}</text>` +
     `<text x="${lx}" y="${sy + 70}" font-size="36" fill="#5E5245">${esc(tpl(dict.fan.posterNote, { root: rootName }))}</text>` +
-    (signs ? `<text x="${W - lx}" y="${sy + 70}" text-anchor="end" font-size="36" fill="#5E5245">${esc(signs)}</text>` : '')
+    (posterSigns ? `<text x="${W - lx}" y="${sy + 70}" text-anchor="end" font-size="36" fill="#5E5245">${esc(posterSigns)}</text>` : '')
   );
   const footer = `<text x="${W / 2}" y="${H - 50}" text-anchor="middle" font-size="36" fill="#7A6B5B">${esc(cfg.site?.footer_note || '')}</text>`;
 

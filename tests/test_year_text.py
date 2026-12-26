@@ -14,8 +14,8 @@ if str(ROOT) not in sys.path:
 from engine.core.book_model import strings_for
 from engine.core.couple_chart import _years
 from engine.core.book_model import _person_date
-from engine.core.year_text import (fitting_years, life_years, narrow_years, short_years, sign_legend, year_rows,
-                                   year_text)
+from engine.core.year_text import (count_years, fitting_years, life_years, narrow_years, short_years, sign_legend,
+                                   year_rows, year_text, written_year)
 
 CASES = json.loads((ROOT / "tests" / "fixtures" / "year_texts.json").read_text(encoding="utf-8"))
 
@@ -74,3 +74,15 @@ def test_rough_years_break_after_the_dash_only_when_the_signs_are_too_wide():
     assert year_rows(words, len, 10) == narrow_years(words) == ["≈1850–", "<1902"]
     assert year_rows("1850–1902", len, 5) == narrow_years("1850–1902") == ["1850–1902"] and year_rows("", len, 5) == []
     assert narrow_years("*\u00a0asi\u00a01850") == ["*\u00a0≈1850"]
+
+
+def test_a_written_year_stays_a_number():
+    year = written_year(1880, "before", None, "fr")
+    assert f"× {year}" == "× avant\u00a01880" and year < 1881 and year - 80 == 1800 and json.dumps([year]) == "[1880]"
+    assert type(written_year(1880, "exact", None, "fr")) is int and written_year(None, "approx", None, "cs") is None
+
+
+def test_ranges_count_as_two_years_in_either_form():
+    assert count_years("1920/1930") == count_years("1920/30") == 2 and count_years("≈1850–<1902") == 2
+    assert narrow_years("1895/1905–1950") == ["1895/1905–", "1950"]
+    assert sign_legend(["Smith < Jones", "≈1850"], "en") == "≈ about"

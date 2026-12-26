@@ -1170,7 +1170,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
     // Marriage events for these parents
     const phP = parentIds.map(() => '?').join(',');
     const marriages = db.prepare(`
-      SELECT DISTINCT e.id, e.date_iso, e.year, e.orig_date, e.detail, pl.name AS place_name
+      SELECT DISTINCT e.id, e.date_iso, e.year, e.precision, e.orig_date, e.detail, pl.name AS place_name
       FROM event_participants ep
       JOIN events e ON e.id = ep.event_id
       LEFT JOIN places pl ON pl.id = e.place_id
@@ -1209,6 +1209,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
       children: children.map((c) => fmtP(c)!),
       marriages: marriages.map((m) => ({
         date_iso: m.date_iso ? String(m.date_iso) : null,
+        precision: String(m.precision || 'unknown'),
         orig_date: String(m.orig_date || ''),
         place_name: m.place_name ? String(m.place_name) : null,
         detail: String(m.detail || ''),

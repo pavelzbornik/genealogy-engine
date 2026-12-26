@@ -10,7 +10,7 @@ import { isOwnRole, placesPerson } from './roles.ts';
 import { mvcrCoverage } from './mvcrCoverage.ts';
 import { inseeCoverage } from './inseeCoverage.ts';
 import { surnameView, type SurnameGeo } from './surname.ts';
-import { YEAR_COLUMNS, personYears } from './yearText.ts';
+import { YEAR_COLUMNS, personYears, yearWord } from './yearText.ts';
 import frGeo from '../data/geo/fr-departements.json' with { type: 'json' };
 import czGeo from '../data/geo/cz-orp.json' with { type: 'json' };
 
@@ -285,9 +285,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       const dyRaw = r.death_year != null ? Number(r.death_year) : null;
       const dyKnown = living || dyRaw != null;
       const dy = living ? nowYear : dyRaw != null ? dyRaw : Math.min(nowYear, by + 62);
-      const extra = parseJson<Record<string, any>>(r.extra_json, {});
-      const yTxt = String(extra.years_text || '');
-      const byEst = /^(asi|≈)/.test(yTxt);
+      const byEst = yearWord(r.birth_precision) !== '';
       const st = String(r.derived_status || 'mh');
       const src = st === 'doc' ? 'doc' : st === 'fam' ? 'fam' : 'mh';
       const bp = r.birth_place_id ? placesById.get(String(r.birth_place_id))?.name || '' : '';
@@ -313,6 +311,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         dy,
         dyKnown,
         byEst,
+        years: personYears(r, cfg.locale),
         living,
         src,
         hover: hover.slice(0, 6),

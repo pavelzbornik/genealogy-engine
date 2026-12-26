@@ -157,7 +157,14 @@ test('rough years are words where they fit and signs with a legend where they do
       assert.ok(svg.includes('<title>about\u00a01650\u00a0– before\u00a01702</title>≈1650–&lt;1702'), mode);
       assert.ok(svg.includes('≈ about · &lt; before<'), mode);
       assert.ok(!/<1702/.test(svg), 'the sign is escaped');
+      assert.ok(!svg.includes('Years missing'), 'nothing is left out here');
     }
+    const more = new DatabaseSync(dbPath);
+    more.prepare("INSERT INTO person_computed VALUES ('p9000',1,0,9000,'[9000]','doc',1400,1450,'year',NULL,'year',NULL)").run();
+    more.prepare("INSERT INTO persons VALUES ('p9000','A','Ada Far','ada-far','F','{}')").run();
+    more.close();
+    const poster = renderFanChartSvg('poster', dbPath).svg;
+    assert.ok(!poster.includes('1400–1450') && poster.includes('Years missing on this sheet, people: 1'));
     assert.ok(renderFanChartSvg('web', dbPath).svg.includes('data-years="about\u00a01650\u00a0– before\u00a01702"'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

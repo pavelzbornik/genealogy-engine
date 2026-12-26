@@ -15,7 +15,7 @@ const cluster = { box: [0, 0, 10, 10], center: [5, 5], dots: [['P6', 5, 5, 2.8, 
 function fixture({ shown = true, derived = true } = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec(`
-    CREATE TABLE persons(id TEXT PRIMARY KEY, slug, full_name);
+    CREATE TABLE person_computed(person_id, birth_precision, birth_year_end); CREATE TABLE persons(id TEXT PRIMARY KEY, slug, full_name);
     CREATE TABLE branches(id, line_slug, slug, name, founder_ids_json, relation_type, description, extra_json);
     INSERT INTO persons VALUES('P1','jan','Jan Rybníček'),('P2','eva','Eva & Ota <Rybníček>'),('P3','pavel','Pavel Rybníček'),
       ('P4','vit','Vít Rybníček'),('P5','ota','Ota Rybníček'),('P6','','Ida Rybníčková'),('P7','','');
