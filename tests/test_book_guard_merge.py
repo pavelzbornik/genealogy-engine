@@ -298,7 +298,7 @@ def test_another_living_person_on_the_scan_still_hides_the_books(ws):
 
 def test_a_set_from_before_this_rule_keeps_the_strict_one(ws):
     ws.build()
-    del ws.guard["old_ids"]
+    del ws.guard["old_ids"], ws.guard["unclear_ids"]
     assert ws.shown()
     ws.save(A={"notes": "longer"})
     assert ws.shown()
@@ -306,14 +306,80 @@ def test_a_set_from_before_this_rule_keeps_the_strict_one(ws):
     assert not ws.shown()
 
 
-def test_a_workspace_with_unclear_old_ids_builds_and_keeps_the_strict_rule(ws):
+UNCLEAR = [
+    {"A": {"legacy_ids": ["X1"]}, "C": {"legacy_ids": ["X1"]}},  # an old id of two people
+    {"A": {"legacy_ids": ["X1"]}, "L": {"legacy_ids": ["X1"]}},  # one of them living
+    {"A": {"legacy_ids": ["X1"]}, "C": {"legacy_ids": ["X1"], "privacy": "private"}},
+    {"C": {"legacy_ids": ["A"]}},  # an old id that is also a person
+    {"C": {"legacy_ids": ["L"]}},
+]
+
+
+@pytest.mark.parametrize("unclear", UNCLEAR)
+def test_unclear_old_ids_elsewhere_do_not_switch_off_the_check_of_an_undone_merge(ws, unclear):
+    ws.save(**unclear)
+    merge_id = ws.merge("D", "B")
+    ws.build()
+    ws.undo(merge_id)
+    assert ws.shown()
+    ws.save(B={"living_override": True})
+    assert not ws.shown()
+
+
+def test_an_old_id_of_two_people_that_becomes_a_living_person_hides_the_books(ws):
     ws.save(A={"legacy_ids": ["X1"]}, C={"legacy_ids": ["X1"]})
     ws.build()
-    assert "old_ids" not in ws.guard
+    ws.save(A={"legacy_ids": []}, C={"legacy_ids": []}, X1={"living_override": True})
+    assert not ws.shown()
+
+
+def test_an_undone_merge_gives_the_page_name_back(ws):
+    ws.save(A={"slug": "person-a"}, B={"slug": "person-b"})
+    merge_id = ws.merge("A", "B")
+    ws.build()
+    assert ws.guard["old_ids"] == {"A": ["B", "person-b"]}
+    ws.undo(merge_id)
+    assert ws.shown()
+    ws.save(B={"privacy": "private"})
+    assert not ws.shown()
+
+
+def test_an_undone_merge_repeated_with_someone_else_is_judged_by_them(ws):
+    merge_id = ws.merge("A", "B")
+    ws.build()
+    ws.undo(merge_id)
+    ws.merge("C", "B")
+    assert ws.shown()
+    ws.save(C={"living_override": True})
+    assert not ws.shown()
+
+
+def test_an_undone_merge_whose_person_is_then_removed_hides_the_books(ws):
+    merge_id = ws.merge("A", "B")
+    ws.build()
+    ws.undo(merge_id)
+    ws.save(B=None)
+    assert not ws.shown()
+
+
+def test_an_old_id_that_gets_a_second_owner_hides_the_books(ws):
+    ws.merge("A", "B")
+    ws.build()
+    ws.save(C={"legacy_ids": ["B"]})
+    assert not ws.shown()
 
 
 @pytest.mark.parametrize("bad", [None, 7, [], {"A": "B"}, {"A": [1]}])
 def test_damaged_old_ids_hide_the_books(ws, bad):
     ws.build()
     ws.guard["old_ids"] = bad
+    assert not ws.shown()
+
+
+@pytest.mark.parametrize("bad", [None, 7, {}, [1]])
+def test_damaged_unclear_ids_hide_the_books(ws, bad):
+    ws.build()
+    ws.guard["unclear_ids"] = bad
+    assert not ws.shown()
+    del ws.guard["unclear_ids"]
     assert not ws.shown()
