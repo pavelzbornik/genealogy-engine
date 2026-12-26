@@ -283,7 +283,8 @@ class _Canvas:
     """One try to draw the couple at a depth. Raises _DoesNotFit."""
 
     def __init__(self, people: _People, family: _Family, cards: Sequence[Card], up: int, layout: str,
-                 theme: Optional[str], shrink: float, link_panel: bool):
+                 theme: Optional[str], shrink: float, link_panel: bool, signs: bool = False):
+        self.signs = signs
         self.people, self.family, self.up, self.shrink = people, family, up, shrink
         self.s = strings(people.locale)
         self.width, self.height, self.floor = paper(layout)
@@ -616,7 +617,7 @@ class _Canvas:
         for center, card in zip(self.family.centers, (self.people.couple.partner_a, self.people.couple.partner_b)):
             row = self.people.tree.row(card.person_id) or {}
             first, last = _split(center.name, "" if center.withheld else str(row.get("surname") or ""))
-            pair.append((center, first, last, "" if center.withheld else card.years))
+            pair.append((center, first, last, "" if center.withheld else self.years(card)))
 
         def rows(which: Any, size: float) -> List[_Row]:
             center, first, last, years = which
@@ -696,7 +697,7 @@ class _Canvas:
             name, years, last = entry.texts[0][0], entry.texts[0][1], ""
             given = name
         else:
-            name, years = card.name, card.years
+            name, years = card.name, self.years(card)
             years = " \u00b7 ".join(t for t in (years, card.number if card.show_number else "") if t)
             given, last = _split(name, card.surname)
         words, years = years, short_years(years) if signs else years
@@ -743,7 +744,7 @@ class _Canvas:
                 continue
             x, y = self.got.spots[node.id]
             r = self.radius[node.id] + 2.6 * self.k
-            years, color = card.years if entry.kind == "person" else "", self.dark(node.group, node.id)
+            years, color = self.years(card) if entry.kind == "person" else "", self.dark(node.group, node.id)
             first, last = self.parts(card)
             inner = 1 if x < self.got.cx else -1
             done = False
@@ -776,6 +777,9 @@ class _Canvas:
             if not done:
                 raise _DoesNotFit
 
+    def years(self, card: Any) -> str:
+        return short_years(card.years) if self.signs else card.years
+
     def parts(self, card: Card) -> Tuple[str, str]:
         row = self.people.tree.row(self.who.get(card.pos)) or {}
         return _split(card.name, "" if is_withheld(row) else str(row.get("surname") or ""))
@@ -807,7 +811,7 @@ class _Canvas:
         half = max(curve.width, .28) / 2
         color = self.dark(node.group, node.id)
         bold = "bold" if node.gen == 3 else "regular"
-        years = card.years if card.kind == "person" else ""
+        years = self.years(card) if card.kind == "person" else ""
         first, last = self.parts(card) if not optional else (card.name, "")
         short = first.split(" ")[0]
 
@@ -870,17 +874,23 @@ def _draw(people: _People, up: int, down: int, layout: str, theme: Optional[str]
           link_panel: bool) -> Optional[Tuple[_Canvas, Dict[str, Any]]]:
     """The best of a few sizes of type. Smaller names are worth it when they save enough years."""
     best: Optional[Tuple[float, _Canvas, Dict[str, Any]]] = None
-    for n, shrink in enumerate((1.0, .9, .8, .7)):
-        family, facts = people.family(up, down)             # anew: a try fills in what it prints
-        cards = people.chart.limited(up).ancestors
-        try:
-            canvas = _Canvas(people, family, cards, up, layout, theme, shrink, link_panel)
-        except _DoesNotFit:
-            continue
-        cost = canvas.years_left_out + n * .02 * len(cards)
-        if best is None or cost < best[0]:
-            best = cost, canvas, facts
-        if not canvas.years_left_out:
+    # Words for rough years first. Where they cost a name or a year, the whole sheet is tried with signs as well.
+    for signs in (False, True):
+        for n, shrink in enumerate((1.0, .9, .8, .7)):
+            family, facts = people.family(up, down)             # anew: a try fills in what it prints
+            cards = people.chart.limited(up).ancestors
+            if signs and all(short_years(card.years) == card.years for card in cards):
+                return best[1:] if best else None
+            try:
+                canvas = _Canvas(people, family, cards, up, layout, theme, shrink, link_panel, signs)
+            except _DoesNotFit:
+                continue
+            cost = canvas.years_left_out + n * .02 * len(cards)
+            if best is None or cost < best[0]:
+                best = cost, canvas, facts
+            if not canvas.years_left_out:
+                break
+        if best and not best[1].years_left_out:
             break
     return best[1:] if best else None
 

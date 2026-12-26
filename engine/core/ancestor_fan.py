@@ -242,7 +242,7 @@ class _FanLayout:
     def number_text(self, slot: FanSlot) -> str:
         return f"{self.fan.prefix}\u00a0{slot.number}" if slot.number is not None else ""
 
-    def variants(self, slot: FanSlot, size: float) -> List[List[LabelRow]]:
+    def variants(self, slot: FanSlot, size: float, dated_only: bool = False) -> List[List[LabelRow]]:
         """Labels from the fullest to the barest, at name size `size`."""
         det = max(self.fmt.min_pt, round(size * 0.74, 2))
         num = (self.number_text(slot), "sans", det, "regular", "ink-soft", 0.0)
@@ -271,7 +271,7 @@ class _FanLayout:
                 undated.append([num] + names)
                 if short_years(slot.years) == slot.years:
                     out.append(undated.pop())
-        out += undated   # a rough year stays while a name in more lines leaves room for its sign
+        out += undated if not dated_only else []
         if slot.kind == "repeat":
             out.append([num, ref])
         return out
@@ -335,8 +335,11 @@ class _FanLayout:
                 continue
             cap = sizes[min(len(sizes) - 1, 4 + w.gen)]
             placed = None
-            for size in [x for x in sizes if x <= cap + EPS]:
-                variants = self.variants(slot, size) if w.kind != "centre" else self.centre_rows(slot, size)
+            # A rough year is wider. It goes only when no size of type leaves room for it.
+            rough = w.kind != "centre" and slot.kind != "repeat" and short_years(slot.years) != slot.years
+            tries = [(x, dated) for dated in ((True, False) if rough else (False,)) for x in sizes if x <= cap + EPS]
+            for size, dated in tries:
+                variants = self.variants(slot, size, dated) if w.kind != "centre" else self.centre_rows(slot, size)
                 for rows in variants:
                     placed = fit_label(w, rows, plate.measure, self.pad)
                     if placed:
