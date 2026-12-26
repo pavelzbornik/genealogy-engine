@@ -23,6 +23,11 @@ test('a rough event date says so, and a detail that repeats it is known', () => 
   assert.equal(read({ kind: 'birth', year: 1850, year_end: 1855, precision: 'range' }, 'en'), '1850/1855');
   assert.equal(read({ kind: 'residence', year: 1850, year_end: 1855, precision: 'range' }, 'en'), '1850–1855');
   assert.equal(read({ kind: 'birth', year: 1786, date_iso: '1786-05-01', precision: 'exact' }, 'fr'), '1/05/1786');
+  assert.equal(read({ kind: 'death', year: 1800, date_iso: '1800-06-07', precision: 'before' }, 'cs'), 'před 7. 6. 1800');
+  // The original text may hold the word already.
+  assert.equal(read({ kind: 'birth', year: 1744, orig_date: 'asi 1744', precision: 'approx' }, 'cs'), 'asi 1744');
+  assert.equal(read({ kind: 'birth', year: 1744, orig_date: '1744 (asi)', precision: 'approx' }, 'cs'), '1744 (asi)');
+  assert.equal(read({ kind: 'birth', year: 1744, date_iso: '1744', orig_date: 'asi 1744', precision: 'approx' }, 'cs'), 'asi 1744');
   assert.ok(repeatsDate('Asi 1786.', 'asi\u00a01786'));
   assert.ok(!repeatsDate('asi 1786, podle věku', 'asi\u00a01786') && !repeatsDate('', 'asi\u00a01786'));
 });

@@ -244,7 +244,8 @@ export function formatPersonEventDate(
   const date = formatIsoDate(ev.date_iso ?? null, t.locale, ev.orig_date ?? undefined, ev.orig_calendar ?? undefined)
     || (ev.year != null ? String(ev.year) : '—');
   const word = /^\d/.test(date) ? yearWord(ev.precision, t.locale) : '';
-  return word ? `${word}\u00a0${date}` : date;
+  const said = date.toLowerCase().split(/[^\p{L}]+/u).includes(word);
+  return word && !said ? `${word}\u00a0${date}` : date;
 }
 
 /** Whether a detail such as "asi 1786" only repeats the date that is shown above it. */
