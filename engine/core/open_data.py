@@ -1291,7 +1291,7 @@ def _build_date_dict(
         d = {
             "iso": f"{y:04d}",
             "year": y,
-            "precision": "about" if approx else "year",
+            "precision": "approx" if approx else "year",
         }
     if p_to is not None and p_to[0] >= y:
         d["year_end"] = p_to[0]

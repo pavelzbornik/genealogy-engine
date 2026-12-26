@@ -52,6 +52,8 @@ Use `record apply` for a full extraction. It refuses a bundle that omits stored 
 
 Accents and full stops don't matter. These commands refuse a text with a word they don't know and name the word. Imports keep such a date with its original text and the precision `approx`. `date <text>` shows how a text is read. An object such as `{"year": 1716, "precision": "approx", "orig_text": "..."}` keeps any original wording in `record apply` and `person correct-event`.
 
+`precision` is one of `exact`, `month`, `year`, `approx`, `before`, `after`, `range` and `unknown`. Older bundles also stored `about` and `circa`. The engine reads both as `approx` and stores `approx` when it writes the date again. Any other word is refused. `check` counts stored old words as `old_precision_word` and words outside the list as `unknown_precision`.
+
 Put the date in `date`. When a bundle has `year`, `month`, `day`, `year_end`, `precision`, `iso` or `date_iso` next to an empty `date`, `record apply` moves them into it, or refuses them when they make no clear date or contradict `date`. `check` reports stored events and records of this kind as `date_outside_date_field`. Setting their `date` removes the misplaced fields.
 
 ### Register pages kept as text

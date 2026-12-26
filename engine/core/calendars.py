@@ -144,6 +144,16 @@ _LEAD_WORD_RE = re.compile(r"(peut-etre|[^\W\d_]+)(?:\.\s*|\s+|'|(?=\d))")
 _WORD_RE = re.compile(r"(?<=\d)(?:er|e|st|nd|rd|th|ten|te)\b|(peut-etre|[^\W\d_]+)")
 
 
+# Every precision a stored date can have, and the words older bundles used for one of them.
+PRECISIONS = ("exact", "month", "year", "approx", "before", "after", "range", "unknown")
+OLD_PRECISIONS = {"about": "approx", "circa": "approx"}
+
+
+def read_precision(value: Any) -> Any:
+    """The precision a stored date means. A word that is not in the list stays as it is; `check` reports it."""
+    return OLD_PRECISIONS.get(value, value) if isinstance(value, str) and value else "unknown"
+
+
 def _fold_date(text: str) -> str:
     """Folded text that keeps letters outside ASCII, so a word in another script still counts as a word."""
     text = re.sub(r"[≈~±]", " ca ", text).replace("’", "'")

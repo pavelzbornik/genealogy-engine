@@ -17,11 +17,12 @@ import unicodedata
 from collections import Counter, defaultdict, deque
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
+from .calendars import read_precision
 from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.34"
+SCHEMA_VERSION = "1.3.35"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -960,7 +961,7 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                 (
                     eid, ev.get("kind", "other"), ev.get("status", "accepted"),
                     d.get("iso"), ev_yr, d.get("year_end"), ev_mo, ev_dy,
-                    d.get("precision", "unknown"), d.get("orig_calendar", "gregorian"),
+                    read_precision(d.get("precision")), d.get("orig_calendar", "gregorian"),
                     d.get("orig_text") or "", ev.get("place_id"), ev.get("address_id"),
                     ev.get("address_unresolved") or "", ev.get("organization_id"),
                     ev.get("organization_role"), ev.get("occupation"), ev.get("detail") or "",

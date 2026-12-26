@@ -35,7 +35,7 @@ from .core.ideas import collect_ideas, format_ideas
 from .core.ontology import load_ontology
 from .core.reasoner import run_reasoner
 from .core.storage import CanonicalStore, read_json
-from .core.writer import ValidationError, append_search_log, apply_record_bundle, outside_date_findings
+from .core.writer import ValidationError, append_search_log, apply_record_bundle, outside_date_findings, precision_findings
 from .core.history import OUTCOMES
 from .core import audit as audit_mod
 from .core import backlog as backlog_mod
@@ -1705,7 +1705,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             res["hard"].insert(0, {"severity": "hard", "rule_id": "duplicate_event_copy", "entity_ids": [eid],
                                    "message": copy_message(eid, rels), "explanation_chain": []})
             res["hard_count"] += 1
-        bad_sources = source_findings(root) + outside_date_findings(CanonicalStore(root))
+        bad_sources = (source_findings(root) + outside_date_findings(CanonicalStore(root))
+                       + precision_findings(CanonicalStore(root)))
         res["soft"][:0] = bad_sources
         res["soft_count"] += len(bad_sources)
         if fixed is not None:

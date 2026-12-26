@@ -159,7 +159,7 @@ def military(args, db):
             result["uncertain"].append(dict(person=row["person"], reason="Check sex, surname or birth class", year=year))
             continue
         candidate = {"person": row["person"], "class": year, "initial": initial,
-                     "uncertain_class": row["precision"] in ("about", "approx", "unknown"),
+                     "uncertain_class": row["precision"] in ("approx", "unknown"),
                      "event": row["event"]}
         if mandamento:
             candidate["conscription"] = aosta.report(mandamento, year, year)

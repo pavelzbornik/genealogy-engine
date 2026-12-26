@@ -18,7 +18,8 @@ import unicodedata
 import uuid
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-from .calendars import date_text_error, fold_ascii, parse_date, to_ordinal_date
+from .calendars import (OLD_PRECISIONS, PRECISIONS, date_text_error, fold_ascii, parse_date, read_precision,
+                        to_ordinal_date)
 from .consistency import new_form_warnings, recorded_error
 from .db import connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
@@ -436,6 +437,13 @@ def validate_date_dict(raw: Any, label: str) -> List[Dict[str, Any]]:
         return []
     allowed = sorted(ALLOWED_DATE_KEYS)
     out: List[Dict[str, Any]] = []
+    precision = raw.get("precision")
+    if precision not in (None, "") and read_precision(precision) not in PRECISIONS:
+        out.append({
+            "severity": "hard",
+            "code": "unknown_precision",
+            "message": f"Unknown precision {precision!r} on {label}. Use one of: {', '.join(PRECISIONS)}.",
+        })
     for key in sorted(set(raw.keys()) - ALLOWED_DATE_KEYS):
         hint = _suggest_value(key, allowed, _DATE_KEY_HINTS)
         hint_txt = f" (did you mean '{hint}'?)" if hint else ""
@@ -456,8 +464,8 @@ def _normalize_date_field(raw: Any) -> Dict[str, Any]:
             parsed = parse_date(raw["orig_text"])
             merged = dict(parsed)
             merged.update({k: v for k, v in raw.items() if v is not None})
-            return merged
-        return raw
+            raw = merged
+        return dict(raw, precision=read_precision(raw["precision"])) if raw.get("precision") else raw
     if isinstance(raw, str):
         return parse_date(raw)
     return parse_date("")
@@ -466,7 +474,7 @@ def _normalize_date_field(raw: Any) -> Dict[str, Any]:
 # Date fields that some bundles put next to `date` instead of in it, where the engine doesn't see them.
 OUTSIDE_DATE_KEYS = ("iso", "date_iso", "year", "year_end", "month", "day", "precision")
 _EMPTY_DATE = {"precision": "unknown", "orig_calendar": "gregorian"}
-_OUTSIDE_PRECISIONS = {"about": "approx", "approx": "approx", "circa": "approx", "ca": "approx", "before": "before",
+_OUTSIDE_PRECISIONS = {**OLD_PRECISIONS, "approx": "approx", "ca": "approx", "before": "before",
                        "after": "after", "range": "range", "exact": None, "year": None, "month": None}
 
 
@@ -521,6 +529,29 @@ def _move_outside_date(entry: Dict[str, Any], label: str) -> Tuple[Dict[str, Any
         year=year, month=month, day=day, precision=precision or ("exact" if day else "month" if month else "year"),
         **({"year_end": end} if end is not None else {}))
     return moved, []
+
+
+def precision_findings(store: CanonicalStore) -> List[Dict[str, Any]]:
+    """`check` findings for stored dates with a precision outside the list, and for the old words the sync reads as
+    approx: one of each kind for the whole workspace. Soft, so existing data does not fail."""
+    odd: Dict[str, Dict[str, List[str]]] = {"unknown_precision": {}, "old_precision_word": {}}
+    for pattern in (("events", "*"), ("records",)):
+        for path in sorted(glob.glob(os.path.join(store.data_dir, *pattern, "*.json"))):
+            for eid, entry in (read_json(path, {}) or {}).items():
+                date = entry.get("date")
+                word = date.get("precision") if isinstance(date, dict) else None
+                if word in (None, "") or word in PRECISIONS:
+                    continue
+                rule = "old_precision_word" if read_precision(word) in PRECISIONS else "unknown_precision"
+                odd[rule].setdefault(str(word), []).append(eid)
+    texts = {"unknown_precision": "Dates with a precision the engine does not know. Rules, exports and the living rule "
+                                  f"can't use it. Set one of {', '.join(PRECISIONS)}",
+             "old_precision_word": "Dates with an old word for approx. The engine reads them as approx, and a new write "
+                                   "stores approx"}
+    return [{"severity": "soft", "rule_id": rule, "entity_ids": sorted({i for ids in words.values() for i in ids}),
+             "message": f"{texts[rule]}: {', '.join(f'{word}: {len(ids)}' for word, ids in sorted(words.items()))}. "
+                        "`check --json` lists every ID.",
+             "explanation_chain": []} for rule, words in odd.items() if words]
 
 
 def outside_date_findings(store: CanonicalStore) -> List[Dict[str, Any]]:
@@ -1134,6 +1165,8 @@ def _plan_event_relocation(store, record, events_by_shard):
     def unmarked(rec: Dict[str, Any]) -> Dict[str, Any]:
         return {k: v for k, v in rec.items() if k != "extraction_verified"}
 
+    if stored is not None and "date" in stored:
+        stored = dict(stored, date=_normalize_date_field(stored["date"]))
     if stored is None or unmarked(dict(stored, extraction_state=stored.get("extraction_state", "complete"))) != \
             unmarked(record):
         raise ValidationError([{

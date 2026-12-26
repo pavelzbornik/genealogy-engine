@@ -153,7 +153,7 @@ def assess(row, pid, facts, family, bounds):
         conflicts.add("before known activity")
     for event_kind in ("birth", "death"):
         spans = [event_interval(e) for e in facts if e["year"] and e["kind"] == event_kind
-                 and e["precision"] not in ("about", "approx")]
+                 and e["precision"] != "approx"]
         if not spans:
             continue
         if kind == event_kind and row["date"]:

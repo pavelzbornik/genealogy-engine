@@ -116,12 +116,12 @@ def _load_exceptions(con: sqlite3.Connection) -> Dict[Tuple[str, Tuple[str, ...]
 
 
 def latest_year(year: int, precision: Optional[str], year_end: Optional[int] = None) -> Optional[int]:
-    """The latest year a date can mean, None when it has no such limit. Older bundles stored "about" and "circa"."""
+    """The latest year a date can mean, None when it has no such limit."""
     if precision == "after":
         return None
     if precision == "range":
         return max(year, year_end) if year_end else None
-    return year + ABOUT_MARGIN if precision in ("approx", "about", "circa") else year
+    return year + ABOUT_MARGIN if precision == "approx" else year
 
 
 class LifeBounds(NamedTuple):
