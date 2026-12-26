@@ -654,21 +654,22 @@ class _Canvas:
                 self.put(blocks)
 
     def descendants(self, down: Node) -> None:
-        """Level names: beside the dot for whoever has children, below it for the others."""
+        """Level names: beside the dot for whoever has children, below it for the others. The partners of the others
+        give way before any name shrinks."""
         cards: Dict[str, DCard] = {}
         dchart = self.people.select(max(n.gen for n in down.walk()))
         for card in dchart.cards():
             if card.number is not None:
                 cards.setdefault(f"d{card.number}", card)
         nodes = [n for n in down.walk() if n is not down]
-        for factor in (1.0, .9, .8, .7, .6, .5):
+        for factor, mates in ((f, m) for f in (1.0, .9, .8, .7, .6, .5) for m in (True, False)):
             plan: List[Tuple[Any, List[Tuple[_Row, Block]], bool]] = []
             taken = Room(self.room.area, self.room.cell)
             for node in sorted(nodes, key=lambda n: (n.gen, self.got.spots[n.id][0])):
                 entry = self.family.entries[node.id]
                 if entry.kind == "withheld" or not entry.texts:
                     continue
-                found = self.descendant(node, entry, cards.get(node.id), factor, taken)
+                found = self.descendant(node, entry, cards.get(node.id), factor, taken, mates)
                 if found is None:
                     break
                 for _, b in found[0]:
@@ -682,7 +683,7 @@ class _Canvas:
         raise _DoesNotFit
 
     def descendant(self, node: Node, entry: Any, card: Optional[DCard], factor: float,
-                   taken: Room) -> Optional[Tuple[List[Tuple[_Row, Block]], bool]]:
+                   taken: Room, mates_below: bool) -> Optional[Tuple[List[Tuple[_Row, Block]], bool]]:
         """The first free place for the name, and whether it says the partner's as well."""
         x, y = self.got.spots[node.id]
         r = self.radius[node.id] + 1.4 * self.k
@@ -716,12 +717,18 @@ class _Canvas:
             for limit in (self.got.column * .96, self.got.column * 1.5):
                 lines = [w for t in (given, last) if t for w in wrap(t, self.sans, size, limit, "bold", 3) or [t]]
                 rows = [_Row(t, size, color, "bold" if first or i == 0 else "regular") for i, t in enumerate(lines)]
-                found.append((self.level(rows + dates, x, y + r + .4 * self.k, .5), False))
+                mates = self.mates(entry, small, limit) if mates_below else []
+                found.append((self.level(rows + dates + mates, x, y + r + .4 * self.k, .5), bool(mates)))
         for branches in (True, False):
             for blocks, partner in found:
                 if self.fits(blocks, branches) and all(taken.free(b, False) for _, b in blocks):
                     return blocks, partner
         return None
+
+    def mates(self, entry: Any, size: float, limit: float) -> List[_Row]:
+        """The partners of somebody without children, a line or more for each."""
+        texts = ["\u00d7 " + p.name for p in entry.partners]
+        return [_Row(line, size) for t in texts for line in wrap(t, self.sans, size, limit, "regular", 3) or [t]]
 
     def parents(self) -> None:
         """The partners' parents, level and larger, at the first free place around the dot."""
