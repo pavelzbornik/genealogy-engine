@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { lifeYears } from '../src/lib/yearText.ts';
+import { lifeYears, yearText } from '../src/lib/yearText.ts';
 import { formatPersonEventDate, repeatsDate } from '../src/lib/personLabels.ts';
 import { getDictionary } from '../src/i18n/index.ts';
 
@@ -13,6 +13,12 @@ test('years read as in the Python function', () => {
       assert.equal(lifeYears(c.birth, c.death, locale).replaceAll('\u00a0', ' '), c[locale]);
     }
   }
+});
+
+test('the short form takes signs and drops the repeated century of a range', () => {
+  assert.equal(yearText([1920, 'range', 1930], 'cs', true), '1920/30');
+  assert.equal(yearText([1895, 'range', 1905], 'cs', true), '1895/1905');
+  assert.equal(lifeYears([1850, 'approx'], [1902, 'before'], 'fr', '*', '†', true), '≈1850–<1902');
 });
 
 test('a rough event date says so, and a detail that repeats it is known', () => {

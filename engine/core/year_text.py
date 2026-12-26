@@ -18,6 +18,7 @@ with open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "ontology", "
     _WORDS = json.load(_f)
 _SIGN_OF = {word: _WORDS["signs"][precision] for locale, words in _WORDS.items() if locale != "signs"
             for precision, word in words.items()}
+_SAME_CENTURY = re.compile(r"\b(\d\d)(\d\d)/\1(\d\d)\b")
 _WORD_BEFORE_YEAR = re.compile(rf"\b({'|'.join(sorted(_SIGN_OF, key=len, reverse=True))}){NBSP}(?=\d)")
 
 
@@ -35,7 +36,8 @@ def year_text(year: Optional[int], precision: Optional[str], year_end: Optional[
     if year is None:
         return ""
     if precision == "range":
-        return f"{year}/{year_end}" if year_end and year_end != year else str(year)
+        text = f"{year}/{year_end}" if year_end and year_end != year else str(year)
+        return _SAME_CENTURY.sub(r"\1\2/\3", text) if short else text
     if short:
         return f"{_WORDS['signs'].get(precision, '')}{year}"
     words = _WORDS.get((locale or "en").lower().split("-")[0], _WORDS["en"])
@@ -43,8 +45,10 @@ def year_text(year: Optional[int], precision: Optional[str], year_end: Optional[
 
 
 def short_years(text: str) -> str:
-    """A finished text of years with signs instead of its words: "asi 1850 – před 1902" is "≈1850–<1902"."""
-    return _WORD_BEFORE_YEAR.sub(lambda m: _SIGN_OF[m.group(1)], text).replace(f"{NBSP}\u2013 ", "\u2013")
+    """A finished text of years with signs instead of its words: "asi 1850 – před 1902" is "≈1850–<1902".
+    A range within one century loses the repeated digits: "1920/1930" is "1920/30"."""
+    signs = _WORD_BEFORE_YEAR.sub(lambda m: _SIGN_OF[m.group(1)], text).replace(f"{NBSP}\u2013 ", "\u2013")
+    return _SAME_CENTURY.sub(r"\1\2/\3", signs)
 
 
 def fitting_years(text: str, measure: Callable[[str], float], width: float) -> str:
@@ -98,6 +102,19 @@ _LEGEND = contextvars.ContextVar("sign_legend", default=None)
 def sign_notes() -> List[str]:
     """What the footer of a printed chart adds to its notes while `explains_signs` draws the sheet."""
     return [_LEGEND.get()] if _LEGEND.get() else []
+
+
+def add_legend(lines: Sequence[str], fits: Callable[[str], bool]) -> List[str]:
+    """The lines of a footer with the legend at the end of the first line that has room, or in one of its own. A line
+    of its own can cost the chart a generation."""
+    out = list(lines)
+    for legend in sign_notes():
+        at = next((i for i, line in enumerate(out) if fits(f"{line} \u00b7 {legend}")), None)
+        if at is None:
+            out.append(legend)
+        else:
+            out[at] += f" \u00b7 {legend}"
+    return out
 
 
 def explains_signs(layout: Callable) -> Callable:

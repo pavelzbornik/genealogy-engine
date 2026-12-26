@@ -15,7 +15,7 @@ from .book_themes import get_theme
 from .chart_text import ellipsize, family_for, line_height_mm, width_mm, wrap
 from .couple_chart import (Card, ChartDoesNotFit, CoupleChart, chart_strings, children_label, generations_label,
                            living_shown, privacy_notes)
-from .year_text import explains_signs, fitting_years, sign_notes
+from .year_text import add_legend, explains_signs, fitting_years
 
 EPS = 0.01
 
@@ -532,10 +532,10 @@ class _Builder:
             notes_x = f.margin
             width = f.page_w - f.gutter - f.margin
         y = top + 1 if f.name == "poster" else top + 0.5
-        for note in (*self.notes(), *sign_notes()):
-            for line in self.wrapped(note, "sans", size, width, max_lines=4):
-                self.add_text(line, notes_x, y, "sans", size, "ink-soft")
-                y += self.lh(size)
+        lines = [line for note in self.notes() for line in self.wrapped(note, "sans", size, width, max_lines=4)]
+        for line in add_legend(lines, lambda t: self.measure(t, "sans", size) <= width):
+            self.add_text(line, notes_x, y, "sans", size, "ink-soft")
+            y += self.lh(size)
         if y > f.height - f.bottom + EPS:
             raise _Fit()
 

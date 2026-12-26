@@ -31,7 +31,7 @@ from .descendants import DCard, DescendantChart, DNode, _descendants, build_desc
 from .organic_layout import Arrangement, Node, Tune, arrange, tunes
 from .publication_privacy import is_withheld
 from .wing_layout import footer_surnames, wing_strings
-from .year_text import explains_signs, short_years
+from .year_text import explains_signs, narrow_years, short_years
 
 # The four family lines, father's before mother's, and the descendants.
 _COLORS = {"line": COLORS["line"], "desc": BRANCH_COLORS[4],
@@ -195,7 +195,10 @@ def _person_texts(name: str, years: str, number: str = "", given: str = "", part
             out.append((given, _short(years)))
     out.append((" \u00b7 ".join(p for p in (row(given or name, _short(years)), number) if p),))
     # Each text with words is followed by the same one with signs, before anything is left out.
-    return list(dict.fromkeys(tuple(short(row_) for row_ in rows) for rows in out for short in (str, short_years)))
+    # Where even they are too wide, the years break after the dash.
+    return list(dict.fromkeys(tuple(r for text in rows for r in split(text)) for rows in out
+                              for split in (lambda t: [t], lambda t: [short_years(t)],
+                                            lambda t: narrow_years(t) if t == years else [short_years(t)])))
 
 
 class _Builder:
