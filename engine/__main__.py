@@ -1167,6 +1167,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_mig.add_argument("--dry-run", action="store_true", help="List the steps; change nothing")
     p_mig.add_argument("--force", action="store_true", help="Run although tracked files have uncommitted changes")
 
+    # merge (the records of person, place and address merges)
+    p_merge = sub.add_parser("merge", help="List and undo recorded merges and renames of people, places and addresses")
+    merge_sub = p_merge.add_subparsers(dest="merge_cmd", required=True)
+    p_merge_list = merge_sub.add_parser("list", help="List merges and renames as JSON, with the ID that undo takes")
+    p_merge_list.add_argument("id", nargs="?", help="Only merges that kept or dropped this person, place or address")
+    p_merge_undo = merge_sub.add_parser(
+        "undo", help="Put back the entries one merge or rename changed; refuses if one was changed again since")
+    p_merge_undo.add_argument("merge_id", help="From `merge list` or the output of the merge")
+    p_merge_undo.add_argument("--reason", default="", help="Why the merge was wrong; kept in the merge's record")
+    p_merge_undo.add_argument("--dry-run", action="store_true", help="Run every check without writing")
+    p_merge_undo.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+
     # merge-driver (Git merge drivers for workspace data)
     p_md = sub.add_parser("merge-driver", help="Install or run the Git merge drivers for data/ JSON, JSONL and news.md")
     md_sub = p_md.add_subparsers(dest="md_cmd", required=True)
@@ -2880,6 +2892,20 @@ def _main(argv: Optional[List[str]] = None) -> int:
             for r in rows:
                 print(f"{r['date']} {r['log_id']} [{r['outcome']}] {r['repository']} – {r.get('collection', '')} "
                       f"{r.get('years', '')} ({r['checked']}, {r['access']}) {r.get('ref', '')}".rstrip())
+        return 0
+
+    if args.cmd == "merge":
+        from .core.merge_undo import list_merges, undo_merge
+        try:
+            if args.merge_cmd == "list":
+                res = list_merges(root, args.id)
+            else:
+                res = undo_merge(root, args.merge_id, args.reason, args.dry_run, db_path=db_path,
+                                 allow_soft=args.allow_soft)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "merge-driver":

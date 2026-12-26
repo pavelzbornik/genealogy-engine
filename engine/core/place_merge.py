@@ -1,13 +1,13 @@
-"""Merge duplicate places and addresses with reference checks and an audit trail."""
+"""Merge duplicate places and addresses with reference checks and an undo record."""
 import contextlib
 import copy
 import datetime
 import glob
 import os
-import uuid
 
 from .merge import _unique, _write
-from .storage import CanonicalStore, append_jsonl, read_json, read_jsonl, workspace_lock, write_json_atomic
+from .merge_records import record_path, write_record
+from .storage import CanonicalStore, append_jsonl, read_json, read_jsonl, workspace_lock
 from .write_checks import _kind_for_rel, check_changes, refresh_reasoner
 
 # Fields that must agree when both places have them; a clash means the two are not the same place.
@@ -17,7 +17,7 @@ _SPECIAL = ('id', 'name', 'aliases', 'legacy_ids', 'slug', 'parent_place_id')
 
 
 def _load(store):
-    """Every canonical data file except the merge audit trail, by absolute path."""
+    """Every canonical data file except the merge records, by absolute path."""
     files = {store.project_path: store.load_project()}
     for path in sorted(glob.glob(os.path.join(store.data_dir, '**', '*.json*'), recursive=True)):
         rel = os.path.relpath(path, store.data_dir).replace('\\', '/')
@@ -216,17 +216,14 @@ def _finish_merge(store, files, original, registry_path, kind, keep, drop, reaso
     changed = {path: data for path, data in files.items() if data != original[path]}
     checked = {path: data for path, data in changed.items()
                if _kind_for_rel(os.path.relpath(path, root)) != 'story'}
-    check_changes(root, checked, write_file=_write, db_path=db_path, allow_soft=allow_soft)
+    resolved = check_changes(root, checked, write_file=_write, db_path=db_path, allow_soft=allow_soft)
     plan = {'keep_id': keep, 'drop_id': drop, 'reason': reason,
             'files': [os.path.relpath(path, root).replace('\\', '/') for path in sorted(changed)],
             **details}
     if dry_run:
         return dict(plan, dry_run=True, log_id=None)
-    audit = dict(plan, kind=kind, timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                 actor=os.environ.get('USERNAME') or os.environ.get('USER') or 'unknown',
-                 before={os.path.relpath(path, root).replace('\\', '/'): original[path] for path in changed})
-    audit_path = os.path.join(store.data_dir, 'merges', uuid.uuid4().hex + '.json')
-    write_json_atomic(audit_path, audit)
+    merge_id = write_record(store, kind, plan, original, files, changed, resolved)
+    plan['merge_id'] = merge_id
     written = []
     try:
         # Referrers first, the registry last: an interrupted run leaves both entries intact.
@@ -237,7 +234,7 @@ def _finish_merge(store, files, original, registry_path, kind, keep, drop, reaso
         for path in reversed(written):
             _write(path, original[path])
         with contextlib.suppress(OSError):
-            os.unlink(audit_path)
+            os.unlink(record_path(store, merge_id))
         raise
     text = f'Merged {kind} {drop} into {keep}.' + (f' {reason.strip()}' if (reason or '').strip() else '')
     plan['log_id'] = _log(store, 'merge', text)

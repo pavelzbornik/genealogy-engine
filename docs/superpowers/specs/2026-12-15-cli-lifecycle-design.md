@@ -26,6 +26,7 @@ Commands in a row share the group named in the first column unless qualified. Lo
 | Surname origin | surname origin | surname show | surname origin | surname origin --clear, surname remove | Cite at least one source |
 | Surname evidence | surname import kotik | surname show | repeat the import | surname clear-book, surname remove | Excerpts stay separate from editorial text |
 | Surname figures | surname import fr-insee or cz-mvcr | surname show | repeat the import | surname clear-stats, surname remove | Only importers write figures |
+| Merge | person merge, person rename-id, registry merge | merge list | merge undo | merge undo | The record stays, marked as undone |
 | Search entry | log add | log show, report log | log fix | log cancel | Preserve all original lines and correction history |
 | Participant | person add-participant | event show | role, age, recorded name and occupation setters | person remove-participant | Disambiguate multiple roles |
 | Event citation | person add-evidence | event show | replace one citation | person remove-evidence | Keep the last source |

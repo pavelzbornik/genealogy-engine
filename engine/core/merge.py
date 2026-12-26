@@ -1,15 +1,14 @@
-"""Merge two canonical people, retaining an audit trail of original files."""
+"""Merge two canonical people, retaining an undo record of the changed entries."""
 import copy
 import contextlib
-import datetime
 import glob
 import os
 import json
 import tempfile
-import uuid
 from collections import defaultdict
 
 from .db import sync_db
+from .merge_records import record_path, write_record
 from .storage import CanonicalStore, read_json, read_jsonl, workspace_lock, write_json_atomic
 from .write_checks import check_changes, refresh_reasoner
 
@@ -330,17 +329,14 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
         if graph_errors:
             raise ValueError('New invalid family graph: ' + str(sorted(graph_errors)))
         changed = {path: data for path, data in files.items() if data != original[path]}
-        check_changes(root, changed, write_file=_write, person_aliases={drop: keep}, db_path=db_path, allow_soft=allow_soft)
+        resolved = check_changes(root, changed, write_file=_write, person_aliases={drop: keep}, db_path=db_path, allow_soft=allow_soft)
         plan = {'keep_id': keep, 'drop_id': drop, 'reason': reason, **({'renamed': True} if _rename else {}),
                 'files': [os.path.relpath(path, root).replace('\\', '/') for path in sorted(changed)],
                 **({'participant_conflicts': participant_conflicts} if participant_conflicts else {})}
         if dry_run:
             return plan
-        audit = dict(plan, timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                     actor=os.environ.get('USERNAME') or os.environ.get('USER') or 'unknown',
-                     before={os.path.relpath(path, root).replace('\\', '/'): original[path] for path in changed})
-        audit_path = os.path.join(store.data_dir, 'merges', uuid.uuid4().hex + '.json')
-        write_json_atomic(audit_path, audit)
+        merge_id = write_record(store, 'person', plan, original, files, changed, resolved)
+        plan['merge_id'] = merge_id
         written = []
         try:
             for path in sorted(changed, key=lambda p: (os.path.dirname(p) == os.path.join(store.data_dir, 'persons'), p == dp, p)):
@@ -350,7 +346,7 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
             for path in reversed(written):
                 _write(path, original[path])
             with contextlib.suppress(OSError):
-                os.unlink(audit_path)
+                os.unlink(record_path(store, merge_id))
             raise
         try:
             plan['sync'] = refresh_reasoner(root, db_path=db_path)

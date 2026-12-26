@@ -98,7 +98,8 @@ def test_merge_place_repoints_every_reference(tmp_path):
     assert row["text"] == "Merged place pl_hilltown-dup into pl_hilltown. Same village, misspelt"
     audits = glob.glob(os.path.join(store.data_dir, "merges", "*.json"))
     assert len(audits) == 1
-    assert "pl_hilltown-dup" in read_json(audits[0])["before"]["data/places.json"]
+    entries = read_json(audits[0])["changes"]["data/places.json"]["entries"]
+    assert {"id": "pl_hilltown-dup"}.items() <= next(e for e in entries if "new" not in e)["old"].items()
     con = connect_db(_db(store), read_only=True)
     try:
         assert con.execute("SELECT COUNT(*) FROM places WHERE id='pl_hilltown-dup'").fetchone()[0] == 0
