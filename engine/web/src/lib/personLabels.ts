@@ -3,6 +3,7 @@
  * database volume labels, and locale-formatted record dates.
  */
 import { formatIsoDate, kekuleRelation } from '../i18n/index.ts';
+import { yearText, yearWord } from './yearText.ts';
 import type { Dictionary, Locale } from '../i18n/types.ts';
 
 export interface LineageLike {
@@ -204,12 +205,15 @@ export function eventTimelineYear(ev: {
   return null;
 }
 
+const VITAL_KINDS = new Set(['birth', 'baptism', 'death', 'burial']);
+
 export function formatPersonEventDate(
   ev: {
     kind?: string;
     date_iso?: string | null;
     year?: number | null;
     year_end?: number | null;
+    precision?: string | null;
     orig_date?: string | null;
     orig_calendar?: string | null;
     organization_id?: string | null;
@@ -221,7 +225,7 @@ export function formatPersonEventDate(
   t: Dictionary,
 ): string {
   if (ev.year != null && ev.year_end != null && ev.year !== ev.year_end) {
-    return `${ev.year}–${ev.year_end}`;
+    return VITAL_KINDS.has(ev.kind ?? '') ? yearText([ev.year, 'range', ev.year_end], t.locale) : `${ev.year}–${ev.year_end}`;
   }
   if (ev.year == null && !ev.date_iso && ev.year_end != null) {
     return t.organization.untilYear.replace('{year}', String(ev.year_end));
@@ -237,8 +241,16 @@ export function formatPersonEventDate(
   ) {
     return t.organization.sinceYear.replace('{year}', String(ev.year));
   }
-  return formatIsoDate(ev.date_iso ?? null, t.locale, ev.orig_date ?? undefined, ev.orig_calendar ?? undefined)
+  const date = formatIsoDate(ev.date_iso ?? null, t.locale, ev.orig_date ?? undefined, ev.orig_calendar ?? undefined)
     || (ev.year != null ? String(ev.year) : '—');
+  const word = /^\d/.test(date) ? yearWord(ev.precision, t.locale) : '';
+  return word ? `${word}\u00a0${date}` : date;
+}
+
+/** Whether a detail such as "asi 1786" only repeats the date that is shown above it. */
+export function repeatsDate(detail: unknown, date: string): boolean {
+  const plain = (s: string) => s.replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim().toLowerCase();
+  return plain(String(detail ?? '')) === plain(date);
 }
 
 export interface SoleTraderInfo {

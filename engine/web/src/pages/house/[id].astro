@@ -184,7 +184,7 @@ const mapHouse = {
         {data.residents.map((p: any) => (
           <a class="ppl-card" href={p.profile_url}>
             <b>{p.full_name}</b>
-            {(p.birth_year || p.death_year) && <span class="muted">{p.birth_year ?? '?'}–{p.death_year ?? '?'}</span>}
+            {p.years && <span class="muted">{p.years}</span>}
             {p.event_labels?.length > 0 && <span class="small">{p.event_labels.join(' · ')}</span>}
           </a>
         ))}

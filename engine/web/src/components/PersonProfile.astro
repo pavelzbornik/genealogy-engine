@@ -12,8 +12,9 @@ import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { readingBadge } from '../lib/readingBadge.ts';
-import { eventTimelineYear, formatPersonEventDate, formatRecordDate, isDatabaseVolume, isUsefulBirthWindow, personRelationLabel, personStatusBadge } from '../lib/personLabels.ts';
+import { eventTimelineYear, formatPersonEventDate, formatRecordDate, isDatabaseVolume, isUsefulBirthWindow, personRelationLabel, personStatusBadge, repeatsDate } from '../lib/personLabels.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../i18n/index.ts';
+import { yearText } from '../lib/yearText.ts';
 
 const { data } = Astro.props;
 const cfg = getProjectConfig();
@@ -121,11 +122,11 @@ for (const ev of activeEvents) {
   if (seenLife.has(key)) continue;
   seenLife.add(key);
   const isEndOnly = ev.year == null && !ev.date_iso && ev.year_end != null;
-  const dateLbl = isEndOnly ? formatEventDate(ev) : String(y);
-  const detailDate = formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || (isEndOnly ? formatEventDate(ev) : '');
+  const dateLbl = isEndOnly ? formatEventDate(ev) : yearText([y, ev.precision], t.locale);
+  const detailDate = ev.date_iso || ev.orig_date || isEndOnly ? formatEventDate(ev) : '';
   lifeEvents.push({
     sym,
-    label: sym === '·' ? `${dateLbl} ${kindLbl}` : `${sym} ${y}`,
+    label: sym === '·' ? `${dateLbl} ${kindLbl}` : `${sym} ${dateLbl}`,
     place: ev.place_name || undefined,
     detail: [detailDate, kindLbl, ev.place_name, ev.detail].filter(Boolean).join(' – '),
   });
@@ -306,7 +307,7 @@ function fmtAge(ageText: string | null | undefined): string {
           {(ev.accounts ?? [ev]).map((acc: any) => {
             const accRole = acc.organization_role ?? null;
             const roleText = accRole && accRole.toLowerCase() !== String(acc.occupation || '').toLowerCase() ? accRole : null;
-            const metaLine = [roleText, acc.occupation, fmtAge(acc.age_text), acc.detail].filter(Boolean).join(' · ');
+            const metaLine = [roleText, acc.occupation, fmtAge(acc.age_text), repeatsDate(acc.detail, formatEventDate(ev)) ? '' : acc.detail].filter(Boolean).join(' · ');
             return (
             <>
               {metaLine && (
@@ -480,7 +481,7 @@ function fmtAge(ageText: string | null | undefined): string {
           {data.siblings.map((sb: any) => (
             <li>
               <a href={sb.profile_url}>{sb.full_name}</a>
-              {sb.birth_year && <span class="muted"> (* {sb.birth_year})</span>}
+              {sb.years && <span class="muted"> ({sb.years})</span>}
               {(sb.side ?? []).map((n: any) => <SideNote note={n} />)}
             </li>
           ))}
@@ -491,7 +492,7 @@ function fmtAge(ageText: string | null | undefined): string {
             <>
               {i > 0 && ' · '}
               <a href={sb.profile_url}>{sb.full_name}</a>
-              {sb.birth_year && <span class="muted"> (* {sb.birth_year})</span>}
+              {sb.years && <span class="muted"> ({sb.years})</span>}
             </>
           ))}
         </p>

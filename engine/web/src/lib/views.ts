@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { publicResearchFields, withDb, getProjectConfig, PUBLIC_LOG_KINDS, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl, formatRecordTitleAndSummary } from './db.ts';
+import { YEAR_COLUMNS, personYears } from './yearText.ts';
 import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
@@ -106,7 +107,7 @@ export function getFanChartNodes(maxGen = 6, dbPath?: string) {
     const rows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.sex,
              pc.primary_kekule, pc.all_kekules_json, pc.derived_status,
-             pc.birth_year, pc.death_year
+             ${YEAR_COLUMNS}
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.is_direct_ancestor = 1
@@ -124,7 +125,7 @@ export function getFanChartNodes(maxGen = 6, dbPath?: string) {
 
     for (const r of rows) {
       const ks = parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : []);
-      const years = r.birth_year || r.death_year ? `${r.birth_year ?? '?'}–${r.death_year ?? '?'}` : '';
+      const years = personYears(r, cfg.locale);
       const url = personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg);
       for (const k of ks) {
         if (k < 1 || k > maxK) continue;
@@ -172,7 +173,7 @@ export function getLineagesAndBranches(dbPath?: string) {
 
     const ancRows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, pc.primary_kekule, pc.all_kekules_json,
-             pc.derived_status, pc.birth_year, pc.death_year
+             pc.derived_status, ${YEAR_COLUMNS}
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.is_direct_ancestor = 1
@@ -219,6 +220,7 @@ export function getLineagesAndBranches(dbPath?: string) {
           status: String(r.derived_status || 'unk'),
           birth_year: r.birth_year != null ? Number(r.birth_year) : null,
           death_year: r.death_year != null ? Number(r.death_year) : null,
+          years: personYears(r, cfg.locale),
           profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
         })),
       };
@@ -279,7 +281,7 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
       const ph = ids.map(() => '?').join(',');
       const rows = db.prepare(`
         SELECT p.id, p.slug, p.full_name, pc.is_direct_ancestor, pc.derived_status,
-               pc.birth_year, pc.death_year, pc.is_living
+               ${YEAR_COLUMNS}, pc.is_living
         FROM persons p
         LEFT JOIN person_computed pc ON pc.person_id = p.id
         WHERE p.id IN (${ph})
@@ -292,6 +294,7 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
         status: String(r.derived_status || 'unk'),
         birth_year: r.birth_year != null ? Number(r.birth_year) : null,
         death_year: r.death_year != null ? Number(r.death_year) : null,
+        years: personYears(r, cfg.locale),
         is_living: Boolean(r.is_living),
         profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
       }));
@@ -365,7 +368,7 @@ export function getFullFamilyList(q = '', statusFilter = '', limit = 200, dbPath
     const rows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.surname, p.sex,
              pc.is_direct_ancestor, pc.primary_kekule, pc.is_blood, pc.is_living,
-             pc.derived_status, pc.birth_year, pc.death_year, pc.est_birth_min, pc.est_birth_max
+             pc.derived_status, ${YEAR_COLUMNS}, pc.est_birth_min, pc.est_birth_max
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.in_main_component = 1
@@ -401,6 +404,7 @@ export function getFullFamilyList(q = '', statusFilter = '', limit = 200, dbPath
         status: String(r.derived_status || 'unk'),
         birth_year: r.birth_year != null ? Number(r.birth_year) : null,
         death_year: r.death_year != null ? Number(r.death_year) : null,
+        years: personYears(r, cfg.locale),
         est_birth_min: r.est_birth_min != null ? Number(r.est_birth_min) : null,
         est_birth_max: r.est_birth_max != null ? Number(r.est_birth_max) : null,
         profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
@@ -1000,7 +1004,7 @@ export function listAncestorsByGeneration(dbPath?: string) {
   return withDb((db) => {
     const rows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.sex,
-             pc.primary_kekule, pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+             pc.primary_kekule, pc.derived_status, ${YEAR_COLUMNS}, pc.is_living
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.is_direct_ancestor = 1
@@ -1042,6 +1046,7 @@ export function listAncestorsByGeneration(dbPath?: string) {
         has_vital_register_doc: st === 'doc' && vitalDocSet.has(String(r.id)),
         birth_year: r.birth_year != null ? Number(r.birth_year) : null,
         death_year: r.death_year != null ? Number(r.death_year) : null,
+        years: personYears(r, cfg.locale),
         is_living: Boolean(r.is_living),
         line,
         profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
@@ -1101,7 +1106,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
     const fetchPerson = (slugOrId: string) =>
       db.prepare(`
         SELECT p.id, p.slug, p.full_name, p.sex, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule,
-               pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+               pc.derived_status, ${YEAR_COLUMNS}, pc.is_living
         FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
         WHERE p.slug = ? OR p.id = ?
         LIMIT 1
@@ -1140,7 +1145,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
     if (parentIds.length === 2) {
       const rows = db.prepare(`
         SELECT DISTINCT p.id, p.slug, p.full_name, p.sex, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule,
-               pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+               pc.derived_status, ${YEAR_COLUMNS}, pc.is_living
         FROM relationships r1
         JOIN relationships r2 ON r2.to_person_id = r1.to_person_id AND r2.kind = 'parent_child' AND r2.status = 'accepted'
         JOIN persons p ON p.id = r1.to_person_id
@@ -1152,7 +1157,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
     } else if (parentIds.length === 1) {
       const rows = db.prepare(`
         SELECT DISTINCT p.id, p.slug, p.full_name, p.sex, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule,
-               pc.derived_status, pc.birth_year, pc.death_year, pc.is_living
+               pc.derived_status, ${YEAR_COLUMNS}, pc.is_living
         FROM relationships r
         JOIN persons p ON p.id = r.to_person_id
         LEFT JOIN person_computed pc ON pc.person_id = p.id
@@ -1189,6 +1194,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
             has_vital_register_doc: String(r.derived_status || 'unk') === 'doc' && vitalDocSet.has(String(r.id)),
             birth_year: r.birth_year != null ? Number(r.birth_year) : null,
             death_year: r.death_year != null ? Number(r.death_year) : null,
+            years: personYears(r, cfg.locale),
             is_living: Boolean(r.is_living),
             in_main_component: Boolean(r.in_main_component),
             is_direct_ancestor: Boolean(r.is_direct_ancestor),

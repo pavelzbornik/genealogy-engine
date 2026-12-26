@@ -4,6 +4,7 @@
  */
 import { withDb, getProjectConfig } from './db.ts';
 import { getDictionary } from '../i18n/index.ts';
+import { YEAR_COLUMNS, personYears } from './yearText.ts';
 import { OWN_ROLES, PRESENT_ROLES, sqlRoleList } from './roles.ts';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
@@ -52,7 +53,7 @@ export function getFamilyMapPayload(compact = false, dbPath?: string) {
     const pRows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.extra_json,
              pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
-             pc.birth_year, pc.death_year, pc.is_living, pc.in_main_component
+             ${YEAR_COLUMNS}, pc.is_living, pc.in_main_component
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.in_main_component = 1
@@ -67,22 +68,8 @@ export function getFamilyMapPayload(compact = false, dbPath?: string) {
       const isDirect = Boolean(r.is_direct_ancestor);
       const slug = r.slug ? String(r.slug) : id;
       const ex = parseJson<Record<string, any>>(r.extra_json, {});
-      const by = r.birth_year != null ? Number(r.birth_year) : null;
-      const dy = r.death_year != null ? Number(r.death_year) : null;
       const living = Boolean(r.is_living);
-      const years = living
-        ? by
-          ? `* ${by}`
-          : ''
-        : ex.years_text
-        ? String(ex.years_text)
-        : by && dy
-        ? `${by}–${dy}`
-        : by
-        ? `* ${by}`
-        : dy
-        ? `† ${dy}`
-        : '';
+      const years = personYears(r, cfg.locale, ex.years_text);
       const ks = isDirect
         ? parseJson<number[]>(r.all_kekules_json, r.primary_kekule ? [Number(r.primary_kekule)] : [])
         : [];

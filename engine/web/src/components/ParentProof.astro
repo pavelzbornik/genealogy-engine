@@ -8,7 +8,7 @@ const t = getDictionary(cfg.locale);
 const { person, parents = [], proof } = Astro.props;
 const facts: string[] = proof?.matching_facts ?? [];
 const fit = (s: string, n = 22) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
-const fmtYrs = (p: any) => (p?.birth_year || p?.death_year ? `${p.birth_year ?? '?'}–${p.death_year ?? '?'}` : '');
+const fmtYrs = (p: any) => p?.years ?? '';
 const dadP = parents.find((x: any) => x.role === 'father')?.person;
 const mumP = parents.find((x: any) => x.role === 'mother')?.person;
 const dad = dadP ? { name: dadP.full_name, years: fmtYrs(dadP) } : { name: t.person.fatherNotListed, years: '' };

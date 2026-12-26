@@ -18,7 +18,7 @@ function workspace(t, { derived = true } = {}) {
     BEGIN;
     CREATE TABLE _meta(key, value);
     CREATE TABLE persons(id TEXT PRIMARY KEY, slug, full_name, extra_json);
-    CREATE TABLE person_computed(person_id, is_direct_ancestor, birth_year, death_year, is_living, primary_kekule, all_kekules_json, derived_status);
+    CREATE TABLE person_computed(person_id, is_direct_ancestor, birth_precision, birth_year_end, death_precision, death_year_end, birth_year, death_year, is_living, primary_kekule, all_kekules_json, derived_status);
     CREATE TABLE relationships(kind, status, from_person_id, to_person_id);
     CREATE TABLE person_records(person_id, record_id);
     CREATE TABLE records(id, title, date_text, slug, extra_json);

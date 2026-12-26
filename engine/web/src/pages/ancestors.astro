@@ -10,12 +10,7 @@ const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
 const groups = listAncestorsByGeneration();
 
-const fmtYrs = (p: any) => {
-  if (p.birth_year && p.death_year) return `${p.birth_year}–${p.death_year}`;
-  if (p.birth_year) return `* ${p.birth_year}`;
-  if (p.death_year) return `† ${p.death_year}`;
-  return '';
-};
+const fmtYrs = (p: any) => p.years;
 ---
 <Base title={t.ancestors.title}>
   <h1>{t.ancestors.heading}</h1>

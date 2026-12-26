@@ -152,8 +152,8 @@ const L = {
               {implex.slice(0, 12).map((imp) => (
                 <li style="margin:0.35rem 0">
                   <a href={imp.profile_url}>{imp.full_name}</a>
-                  {(imp.birth_year || imp.death_year) && (
-                    <span class="small muted"> ({imp.birth_year ?? '?'}–{imp.death_year ?? '?'})</span>
+                  {imp.years && (
+                    <span class="small muted"> ({imp.years})</span>
                   )}{' '}
                   <span class="chip" style="background:#fae7e2;color:#a4452c;font-size:0.78rem">
                     {imp.paths} {L.paths} (#{imp.kekules.join(', #')})

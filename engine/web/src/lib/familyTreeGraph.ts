@@ -5,6 +5,7 @@
 import { withDb, getProjectConfig } from './db.ts';
 import { formatIsoDate, getDictionary, type Locale } from '../i18n/index.ts';
 import { MARRIAGE_ROLES, sqlRoleList } from './roles.ts';
+import { YEAR_COLUMNS, personYears } from './yearText.ts';
 
 function bloodLabel(a: number, b: number, male: boolean, locale: Locale): string {
   if (locale === 'fr') {
@@ -104,8 +105,8 @@ export function buildFullFamilyGraph(dbPath?: string) {
     const personRows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.sex, p.extra_json,
              pc.is_direct_ancestor, pc.primary_kekule, pc.is_living,
-             pc.derived_status, pc.birth_year, pc.birth_date, pc.birth_place_id,
-             pc.death_year, pc.death_date, pc.death_place_id
+             pc.derived_status, ${YEAR_COLUMNS},
+             pc.birth_date, pc.birth_place_id, pc.death_date, pc.death_place_id
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.in_main_component = 1
@@ -249,13 +250,7 @@ export function buildFullFamilyGraph(dbPath?: string) {
       const by = r.birth_year != null ? Number(r.birth_year) : null;
       const dy = r.death_year != null ? Number(r.death_year) : null;
 
-      let years = String(extra.years_text || '');
-      if (living) years = by ? `* ${by}` : '';
-      else if (!years) {
-        if (by && dy) years = `${by}–${dy}`;
-        else if (by) years = `* ${by}`;
-        else if (dy) years = `† ${dy}`;
-      }
+      const years = personYears(r, cfg.locale, extra.years_text);
 
       const binfo = blood.get(id);
       let rel = '';

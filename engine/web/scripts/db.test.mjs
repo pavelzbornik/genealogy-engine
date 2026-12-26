@@ -2008,7 +2008,7 @@ test('living_policy.sensitive_organizations show/hide across all 4 categories, l
         person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 1,
         is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]',
         is_blood INTEGER DEFAULT 1, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob',
-        birth_year INTEGER, birth_date TEXT, birth_place_id TEXT,
+        birth_precision, birth_year_end, death_precision, death_year_end, birth_year INTEGER, birth_date TEXT, birth_place_id TEXT,
         death_year INTEGER, death_date TEXT, death_place_id TEXT,
         est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER,
         has_conflict INTEGER DEFAULT 0, profile_url TEXT
@@ -2236,7 +2236,7 @@ test('sensitive-org hiding covers multi-event records, /records page, static med
         person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 1,
         is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]',
         is_blood INTEGER DEFAULT 1, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob',
-        birth_year INTEGER, birth_date TEXT, birth_place_id TEXT,
+        birth_precision, birth_year_end, death_precision, death_year_end, birth_year INTEGER, birth_date TEXT, birth_place_id TEXT,
         death_year INTEGER, death_date TEXT, death_place_id TEXT,
         est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER,
         has_conflict INTEGER DEFAULT 0, profile_url TEXT
@@ -2413,7 +2413,7 @@ test('living_policy.sensitive_organizations.party hides/shows political_party or
       CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE persons (id TEXT PRIMARY KEY, slug TEXT, given_name TEXT, surname TEXT, maiden_surname TEXT, full_name TEXT, sex TEXT, notes TEXT, privacy TEXT DEFAULT 'default', external_ids_json TEXT DEFAULT '{}', extra_json TEXT DEFAULT '{}', living_override INTEGER);
       CREATE TABLE person_legacy_ids (person_id TEXT, legacy_id TEXT);
-      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 0, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT DEFAULT '');
+      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 0, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_precision, birth_year_end, death_precision, death_year_end, birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT DEFAULT '');
       CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL, extra_json TEXT DEFAULT '{}');
       CREATE TABLE addresses (id TEXT PRIMARY KEY, place_id TEXT, label TEXT, house_number TEXT, lat REAL, lon REAL, precision TEXT, extra_json TEXT DEFAULT '{}');
       CREATE TABLE volumes (id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}');
@@ -2609,7 +2609,7 @@ test('sole-trader record row (FR SIREN + CZ IČO from structured extra) and end-
       CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE persons (id TEXT PRIMARY KEY, slug TEXT, given_name TEXT, surname TEXT, maiden_surname TEXT, full_name TEXT, sex TEXT, notes TEXT, privacy TEXT DEFAULT 'default', external_ids_json TEXT DEFAULT '{}', extra_json TEXT DEFAULT '{}', living_override INTEGER);
       CREATE TABLE person_legacy_ids (person_id TEXT, legacy_id TEXT);
-      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 1, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 1, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT DEFAULT '');
+      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 1, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 1, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_precision, birth_year_end, death_precision, death_year_end, birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT DEFAULT '');
       CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL, extra_json TEXT DEFAULT '{}');
       CREATE TABLE addresses (id TEXT PRIMARY KEY, place_id TEXT, label TEXT, house_number TEXT, lat REAL, lon REAL, precision TEXT, extra_json TEXT DEFAULT '{}');
       CREATE TABLE volumes (id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}');
@@ -2694,10 +2694,10 @@ test('getRecordPage never falls back to volume portal home page and labels INSEE
         cause_of_death_json TEXT DEFAULT '', private INTEGER DEFAULT 0, extra_json TEXT DEFAULT '{}'
       );
       CREATE TABLE event_evidence (event_id TEXT, record_id TEXT, confidence TEXT DEFAULT 'prob');
-      CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT, date_iso TEXT, year INTEGER, orig_calendar TEXT, orig_date TEXT, place_id TEXT, address_id TEXT, organization_id TEXT, organization_role TEXT, occupation TEXT, detail TEXT);
+      CREATE TABLE events (id TEXT PRIMARY KEY, kind TEXT, status TEXT, date_iso TEXT, year INTEGER, orig_calendar TEXT, precision TEXT, orig_date TEXT, place_id TEXT, address_id TEXT, organization_id TEXT, organization_role TEXT, occupation TEXT, detail TEXT);
       CREATE TABLE event_participants (event_id TEXT, person_id TEXT, role TEXT, occupation TEXT, age_text TEXT);
       CREATE TABLE persons (id TEXT PRIMARY KEY, slug TEXT, full_name TEXT, privacy TEXT DEFAULT 'default');
-      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, is_direct_ancestor INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, birth_year INTEGER, death_year INTEGER);
+      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, is_direct_ancestor INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, birth_precision, birth_year_end, death_precision, death_year_end, birth_year INTEGER, death_year INTEGER);
       CREATE TABLE person_records (person_id TEXT, record_id TEXT, role TEXT DEFAULT 'principal', confidence TEXT DEFAULT 'prob');
       CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, extra_json TEXT DEFAULT '{}');
       CREATE TABLE addresses (id TEXT PRIMARY KEY, label TEXT, extra_json TEXT DEFAULT '{}');
@@ -2806,7 +2806,7 @@ test('person page display fixes: single-event LifeLine anchor, election candidac
     db.exec(`
       CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE persons (id TEXT PRIMARY KEY, slug TEXT, full_name TEXT, given_name TEXT, surname TEXT, birth_surname TEXT, sex TEXT DEFAULT 'M', privacy TEXT DEFAULT 'default', familysearch_id TEXT, notes TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
-      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 0, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT);
+      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 0, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_precision, birth_year_end, death_precision, death_year_end, birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT);
       CREATE TABLE person_legacy_ids (person_id TEXT, legacy_id TEXT);
       CREATE TABLE person_records (person_id TEXT, record_id TEXT, role TEXT DEFAULT 'principal', confidence TEXT DEFAULT 'prob');
       CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, country TEXT DEFAULT 'FR', lat REAL, lon REAL, extra_json TEXT DEFAULT '{}');
@@ -2956,7 +2956,7 @@ test('election candidacy structured party/list display keeps neutral candidacy v
       CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE persons (id TEXT PRIMARY KEY, slug TEXT, given_name TEXT, surname TEXT, maiden_surname TEXT, full_name TEXT, sex TEXT, notes TEXT, privacy TEXT DEFAULT 'default', external_ids_json TEXT DEFAULT '{}', extra_json TEXT DEFAULT '{}', living_override INTEGER);
       CREATE TABLE person_legacy_ids (person_id TEXT, legacy_id TEXT);
-      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 0, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT DEFAULT '');
+      CREATE TABLE person_computed (person_id TEXT PRIMARY KEY, in_main_component INTEGER DEFAULT 0, is_direct_ancestor INTEGER DEFAULT 0, primary_kekule INTEGER, all_kekules_json TEXT DEFAULT '[]', is_blood INTEGER DEFAULT 0, is_living INTEGER DEFAULT 0, derived_status TEXT DEFAULT 'prob', birth_precision, birth_year_end, death_precision, death_year_end, birth_year INTEGER, birth_date TEXT, birth_place_id TEXT, death_year INTEGER, death_date TEXT, death_place_id TEXT, est_birth_min INTEGER, est_birth_max INTEGER, est_death_min INTEGER, est_death_max INTEGER, has_conflict INTEGER DEFAULT 0, profile_url TEXT DEFAULT '');
       CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, country TEXT DEFAULT 'CZ', lat REAL, lon REAL, maps_json TEXT DEFAULT '[]', extra_json TEXT DEFAULT '{}');
       CREATE TABLE place_jurisdictions (place_id TEXT, kind TEXT, name TEXT, from_year INTEGER, to_year INTEGER, volume_ids_json TEXT DEFAULT '[]', seat_place_id TEXT, denomination TEXT DEFAULT '', extra_json TEXT DEFAULT '{}');
       CREATE TABLE addresses (id TEXT PRIMARY KEY, place_id TEXT, label TEXT, house_number TEXT, lat REAL, lon REAL, precision TEXT, extra_json TEXT DEFAULT '{}');
