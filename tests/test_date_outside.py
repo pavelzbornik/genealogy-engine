@@ -9,7 +9,7 @@ from test_coverage_warnings import _bundle, _workspace
 from engine.__main__ import main
 from engine.core.edits import show_record, update_event, update_record
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
-from engine.core.writer import ValidationError, apply_record_bundle
+from engine.core.writer import ValidationError, apply_record_bundle, outside_date_findings
 
 EMPTY = {"iso": None, "year": None, "month": None, "day": None, "precision": "unknown",
          "orig_calendar": "gregorian", "orig_text": ""}
@@ -74,6 +74,10 @@ def test_record_apply_moves_a_clear_date(tmp_path, fields, iso, precision, date)
     ({"date_iso": "March 1772"}, None),
     ({"date_iso": "1772-03-03"}, "1772-03-02"),
     ({"year": 1773}, "1772-03-02"),
+    ({"year": 1772}, {"month": 3, "day": 2, "precision": "before"}),
+    ({"year": 1772}, {"precision": "approx"}),
+    ({"year": 1772}, {"orig_text": "about 1772"}),
+    ({"year": 1772}, "blabla"),
     ({"year": 1772, "precision": "about"}, "1772"),
 ])
 def test_record_apply_refuses_an_unclear_date(tmp_path, fields, date):
@@ -96,6 +100,25 @@ def test_a_record_with_the_year_outside(tmp_path):
     apply_record_bundle(root, bundle)
     record = show_record(root, "rec_1")
     assert record["date"]["iso"] == "1772" and "year" not in record
+
+
+def test_a_record_with_a_partial_date_and_the_year_outside_is_refused(tmp_path):
+    for date in ({"month": 3, "precision": "before"}, "blabla"):
+        bundle = _bundle()
+        bundle["record"].update(date=date, year=1772)
+        with pytest.raises(ValidationError, match="Record 'rec_1'.*`date`"):
+            apply_record_bundle(_workspace(tmp_path / str(type(date).__name__)), bundle)
+
+
+def test_check_reports_a_precision_alone(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle())
+    path = _event_path(root)
+    events = read_json(path)
+    events["ev_rec_1"].update(date={}, precision="about")
+    write_json_atomic(path, events)
+    finding, = outside_date_findings(CanonicalStore(root))
+    assert finding["entity_ids"] == ["ev_rec_1"]
 
 
 def _break(root):

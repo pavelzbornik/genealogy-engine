@@ -493,6 +493,8 @@ def _move_outside_date(entry: Dict[str, Any], label: str) -> Tuple[Dict[str, Any
                  and not (key == "precision" and value in _OUTSIDE_PRECISIONS and _OUTSIDE_PRECISIONS[value] is None
                           and date.get(key) in ("exact", "month", "year"))]
         return error(f"`date` says otherwise about {', '.join(clash)}") if clash else (entry, [])
+    if any(value not in (None, "", "unknown", "gregorian") for value in date.values()):
+        return error("`date` holds something else without a year")
     parts = re.match(r"(\d{4})(?:-(\d\d)(?:-(\d\d))?)?$", str(fields.get("date_iso", fields.get("iso", ""))))
     from_iso = {key: int(n) for key, n in zip(("year", "month", "day"), parts.groups()) if n} if parts else {}
     year, month, day = (fields.get(key, from_iso.get(key)) for key in ("year", "month", "day"))
@@ -521,13 +523,13 @@ def _move_outside_date(entry: Dict[str, Any], label: str) -> Tuple[Dict[str, Any
 
 
 def outside_date_findings(store: CanonicalStore) -> List[Dict[str, Any]]:
-    """`check` finding for stored events and records whose year is next to an empty `date`. Soft, so existing data
+    """`check` finding for stored events and records with date fields next to an empty `date`. Soft, so existing data
     does not fail."""
     found: Dict[str, List[str]] = {}
     for kind, pattern in (("event", ("events", "*")), ("record", ("records",))):
         ids = [eid for path in glob.glob(os.path.join(store.data_dir, *pattern, "*.json"))
                for eid, entry in (read_json(path, {}) or {}).items()
-               if outside_date_fields(entry).keys() & {"iso", "date_iso", "year"}
+               if outside_date_fields(entry)
                and not ((entry.get("date") or {}).get("year") or (entry.get("date") or {}).get("iso"))]
         if ids:
             found[kind] = sorted(set(ids))
@@ -536,7 +538,7 @@ def outside_date_findings(store: CanonicalStore) -> List[Dict[str, Any]]:
     ids = [eid for group in found.values() for eid in group]
     counts = " and ".join(f"{len(group)} {kind}{'s' if len(group) > 1 else ''}" for kind, group in found.items())
     return [{"severity": "soft", "rule_id": "date_outside_date_field", "entity_ids": ids,
-             "message": f"Year next to an empty `date`, so the engine sees no date: {counts} "
+             "message": f"Date fields next to an empty `date`, so the engine sees no date: {counts} "
                         f"({', '.join(ids[:10])}{', ...' if len(ids) > 10 else ''}). Set the date with "
                         "`person correct-event` or `record update`. `check --json` lists every ID.",
              "explanation_chain": []}]
