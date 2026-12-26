@@ -7,6 +7,7 @@ ends at them, the same as at an unknown parent, or runs on without a dot when a 
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -115,6 +116,9 @@ def _count(s: Dict[str, str], key: str, n: int) -> str:
 
 
 Texts = List[Tuple[str, ...]]
+
+
+_YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
 
 
 @dataclass
@@ -621,6 +625,37 @@ def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, pa
     return None
 
 
+def _without_years(sheet: _Attempt) -> List[str]:
+    """The dots whose text on the sheet has fewer years than the full one."""
+    def years(rows: Sequence[str]) -> int:
+        return len(_YEAR.findall(" ".join(rows)))
+
+    return [n.ask.id for n in sheet.names if years([line[0] for line in n.lines]) < years(n.ask.texts[0])]
+
+
+def _with_more_years(made: _Attempt, family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str) -> _Attempt:
+    """The sheet, or one of the same size that prints more years: those who lost theirs choose first, then with signs
+    instead of words for everybody."""
+    best, lost = made, _without_years(made)
+    words = {key: entry.texts for key, entry in family.entries.items()}
+    for signs in (False, True):
+        if signs:
+            for entry in family.entries.values():
+                entry.texts = [rows for rows in entry.texts if all(short_years(row) == row for row in rows)] or entry.texts
+        first: Counter = Counter(lost)
+        for tune in tunes(bool(family.down and family.down.kids))[:6]:   # later ones rarely save another year
+            if not lost:
+                break
+            sheet = _Attempt(family, fmt, theme, shape, tune, first)
+            left = _without_years(sheet)
+            if not _missing(sheet) and len(left) < len(lost):
+                best, lost = sheet, left
+            first.update([*sheet.unnamed, *left])
+    for key, texts in words.items():
+        family.entries[key].texts = texts
+    return best
+
+
 # Selection -------------------------------------------------------------------------------------------------------
 
 
@@ -871,6 +906,7 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
             if grown is None:
                 break
             made, fmt, scale = grown, larger, larger_scale
+        made = _with_more_years(made, family, fmt, theme, shape)
         chart = selection.chart
         warnings = list(chart.warnings)
         for drawn, asked, what in ((u, up, "ancestor generations"), (d, down, "generations of descendants")):

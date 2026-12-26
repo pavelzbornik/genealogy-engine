@@ -866,11 +866,11 @@ def _shown(canvas: _Canvas) -> Tuple[Set[str], List[str]]:
 
 def _draw(people: _People, up: int, down: int, layout: str, theme: Optional[str],
           link_panel: bool) -> Optional[Tuple[_Canvas, Dict[str, Any]]]:
-    """The best of a few sizes of type. Smaller names are worth it when they save enough years."""
-    best: Optional[Tuple[float, _Canvas, Dict[str, Any]]] = None
+    """The best of a few sizes of type: the one that leaves out the fewest years, then the largest."""
+    best: Optional[Tuple[int, _Canvas, Dict[str, Any]]] = None
     # Words for rough years first. Where they cost a name or a year, the whole sheet is tried with signs as well.
     for signs in (False, True):
-        for n, shrink in enumerate((1.0, .9, .8, .7)):
+        for shrink in (1.0, .9, .8, .7):
             family, facts = people.family(up, down)             # anew: a try fills in what it prints
             cards = people.chart.limited(up).ancestors
             if signs and all(short_years(card.years) == card.years for card in cards):
@@ -879,9 +879,8 @@ def _draw(people: _People, up: int, down: int, layout: str, theme: Optional[str]
                 canvas = _Canvas(people, family, cards, up, layout, theme, shrink, link_panel, signs)
             except _DoesNotFit:
                 continue
-            cost = canvas.years_left_out + n * .02 * len(cards)
-            if best is None or cost < best[0]:
-                best = cost, canvas, facts
+            if best is None or canvas.years_left_out < best[0]:
+                best = canvas.years_left_out, canvas, facts
             if not canvas.years_left_out:
                 break
         if best and not best[1].years_left_out:
