@@ -152,12 +152,19 @@ def test_a_rebase_without_its_python_shows_both_sides_and_says_so(tmp_path, monk
 
 
 @needs_git
-def test_a_driver_that_crashes_does_not_leave_one_side(tmp_path, monkeypatch):
+@pytest.mark.parametrize("quoted", [False, True])
+def test_a_driver_that_crashes_does_not_leave_one_side(tmp_path, monkeypatch, quoted):
     python = tmp_path / "python3"
     python.write_text("#!/bin/sh\necho Traceback >&2\nexit 1\n", encoding="utf-8")
     python.chmod(0o755)
     repo, file = _diverged(tmp_path, python, monkeypatch, dict(START, pl_n={"name": "from main"}),
                            dict(START, pl_o={"name": "from thread"}))
+    if quoted:   # one line like a marker is no conflict that the driver reported
+        git(repo, "checkout", "-q", "main")
+        with open(file, "a", encoding="utf-8", newline="\n") as f:
+            f.write("<<<<<<< quoted in a note\n")
+        git(repo, "commit", "-qam", "odd line")
+        git(repo, "checkout", "-q", "thread")
     result = _rebase(repo)
     text = file.read_text(encoding="utf-8")
     assert result.returncode != 0 and "merge driver did not run" in result.stdout + result.stderr
