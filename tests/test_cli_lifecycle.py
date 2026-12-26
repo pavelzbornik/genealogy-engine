@@ -23,6 +23,7 @@ LIFECYCLE = {
     "Event": ("record apply", "event show", "event update,event supersede,event merge,person correct-event,person merge-events", "event remove"),
     "Relationship": ("relationship add,record apply", "relationship show", "relationship update,relationship retarget", "relationship remove"),
     "Relationship citation": ("relationship add-evidence", "relationship show", "relationship add-evidence", "relationship remove-evidence"),
+    "Merge": ("person merge,person rename-id,registry merge", "merge list", "merge undo", "merge undo"),
     "Search entry": ("log add", "log show,report log", "log fix", "log cancel"),
     "Participant": ("person add-participant", "event show", "person set-role,person set-age,person set-recorded,person set-occupation", "person remove-participant"),
     "Event citation": ("person add-evidence", "event show", "person add-evidence", "person remove-evidence"),
