@@ -16,9 +16,10 @@ from test_coverage_warnings import _bundle, _workspace
 from engine.__main__ import main
 from engine.core.calendars import PRECISIONS, parse_date, read_precision
 from engine.core.db import connect_db, default_db_path, sync_db
-from engine.core.edits import show_record, update_event
+from engine.core.edits import merge_events, show_record, update_event
 from engine.core.export_gedcom import export_gedcom
 from engine.core.open_data import _build_date_dict
+from engine.core.org_link import _parse_date_obj
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 from engine.core.writer import ValidationError, apply_record_bundle
 
@@ -125,3 +126,23 @@ def test_the_engine_writes_only_words_from_the_list():
     texts = ["1772", "1772-03", "1772-03-02", "about 1772", "before 1772", "after 1772", "between 1770 and 1772", "", "?"]
     assert {parse_date(text)["precision"] for text in texts} <= set(PRECISIONS)
     assert _build_date_dict("1772", approx=True)["precision"] == "approx"
+
+
+@pytest.mark.parametrize("word", ["about", "circa"])
+def test_a_merged_event_takes_the_date_as_approx(tmp_path, word):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle())
+    events = read_json(_path(root))
+    drop = json.loads(json.dumps(dict(events["ev_rec_1"], id="ev_drop")))
+    drop["date"] = {"iso": "1772", "year": 1772, "precision": word}
+    events["ev_rec_1"].pop("date")
+    write_json_atomic(_path(root), dict(events, ev_drop=drop))
+    sync_db(root)
+    merge_events(root, "ev_rec_1", "ev_drop", "Same", allow_soft=True)
+    assert _event(root)["date"]["precision"] == "approx"
+
+
+def test_other_writers_do_not_copy_an_unknown_word():
+    assert _parse_date_obj(None, None, {"year": 1772, "precision": "circa"})["precision"] == "approx"
+    assert _parse_date_obj(None, None, {"year": 1772, "precision": "roughly"}) is None
+    assert _parse_date_obj(None, None, {"year": 1772}) == {"year": 1772}

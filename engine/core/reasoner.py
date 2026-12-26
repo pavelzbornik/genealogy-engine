@@ -142,8 +142,13 @@ def life_bounds(
     bio_fathers: Dict[str, List[str]],
     bio_mothers: Dict[str, List[str]],
     ont: Ontology,
+    spare_years: int = 0,
 ) -> LifeBounds:
-    """Earliest and latest possible birth and death years from accepted events and family links."""
+    """Earliest and latest possible birth and death years from accepted events and family links.
+
+    `spare_years` loosens the latest years that follow from a maximum age. Whole years can be one short: a mother born
+    in December 1871 is still 55 in January 1927.
+    """
     lc = ont.constraints.get("lifespan", {})
     max_age_hard = int(lc.get("max_age_hard", 115))
     m_min_h, m_max_h = int(lc.get("mother_age_min_hard", 12)), int(lc.get("mother_age_max_hard", 55))
@@ -237,7 +242,7 @@ def life_bounds(
             if d_max[pid] < INF:
                 changed |= tighten_max(b_max, b_max_why, pid, d_max[pid], f"birth <= {d_max_why.get(pid, 'death')}")
             if b_max[pid] < INF:
-                changed |= tighten_max(d_max, d_max_why, pid, b_max[pid] + max_age_hard,
+                changed |= tighten_max(d_max, d_max_why, pid, b_max[pid] + max_age_hard + spare_years,
                                        f"max_age({max_age_hard}) + {b_max_why.get(pid, 'birth')}")
             if d_min[pid] > -INF:
                 changed |= tighten_min(b_min, b_min_why, pid, d_min[pid] - max_age_hard,
@@ -249,7 +254,7 @@ def life_bounds(
                     changed |= tighten_min(b_min, b_min_why, child_id, b_min[m] + m_min_h,
                                            f"mother {m} birth>={b_min[m]} + {m_min_h}")
                 if b_max[m] < INF:
-                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[m] + m_max_h,
+                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[m] + m_max_h + spare_years,
                                            f"mother {m} birth<={b_max[m]} + {m_max_h}")
                 if d_max[m] < INF:
                     changed |= tighten_max(b_max, b_max_why, child_id, d_max[m],
@@ -269,7 +274,7 @@ def life_bounds(
                     changed |= tighten_min(b_min, b_min_why, child_id, b_min[f] + f_min_h,
                                            f"father {f} birth>={b_min[f]} + {f_min_h}")
                 if b_max[f] < INF:
-                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[f] + f_max_h,
+                    changed |= tighten_max(b_max, b_max_why, child_id, b_max[f] + f_max_h + spare_years,
                                            f"father {f} birth<={b_max[f]} + {f_max_h}")
                 if d_max[f] < INF:
                     changed |= tighten_max(b_max, b_max_why, child_id, d_max[f] + f_post_yr,

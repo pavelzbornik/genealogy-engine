@@ -21,7 +21,7 @@ from engine.adapters.common.open_data_validator import compute_default_living
 from engine.core.couple_chart import _unnamed_visible
 from engine.core.db import default_db_path, sync_db
 from engine.core.reasoner import ABOUT_MARGIN
-from engine.core.storage import CanonicalStore, write_json_atomic
+from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 
 THIS_YEAR = datetime.date.today().year
 CUTOFF = THIS_YEAR - 100
@@ -217,3 +217,34 @@ def test_the_parents_nobody_named_stay_hidden_for_a_living_child():
     undated = dict(child, birth_year=None, primary_kekule=17)
     assert _unnamed_visible(dict(undated, is_living=0), "father", THIS_YEAR) is True
     assert _unnamed_visible(dict(undated, is_living=1), "father", THIS_YEAR) is False
+
+
+@pytest.mark.parametrize("role,age", [("mother", 55), ("father", 85)])
+@pytest.mark.parametrize("precision", ["approx", "about", "circa", "year"])
+def test_whole_year_ages_do_not_cost_an_undated_child_a_year(tmp_path, role, age, precision):
+    """A parent born in December and a child in January are a calendar year further apart than the parent's age."""
+    margin = 0 if precision == "year" else ABOUT_MARGIN
+
+    def child_lives(folder, latest):
+        store = CanonicalStore(str(folder))
+        store.save_project({"schema_version": 1, "id": "test", "living_policy": {"presumed_dead_after_years": 100}})
+        for pid, sex in (("PA", "F" if role == "mother" else "M"), ("KID", "F")):
+            path = store.person_shard_path(pid)
+            write_json_atomic(path, dict(read_json(path, {}), **{pid: {"id": pid, "sex": sex, "full_name": "Ada Moss"}}))
+        write_json_atomic(store.relationship_shard_path("r"), {"r": {
+            "id": "r", "kind": "parent_child", "from_person_id": "PA", "to_person_id": "KID", "role": role,
+            "status": "accepted"}})
+        events = {"b": {"id": "b", "kind": "birth", "status": "accepted", "date": _date(latest - margin, precision),
+                        "participants": [{"person_id": "PA", "role": "principal"}]},
+                  "n": {"id": "n", "kind": "other", "status": "accepted", "date": _date(CUTOFF + 54, "year"),
+                        "participants": [{"person_id": "KID", "role": "mentioned"}]}}
+        write_json_atomic(store.event_shard_path(events["b"]), events)
+        sync_db(store.root)
+        con = sqlite3.connect(default_db_path(store.root))
+        try:
+            return bool(con.execute("SELECT is_living FROM person_computed WHERE person_id = 'KID'").fetchone()[0])
+        finally:
+            con.close()
+
+    assert child_lives(tmp_path / "edge", CUTOFF - age)
+    assert not child_lives(tmp_path / "older", CUTOFF - age - 1)

@@ -121,7 +121,7 @@ def test_military(cli, people):
 
 def test_probable_is_not_documentary(cli, people):
     people.execute("INSERT INTO event_evidence(event_id,record_id,confidence,source_file) VALUES ('ai','r','prob','test')")
-    people.execute("UPDATE events SET precision='about' WHERE id='ai'")
+    people.execute("UPDATE events SET precision='approx' WHERE id='ai'")
     people.commit()
     assert cli("it", "residence", "--place", "Introd", "--tree")["people"][0]["missing_evidence"]
     assert cli("it", "military")["people"][0]["uncertain_class"]

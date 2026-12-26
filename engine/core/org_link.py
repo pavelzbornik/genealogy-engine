@@ -11,7 +11,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-from .calendars import read_precision
+from .calendars import PRECISIONS, read_precision
 from .db import _volume_is_published
 from .organizations import (
     IDENTIFIER_FORMATS,
@@ -330,7 +330,9 @@ def _parse_date_obj(from_val: Any, to_val: Any, fallback_date: Optional[Dict[str
         return d
     if isinstance(fallback_date, dict) and (fallback_date.get("iso") or fallback_date.get("year") is not None):
         copied = copy.deepcopy(fallback_date)
-        return dict(copied, precision=read_precision(copied["precision"])) if copied.get("precision") else copied
+        if copied.get("precision"):
+            copied["precision"] = read_precision(copied["precision"])
+        return copied if copied.get("precision") in (None, *PRECISIONS) else None
     return None
 
 

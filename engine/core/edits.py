@@ -1663,7 +1663,10 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
                 continue
             if field == "date":
                 if not _date_meaning(merged.get("date")) and _date_meaning(value):
-                    merged["date"] = value
+                    errors = validate_date_dict(value, f"event '{drop_id}'")
+                    if errors:
+                        raise ValueError("; ".join(e["message"] for e in errors))
+                    merged["date"] = _normalize_date_field(value)
                 continue
             if merged.get(field) in (None, "", [], {}):
                 if value not in (None, "", [], {}):

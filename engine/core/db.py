@@ -1372,7 +1372,7 @@ def _possibly_living(
         for parent, role in links:
             if role in parents:
                 parents[role][child].append(parent)
-    bounds = life_bounds(persons, events, parents["father"], parents["mother"], ont)
+    bounds = life_bounds(persons, events, parents["father"], parents["mother"], ont, spare_years=1)
 
     def unlimited(pid: str) -> bool:
         return bounds.b_max[pid] >= INF
