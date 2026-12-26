@@ -332,7 +332,7 @@ def _parse_date_obj(from_val: Any, to_val: Any, fallback_date: Optional[Dict[str
         copied = copy.deepcopy(fallback_date)
         if copied.get("precision"):
             copied["precision"] = read_precision(copied["precision"])
-        return copied if copied.get("precision") in (None, *PRECISIONS) else None
+        return copied if copied.get("precision") in (None, "", *PRECISIONS) else None
     return None
 
 

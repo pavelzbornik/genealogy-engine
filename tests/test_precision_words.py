@@ -145,4 +145,5 @@ def test_a_merged_event_takes_the_date_as_approx(tmp_path, word):
 def test_other_writers_do_not_copy_an_unknown_word():
     assert _parse_date_obj(None, None, {"year": 1772, "precision": "circa"})["precision"] == "approx"
     assert _parse_date_obj(None, None, {"year": 1772, "precision": "roughly"}) is None
-    assert _parse_date_obj(None, None, {"year": 1772}) == {"year": 1772}
+    for date in ({"year": 1772}, {"year": 1772, "precision": ""}):
+        assert _parse_date_obj(None, None, date) == date
