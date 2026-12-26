@@ -31,6 +31,9 @@ CSS = """
 .toc-list a::after { content: " " leader(dotted) " " target-counter(attr(href url), page) }
 .ft-page:after { content: target-counter(attr(href url),page) }
 .idx-pg::after { content: target-counter(attr(href url), page) }
+.br-page::after { content: target-counter(attr(href url), page) }
+.br-table { width: 100% }
+.br-table td:last-child { text-align: right }
 .idx-cols { column-count: 2 }
 #sec-index-persons .idx-cols { column-count: 3; column-fill: auto }
 .read-terms { column-count: 2; column-gap: 6mm }
@@ -55,6 +58,9 @@ def book(edition="general", people=60):
             f"<style>{CSS}</style>\n</head>\n<body>\n"
             '<section class="cover-page"><h1 class="cover-title">The "Mill" \\ book</h1></section>\n'
             f'<section class="front-matter"><ul class="toc-list">{toc}</ul></section>\n'
+            '<section class="overview-sec" id="sec-branches"><table class="br-table">'
+            '<tr><td>The mill</td><td>1700 to 1800</td><td><a class="br-page" href="#tree-0">Page </a></td></tr>'
+            '<tr><td>The upper farm</td><td>1750</td><td><a class="br-page" href="#p-59">Page </a></td></tr></table></section>'
             '<section class="chap-opener" id="chap-1"><h2 class="sec-h2">Chapter one</h2></section>'
             f'<p>A bare introduction. {text}</p><div class="map">A map of the mill</div>'
             f'<div class="story-wrap"><p>The {edition} edition. {text * 40}</p></div>\n{trees}'
@@ -138,6 +144,14 @@ def test_the_same_book_again_needs_nearly_no_layout(tmp_path):
     assert layout.parts - before < 5 and layout.whole == 0  # at most the contents page, with provisional numbers
 
 
+def test_books_with_another_style_share_nothing(tmp_path):
+    layout = book_layout.BookLayout()
+    both_ways(tmp_path, book(), layout)
+    whole, parts = both_ways(tmp_path, book().replace("margin: 12mm", "margin: 14mm"), layout, "wide")
+    assert_same(parts, whole)
+    assert layout.whole == 0
+
+
 def test_a_longer_chapter_moves_every_page_number(tmp_path):
     layout = book_layout.BookLayout()
     both_ways(tmp_path, book(), layout)
@@ -149,6 +163,8 @@ def test_a_longer_chapter_moves_every_page_number(tmp_path):
 @pytest.mark.parametrize("change", [
     lambda markup: markup.replace("</style>", ".read-link::after { content: target-text(attr(href url)) }</style>"),
     lambda markup: markup.replace('href="#sec-glossary"', 'href="#nowhere"'),
+    lambda markup: markup.replace("</style>", "@page :left { margin-left: 20mm }</style>"),
+    lambda markup: markup.replace("page-break-before: always; page-break-after", "page-break-before: right; page-break-after"),
     lambda markup: re.sub(r"</?section", lambda m: m[0].replace("section", "article"), markup),
 ])
 def test_a_book_that_parts_cannot_reproduce_is_laid_out_whole(tmp_path, change):
@@ -158,36 +174,55 @@ def test_a_book_that_parts_cannot_reproduce_is_laid_out_whole(tmp_path, change):
     assert layout.whole == 1
 
 
-def test_balanced_columns_need_few_tries_and_stay_the_same(tmp_path):
-    """WeasyPrint tries heights in steps of one pixel. The shortcut must end at the same height."""
-    from weasyprint.layout import block
-    text = "Grain and flour and water. "
-    for count in (2, 4):
-        for sizes in ([9, 2, 2, 3, 2, 9], [1, 1, 14, 1, 1], [5] * 7, [2, 3, 4, 5, 6, 7, 8, 9]):
-            terms = "".join(f'<div style="break-inside:avoid;padding:1.3mm 0">{text * n}</div>' for n in sizes)
-            markup = (f'<html><style>@page{{size:120mm 200mm;margin:10mm}} p{{margin:0}}</style><body>'
-                      f'<div style="column-count:{count}">{terms}</div><p>After the columns.</p></body></html>')
-            path = tmp_path / "columns.html"
-            path.write_text(markup, encoding="utf-8")
-            tries, seen = [], []
-            original = block.block_box_layout
+def _columns(path, quick):
+    """(where every box of a page with balanced columns is, how many columns were laid out)"""
+    import contextlib
 
-            def counted(context, box, *args, **kwargs):
-                if getattr(box, "is_column", False):
-                    tries[-1] += 1
-                return original(context, box, *args, **kwargs)
-            block.block_box_layout = counted
-            try:
-                for quick in (False, True):
-                    tries.append(0)
-                    layout = book_layout.BookLayout() if quick else None
-                    pdf = tmp_path / f"columns-{quick}.pdf"
-                    (layout.write if quick else write_book_pdf)(str(path), str(pdf))
-                    seen.append((described(pdf), ""))
-            finally:
-                block.block_box_layout = original
-            assert_same(*seen)
-            assert tries[1] <= max(tries[0], 60)
+    import weasyprint
+    from weasyprint.layout import block
+    tries, original = [0], block.block_box_layout
+
+    def counted(context, box, *args, **kwargs):
+        tries[0] += getattr(box, "is_column", False)
+        return original(context, box, *args, **kwargs)
+    block.block_box_layout = counted
+    try:
+        with book_layout._shortcuts() if quick else contextlib.nullcontext():
+            pages = weasyprint.HTML(filename=str(path)).render().pages
+    finally:
+        block.block_box_layout = original
+    return [[(box.element_tag, box.position_x, box.position_y, box.width, box.height) for box in page._page_box.descendants()
+             if hasattr(box, "width")] for page in pages], tries[0]
+
+
+def test_balanced_columns_need_few_tries_and_stay_the_same(tmp_path):
+    """WeasyPrint tries heights in steps that change on the way. The shortcut must end at the same height."""
+    import random
+    chance, path = random.Random(7), tmp_path / "columns.html"
+
+    def mixed():
+        heights = [chance.choice((3, 7, 7.4, 11, 20, 45.3)) * chance.choice((1, 1, 1.1, 2)) for _ in range(chance.randint(3, 16))]
+        return "".join(f'<div style="break-inside:avoid;height:{h}mm;{chance.choice(("", "", "break-after:avoid"))}">x</div>'
+                       f'{chance.choice(("", "<p>Grain and flour and water, and again. </p>" * 2))}' for h in heights)
+
+    def glossary():
+        return "".join(f'<div style="break-inside:avoid;padding:2.5mm 0"><b>Term</b><p>{"grain and flour " * n}</p></div>'
+                       for n in (chance.randint(4, 60) for _ in range(chance.randint(6, 16))))
+
+    def total(content, cases):
+        tries = [0, 0]
+        for case in range(cases):
+            path.write_text('<html><style>@page{size:210mm 297mm;margin:18mm} p{margin:0}</style><body>'
+                            f'<div style="column-gap:10mm;column-count:{chance.choice((2, 2, 3, 4))}">{content()}</div>'
+                            '<p>After.</p></body></html>')
+            (stock, slow), (quick, fast) = (_columns(path, quick) for quick in (False, True))
+            assert quick == stock, (content.__name__, case)
+            tries = [tries[0] + slow, tries[1] + fast]
+        return tries
+
+    total(mixed, 40)
+    slow, fast = total(glossary, 25)
+    assert fast < slow / 3, (slow, fast)
 
 
 def test_a_real_book_is_the_same_in_parts(tmp_path):

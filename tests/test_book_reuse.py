@@ -198,8 +198,33 @@ def test_maps_are_downloaded_once(site, monkeypatch):
     first = len(urls)
     build(site)
     assert len(urls) == first
+    maps = db.parent / "books" / "maps"
+    monkeypatch.setattr(book_geography, "_download_map", lambda url: urls.append(url) or b"\xff\xd8new\xff\xd9")
     build(site, force=True)
     assert len(urls) == 2 * first
+    assert {path.read_bytes() for path in maps.iterdir()} == {b"\xff\xd8new\xff\xd9"}  # the refreshed ones are kept
+    assert build(site) == []
+    before = {path.name for path in maps.iterdir()}
+    build(site, "UPDATE places SET lat=48.1, lon=13.2 WHERE id='PL1'")
+    assert before - {path.name for path in maps.iterdir()}, "maps that no book uses any more must go"
+
+
+def test_what_a_set_remembers_names_nobody(site):
+    """The guard leaves restricted people out on purpose, so this file must not give them away either."""
+    build(site, "UPDATE persons SET privacy='private' WHERE id='I32'")
+    path = online(site)[1] / "reuse.json"
+    text = path.read_text(encoding="utf-8")
+    assert "I32" not in text and "private" not in text and "rec_1750" not in text and "presumed_dead" not in text
+    assert path.stat().st_mode & 0o77 == 0
+    first = json.loads(text)["permissions"]
+    build(site)
+    again = json.loads((online(site)[1] / "reuse.json").read_text(encoding="utf-8"))["permissions"]
+    assert not set(first["people"]) & set(again["people"])  # another salt each time
+
+
+def test_books_without_records_can_be_reused(site):
+    build(site, "DELETE FROM person_records", "DELETE FROM records")
+    assert build(site) == []
 
 
 def test_names_are_found_in_texts_as_before():

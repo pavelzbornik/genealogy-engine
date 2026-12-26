@@ -86,8 +86,9 @@ class _Tries:
         self.count = box.style["column_count"]
         self.filled = (box.style["column_fill"] == "auto"
                        and all(child.style["column_span"] != "all" for child in box.children))
-        self.column = self.smallest = None
+        self.column = self.next = None
         self.heights = []
+        self.breaks = []  # where the columns broke at the last height that was really tried
         self.searching = False
 
     def __call__(self, context, box, bottom_space, skip_stack, containing_block, page_is_empty, *rest, **options):
@@ -107,52 +108,60 @@ class _Tries:
             return real()  # the first try, at the full height
         height = context.page_bottom - box.position_y - bottom_space
         if self.column is not box:
-            self.column, self.heights, self.smallest = box, [], None
+            self.column, self.heights, self.next = box, [], None
         if not self.heights or abs(height - self.heights[-1]) > 1e-6:
             self.heights.append(height)
-        if self.smallest is None and len(self.heights) > FREE_TRIES:
-            step = height - self.heights[-2]
-            self.smallest = height + step * self._steps(context, box, height, step, skip_stack, containing_block, rest)
-        if self.smallest is not None and height < self.smallest - 1e-6:
+            step = height - self.heights[-2] if len(self.heights) > FREE_TRIES else 0
+            if self.next is None and 0 < step < 2:
+                self.next = height + step * self._steps(context, box, height, step, skip_stack, containing_block, rest)
+            if self.next is None or height >= self.next - 1e-6:
+                self.next, self.breaks = None, []
+        if self.next is not None:
             return refused
-        return real()
+        result = real()
+        self.breaks.append((result[0] is None, repr(result[1])))  # None: not even the next block fits
+        return result
 
     def _steps(self, context, box, start, step, skip_stack, containing_block, rest):
-        """How many more steps WeasyPrint would take until everything fits."""
+        """How many steps of this size change nothing: the columns break in the same places as at the last height.
+
+        WeasyPrint works out its next step from those breaks. While they stay the same, a step of one pixel stays, and
+        a slightly larger one can only shrink towards one. Larger steps are few and are left alone."""
         from weasyprint.layout.block import remove_placeholders
         limit = context.page_bottom - box.position_y
 
-        def fits(steps):
+        def changed(steps):
             height = start + steps * step
             if height > limit:
                 return True
-            shapes, resume, made = len(context.excluded_shapes), skip_stack, []
+            shapes, resume, made, breaks = len(context.excluded_shapes), skip_stack, [], []
             for _ in range(self.count):
                 column, resume, *_ = self.lay_out(
                     context, box, context.page_bottom - box.position_y - height, resume, containing_block, False,
                     [], [], [], rest[3], rest[4], discard=False, max_lines=None)
+                breaks.append((column is None, repr(resume)))
                 if column is None:
-                    resume = {0: None}
                     break
                 made.append(column)
                 if resume is None:
                     break
             remove_placeholders(context, made, [], [])
             del context.excluded_shapes[shapes:]
-            return resume is None
+            return breaks != self.breaks
 
-        key = id(self.box.element), round(start, 3), round(step, 3), round(box.width, 3), repr(skip_stack)
+        key = (id(self.box.element), round(start, 3), round(step, 3), round(box.width, 3), repr(skip_stack),
+               tuple(self.breaks))
         self.searching = True
         try:
             last = self.known.get(key)  # the same page is often laid out again
-            if last is not None and fits(last) and (last == 0 or not fits(last - 1)):
+            if last is not None and changed(last) and (last == 0 or not changed(last - 1)):
                 return last
             low, high = -1, 0
-            while not fits(high):
+            while not changed(high):
                 low, high = high, 2 * high + 1
             while high - low > 1:
                 middle = (low + high) // 2
-                low, high = (low, middle) if fits(middle) else (middle, high)
+                low, high = (low, middle) if changed(middle) else (middle, high)
             self.known[key] = high
             return high
         finally:
@@ -166,7 +175,7 @@ def _constants(head, rest):
         return head
     values = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;{}]+);", root[1]))
     others = set(re.findall(r"(--[\w-]+)\s*:", head[:root.start()] + head[root.end():] + "".join(
-        re.findall(r'\bstyle="([^"]*)"', rest))))
+        style[1:-1] for style in re.findall(r"""\bstyle=("[^"]*"|'[^']*')""", rest))))
 
     def value(use):
         return values[use[1]] if use[1] in values and use[1] not in others else use[0]
@@ -338,7 +347,7 @@ class BookLayout:
         running titles that the part before them left."""
         import weasyprint
         text = "".join(re.sub(r"<\w+", rf'\g<0> data-part="{i}"', markup, count=1) for i, markup in enumerate(markups))
-        rules, before = "", ""
+        key, rules, before = head, "", ""
         if start > 1:
             # A page before the parts, dropped again, sets the page number and the running titles.
             titles = ", ".join(f"{name} {_quoted(title)}" for name, title in strings.items()) or "none"
@@ -372,7 +381,7 @@ class BookLayout:
         for i, markup in enumerate(markups):
             result = _Pages(document, found[str(i)], strings)
             strings = {**strings, **result.strings}
-            self._known.setdefault((head if STAND_IN not in text else "", markup, start), []).append(result)
+            self._known.setdefault((key, markup, start), []).append(result)
             start += len(result.pages)
             results.append(result)
         self.parts += len(markups)
@@ -382,7 +391,8 @@ class BookLayout:
         """(the document, the markup between <body> and </body> with its place index filled in)"""
         head, texts, tail = _cut(markup)
         head = TARGET.sub("attr(data-page)", head)
-        if (re.search(r"target-(counters?|text)\(|counter\(pages|counters\(|@page[^{]*:first", head)
+        if (re.search(r"target-(counters?|text)\(|counter\(pages|counters\(|@page[^{]*:(first|left|right|blank)"
+                      r"|break-(before|after)\s*:\s*(left|right|recto|verso)", head)
                 or "</style>" not in head):
             raise _Whole
         head = _constants(head, "".join(texts))
@@ -433,7 +443,7 @@ class BookLayout:
                 if not complete and guessed:
                     start += part.count  # its page count is known, its page numbers are not: next round
                     continue
-                result = None if waiting else self._find("" if part.sized_first else head, numbered, start, strings)
+                result = None if waiting else self._find(head, numbered, start, strings)
                 if result:
                     take(part, result)
                     continue

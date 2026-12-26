@@ -253,28 +253,31 @@ def _broken_rule(db, root, guard):
 
 # --- taking over printed books -------------------------------------------------------------------
 
-def _permissions(db):
-    """Everything that decides what a book may show, for each person and record."""
-    people = {pid: [privacy, living, *state] for pid, privacy, living, state in (
-        (pid, privacy, living, _people_state(privacy, extra, living)) for pid, privacy, extra, living in db.execute(
-            "SELECT p.id, p.privacy, p.extra_json, c.is_living FROM persons p "
-            "LEFT JOIN person_computed c ON c.person_id = p.id"))}
-    records = dict(db.execute("SELECT id, private FROM records").fetchall())
-    return json.loads(json.dumps({"living_policy": _living_policy(db), "people": people, "records": records}))
+def _permissions(db, salt):
+    """Everything that decides what a book may show, for each person and record. The guard leaves restricted people
+    out on purpose, so this names nobody: each entry is a salted checksum of an ID with its marks."""
+    def mark(*entry):
+        return sha256(json.dumps([salt, *entry]).encode()).hexdigest()
+
+    def state(privacy, extra, living):
+        person = {"privacy": privacy, "extra_json": extra, "is_living": 1 if living is None else living}
+        return [privacy, living, is_withheld(person), is_restricted(person), sorted(restricted_events(person))]
+
+    people = db.execute("SELECT p.id, p.privacy, p.extra_json, c.is_living FROM persons p "
+                        "LEFT JOIN person_computed c ON c.person_id = p.id")
+    return {"salt": salt, "living_policy": mark(_living_policy(db)),
+            "people": sorted(mark(pid, state(*marks)) for pid, *marks in people),
+            "records": sorted(mark(*row) for row in db.execute("SELECT id, private FROM records"))}
 
 
-def _people_state(privacy, extra, living):
-    person = {"privacy": privacy, "extra_json": extra, "is_living": 1 if living is None else living}
-    return is_withheld(person), is_restricted(person), sorted(restricted_events(person))
-
-
-def _same_permissions(old, new):
-    """Whether every person and record that the set online knew is still there with the same permissions, and the
-    living policy is the same. New people and records don't matter: they can only change a book through its HTML."""
-    return (isinstance(old, dict) and old.get("living_policy") == new["living_policy"] and "living_policy" in old
-            and all(isinstance(old.get(key), dict) and old[key]
-                    and all(name in new[key] and new[key][name] == state for name, state in old[key].items())
-                    for key in ("people", "records")))
+def _same_permissions(old, db):
+    """Whether every person and record that the set online knew is still there with the same marks, and the living
+    policy is the same. New people and records don't matter: they can only change a book through its HTML."""
+    if not isinstance(old, dict) or not isinstance(old.get("salt"), str) or not old.get("people"):
+        return False
+    new = _permissions(db, old["salt"])
+    return (old.get("living_policy") == new["living_policy"]
+            and all(_strings(old.get(key)) and set(old[key]) <= set(new[key]) for key in ("people", "records")))
 
 
 def _engine_code():
@@ -295,15 +298,17 @@ def _renderer():
     except ImportError:
         return None
     digest = sha256(sys.version.encode())
-    digest.update(repr(sorted((d.metadata["Name"], d.version) for d in metadata.distributions())).encode())
+    digest.update(repr(sorted((d.metadata["Name"] or "", d.version) for d in metadata.distributions())).encode())
     libraries = {line.split(maxsplit=5)[5].strip() for line in Path("/proc/self/maps").read_text().splitlines()
                  if re.search(r"/lib(pango|harfbuzz|fontconfig|freetype|fribidi|glib|gobject)[^/]*$", line)}
     fonts = subprocess.run(["fc-list", "--format", "%{file}\\n"], capture_output=True, text=True, check=True).stdout
+    if not libraries or not fonts.strip():
+        return None
     settings = [str(path) for folder in ("/etc/fonts", Path.home() / ".config/fontconfig")
                 for path in Path(folder).rglob("*") if path.is_file()]
     for name in sorted({*libraries, *fonts.splitlines(), *settings} - {""}):
         state = os.stat(name)
-        digest.update(repr((name, state.st_size, state.st_mtime_ns)).encode())
+        digest.update(repr((name, state.st_size, state.st_mtime_ns, state.st_ino)).encode())
     return digest.hexdigest()
 
 
@@ -335,17 +340,18 @@ def _book_key(markup, maker):
     return None if "file://" in content else sha256((maker + content).encode()).hexdigest()
 
 
-def _reusable(output, old, maker, permissions):
+def _reusable(output, old, maker, db):
     """{key: (PDF, its volume, its checksum)} of the set online, or {} when none of its books may be taken over."""
     if not _generation(old.get("id")) or not maker:
         return {}
     folder = output / old["id"]
     try:
         kept = json.loads((folder / "reuse.json").read_text(encoding="utf-8"))
-        if kept["maker"] != maker or not _same_permissions(kept["permissions"], permissions):
+        if kept["maker"] != maker or not _same_permissions(kept["permissions"], db):
             return {}
         return {book["key"]: (str(folder / volume["file"]), volume, book["sha256"])
-                for book, volume in zip(kept["books"], old["volumes"], strict=True) if book["key"]}
+                for book, volume in zip(kept["books"], old["volumes"], strict=True)
+                if book["key"] and _strings(volume["images"]) and all("-" in name for name in volume["images"])}
     except (OSError, ValueError, KeyError, TypeError):
         return {}
 
@@ -379,7 +385,7 @@ class _Press:
             try:
                 if sha256(Path(pdf).read_bytes()).hexdigest() == checksum:
                     _link(pdf, pdf_path)
-                    for i, name in enumerate(volume["images"]):
+                    for name in volume["images"]:
                         _link(Path(pdf).with_name(name), self._image(pdf_path, name))
                     self.taken = volume
                     return
@@ -422,16 +428,17 @@ def _render(job, press=None):
         result = export_book(db, root, str(dest), scope="family" if target is None else "lineage",
                              target=target, edition=edition, basemap=True, layout=press,
                              thumb_dir=str(dest.parent / PICTURES))
-    dest.with_suffix(".html").unlink()
+    markup = dest.with_suffix(".html")
+    maps = sorted(set(re.findall(r"topo-[0-9a-f]+\.jpg", markup.read_text(encoding="utf-8"))))
+    markup.unlink()
     if press and press.taken:
-        volume = {**press.taken, "slug": target, "edition": edition, "file": dest.name,
-                  "images": [press._image(dest, name).name for name in press.taken["images"]]}
+        pages, checks = press.taken["pages"], press.taken["proof_checks"]
+        images = [press._image(dest, name).name for name in press.taken["images"]]
     else:
-        pages, images = _previews(dest)
-        volume = dict(slug=target, edition=edition, file=dest.name, images=images,
-                      pages=pages, size=dest.stat().st_size, years=result["years"], direct=result["direct"],
-                      proof_checks=result.get("proof_checks"))
-    return {**volume, "sources": result["images"],
+        (pages, images), checks = _previews(dest), result.get("proof_checks")
+    volume = dict(slug=target, edition=edition, file=dest.name, images=images, pages=pages,
+                  size=dest.stat().st_size, years=result["years"], direct=result["direct"], proof_checks=checks)
+    return {**volume, "sources": result["images"], "maps": maps,
             "print": {"key": press and press.key, "sha256": sha256(dest.read_bytes()).hexdigest()}}
 
 
@@ -450,16 +457,18 @@ def _render_group(work):
         gc.collect()
 
 
-def _keep_maps(pictures, maps):
-    """Public maps are downloaded once. Those that no book uses any more go."""
-    used = {path.name: path for path in pictures.glob("topo-*.jpg")}
+def _keep_maps(pictures, maps, used):
+    """Public maps are downloaded once. Those that no book of the new set uses go."""
     maps.mkdir(mode=0o700, exist_ok=True)
     for path in maps.iterdir():
         if path.name not in used:
             path.unlink()
-    for name, path in used.items():
-        if not (maps / name).exists():
-            _link(path, maps / name)
+    for name in used:
+        fresh, kept = pictures / name, maps / name
+        if fresh.exists() and not (kept.exists() and fresh.samefile(kept)):
+            new = maps / f"{name}.new"
+            _link(fresh, new)
+            os.replace(new, kept)
 
 
 def _read_catalog(output):
@@ -529,9 +538,9 @@ def publish(root, db_path, jobs=2, force=False):
             for path in maps.glob("topo-*.jpg"):
                 _link(path, pictures / path.name)
         with closing(connect_db(str(snapshot), read_only=True)) as db:
-            permissions = _permissions(db)
-        maker = _maker()
-        reusable = {} if force else _reusable(output, old, maker, permissions)
+            permissions = _permissions(db, uuid.uuid4().hex)
+            maker = _maker()
+            reusable = {} if force else _reusable(output, old, maker, db)
         tasks = [[(root, snapshot, files / f"{i * len(editions) + j}.pdf", slug, edition)
                   for j, edition in enumerate(editions)] for i, slug in enumerate(targets)]
         # The family book, by far the longest, comes first, so that it doesn't run on alone at the end.
@@ -542,10 +551,12 @@ def publish(root, db_path, jobs=2, force=False):
             with ProcessPoolExecutor(max_workers=jobs) as pool:
                 groups = list(pool.map(_render_group, work))
         volumes = [volume for group in groups for volume in group]
-        _keep_maps(pictures, maps)
+        _keep_maps(pictures, maps, {name for volume in volumes for name in volume.pop("maps", ())})
         shutil.rmtree(pictures, ignore_errors=True)
         images = {path for volume in volumes for path in volume.pop("sources")}
-        (files / "reuse.json").write_text(json.dumps({
+        memory = files / "reuse.json"
+        memory.touch(mode=0o600)
+        memory.write_text(json.dumps({
             "maker": maker, "permissions": permissions, "books": [volume.pop("print", {"key": None}) for volume in volumes],
         }), encoding="utf-8", newline="\n")
         with closing(connect_db(str(snapshot), read_only=True)) as db:

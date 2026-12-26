@@ -82,6 +82,8 @@ def _prepare_image_uri(src_path: Optional[str], thumb_dir: Optional[str], max_di
             check=False,
         )
         if res.returncode != 0 or not os.path.isfile(new):
+            if os.path.isfile(new):
+                os.unlink(new)
             return _file_uri(src_path)
         os.replace(new, dst)
     return _file_uri(dst)
@@ -1667,7 +1669,8 @@ def export_book(
         "images": sorted(used_images),
         "html_path": html_abs,
         "pdf_path": pdf_abs,
-        "proof_checks": proof_checks(html_abs, pdf_abs),
+        # A PDF that was taken over was checked when it was printed.
+        "proof_checks": None if getattr(layout, "taken", None) else proof_checks(html_abs, pdf_abs),
         "privacy_warnings": model.privacy_warnings,
         "restricted": model.restricted_count,
         "privacy": {

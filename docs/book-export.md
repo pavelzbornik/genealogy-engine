@@ -240,7 +240,7 @@ When something changed, the publisher works every volume out again from the curr
 - the engine's code, a Python package, a text library or a font changed, or the system can't tell (it needs Linux and `fc-list`);
 - `--force` is given.
 
-New people and records do not have this effect. They change a volume only through its text. The file `reuse.json` in the folder of a set holds the marks that this check compares. It names people by ID with their living state, so keep it as private as the database.
+New people and records do not have this effect. They change a volume only through its text. The file `reuse.json` in the folder of a set holds the marks that this check compares, as salted checksums without names or IDs. Keep it with the rest of the folder, outside the web root.
 
 The publisher lays a volume out in parts that start on a new page. The result is the same file that one WeasyPrint run would give. `engine/core/book_layout.py` also skips some of WeasyPrint's repeated work, for the one release named there. With another release it leaves that out and only takes longer. When you update WeasyPrint, compare a library printed by both releases before you change the number.
 
