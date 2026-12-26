@@ -209,8 +209,7 @@ class _Builder:
         row = self.tree.row(pid)
         if row is None or is_withheld(row) or _hidden_events(row)[0]:
             return None
-        year = row["birth_year"] or row["est_birth_min"]
-        return float(year) if year else None
+        return float(row["birth_year"]) if row["birth_year"] else None
 
     def ancestor(self, cards: Dict[int, Card], pos: int, pid: Optional[str], extra: int) -> Optional[Node]:
         """The card at `pos` with everyone behind it; None for an empty slot at the end of a line. `extra` is 1 when the
@@ -259,7 +258,7 @@ class _Builder:
 
     def descendant(self, dnode: DNode, gen: int, parents: Sequence[Optional[str]]) -> Node:
         card = dnode.card
-        node = Node(f"d{card.number}", card.sort_year, gen, "desc")
+        node = Node(f"d{card.number}", self.year(card.person_id), gen, "desc")
         node.dashed = any((p, card.person_id) in self.tree.uncertain for p in parents if p and card.person_id)
         partners = [u.partner for u in dnode.unions if u.partner is not None and u.partner.name
                     and u.partner.kind in ("partner", "repeat")]

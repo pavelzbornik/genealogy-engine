@@ -8,8 +8,7 @@ couple's ancestors generation by generation (oldest first, the left partner's li
 far either scope reaches.
 
 Only printable dates take part in the geometry. A withheld person's dates are never read; a restricted birth or
-death reads as unknown with no estimate. An estimated birth (a person with no recorded birth year but an estimate,
-whose birth is not restricted) draws a dashed bar start marked "~". The axis covers the printable years and the
+death reads as unknown, and no estimate stands in for a missing year. The axis covers the printable years and the
 marriage year, rounded out to the decade. A shared rendition leaves withheld rows out; a private draft keeps them as
 labelled rows without a bar.
 """
@@ -44,7 +43,6 @@ LIFE_STRINGS: Dict[str, Dict[str, str]] = {
         "marriage": "Sňatek \u00b7 {year}",
         "caption": "Výběr: {people} \u00b7 roky narození a úmrtí",
         "people_1": "{n} osoba", "people_2": "{n} osoby", "people_5": "{n} osob",
-        "estimate": "Znak ~ a čárkovaný začátek označují odhadnutý rok narození.",
         "sheet": "list {n} z {total}",
     },
     "fr": {
@@ -57,7 +55,6 @@ LIFE_STRINGS: Dict[str, Dict[str, str]] = {
         "marriage": "Mariage \u00b7 {year}",
         "caption": "Sélection de {people} \u00b7 Années de naissance et de décès",
         "people_1": "{n} personne", "people_2": "{n} personnes", "people_5": "{n} personnes",
-        "estimate": "Le signe ~ et un début en pointillé marquent une année de naissance estimée.",
         "sheet": "feuille {n} sur {total}",
     },
     "en": {
@@ -70,7 +67,6 @@ LIFE_STRINGS: Dict[str, Dict[str, str]] = {
         "marriage": "Marriage \u00b7 {year}",
         "caption": "{people} selected \u00b7 Years of birth and death",
         "people_1": "{n} person", "people_2": "{n} people", "people_5": "{n} people",
-        "estimate": "A ~ and a dashed start mark an estimated year of birth.",
         "sheet": "sheet {n} of {total}",
     },
 }
@@ -91,9 +87,8 @@ class LifeRow:
     color: str                      # accent (left partner's side), gold (right partner's side), quiet (descendants)
     bold: bool = False
     person_id: Optional[str] = None
-    birth: Optional[int] = None     # printable birth year, or the estimate when `estimated`
+    birth: Optional[int] = None     # printable birth year
     death: Optional[int] = None
-    estimated: bool = False
     withheld: bool = False
 
 
@@ -120,18 +115,14 @@ class Lifelines:
         return [r for g in self.groups for r in g]
 
 
-def printable_years(row: Dict[str, Any]) -> Tuple[Optional[int], Optional[int], bool]:
-    """(birth, death, birth is an estimate) as a chart may print them. A withheld person has none; a restricted
-    event reads as unknown, and an estimate never stands in for a restricted birth."""
+def printable_years(row: Dict[str, Any]) -> Tuple[Optional[int], Optional[int]]:
+    """(birth, death) as a chart may print them. A withheld person has none, and a restricted event reads as unknown."""
     if is_withheld(row):
-        return None, None, False
+        return None, None
     no_birth, no_death = _hidden_events(row)
     birth = None if no_birth else row.get("birth_year")
-    estimated = False
-    if not birth and not no_birth and row.get("est_birth_min"):
-        birth, estimated = row["est_birth_min"], True
     death = None if no_death else row.get("death_year")
-    return (int(birth) if birth else None), (int(death) if death else None), estimated
+    return (int(birth) if birth else None), (int(death) if death else None)
 
 
 def axis_limits(chart: Lifelines) -> Optional[Tuple[int, int]]:
@@ -191,9 +182,9 @@ def build_lifelines(con: sqlite3.Connection, person: str, partner: Optional[str]
             count(row)
             return LifeRow(name=t["living_person"] if row["is_living"] else t.get("restricted_person", ""),
                            color=color, bold=bold, withheld=True)
-        birth, death, estimated = printable_years(row)
+        birth, death = printable_years(row)
         return LifeRow(name=_print_name(row["full_name"]) or t["unknown_name"], color=color, bold=bold,
-                       person_id=row["id"], birth=birth, death=death, estimated=estimated)
+                       person_id=row["id"], birth=birth, death=death)
 
     # Ancestors, breadth first by chart position (left partner 2, right partner 3, parents of n at 2n and 2n+1).
     up = gens if scope == "ancestors" else 1
@@ -293,8 +284,6 @@ class _Page:
     def notes(self) -> List[str]:
         out = []
         rows = self.chart.rows()
-        if any(r.estimated for r in rows):
-            out.append(self.ls["estimate"])
         if self.chart.audience != "shared" and any(r.withheld for r in rows):
             out.append(chart_strings(self.chart.locale)["privacy"])
         return out
@@ -317,7 +306,7 @@ class _Page:
         rows = [r for g in self.groups for r in g]
         name_w = max(plate.measure(r.name, "serif", name_pt, "bold" if r.bold else
                                    ("italic" if r.withheld else "regular")) for r in rows)
-        year_w = plate.measure("~0000", "sans", det)
+        year_w = plate.measure("0000", "sans", det)
         ax0 = left + name_w + e * 1.2 + year_w + gap
         ax1 = right - year_w - 2 * gap
         if ax1 - ax0 < (right - left) * 0.4:
@@ -379,7 +368,7 @@ class _Page:
     def bar(self, r: LifeRow, cy: float, X, bar_h: float, gap: float, lhd: float, marker_x: Optional[float]) -> None:
         plate, det = self.plate, self.det
         width_pt = bar_h * 72 / 25.4
-        start_label = (("~" if r.estimated else "") + str(r.birth)) if r.birth else ""
+        start_label = str(r.birth) if r.birth else ""
         end_label = str(r.death) if r.death else ""
 
         def crosses(x: float, w: float) -> bool:
@@ -387,12 +376,8 @@ class _Page:
 
         if r.birth and r.death:
             x0, x1 = X(r.birth), X(max(r.death, r.birth))
-            solid = x0
-            if r.estimated:
-                solid = min(X(r.birth + 8), (x0 + x1) / 2)
-                plate.lines.append(Line([(x0, cy), (solid, cy)], r.color, width_pt, dash=(bar_h * 0.8, bar_h * 0.5)))
-            if x1 > solid:
-                plate.lines.append(Line([(solid, cy), (x1, cy)], r.color, width_pt))
+            if x1 > x0:
+                plate.lines.append(Line([(x0, cy), (x1, cy)], r.color, width_pt))
             w = plate.measure(start_label, "sans", det)
             if crosses(x0 - gap - w, w + gap):
                 plate.add_text(start_label, x0, cy - bar_h / 2 - 0.3 - lhd, "sans", det, "ink-soft")
@@ -408,9 +393,7 @@ class _Page:
         if not year:
             return   # no printable dates: a name row without a bar
         t = strings_for(self.chart.locale)
-        label = start_label if r.birth else f"{t['died']}\u00a0{end_label}"
-        if r.birth and not r.estimated:
-            label = f"{t['born']}\u00a0{start_label}"
+        label = f"{t['born']}\u00a0{start_label}" if r.birth else f"{t['died']}\u00a0{end_label}"
         x = X(year)
         plate.dots.append((x, cy, bar_h * 0.6, r.color))
         w = plate.measure(label, "sans", det)

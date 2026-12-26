@@ -17,7 +17,6 @@ import sqlite3
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
-from .book_model import strings_for
 from .book_themes import get_theme
 from .canopy_layout import arrange
 from .chart_plate import PLATE_FORMATS
@@ -258,14 +257,6 @@ def paper(layout: str) -> Tuple[float, float, float]:
     return float(w), float(h), min(floor, _FLOOR)
 
 
-def recorded(years: str, died: str) -> str:
-    """The years without an estimate. The estimate is the earliest possible year, which reads as a real one."""
-    if "~" not in years:
-        return years
-    death = years.partition("\u2013")[2]
-    return f"{died}\u00a0{death}" if death else ""
-
-
 def _split(name: str, surname: str) -> Tuple[str, str]:
     """Given name and surname as they stand in the printed name, or the name broken in the middle."""
     if surname and name.lower().endswith(" " + surname.lower()):
@@ -293,7 +284,6 @@ class _Canvas:
                  theme: Optional[str], shrink: float, link_panel: bool):
         self.people, self.family, self.up, self.shrink = people, family, up, shrink
         self.s = strings(people.locale)
-        self.died = strings_for(people.locale)["died"]
         self.width, self.height, self.floor = paper(layout)
         self.k = min(self.width / 1189, self.height / 841)
         self.fonts = _fonts(theme)
@@ -614,7 +604,7 @@ class _Canvas:
         for center, card in zip(self.family.centers, (self.people.couple.partner_a, self.people.couple.partner_b)):
             row = self.people.tree.row(card.person_id) or {}
             first, last = _split(center.name, "" if center.withheld else str(row.get("surname") or ""))
-            pair.append((center, first, last, "" if center.withheld else recorded(card.years, self.died)))
+            pair.append((center, first, last, "" if center.withheld else card.years))
 
         def rows(which: Any, size: float) -> List[_Row]:
             center, first, last, years = which
@@ -694,7 +684,7 @@ class _Canvas:
             name, years, last = entry.texts[0][0], entry.texts[0][1], ""
             given = name
         else:
-            name, years = card.name, recorded(card.years, self.died)
+            name, years = card.name, card.years
             years = " \u00b7 ".join(t for t in (years, card.number if card.show_number else "") if t)
             given, last = _split(name, card.surname)
         dates = [_Row(years, small)] if years else []
@@ -738,7 +728,7 @@ class _Canvas:
                 continue
             x, y = self.got.spots[node.id]
             r = self.radius[node.id] + 2.6 * self.k
-            years, color = recorded(card.years, self.died) if entry.kind == "person" else "", self.dark(node.group)
+            years, color = card.years if entry.kind == "person" else "", self.dark(node.group)
             first, last = self.parts(card)
             inner = 1 if x < self.got.cx else -1
             done = False
@@ -802,7 +792,7 @@ class _Canvas:
         half = max(curve.width, .28) / 2
         color = self.dark(node.group)
         bold = "bold" if node.gen == 3 else "regular"
-        years = recorded(card.years, self.died) if card.kind == "person" else ""
+        years = card.years if card.kind == "person" else ""
         first, last = self.parts(card) if not optional else (card.name, "")
         short = first.split(" ")[0]
 
