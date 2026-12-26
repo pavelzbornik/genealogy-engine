@@ -869,7 +869,7 @@ def _draw(people: _People, up: int, down: int, layout: str, theme: Optional[str]
     """The best of a few sizes of type: the one that leaves out the fewest years, then the largest."""
     best: Optional[Tuple[int, _Canvas, Dict[str, Any]]] = None
     rough = [*people.chart.limited(up).ancestors, people.couple.partner_a, people.couple.partner_b,
-             *people.select(down).cards()]
+             *(people.select(down).cards() if down else ())]
     tries = (False, True) if any(short_years(card.years) != card.years for card in rough) else (False,)
     for shrink in (1.0, .9, .8, .7):
         for signs in tries:   # words where they cost no name and no year at this size
