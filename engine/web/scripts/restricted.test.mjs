@@ -22,7 +22,7 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'test.sqlite');
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode=WAL;' + schema);
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=OFF;' + schema);
   db.exec(`
     INSERT INTO persons(id,slug,given_name,surname,full_name,sex,notes) VALUES
       ('I1','anna','Anna','Quill','Anna Quill','F',''),('I2','bea','Bea','Moss','Bea Moss','F',''),('I3','carl','Carl','Quill','Carl Quill','M',''),
