@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDictionary } from '../i18n/index.ts';
+import { hideRestricted } from './restricted.ts';
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
@@ -248,17 +249,30 @@ export function recordMediaFlags(mediaRoot: string, recordId: string, isPrivate:
 export const PUBLIC_LOG_KINDS = "COALESCE(kind, '') NOT IN ('removal', 'merge')";
 
 /** Open a fresh read-only connection (fast <1ms in WAL mode, always sees latest incremental writes). */
-export function withDb<T>(fn: (db: DatabaseSync) => T, dbPath?: string): T {
+function openDb<T>(fn: (db: DatabaseSync) => T, dbPath: string | undefined, filtered: boolean): T {
   const target = dbPath ? path.resolve(dbPath) : resolveDbPath();
   if (!fs.existsSync(target)) {
     throw new Error(`genealogy-engine SQLite database not found at ${target}. Set GENEALOGY_ENGINE_DB or run sync.`);
   }
   const db = new DatabaseSync(target, { readOnly: true });
   try {
+    // One read transaction: the check for marks and all queries see the same state, even when a sync commits meanwhile.
+    db.exec('BEGIN');
+    if (filtered) hideRestricted(db, () => getDictionary(getProjectConfigFromDb(db).locale).bigFamily.privatePerson);
     return fn(db);
   } finally {
     db.close();
   }
+}
+
+/** Everything the site shows goes through here. A person's own restriction is applied before `fn` sees the data. */
+export function withDb<T>(fn: (db: DatabaseSync) => T, dbPath?: string): T {
+  return openDb(fn, dbPath, true);
+}
+
+/** The database with restricted people in it. Only for deciding what to withhold (the guard of the books, media files). */
+export function withUnfilteredDb<T>(fn: (db: DatabaseSync) => T, dbPath?: string): T {
+  return openDb(fn, dbPath, false);
 }
 
 function parseJson<T>(raw: unknown, fallback: T): T {

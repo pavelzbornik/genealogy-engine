@@ -1,0 +1,184 @@
+// A person's own restriction wins over the site's settings, whatever `living_policy.show_on_web` says.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { withDb, withUnfilteredDb } from '../src/lib/db.ts';
+
+const project = { locale: 'en', name: 'T', root_person_id: 'I1', living_policy: { show_on_web: true }, lineages: [{ slug: 'l', root_person_id: 'zork' }] };
+
+/** zork (Zork Quill, id and page name "zork…") is the parent of I1; his own parent is I3. I2 is his wife. */
+function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zork'") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-restricted-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'test.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE _meta(key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE persons(id TEXT PRIMARY KEY, slug, given_name, surname, maiden_surname, full_name, sex, familysearch_id, name_variants_json DEFAULT '[]', notes DEFAULT '', privacy DEFAULT 'default', extra_json DEFAULT '{}');
+    CREATE TABLE person_computed(person_id TEXT PRIMARY KEY, in_main_component, is_direct_ancestor, primary_kekule, is_living, birth_year, birth_date, birth_place_id, death_year, death_date, death_place_id, est_birth_min, est_birth_max, profile_url);
+    CREATE TABLE person_legacy_ids(legacy_id, person_id);
+    CREATE TABLE relationships(id TEXT PRIMARY KEY, kind, from_person_id, to_person_id, status, proof_json, notes);
+    CREATE TABLE relationship_evidence(relationship_id, record_id, note);
+    CREATE TABLE events(id TEXT PRIMARY KEY, kind, status, year, place_id, detail, conflict_note, extra_json DEFAULT '{}', organization_id);
+    CREATE TABLE organizations(id TEXT PRIMARY KEY, name, sources_json);
+    CREATE TABLE organization_names(organization_id, name);
+    CREATE TABLE event_participants(event_id, person_id, role, recorded_json);
+    CREATE TABLE event_evidence(event_id, record_id, note);
+    CREATE TABLE records(id TEXT PRIMARY KEY, title, summary, orig_text, private DEFAULT 0);
+    CREATE TABLE person_records(person_id, record_id);
+    CREATE TABLE address_events(address_id, event_id, year);
+    CREATE TABLE branches(id TEXT PRIMARY KEY, founder_ids_json);
+    CREATE TABLE derived_branches(line_slug, slug, root_person_id, attach_person_id, name, auto_name, auto_slug, married_in_json);
+    CREATE TABLE derived_branch_members(line_slug, person_id, parent_id, year);
+    CREATE TABLE branch_drawings(line_slug, data_json);
+    CREATE TABLE research_items(id TEXT PRIMARY KEY, public_title);
+    CREATE TABLE research_item_persons(item_id, person_id);
+    CREATE TABLE research_events(id, public_text, item_ids_json);
+    CREATE TABLE search_log(id TEXT PRIMARY KEY, person_ids_json, record_ids_json, text);
+    CREATE TABLE search_log_persons(log_id, person_id);
+    CREATE TABLE documents(id TEXT PRIMARY KEY, caption, person_ids_json);
+    CREATE TABLE document_persons(document_id, person_id);
+    INSERT INTO persons(id,slug,given_name,surname,full_name,sex,notes) VALUES
+      ('I1','anna','Anna','Quill','Anna Quill','F',''),('I2','bea','Bea','Moss','Bea Moss','F',''),('I3','carl','Carl','Quill','Carl Quill','M',''),
+      ('zork','zork-quill','Zork','Quill','Zork Quill','M','Zork kept bees');
+    INSERT INTO person_computed VALUES ('I1',1,1,1,1,1980,'1980-01-01','p1',NULL,NULL,NULL,NULL,NULL,'/person/anna/'),('I2',1,1,3,0,1950,NULL,'p1',2001,NULL,'p1',NULL,NULL,NULL),
+      ('I3',1,1,4,0,1920,'1920-02-02','p1',1990,NULL,'p1',NULL,NULL,NULL),('zork',1,1,2,1,1947,'1947-07-07','p7',1999,NULL,'p7',1946,1948,'/person/zork-quill/');
+    INSERT INTO person_legacy_ids VALUES ('@I77@','zork'),('@I1@','I1');
+    INSERT INTO relationships VALUES ('r1','parent_child','zork','I1','accepted','{"t":"Zork"}','Zork'),('r2','parent_child','I3','zork','accepted','{}',''),('r3','parent_child','I2','I1','accepted','{}','kept');
+    INSERT INTO relationship_evidence VALUES ('r1','rec_a','Zork'),('r3','rec_b','kept');
+    INSERT INTO events(id,kind,status,year,place_id,detail,conflict_note,extra_json) VALUES ('birth_z','birth','accepted',1947,'p7','Zork',NULL,'{}'),('wed','marriage','accepted',1975,'p1','Zork and Bea','x','{"zork":1}'),
+      ('birth_a','birth','accepted',1980,'p1','kept',NULL,'{}'),('birth_c','birth','accepted',1920,'p1','kept',NULL,'{}');
+    INSERT INTO event_participants VALUES ('birth_z','zork','principal','{}'),('birth_z','I3','father','{"son":"Zork"}'),('wed','zork','groom','{}'),('wed','I2','bride','{"husband":"Zork"}'),('birth_a','I1','principal','{}'),('birth_a','zork','father','{}'),('birth_c','I3','principal','{}');
+    INSERT INTO event_evidence VALUES ('birth_z','rec_z','Zork'),('wed','rec_w','Zork'),('birth_a','rec_a','Zork'),('birth_c','rec_c','kept');
+    INSERT INTO records VALUES ('rec_z','Baptism of Zork','Zork','Zork',0),('rec_w','Wedding','Zork and Bea','Zork',0),('rec_a','Anna, daughter of Zork','Zork','Zork',0),('rec_b','Bea','kept','kept',0),('rec_c','Carl','kept','kept',0);
+    INSERT INTO person_records VALUES ('zork','rec_z'),('zork','rec_w'),('I2','rec_w'),('zork','rec_a'),('I1','rec_a'),('I2','rec_b'),('I3','rec_c');
+    INSERT INTO events(id,kind,status,organization_id) VALUES ('m1','membership','accepted','o_zork_only'),('m2','membership','accepted','o_both'),('m3','membership','accepted','o_both');
+    INSERT INTO event_participants VALUES ('m1','zork','principal','{}'),('m2','zork','principal','{}'),('m3','I2','principal','{}');
+    INSERT INTO organizations VALUES ('o_zork_only','Zork Ltd','[]'),('o_zork_source','Zork & Sons','["rec_z"]'),('o_both','Mill','["rec_z","rec_b"]'),('o_alone','Club','[]');
+    INSERT INTO organization_names VALUES ('o_zork_only','Zork Ltd'),('o_both','Mill');
+    INSERT INTO address_events VALUES ('a1','birth_z',1947),('a1','birth_c',1920);
+    INSERT INTO branches VALUES ('b1','["zork","I3"]');
+    INSERT INTO derived_branches VALUES ('l','b-zork','zork','I3','Zork Quill 1947',1,'b-zork','["zork"]'),('l','main','I3',NULL,'Carl',0,'main','[]');
+    INSERT INTO derived_branch_members VALUES ('l','zork','I3',1947),('l','I1','zork',1980);
+    INSERT INTO branch_drawings VALUES ('l','{"dots":[["zork",1,2],["I3",3,4]],"names":["b-zork"]}');
+    INSERT INTO research_items VALUES ('q1','Where was Zork born?'),('q2','Where did Carl live?');
+    INSERT INTO research_item_persons VALUES ('q1','zork'),('q2','I3');
+    INSERT INTO research_events VALUES ('e1','Zork found','["q1"]'),('e2','Carl found','["q2"]');
+    INSERT INTO search_log VALUES ('g1','["zork"]','[]','Looked for Zork'),('g2','["I3"]','[]','Looked for Carl'),('g3','[]','["rec_z"]','Read about Zork'),('g4','[]','[]','Read about Zork too');
+    INSERT INTO search_log_persons VALUES ('g1','zork'),('g2','I3'),('g4','zork');
+    INSERT INTO documents VALUES ('d1','Zork''s letter','["zork"]'),('d2','Carl''s letter','["I3"]');
+    INSERT INTO document_persons VALUES ('d1','zork'),('d2','I3');`);
+  db.prepare('INSERT INTO _meta VALUES (?,?)').run('project_json', JSON.stringify(project));
+  if (mark) db.exec(mark);
+  db.close();
+  return file;
+}
+
+const TABLES = ['_meta', 'persons', 'person_computed', 'person_legacy_ids', 'relationships', 'relationship_evidence', 'events', 'event_participants',
+  'event_evidence', 'records', 'person_records', 'address_events', 'branches', 'derived_branches', 'derived_branch_members', 'branch_drawings',
+  'organizations', 'organization_names', 'research_items', 'research_item_persons', 'research_events', 'search_log', 'search_log_persons', 'documents', 'document_persons'];
+const dump = (file, open = withDb) => open((db) => Object.fromEntries(TABLES.map((t) => [t, db.prepare(`SELECT * FROM ${t}`).all().map((r) => ({ ...r }))])), file);
+
+test('without a mark every table reads as it is, and no view is made', (t) => {
+  const file = makeDb(t, null);
+  assert.deepEqual(dump(file), dump(file, withUnfilteredDb));
+  assert.equal(withDb((db) => db.prepare('SELECT count(*) n FROM sqlite_temp_master').get().n, file), 0);
+});
+
+test('no table shows the id, name, page name, old id or dates of a marked person', (t) => {
+  const file = makeDb(t);
+  for (const [table, rows] of Object.entries(dump(file))) {
+    assert.doesNotMatch(JSON.stringify(rows), /zork|1947|p7|I77|1999/i, table);
+  }
+});
+
+test('the position in the tree stays, under a neutral name', (t) => {
+  const file = makeDb(t);
+  const { persons, person_computed: computed, relationships } = dump(file);
+  assert.equal(persons.length, 4);
+  const hidden = persons.find((p) => p.full_name === 'Private person');
+  assert.deepEqual([hidden.slug, hidden.surname, hidden.sex, hidden.notes], [null, '', 'U', '']);
+  assert.equal(computed.find((c) => c.person_id === hidden.id).primary_kekule, 2);
+  assert.deepEqual(relationships.map((r) => [r.from_person_id, r.to_person_id]), [[hidden.id, 'I1'], ['I3', hidden.id], ['I2', 'I1']]);
+  assert.deepEqual(relationships.map((r) => r.notes), [null, null, 'kept']);
+});
+
+test('the made-up id is stable for the running site, random, and not worked out from the real one', (t) => {
+  const idOf = (file) => dump(file).persons.find((p) => p.full_name === 'Private person').id;
+  const file = makeDb(t);
+  assert.equal(idOf(file), idOf(file));
+  const code = `const { withDb } = await import(${JSON.stringify(new URL('../src/lib/db.ts', import.meta.url).href)});
+    console.log(withDb((db) => db.prepare("SELECT id FROM persons WHERE full_name = 'Private person'").get().id, process.argv[1]));`;
+  const other = execFileSync(process.execPath, ['--input-type=module', '-e', code, file], { encoding: 'utf8' }).trim();
+  assert.match(other, /^private-[0-9a-f]{12}$/);
+  assert.notEqual(other, idOf(file));
+});
+
+test('what concerns only others stays as it is', (t) => {
+  const file = makeDb(t);
+  const now = dump(file), all = dump(file, withUnfilteredDb);
+  assert.deepEqual(now.persons.filter((p) => /^I/.test(p.id)), all.persons.filter((p) => /^I/.test(p.id)));
+  assert.deepEqual(now.records.map((r) => r.id), ['rec_b', 'rec_c']);
+  assert.deepEqual(now.events.map((e) => e.id), ['wed', 'birth_a', 'birth_c', 'm3']);
+  assert.deepEqual(now.organizations.map((o) => o.id), ['o_both', 'o_alone']);
+  assert.deepEqual(now.organization_names.map((o) => o.name), ['Mill']);
+  assert.deepEqual(now.events.find((e) => e.id === 'birth_c'), all.events.find((e) => e.id === 'birth_c'));
+  assert.equal(now.event_participants.find((p) => p.event_id === 'wed').person_id, 'I2');
+  assert.deepEqual(now.research_items.map((r) => r.id), ['q2']);
+  assert.deepEqual(now.research_events.map((r) => r.id), ['e2']);
+  assert.deepEqual(now.search_log.map((r) => r.id), ['g2']);
+  assert.deepEqual(now.documents.map((r) => r.id), ['d2']);
+});
+
+test('a private record that names the person too stays as private evidence of the events of others, without text', (t) => {
+  const file = makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; UPDATE records SET private=1 WHERE id='rec_w'`);
+  const now = dump(file);
+  assert.deepEqual(now.records.find((r) => r.id === 'rec_w'), { id: 'rec_w', title: '', summary: '', orig_text: null, private: 1 });
+  assert.deepEqual(now.event_evidence.filter((e) => e.event_id === 'wed'), [{ event_id: 'wed', record_id: 'rec_w', note: null }]);
+  assert.deepEqual(now.person_records.filter((r) => r.record_id === 'rec_w'), [{ person_id: 'I2', record_id: 'rec_w' }]);
+});
+
+test('a restricted event disappears with its date, a baptism with the birth, and the person stays', (t) => {
+  const file = makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["baptism"]}' WHERE id='zork'`);
+  const now = dump(file);
+  assert.equal(now.persons.find((p) => p.id === 'zork').full_name, 'Zork Quill');
+  const c = now.person_computed.find((r) => r.person_id === 'zork');
+  assert.deepEqual([c.birth_year, c.birth_date, c.birth_place_id, c.est_birth_min, c.death_year], [null, null, null, null, 1999]);
+  assert.deepEqual(now.events.map((e) => e.id), ['wed', 'birth_a', 'birth_c', 'm1', 'm2', 'm3']);
+  assert.ok(!now.records.some((r) => r.id === 'rec_z'));
+  assert.ok(now.records.some((r) => r.id === 'rec_w'));
+});
+
+test('an unknown privacy value and a damaged event mark hide rather than show', (t) => {
+  const unknown = makeDb(t, "UPDATE persons SET privacy='Whatever' WHERE id='zork'");
+  assert.doesNotMatch(JSON.stringify(dump(unknown).persons), /zork/i);
+  const damaged = makeDb(t, `UPDATE persons SET extra_json='{"restricted_events": broken' WHERE id='zork'`);
+  assert.doesNotMatch(JSON.stringify(dump(damaged).persons), /zork/i);
+});
+
+test('one connection sees one state, also when a sync marks someone meanwhile', (t) => {
+  const file = makeDb(t, null);
+  const writer = new DatabaseSync(file);
+  withDb((db) => {
+    assert.equal(db.prepare('SELECT count(*) n FROM events').get().n, 7);
+    writer.exec("UPDATE persons SET privacy='restricted' WHERE id='zork'; DELETE FROM events");
+    assert.equal(db.prepare('SELECT count(*) n FROM events').get().n, 7);
+  }, file);
+  writer.close();
+  assert.doesNotMatch(JSON.stringify(dump(file).persons), /zork/i);
+});
+
+test('nothing else on the site opens the database or reads around the filter', () => {
+  const src = path.resolve(import.meta.dirname, '../src');
+  const files = fs.readdirSync(src, { recursive: true }).filter((f) => /\.(ts|js|astro)$/.test(f)).map((f) => f.split(path.sep).join('/'));
+  const found = (re) => files.filter((f) => re.test(fs.readFileSync(path.join(src, f), 'utf8')));
+  assert.deepEqual(found(/new DatabaseSync/), ['lib/db.ts']);
+  assert.deepEqual(found(/withUnfilteredDb/).sort(), ['lib/bookLibrary.ts', 'lib/db.ts']);
+  assert.deepEqual(found(/\b(FROM|JOIN|INTO)\s+(main|temp)\s*\./i), ['lib/restricted.ts']);
+  assert.deepEqual(found(/\bATTACH\b|loadExtension|node:child_process.*sqlite/), []);
+  assert.deepEqual(found(/['"`/]data\/(persons|events|records|relationships|log)|project\.json/), ['lib/db.ts', 'pages/log-index.json.ts']); // the folder layout, and a file name inside a query
+});

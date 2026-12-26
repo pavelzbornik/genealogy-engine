@@ -564,6 +564,7 @@ export const cs: Dictionary = {
     otherParentUnknown: 'druhý rodič neznámý',
     birth: 'Narození',
     death: 'Úmrtí',
+    privatePerson: 'Soukromá osoba',
     livingPerson: 'Žijící osoba',
     rootSubtitle: 'Výchozí osoba rodokmenu',
     commonAncestor: 'Společný předek:',
