@@ -1120,7 +1120,7 @@ def validate_record_bundle(
                     for src in ev_srcs:
                         con.execute(
                             "INSERT INTO event_evidence(event_id, record_id, confidence, source_file) VALUES (?,?,?,?)",
-                            (ev["id"], src.get("record_id") or rec_id, src.get("confidence", "doc"), "__bundle__"),
+                            (ev["id"], src.get("record_id", rec_id), src.get("confidence", "doc"), "__bundle__"),
                         )
                 for rel in bundle.get("relationships") or []:
                     con.execute(
@@ -1170,6 +1170,7 @@ def _retains_claims(previous, incoming):
 
 
 _EMPTY = (None, "", [], {})
+_UNLINKED = "evidence without a record"
 
 
 def _merge_evidence(stored: Any, new: Any, rec_id: str) -> Tuple[List[Dict[str, Any]], List[str], List[str]]:
@@ -1181,7 +1182,9 @@ def _merge_evidence(stored: Any, new: Any, rec_id: str) -> Tuple[List[Dict[str, 
     cited = any(entry.get("record_id") == rec_id for entry in out)
     for entry in new or ([] if cited else [{"record_id": rec_id, "confidence": "doc", "note": ""}]):
         if "record_id" in entry and entry["record_id"] is None:
-            out += [] if entry in out else [dict(entry)]
+            if entry not in out:
+                out.append(dict(entry))
+                added.append(_UNLINKED)
             continue
         entry = dict(entry, record_id=entry.get("record_id") or rec_id)
         old = next((e for e in out if e.get("record_id") == entry["record_id"]), None)
@@ -1253,7 +1256,7 @@ def _merge_event(stored: List[Dict[str, Any]], raw: Dict[str, Any], rec_id: str
                 ev.get(k) not in _EMPTY for k in ("address_id", "address_unresolved")):
             continue
         ev[key] = value
-        if (key, value) not in (("status", "accepted"), ("date", _EMPTY_DATE)):
+        if (key, value) not in (("status", "accepted"), ("date", _EMPTY_DATE), ("date", _normalize_date_field(None))):
             kept.append(key)
     others = _other_sources(stored, rec_id)
     parts = [dict(p) if isinstance(p, dict) else p for p in ev.get("participants") or []]
@@ -1274,25 +1277,27 @@ def _merge_event(stored: List[Dict[str, Any]], raw: Dict[str, Any], rec_id: str
                          "records": others, "alone": len(old["participants"]) == 1})
     if "participants" in ev or parts:
         ev["participants"] = parts
-    given = {e.get("record_id") or rec_id for e in ev.get("evidence") or [{}] if isinstance(e, dict)}
+    for p in stay:
+        p["joined"] = len(parts) > 1
+    given = {(e.get("record_id") or rec_id) if e.get("record_id", rec_id) is not None else _UNLINKED for e in ev.get("evidence") or [{}] if isinstance(e, dict)}
     ev["evidence"], _, _ = _merge_evidence(_stored_proofs(stored), ev.get("evidence"), rec_id)
-    kept += [f"evidence {r}" for r in others if r not in given]
+    kept += [r if r == _UNLINKED else f"evidence {r}" for r in others if r not in given]
     return ev, kept, stay
 
 
 def _stored_proofs(stored: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The evidence of all copies of an event. Of two entries for one record, the later copy's counts."""
+    """The evidence of all copies of an event. The last copy counts, for its entries and for their order."""
     proofs: Dict[Any, Dict[str, Any]] = {}
-    for copy_ in stored:
+    for copy_ in reversed(stored):
         for e in copy_.get("evidence") or []:
             if isinstance(e, dict):
-                proofs[e.get("record_id") or json.dumps(e, sort_keys=True)] = e
+                proofs.setdefault(e.get("record_id") or json.dumps(e, sort_keys=True), e)
     return list(proofs.values())
 
 
 def _other_sources(stored: List[Dict[str, Any]], rec_id: str) -> List[str]:
     """What proves a stored event besides this record. Evidence without a record counts too."""
-    return sorted({e.get("record_id") or "evidence without a record" for e in _stored_proofs(stored)} - {rec_id})
+    return sorted({e.get("record_id") or _UNLINKED for e in _stored_proofs(stored)} - {rec_id})
 
 
 def _removal_hint(p: Dict[str, Any]) -> str:
@@ -1399,8 +1404,8 @@ def _relationship_warnings(reports: List[Dict[str, Any]]) -> List[str]:
     out = []
     for r in reports:
         if r["action"] == "updated":
-            parts = [f"{what} {', '.join(r[key])}" for key, what in (
-                ("evidence_added", "added evidence"), ("evidence_replaced", "corrected the evidence of"),
+            parts = [f"{what} {', '.join(r[key])}".replace(f"the evidence of {_UNLINKED}", _UNLINKED) for key, what in (
+                ("evidence_added", "added the evidence of"), ("evidence_replaced", "corrected the evidence of"),
                 ("filled", "added")) if r.get(key)]
             out.append(f"Relationship {r['id']} was already stored: {'; '.join(parts)}. Its other evidence stays."
                        + (f" The relationship is still {r['status']}." if r.get("status") else ""))
@@ -1657,7 +1662,7 @@ def apply_record_bundle(
                      + "Check the changed fields (to change one event, use person correct-event or "
                      "person add-participant)." for r in replaced]
         warnings += [f"{p['person_id']} stays in event {p['event_id']} as {p['role']}, though the bundle leaves them out: "
-                     f"{', '.join(p['records'])} also proves this event. If the person was misread, use {_removal_hint(p)}."
+                     f"{', '.join(p['records'])} also proves this event. If the person was misread, use {_removal_hint(dict(p, alone=p['alone'] and not p['joined']))}."
                      for p in stay]
         warnings += _relationship_warnings(relationship_reports)
         warnings += stale_warnings

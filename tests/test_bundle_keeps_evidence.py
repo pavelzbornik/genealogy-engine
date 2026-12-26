@@ -454,3 +454,49 @@ def test_evidence_without_a_record_is_added_once(tmp_path):
     bundle.pop("new_persons")
     apply_record_bundle(root, bundle)
     assert _rel(root)["evidence"] == [loose]
+
+
+def test_an_undated_event_reports_no_kept_date(tmp_path):
+    root = _workspace(tmp_path)
+    bundle = _bundle(new=True)
+    bundle["events"].append({"id": "ev_trade", "kind": "occupation", "occupation": "weaver", "place_id": "pl_x",
+                             "participants": [{"person_id": "KID", "role": "principal"}]})
+    apply_record_bundle(root, bundle)
+    other = _bundle("death")
+    other["events"].append({"id": "ev_trade", "kind": "occupation", "occupation": "miller", "date_mismatch_note": "Quoted",
+                            "participants": [{"person_id": "KID", "role": "principal"}]})
+    entry = next(r for r in apply_record_bundle(root, other)["replaced_events"] if r["id"] == "ev_trade")
+    assert "date" not in entry["kept"] and "place_id" in entry["kept"]
+
+
+def test_an_old_copy_does_not_decide_the_file(tmp_path):
+    root = _workspace(tmp_path)
+    store = CanonicalStore(root)
+    volumes = read_json(store.volumes_path())
+    write_json_atomic(store.volumes_path(), {**volumes, "vol_y": dict(volumes["vol_x"], id="vol_y")})
+    apply_record_bundle(root, _bundle(new=True))
+    other = _bundle("death")
+    other["record"]["volume_id"] = "vol_y"
+    other["events"].append(dict(_bundle()["events"][0], date_mismatch_note="Quoted"))
+    apply_record_bundle(root, other)
+    event = read_json(store.event_shard_path({"volume_id": "vol_x"}))["ev_baptism"]
+    write_json_atomic(store.event_shard_path({"id": "ev_baptism"}), {"ev_baptism": dict(event, evidence=event["evidence"][1:])})
+    apply_record_bundle(root, _bundle())
+    assert event_copies(root) == {}
+    assert "ev_baptism" in read_json(store.event_shard_path({"volume_id": "vol_x"}))
+
+
+def test_the_answer_names_evidence_without_a_record_in_words(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle(new=True))
+    apply_record_bundle(root, _bundle("death"))
+    loose = [{"record_id": None, "confidence": "fam"}]
+    result = apply_record_bundle(root, _bundle(evidence=loose))
+    assert any("added evidence evidence without" not in w and "without a record" in w for w in result["warnings"])
+    _change_event(root, evidence=[dict(loose[0]), {"record_id": "rec_baptism", "confidence": "doc"}])
+    again = _bundle()
+    again["events"][0]["participants"] = [{"person_id": "MUM", "role": "mother"}]
+    result = apply_record_bundle(root, again)
+    warning, = [w for w in result["warnings"] if "KID stays" in w]
+    assert "remove-participant" in warning and "set-role" not in warning
+    assert "evidence without a record" in result["replaced_events"][0]["kept"]
