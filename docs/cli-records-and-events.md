@@ -233,6 +233,7 @@ Use CLI command names and workspace-relative paths. Surname steps take one `line
 | --- | --- |
 | `record media --remove` and `record remove` without `--keep-media` | Rehearsal has no Git index or original scans to verify. Set `"keep_media":true` for batch record removal. Cascade still requires `"cascade":true`. |
 | `invites add` and `invites renew` | Each invocation issues a different one-time key. Keep it out of batch reports. Rename and revoke work in a batch and take effect on the next site build and deploy. |
+| `merge undo` | The rehearsal copy leaves out the merge records. Preview with `merge undo <merge_id> --dry-run` instead. |
 | Queries, reports, and nested batches | Read commands have no write to rehearse. Put dependent steps in one manifest so the whole sequence passes before any write. |
 | Setup, Git operations, GEDCOM imports, backfills, and maintenance | These manage whole workspaces, indexes, or generated files, or allow partial results. The copy contains only project settings, canonical data, and the SQLite cache. |
 | Archive and download tools, access tickets, and deployment | They use external files, credentials, or live services that the copy cannot isolate. |
