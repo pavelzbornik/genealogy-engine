@@ -5,6 +5,7 @@
  */
 import { withDb, getProjectConfig } from './db.ts';
 import { getDictionary, tpl } from '../i18n/index.ts';
+import { YEAR_COLUMNS, personYears, signLegend } from './yearText.ts';
 
 const RINGS: Array<[number, number]> = [
   [0, 240],
@@ -82,33 +83,6 @@ function mix(hex: string, t: number): string {
   return `#${m(r)}${m(g)}${m(b)}`;
 }
 
-function formatShortYears(yRaw: string, by: number | null, dy: number | null, living: boolean): string {
-  const y = (yRaw || '').trim();
-  if (y) {
-    const ys = y.match(/\d{4}/g) ?? [];
-    if (ys.length === 0) return '';
-    const approx = /^(asi|≈)/.test(y) ? '≈' : '';
-    const dashIdx = y.indexOf('–');
-    const head = dashIdx >= 0 ? y.slice(0, dashIdx) : y;
-    const tail = dashIdx >= 0 ? y.slice(dashIdx + 1) : '';
-    if (y.startsWith('?') || y.startsWith('†') || (dashIdx >= 0 && !/\d/.test(head)) || /^po\b/.test(y)) {
-      if (/\bpo\b/.test(tail || y)) return `žil ${ys[ys.length - 1]}`;
-      return `† ${y.includes('před') ? 'před ' : ''}${ys[ys.length - 1]}`;
-    }
-    if (y.startsWith('*')) return `* ${ys[0]}`;
-    if (ys.length === 1) return `${approx}${ys[0]}${dashIdx >= 0 ? '–?' : ''}`;
-    const second = tail.includes('před')
-      ? '?'
-      : `${/\bpo\b/.test(tail) ? 'po ' : ''}${/(asi|≈)/.test(tail) ? '≈' : ''}${ys[ys.length - 1]}`;
-    return `${approx}${ys[0]}–${second}`;
-  }
-  if (living) return by ? `* ${by}` : '';
-  if (by && dy) return `${by}–${dy}`;
-  if (by) return `* ${by}`;
-  if (dy) return `† ${dy}`;
-  return '';
-}
-
 function genOf(k: number): number {
   return Math.floor(Math.log2(k));
 }
@@ -159,6 +133,8 @@ interface UnnamedMark {
 interface FanPerson {
   name: string;
   years: string;
+  /** The same with signs, for a slot where the words don't fit. */
+  shortYears?: string;
   st: string;
   href: string;
   slug: string;
@@ -188,7 +164,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     const rows = db.prepare(`
       SELECT p.id, p.slug, p.full_name, p.extra_json,
              pc.primary_kekule, pc.all_kekules_json, pc.derived_status,
-             pc.birth_year, pc.death_year, pc.is_living
+             ${YEAR_COLUMNS}, pc.is_living
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.is_direct_ancestor = 1
@@ -231,12 +207,8 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
 
       const name = String(r.full_name || r.id);
       const st = String(r.derived_status || 'unk');
-      const yrs = formatShortYears(
-        String(extra.years_text || ''),
-        r.birth_year != null ? Number(r.birth_year) : null,
-        r.death_year != null ? Number(r.death_year) : null,
-        Boolean(r.is_living)
-      );
+      const yrs = personYears(r, cfg.locale, extra.years_text);
+      const shortYears = personYears(r, cfg.locale, extra.years_text, true);
       const token = r.slug ? String(r.slug) : String(r.id);
       const href = `${ancPrefix}${token}/`;
 
@@ -269,7 +241,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
         if (g > mg) mg = g;
         if (g < RINGS.length) {
           map.set(k, {
-            name, years: yrs, st, href, slug: token, origK: k,
+            name, years: yrs, shortYears, st, href, slug: token, origK: k,
             birthYear: r.birth_year != null ? Number(r.birth_year) : null, living: Boolean(r.is_living), unnamed,
           });
         }
@@ -402,6 +374,14 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   const defs: string[] = [UNNAMED_DEFS];
   const texts: string[] = [];
   const links: string[] = [];
+  const signed: string[] = [];
+  // Words that would shrink below this share of their size give way to signs.
+  const MIN_SHRINK = 0.75;
+  const withTitle = (p: FanPerson, shown: string): string => {
+    if (shown === p.years) return esc(shown);
+    signed.push(shown);
+    return `<title>${esc(p.years)}</title>${esc(shown)}`;
+  };
 
   for (const k of slots) {
     const g = genOf(k);
@@ -460,7 +440,12 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
       const nameSizes: Record<number, number> = { 1: 40, 2: 34, 3: 30, 4: 27 };
       const yrSizes: Record<number, number> = { 1: 30, 2: 27, 3: 24, 4: 22 };
       lines.push([p.name, nameSizes[g], `font-weight="600" ${style}`]);
-      if (p.years) lines.push([p.years, yrSizes[g], style]);
+      if (p.years) {
+        // The innermost line of the slot has the least room.
+        const room = (((a1 - a0) * 0.92 * Math.PI) / 180) * (r0 + yrSizes[g]);
+        const wordsFit = room / (0.56 * p.years.length) >= yrSizes[g] * MIN_SHRINK;
+        lines.push([wordsFit ? p.years : p.shortYears ?? p.years, yrSizes[g], style]);
+      }
 
       const gap = lines.map(([, s]) => s * 1.25);
       const total = gap.reduce((a, b) => a + b, 0);
@@ -493,15 +478,20 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
           d = `M${xa.toFixed(1)},${ya.toFixed(1)} A${r.toFixed(1)},${r.toFixed(1)} 0 ${b1 - b0 > 180 ? 1 : 0} 1 ${xb.toFixed(1)},${yb.toFixed(1)}`;
         }
         defs.push(`<path id="${pid}" d="${d}" fill="none"/>`);
-        texts.push(`<text font-size="${s.toFixed(1)}" ${a}><textPath href="#${pid}" startOffset="50%" text-anchor="middle">${esc(t)}</textPath></text>`);
+        texts.push(`<text font-size="${s.toFixed(1)}" ${a}><textPath href="#${pid}" startOffset="50%" text-anchor="middle">${t === p.shortYears ? withTitle(p, t) : esc(t)}</textPath></text>`);
       });
     } else {
       const rm = (r0 + r1) / 2;
       const depth = r1 - r0 - 22;
       const arc = (((a1 - a0) * Math.PI) / 180) * rm;
       let f1 = fitFont(p.name, depth, MAXF[g] ?? 9, MINF[g] ?? 7.5);
-      const f2 = p.years ? fitFont(p.years, depth, (MAXF[g] ?? 9) * 0.85, (MINF[g] ?? 7.5) * 0.9) : 0;
-      const two = Boolean(p.years && arc >= (f1 + f2) * 1.15);
+      const [ymax, ymin] = [(MAXF[g] ?? 9) * 0.85, (MINF[g] ?? 7.5) * 0.9];
+      const wordsFit = depth / (0.56 * Math.max(p.years.length, 1)) >= ymin;
+      const years = wordsFit ? p.years : p.shortYears ?? p.years;
+      let f2 = years ? fitFont(years, depth, ymax, ymin) : 0;
+      // Fewer characters allow larger type. It must not push the years out of a narrow slot.
+      if (!wordsFit && arc < (f1 + f2) * 1.15) f2 = ymin;
+      const two = Boolean(years && arc >= (f1 + f2) * 1.15);
       if (!two) f1 = Math.min(f1, arc / 1.25);
       const rot = (am % 360) < 180 ? am - 90 : am + 90;
       const [x, y] = pt(rm, am);
@@ -510,7 +500,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
         const h = (f1 + f2) * 1.08;
         texts.push(
           `<g ${tw}><text y="${(-h / 2 + f1 * 0.85).toFixed(1)}" text-anchor="middle" font-size="${f1.toFixed(1)}" font-weight="600" ${style}>${esc(p.name)}</text>` +
-          `<text y="${(h / 2 - f2 * 0.15).toFixed(1)}" text-anchor="middle" font-size="${f2.toFixed(1)}" ${style}>${esc(p.years)}</text></g>`
+          `<text y="${(h / 2 - f2 * 0.15).toFixed(1)}" text-anchor="middle" font-size="${f2.toFixed(1)}" ${style}>${withTitle(p, years)}</text></g>`
         );
       } else {
         texts.push(
@@ -520,10 +510,12 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     }
   }
 
+  const signs = signLegend(signed, cfg.locale);
   if (isWeb) {
+    const legend = signs ? `<text class="fan-signs" x="${W - 60}" y="${H - 50}" text-anchor="end" font-size="48" fill="#5E5245">${esc(signs)}</text>` : '';
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" font-family="${FONT}" class="fan">` +
-      `<defs>${defs.join('')}</defs>${paths.join('')}${texts.join('')}` +
+      `<defs>${defs.join('')}</defs>${paths.join('')}${texts.join('')}${legend}` +
       `<g class="fan-links">${links.join('')}</g></svg>`;
     return { svg, names, count: knownCount, rootLabel };
   }
@@ -565,7 +557,8 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
     `<text x="${lx + 1064}" y="${sy}" font-size="36" fill="#3B2E22">${esc(dict.fan.posterUnk)}</text>` +
     `<rect x="${lx + 1500}" y="${sy - 34}" width="44" height="44" rx="6" fill="${UNNAMED_FILL}"/>` +
     `<text x="${lx + 1564}" y="${sy}" font-size="36" font-style="italic" fill="#3B2E22">${esc(dict.fan.posterUnnamed)}</text>` +
-    `<text x="${lx}" y="${sy + 70}" font-size="36" fill="#5E5245">${esc(tpl(dict.fan.posterNote, { root: rootName }))}</text>`
+    `<text x="${lx}" y="${sy + 70}" font-size="36" fill="#5E5245">${esc(tpl(dict.fan.posterNote, { root: rootName }))}</text>` +
+    (signs ? `<text x="${W - lx}" y="${sy + 70}" text-anchor="end" font-size="36" fill="#5E5245">${esc(signs)}</text>` : '')
   );
   const footer = `<text x="${W / 2}" y="${H - 50}" text-anchor="middle" font-size="36" fill="#7A6B5B">${esc(cfg.site?.footer_note || '')}</text>`;
 

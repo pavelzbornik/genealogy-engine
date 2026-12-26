@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Optional, Sequence
+from typing import Iterable, Optional, Sequence
 
 NBSP = "\u00a0"
 
@@ -15,23 +15,37 @@ with open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "ontology", "
     _WORDS = json.load(_f)
 
 
-def year_text(year: Optional[int], precision: Optional[str], year_end: Optional[int], locale: Optional[str]) -> str:
-    """One year. A range is "1850/1855", because "1850–1855" next to a name reads as birth and death."""
+def year_text(year: Optional[int], precision: Optional[str], year_end: Optional[int], locale: Optional[str],
+              short: bool = False) -> str:
+    """One year. A range is "1850/1855", because "1850–1855" next to a name reads as birth and death.
+
+    With `short`, a sign stands for the word ("≈1850"). `sign_legend` explains the signs.
+    """
     if year is None:
         return ""
     if precision == "range":
         return f"{year}/{year_end}" if year_end and year_end != year else str(year)
+    if short:
+        return f"{_WORDS['signs'].get(precision, '')}{year}"
     words = _WORDS.get((locale or "en").lower().split("-")[0], _WORDS["en"])
     return f"{words[precision]}{NBSP}{year}" if precision in words else str(year)
 
 
-def life_years(birth: Optional[Sequence], death: Optional[Sequence], locale: Optional[str], born: str, died: str) -> str:
+def sign_legend(texts: Iterable[str], locale: Optional[str]) -> str:
+    """"≈ asi · < před" for the signs that the texts use, or an empty text."""
+    used = " ".join(texts)
+    words = _WORDS.get((locale or "en").lower().split("-")[0], _WORDS["en"])
+    return " · ".join(f"{sign} {words[precision]}" for precision, sign in _WORDS["signs"].items() if sign in used)
+
+
+def life_years(birth: Optional[Sequence], death: Optional[Sequence], locale: Optional[str], born: str, died: str,
+               short: bool = False) -> str:
     """Birth and death as (year, precision, year_end). The dash gets spaces only in front of a word."""
     def text(date: Optional[Sequence]) -> str:
         year, precision, year_end = (*(date or ()), None, None, None)[:3]
-        return year_text(year, precision, year_end, locale)
+        return year_text(year, precision, year_end, locale, short)
 
     b, d = text(birth), text(death)
     if b and d:
-        return f"{b}\u2013{d}" if d[0].isdigit() else f"{b}{NBSP}\u2013 {d}"
+        return f"{b}\u2013{d}" if short or d[0].isdigit() else f"{b}{NBSP}\u2013 {d}"
     return f"{born}{NBSP}{b}" if b else f"{died}{NBSP}{d}" if d else ""
