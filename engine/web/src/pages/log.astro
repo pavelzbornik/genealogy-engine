@@ -1,6 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
-import { getProjectConfig, withDb } from '../lib/db.ts';
+import { getProjectConfig, PUBLIC_LOG_KINDS, withDb } from '../lib/db.ts';
 import { getDictionary, getRoutes, localeTag } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
@@ -10,7 +10,7 @@ const totalCount = withDb((db) => {
   const cols = new Set(
     (db.prepare('PRAGMA table_info(search_log)').all() as Array<{ name: string }>).map((c) => String(c.name)),
   );
-  const where = cols.has('kind') ? " WHERE COALESCE(kind, '') <> 'removal'" : '';
+  const where = cols.has('kind') ? ` WHERE ${PUBLIC_LOG_KINDS}` : '';
   const row = db.prepare(`SELECT COUNT(*) AS c FROM search_log${where}`).get() as { c: number };
   return Number(row?.c ?? 0);
 });

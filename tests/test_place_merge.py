@@ -1,6 +1,7 @@
 """Merging a duplicate place (`registry merge places`) and removing an unused one (`registry remove places`)."""
 from __future__ import annotations
 
+import contextlib
 import glob
 import json
 import os
@@ -13,7 +14,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from engine.__main__ import main
-from engine.core.db import connect_db
+from engine.core.db import connect_db, sync_db
 from engine.core.place_merge import merge_place, remove_place
 from engine.core.storage import CanonicalStore, read_json, read_jsonl, write_json_atomic
 
@@ -192,6 +193,29 @@ def test_remove_unused_place(tmp_path):
     assert row["text"] == "Removed place pl_county. Never used"
     with pytest.raises(ValueError, match="Unknown place: pl_nope"):
         remove_place(store.root, "pl_nope", db_path=_db(store))
+
+
+def test_the_reason_of_a_merge_stays_out_of_the_visitor_search(tmp_path):
+    store = _workspace(tmp_path)
+    res = merge_place(store.root, "pl_hilltown", "pl_hilltown-dup", reason="Asked by Zdenka Testova", db_path=_db(store))
+    assert "Zdenka" in _log_rows(store)[-1]["text"]  # the data keeps it
+
+    def found(table):
+        with contextlib.closing(connect_db(_db(store), read_only=True)) as con:
+            return [r[0] for r in con.execute(
+                f"SELECT entity_id FROM {table} WHERE entity_type='log' AND {table} MATCH 'Zdenka'")]
+
+    assert found("search_fts") == [res["log_id"]]
+    assert found("visitor_fts") == []
+    # A database from before this rule loses the line with the next sync.
+    with contextlib.closing(connect_db(_db(store))) as con:
+        con.execute("INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+                    "FROM search_fts WHERE entity_type='log' AND search_fts MATCH 'Zdenka'")
+        con.execute("UPDATE _meta SET value='1.3.31' WHERE key='schema_version'")
+        con.commit()
+    assert found("visitor_fts") == [res["log_id"]]
+    sync_db(store.root, db_path=_db(store))
+    assert found("visitor_fts") == []
 
 
 def test_cli_registry_merge_and_remove_places(tmp_path, capsys):

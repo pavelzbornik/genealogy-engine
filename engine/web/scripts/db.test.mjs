@@ -1921,7 +1921,7 @@ test('organization people cards and person timelines show from-to, open-ended si
   assert.equal(activeFr.people.find((p) => p.id === 'I2').years, 'depuis 2013');
 });
 
-test('listResearchLog excludes internal kind=removal audit log entries', async () => {
+test('listResearchLog excludes internal removal and merge entries', async () => {
   const { listResearchLog } = await import('../src/lib/views.ts');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-log-removal-'));
   const dbPath = path.join(tmpDir, 'test.sqlite');
@@ -1939,13 +1939,20 @@ test('listResearchLog excludes internal kind=removal audit log entries', async (
       );
       INSERT INTO search_log (id, log_date, volume_id, scans, result, text, kind) VALUES
         ('log_1', '2026-01-01', 'vol_1', '1-5', 'found', 'Checked parish register.', ''),
-        ('log_2', '2026-01-02', NULL, '', '', 'Removed organization org_hidden_clinic.', 'removal');
+        ('log_2', '2026-01-02', NULL, '', '', 'Removed organization org_hidden_clinic.', 'removal'),
+        ('log_3', '2026-01-03', NULL, '', '', 'Merged place pl_b into pl_a. Asked by Zdenka Testova', 'merge');
     `);
   } finally {
     db.close();
   }
   const rows = listResearchLog(50, dbPath);
   assert.deepEqual(rows.map((r) => r.id), ['log_1']);
+  // The log page and its index query the table themselves; both must use the same rule.
+  for (const page of ['log.astro', 'log-index.json.ts']) {
+    const source = fs.readFileSync(new URL('../src/pages/' + page, import.meta.url), 'utf8');
+    assert.match(source, /PUBLIC_LOG_KINDS/, page);
+    assert.doesNotMatch(source, /'removal'/, page);
+  }
 });
 
 test('living_policy.sensitive_organizations show/hide across all 4 categories, living & deceased, and every web surface', async (t) => {

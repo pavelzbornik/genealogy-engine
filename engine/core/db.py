@@ -21,7 +21,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.31"
+SCHEMA_VERSION = "1.3.32"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -785,6 +785,11 @@ def _log_values(rel_path, row):
     )
 
 
+# Lines about the upkeep of the data. Their reasons are typed for the family, not for visitors.
+# The site leaves out the same kinds: PUBLIC_LOG_KINDS in engine/web/src/lib/db.ts.
+_INTERNAL_LOG_KINDS = ("removal", "merge")
+
+
 def _insert_log(con, values):
     con.execute(_LOG_UPSERT, values)
     lid, date, volume_id, text, rel_path = values[0], values[1], values[2], values[7], values[-1]
@@ -806,19 +811,19 @@ def _sync_logs(con, root):
     """
     rows_by_id = {str(row["id"]): (rel, row) for rel, row in current_logs(root)}
     current = {lid: _log_values(rel, row) for lid, (rel, row) in rows_by_id.items()}
-    removal_ids = {lid for lid, (_rel, row) in rows_by_id.items() if row.get("kind") == "removal"}
+    internal = {lid for lid, (_rel, row) in rows_by_id.items() if row.get("kind") in _INTERNAL_LOG_KINDS}
     stored = {row[0]: tuple(row) for row in con.execute(f"SELECT {', '.join(_LOG_COLUMNS)} FROM search_log")}
     removed = stored.keys() - current.keys()
     written = [values for lid, values in current.items() if stored.get(lid) != values]
     replaced = removed | {values[0] for values in written if values[0] in stored}
     _delete_log_text(con, "search_fts", replaced)
-    # Always exclude internal removal audit entries from public visitor_fts (including incremental scrub).
-    _delete_log_text(con, "visitor_fts", replaced | removal_ids)
+    # Keep internal entries out of the public visitor_fts, also those an earlier sync put there.
+    _delete_log_text(con, "visitor_fts", replaced | internal)
     con.executemany("DELETE FROM search_log WHERE id=?", [(lid,) for lid in removed])
     last = con.execute("SELECT COALESCE(MAX(rowid), 0) FROM search_fts").fetchone()[0]
     for values in written:
         _insert_log(con, values)
-    public_written = {values[0] for values in written if values[0] not in removal_ids}
+    public_written = {values[0] for values in written if values[0] not in internal}
     if public_written:
         rows_to_copy = [
             row for row in con.execute(

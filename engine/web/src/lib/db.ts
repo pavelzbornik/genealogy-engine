@@ -243,6 +243,10 @@ export function recordMediaFlags(mediaRoot: string, recordId: string, isPrivate:
   };
 }
 
+/** SQL for the research log lines that visitors may see. Removals and merges carry a reason typed for the family.
+ *  Same kinds as _INTERNAL_LOG_KINDS in core/db.py. */
+export const PUBLIC_LOG_KINDS = "COALESCE(kind, '') NOT IN ('removal', 'merge')";
+
 /** Open a fresh read-only connection (fast <1ms in WAL mode, always sees latest incremental writes). */
 export function withDb<T>(fn: (db: DatabaseSync) => T, dbPath?: string): T {
   const target = dbPath ? path.resolve(dbPath) : resolveDbPath();

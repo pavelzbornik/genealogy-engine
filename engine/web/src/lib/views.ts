@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { publicResearchFields, withDb, getProjectConfig, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl, formatRecordTitleAndSummary } from './db.ts';
+import { publicResearchFields, withDb, getProjectConfig, PUBLIC_LOG_KINDS, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl, formatRecordTitleAndSummary } from './db.ts';
 import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
@@ -1216,7 +1216,7 @@ export function listResearchLog(limit = 300, dbPath?: string) {
     const cols = new Set(
       (db.prepare('PRAGMA table_info(search_log)').all() as Array<{ name: string }>).map((c) => String(c.name)),
     );
-    const where = cols.has('kind') ? "WHERE COALESCE(kind, '') <> 'removal'" : '';
+    const where = cols.has('kind') ? `WHERE ${PUBLIC_LOG_KINDS}` : '';
     const rows = db.prepare(`
       SELECT id, log_date, volume_id, scans, result, text
       FROM search_log

@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { withDb, getProjectConfig } from '../lib/db.ts';
+import { withDb, getProjectConfig, PUBLIC_LOG_KINDS } from '../lib/db.ts';
 import { getDictionary } from '../i18n/index.ts';
 
 const OUTCOMES_BY_LOCALE: Record<string, Record<string, string>> = {
@@ -89,7 +89,7 @@ export const GET: APIRoute = () => {
     );
     const hasOutcome = cols.has('outcome');
     const hasKind = cols.has('kind');
-    const kindCond = hasKind ? "COALESCE(kind, '') <> 'removal'" : '';
+    const kindCond = hasKind ? PUBLIC_LOG_KINDS : '';
     const hasNonLegacy =
       cols.has('source_file') &&
       Number(
