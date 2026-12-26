@@ -384,8 +384,8 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
   const toPeople = [policy.ancestor_prefix, policy.relative_prefix, '/osoba/', '/pribuzny/', '/personne/', '/parent/', '/person/', '/relative/'].filter((p): p is string => typeof p === 'string' && p.length > 1);
   const called = calls.size ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${[...calls].map(escape).join('|')})(?![\\p{L}\\p{N}_-])`, 'u') : null;
   db.function('names_hidden', { deterministic: true }, (text) => (typeof text === 'string' && called?.test(text) ? 1 : 0));
-  // [text](/person/page-name/) becomes its text.
-  db.function('without_links', { deterministic: true }, (text) => (typeof text !== 'string' ? text : text.replace(/\[([^\]]*)\]\(([^)\s]*)\)/g, (all, label, url) => {
+  // [text](/person/page-name/) becomes its text. No "[" inside, or a list in a JSON field would lose its bracket.
+  db.function('without_links', { deterministic: true }, (text) => (typeof text !== 'string' ? text : text.replace(/\[([^[\]]*)\]\(([^)\s]*)\)/g, (all, label, url) => {
     const last = url.replace(/[?#].*$/, '').split('/').filter(Boolean).at(-1) ?? '';
     let page = last;
     try { page = decodeURIComponent(last); } catch { /* not encoded */ }

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { getPersonProfile, getPersonUrlsByIds, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
+import { getPersonProfile, getPersonUrlsByIds, getPlacePage, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 
 // g8 in the log only looks similar and has to stay.
 const plain = (value) => (JSON.stringify(value, (key, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)) ?? '').replaceAll('Zorkville and I770', '');
@@ -393,6 +393,14 @@ test('a blanked JSON field stays readable JSON', (t) => {
       }
     }
   }
+});
+
+test('taking a link out of a list in a JSON field leaves the field readable, and every place page works', (t) => {
+  const file = makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork';
+    INSERT INTO places(id,name,extra_json) VALUES ('pl_list','Listed','${JSON.stringify({ rows: [{ text: 'Home of [Zork](/osoba/zork-quill/) [sic]' }, ['[Zork](/osoba/zork/)', '[Carl](/osoba/carl/)']] })}')`);
+  const extra = withDb((db) => db.prepare("SELECT extra_json FROM places WHERE id = 'pl_list'").get().extra_json, file);
+  assert.deepEqual(JSON.parse(extra), { rows: [{ text: 'Home of Zork [sic]' }, ['Zork', '[Carl](/osoba/carl/)']] });
+  assert.ok(getPlacePage('p1', file) || getPlacePage('pl_list', file));
 });
 
 test('small remains: stored address, undated restricted death, namesakes in old trees', (t) => {
