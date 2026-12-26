@@ -118,7 +118,7 @@ def test_record_apply_reports_existing_events_it_changes(tmp_path):
              "participants": [{"person_id": "I1", "role": "principal"}]},
         ],
     })
-    assert res["replaced_events"] == [{"id": "ev_res", "changed": ["date", "detail"]}]
+    assert res["replaced_events"] == [{"id": "ev_res", "changed": ["date"], "kept": ["detail"]}]
     assert any("ev_res" in w and "detail" in w for w in res["warnings"])
 
 
