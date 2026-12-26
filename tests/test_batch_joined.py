@@ -168,11 +168,26 @@ def test_an_organization_an_event_already_names_is_checked_alone(start, tmp_path
     assert not result["ok"] and "New hard violations" in result["steps"][1]["error"], result
 
 
-def test_a_failed_sync_before_a_reading_gives_no_outdated_warning(start, tmp_path, monkeypatch):
-    steps = [{"op": "event update", "event_id": "ev_loose", "entry": {"detail": "Hill"}}, READ]
+def test_an_event_the_database_refuses_is_reported_as_a_failed_step(start, tmp_path, monkeypatch):
+    broken = tmp_path / "start"
+    shutil.copytree(start, broken)
+    path = broken / "data" / "events" / "unlinked" / "loose.json"
+    events = json.loads(path.read_text(encoding="utf-8"))
+    events["ev_loose"]["organization_id"] = []
+    path.write_text(json.dumps(events), encoding="utf-8")
+    result = _both(broken, tmp_path, [_org(1)], monkeypatch)
+    assert not result["ok"] and result["steps"][0]["status"] == "failed"
+
+
+@pytest.mark.parametrize("between", [[], [
+    {"op": "exception update", "exception_id": "exc_1", "patch": {"reason": "Confirmed"}}]])   # changes nothing
+def test_a_failed_sync_before_a_reading_gives_no_outdated_warning(start, tmp_path, monkeypatch, between):
+    steps = [{"op": "event update", "event_id": "ev_loose", "entry": {"detail": "Hill"}}, *between, READ]
     for joined in (True, False):
         root = tmp_path / str(joined)
         shutil.copytree(start, root)
+        write_json_atomic(CanonicalStore(str(root)).exceptions_path(), [
+            {"id": "exc_1", "rule_id": "max_age_soft", "entity_ids": ["I1"], "reason": "Confirmed"}])
         real, failed = db.sync_db, []
 
         def sync(workspace, *args, **kwargs):
@@ -189,7 +204,7 @@ def test_a_failed_sync_before_a_reading_gives_no_outdated_warning(start, tmp_pat
             result = run_manifest(str(root), {"steps": steps})
         assert result["ok"] and failed, result
         assert "database is locked" in result["steps"][0]["warning"]
-        assert result["steps"][1]["result"]["warnings"] == [], joined
+        assert result["steps"][-1]["result"]["warnings"] == [], joined
 
 
 def random_steps(rng, wrong=0.03):

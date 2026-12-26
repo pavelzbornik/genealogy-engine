@@ -578,9 +578,12 @@ def _joins_free(root: str, step: Dict[str, Any], named: Dict[str, set]) -> bool:
     if step["op"] == "organization add":
         # A hard rule asks whether the organization of an event exists, so an ID that events already name is checked.
         if "ids" not in named:
-            named["ids"] = {event.get("organization_id")
-                            for path in glob.glob(os.path.join(root, "data", "events", "*", "*.json"))
-                            for event in (read_json(path, {}) or {}).values()}
+            try:
+                named["ids"] = {event.get("organization_id")
+                                for path in glob.glob(os.path.join(root, "data", "events", "*", "*.json"))
+                                for event in (read_json(path, {}) or {}).values()}
+            except Exception:  # noqa: BLE001 – the step alone meets the same damaged file and reports it
+                return False
         return step["id"] not in named["ids"]
     return True
 
@@ -709,8 +712,10 @@ def _run_all(root: str, db_path: str, steps: List[Dict[str, Any]], done: str,
                     on_result(n, {"status": "failed", "error": _error_text(exc)})
                     return False
                 outcome = {"status": done, "result": result}
-                stale = isinstance(result, dict) and bool(result.get("sync_error"))
-                if stale:
+                if isinstance(result, dict) and result.get("sync"):
+                    stale = False
+                if isinstance(result, dict) and result.get("sync_error"):
+                    stale = True
                     outcome["warning"] = "written, but the SQLite sync failed: " + str(result["sync_error"])
                 on_result(n, outcome)
                 continue
