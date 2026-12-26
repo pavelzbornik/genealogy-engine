@@ -112,7 +112,7 @@ class _Tries:
         if not self.heights or abs(height - self.heights[-1]) > 1e-6:
             self.heights.append(height)
             step = height - self.heights[-2] if len(self.heights) > FREE_TRIES else 0
-            if self.next is None and 0 < step < 2:
+            if self.next is None and abs(step - 1) < 1e-6:
                 self.next = height + step * self._steps(context, box, height, step, skip_stack, containing_block, rest)
             if self.next is None or height >= self.next - 1e-6:
                 self.next, self.breaks = None, []
@@ -125,8 +125,9 @@ class _Tries:
     def _steps(self, context, box, start, step, skip_stack, containing_block, rest):
         """How many steps of this size change nothing: the columns break in the same places as at the last height.
 
-        WeasyPrint works out its next step from those breaks. While they stay the same, a step of one pixel stays, and
-        a slightly larger one can only shrink towards one. Larger steps are few and are left alone."""
+        A step of one pixel means that no column has yet missed a block by more than that. As long as the breaks stay
+        the same, more height only brings the blocks nearer, so the steps stay the same too. Any other step can
+        change on the way, so those heights are all tried."""
         from weasyprint.layout.block import remove_placeholders
         limit = context.page_bottom - box.position_y
 

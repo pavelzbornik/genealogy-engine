@@ -225,6 +225,17 @@ def test_balanced_columns_need_few_tries_and_stay_the_same(tmp_path):
     assert fast < slow / 3, (slow, fast)
 
 
+def test_a_step_that_shrinks_between_the_same_breaks(tmp_path):
+    """WeasyPrint shortens a step of more than one pixel although the columns still break in the same places."""
+    path = tmp_path / "columns.html"
+    heights = (71.4, 52.71, 54.21, 54.21, 52.71, 54.41, 107.12, 103.02, 57.11, 54.41, 71.47, 57.11, 81.53)
+    path.write_text('<html><style>@page{size:500px 700px;margin:20px}</style><body style="margin:0">'
+                    '<div style="column-gap:0;column-count:3">'
+                    + "".join(f'<div style="break-inside:avoid;height:{h}px"></div>' for h in heights)
+                    + "</div><p>After.</p></body></html>")
+    assert _columns(path, True)[0] == _columns(path, False)[0]
+
+
 def test_a_real_book_is_the_same_in_parts(tmp_path):
     root, db = _seed_book_workspace(tmp_path)
     layout = book_layout.BookLayout()

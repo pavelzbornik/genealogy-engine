@@ -97,6 +97,9 @@ def test_only_the_books_with_a_changed_text_are_printed(site):
     pytest.param("UPDATE persons SET extra_json='{\"restricted_events\": [\"birth\"]}' WHERE id='I32'", id="event private"),
     pytest.param("UPDATE records SET private=1 WHERE id='rec_1780_marr'", id="record private"),
     pytest.param("DELETE FROM records WHERE id='rec_1780_marr'", id="record removed"),
+    pytest.param("INSERT INTO persons(id, privacy, source_file) VALUES ('I900', 'private', 'p'); "
+                 "INSERT INTO person_records(person_id, record_id, via) VALUES ('I900', 'rec_1780_marr', 'x')",
+                 id="record names someone private"),
     pytest.param("UPDATE _meta SET value=json_set(value, '$.living_policy.presumed_dead_after_years', 120) "
                  "WHERE key='project_json'", id="policy"),
     pytest.param("UPDATE _meta SET value=json_set(value, '$.living_policy.sensitive_organizations', "
@@ -105,6 +108,28 @@ def test_only_the_books_with_a_changed_text_are_printed(site):
 def test_a_change_of_what_may_be_shown_prints_every_book_again(site, sql):
     build(site)
     assert build(site, *sql.split("; ")) == ALL
+    assert build(site) == []
+
+
+def test_an_undone_merge_prints_every_book_again(site):
+    build(site, "INSERT INTO person_legacy_ids VALUES ('I900', 'I32', 'p')")
+    assert build(site, "DELETE FROM person_legacy_ids WHERE legacy_id='I900'",
+                 "INSERT INTO persons(id, full_name, source_file) VALUES ('I900', 'Adam Mill', 'p')",
+                 "INSERT INTO person_computed(person_id, is_living) VALUES ('I900', 0)") == ALL
+
+
+def test_a_removed_living_person_prints_every_book_again(site):
+    build(site)
+    assert build(site, "DELETE FROM relationships WHERE 'I102' IN (from_person_id, to_person_id)",
+                 "DELETE FROM persons WHERE id='I102'") == ALL
+
+
+def test_the_order_of_the_policy_does_not_matter(site):
+    build(site)
+    with sqlite3.connect(site[1]) as con:
+        project = json.loads(con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()[0])
+        project["living_policy"] = dict(reversed(project["living_policy"].items()))
+        con.execute("UPDATE _meta SET value=? WHERE key='project_json'", (json.dumps(project),))
     assert build(site) == []
 
 

@@ -257,27 +257,31 @@ def _permissions(db, salt):
     """Everything that decides what a book may show, for each person and record. The guard leaves restricted people
     out on purpose, so this names nobody: each entry is a salted checksum of an ID with its marks."""
     def mark(*entry):
-        return sha256(json.dumps([salt, *entry]).encode()).hexdigest()
+        return sha256(json.dumps([salt, *entry], sort_keys=True).encode()).hexdigest()
 
     def state(privacy, extra, living):
         person = {"privacy": privacy, "extra_json": extra, "is_living": 1 if living is None else living}
         return [privacy, living, is_withheld(person), is_restricted(person), sorted(restricted_events(person))]
 
+    restricted = _restricted_records(db, _people(db))
     people = db.execute("SELECT p.id, p.privacy, p.extra_json, c.is_living FROM persons p "
                         "LEFT JOIN person_computed c ON c.person_id = p.id")
     return {"salt": salt, "living_policy": mark(_living_policy(db)),
             "people": sorted(mark(pid, state(*marks)) for pid, *marks in people),
-            "records": sorted(mark(*row) for row in db.execute("SELECT id, private FROM records"))}
+            "old_ids": sorted(mark(*row) for row in db.execute("SELECT legacy_id, person_id FROM person_legacy_ids")),
+            "records": sorted(mark(rid, private, rid in restricted)
+                              for rid, private in db.execute("SELECT id, private FROM records"))}
 
 
 def _same_permissions(old, db):
-    """Whether every person and record that the set online knew is still there with the same marks, and the living
-    policy is the same. New people and records don't matter: they can only change a book through its HTML."""
+    """Whether every person, merged ID and record that the set online knew is still there with the same marks, and the
+    living policy is the same. New people and records don't matter: they can only change a book through its HTML."""
     if not isinstance(old, dict) or not isinstance(old.get("salt"), str) or not old.get("people"):
         return False
     new = _permissions(db, old["salt"])
     return (old.get("living_policy") == new["living_policy"]
-            and all(_strings(old.get(key)) and set(old[key]) <= set(new[key]) for key in ("people", "records")))
+            and all(_strings(old.get(key)) and set(old[key]) <= set(new[key])
+                    for key in ("people", "old_ids", "records")))
 
 
 def _engine_code():
