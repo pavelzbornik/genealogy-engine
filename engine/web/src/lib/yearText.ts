@@ -42,6 +42,12 @@ export function withYearWord(date: string, precision?: string | null, locale?: s
   return word && !said ? `${word}${NBSP}${date}` : date;
 }
 
+/** The date of an event with its certainty. `date` is the formatted date and may be empty. */
+export function eventDateText(date: string, ev: { year?: number | null; precision?: string | null; year_end?: number | null }, locale?: string): string {
+  if (ev.precision === 'range' && ev.year != null && ev.year_end != null) return yearText([Number(ev.year), 'range', Number(ev.year_end)], locale);
+  return withYearWord(date || (ev.year != null ? String(ev.year) : ''), ev.precision, locale);
+}
+
 /** "≈ asi · < před" for the signs that the texts use, or an empty text. */
 export function signLegend(texts: Iterable<string>, locale?: string): string {
   const all = [...texts].join(' ');

@@ -375,7 +375,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   const texts: string[] = [];
   const links: string[] = [];
   const signed: string[] = [];
-  let yearsLeftOut = 0;
+  const yearsLeftOut = new Set<string>();
   // Words that would shrink below this share of their size give way to signs.
   const MIN_SHRINK = 0.75;
   const withTitle = (p: FanPerson, shown: string): string => {
@@ -494,7 +494,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
       if (!wordsFit && arc < (f1 + f2) * 1.15) f2 = ymin;
       const two = Boolean(years && arc >= (f1 + f2) * 1.15);
       if (!two) f1 = Math.min(f1, arc / 1.25);
-      if (!two && p.years) yearsLeftOut += 1;
+      if (!two && p.years) yearsLeftOut.add(p.slug);
       const rot = (am % 360) < 180 ? am - 90 : am + 90;
       const [x, y] = pt(rm, am);
       const tw = `transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${rot.toFixed(2)})"`;
@@ -523,7 +523,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   }
 
   // Poster mode (full title, legend, footer). On the website the pop-up shows the years that have no room.
-  const posterSigns = [signs, leftOutNote(yearsLeftOut, cfg.locale)].filter(Boolean).join(' · ');
+  const posterSigns = [signs, leftOutNote(yearsLeftOut.size, cfg.locale)].filter(Boolean).join(' · ');
   const rootName = (byK.get(1)?.name || 'Root').split(' ')[0];
   const subText = tpl(dict.fan.posterSubtitle, {
     known: knownCount,

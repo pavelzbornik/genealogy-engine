@@ -54,7 +54,7 @@ const ticks = [
 ];
 const tip = (r: any) => (r.hover ?? []).join('\n');
 const lifeText = (r: any) =>
-  r.living ? `${r.name}: * ${r.by} (${dict.person.living})` : `${r.name}: ${r.years}${r.dyKnown ? '' : '–?'}`;
+  r.living ? `${r.name}: ${r.years} (${dict.person.living})` : `${r.name}: ${r.dyKnown ? r.years : `${String(r.years).replace(/^\*\s/, '')}–?`}`;
 const aria = `${dict.person.timelineHeading} ${from}–${to}: ` + dead.map(lifeText).join(', ');
 ---
 {dead.length > 0 && (

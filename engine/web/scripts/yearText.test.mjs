@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { lifeYears, yearText } from '../src/lib/yearText.ts';
+import { eventDateText, lifeYears, yearText } from '../src/lib/yearText.ts';
 import { formatPersonEventDate, repeatsDate } from '../src/lib/personLabels.ts';
 import { getDictionary } from '../src/i18n/index.ts';
 
@@ -36,4 +36,10 @@ test('a rough event date says so, and a detail that repeats it is known', () => 
   assert.equal(read({ kind: 'birth', year: 1744, date_iso: '1744', orig_date: 'asi 1744', precision: 'approx' }, 'cs'), 'asi 1744');
   assert.ok(repeatsDate('Asi 1786.', 'asi\u00a01786'));
   assert.ok(!repeatsDate('asi 1786, podle věku', 'asi\u00a01786') && !repeatsDate('', 'asi\u00a01786'));
+});
+
+test('the date of an event keeps a range and falls back to the year', () => {
+  assert.equal(eventDateText('1850', { year: 1850, precision: 'range', year_end: 1855 }, 'cs'), '1850/1855');
+  assert.equal(eventDateText('', { year: 1850, precision: 'before' }, 'fr'), 'avant\u00a01850');
+  assert.equal(eventDateText('', { year: null, precision: 'approx' }, 'cs'), '');
 });

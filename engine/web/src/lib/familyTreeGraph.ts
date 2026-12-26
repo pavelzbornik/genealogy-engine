@@ -5,7 +5,7 @@
 import { withDb, getProjectConfig } from './db.ts';
 import { formatIsoDate, getDictionary, type Locale } from '../i18n/index.ts';
 import { MARRIAGE_ROLES, sqlRoleList } from './roles.ts';
-import { YEAR_COLUMNS, personYears, withYearWord, yearText } from './yearText.ts';
+import { YEAR_COLUMNS, eventDateText, personYears, withYearWord, yearText } from './yearText.ts';
 
 function bloodLabel(a: number, b: number, male: boolean, locale: Locale): string {
   if (locale === 'fr') {
@@ -159,7 +159,7 @@ export function buildFullFamilyGraph(dbPath?: string) {
 
     // Populate marriage date/place onto spouse links from marriage events
     const marrRows = db.prepare(`
-      SELECT ep.event_id, ep.person_id, e.date_iso, e.orig_date, e.precision, e.place_id
+      SELECT ep.event_id, ep.person_id, e.date_iso, e.orig_date, e.year, e.year_end, e.precision, e.place_id
       FROM event_participants ep
       JOIN events e ON e.id = ep.event_id
       WHERE e.kind = 'marriage' AND e.status = 'accepted' AND ep.role IN (${sqlRoleList(MARRIAGE_ROLES)})
@@ -173,7 +173,7 @@ export function buildFullFamilyGraph(dbPath?: string) {
       if (!entry) {
         entry = {
           pids: [],
-          date: withYearWord(fmtIsoDate(m.date_iso ? String(m.date_iso) : null, m.orig_date ? String(m.orig_date) : null), m.precision, locale),
+          date: eventDateText(fmtIsoDate(m.date_iso ? String(m.date_iso) : null, m.orig_date ? String(m.orig_date) : null), m, locale),
           place: m.place_id ? placeNames.get(String(m.place_id)) || '' : '',
         };
         marrByEv.set(eid, entry);

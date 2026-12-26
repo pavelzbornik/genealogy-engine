@@ -1884,7 +1884,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
     const hasSensAddr = hasOrgsAddr && hasOrgSensitiveCategoryColumn(db);
     const evRowsRaw = (hasOrgsAddr
       ? db.prepare(`
-        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.precision, e.orig_calendar, e.orig_date, e.detail,
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision, e.orig_calendar, e.orig_date, e.detail,
                e.organization_id,
                ${hasSensAddr ? 'o.sensitive_category' : "''"} AS org_sensitive_category,
                ep.person_id, ep.role,
@@ -1899,7 +1899,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
         ORDER BY COALESCE(e.year, 9999), COALESCE(e.date_iso, '9999'), e.id
       `).all(addressId)
       : db.prepare(`
-        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.precision, e.orig_calendar, e.orig_date, e.detail,
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision, e.orig_calendar, e.orig_date, e.detail,
                NULL AS organization_id, '' AS org_sensitive_category,
                ep.person_id, ep.role,
                p.full_name, p.slug, pc.is_direct_ancestor, ${YEAR_COLUMNS}, pc.is_living
@@ -1974,6 +1974,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
           kind: String(r.kind),
           date_iso: r.date_iso ? String(r.date_iso) : null,
           year: r.year != null ? Number(r.year) : null,
+          year_end: r.year_end != null ? Number(r.year_end) : null,
           precision: String(r.precision || 'unknown'),
           orig_calendar: String(r.orig_calendar || 'gregorian'),
           orig_date: String(r.orig_date || ''),
@@ -2003,7 +2004,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
           }
           const resObj = residentsMap.get(pObj.id);
           if (r.year != null) resObj.event_years.push(Number(r.year));
-          const lbl = `${kindShort[String(r.kind)] ?? String(r.kind)}${r.year != null ? ` ${yearText([Number(r.year), r.precision], cfg.locale)}` : ''}`;
+          const lbl = `${kindShort[String(r.kind)] ?? String(r.kind)}${r.year != null ? ` ${yearText([Number(r.year), r.precision, r.year_end], cfg.locale)}` : ''}`;
           if (!resObj.event_labels.includes(lbl)) resObj.event_labels.push(lbl);
         }
       }

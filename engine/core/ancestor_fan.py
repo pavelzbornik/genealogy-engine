@@ -270,7 +270,7 @@ class _FanLayout:
                     out.append([num] + names + [(row, "sans", det, "regular", "ink-soft", 0.0) for row in rows])
             if slot.kind != "repeat" and slot.years:
                 undated.append([num] + names)
-                if short_years(slot.years) == slot.years:
+                if narrow_years(slot.years) == [slot.years]:
                     out.append(undated.pop())
         out += undated if not dated_only else []
         if slot.kind == "repeat":

@@ -92,7 +92,8 @@ def branch_page(inputs: Inputs, lineage: str, withheld: Collection[str], general
 
     def span(ids: Sequence[str]) -> str:
         years = [tree.members[p].year for p in ids if not tree.members[p].estimated]
-        return "" if not years else str(min(years)) if min(years) == max(years) else f"{min(years)}–{max(years)}"
+        return "" if not years else str(min(years)) if min(years) == max(years) else \
+            f"{min(years)}–{max(years)}" if str(max(years))[0].isdigit() else f"{min(years)}\u00a0– {max(years)}"
 
     def row(branch: Branch, color: str) -> BranchRow:
         return BranchRow(branch.slug, color, title(branch), branch.people, span(tree.subtree(branch.root)),

@@ -285,7 +285,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       const dyRaw = r.death_year != null ? Number(r.death_year) : null;
       const dyKnown = living || dyRaw != null;
       const dy = living ? nowYear : dyRaw != null ? dyRaw : Math.min(nowYear, by + 62);
-      const byEst = yearWord(r.birth_precision) !== '';
+      const byEst = r.birth_precision === 'range' || yearWord(r.birth_precision) !== '';
       const st = String(r.derived_status || 'mh');
       const src = st === 'doc' ? 'doc' : st === 'fam' ? 'fam' : 'mh';
       const bp = r.birth_place_id ? placesById.get(String(r.birth_place_id))?.name || '' : '';

@@ -163,22 +163,26 @@ def explains_signs(layout: Callable) -> Callable:
             return layout(*args, **kwargs)
         token = _NOTES.set(())
         try:
-            people, first = 0, None
+            from .couple_chart import ChartDoesNotFit   # it imports this module
+
+            people, first, texts = 0, None, set()
+            depth = lambda sheet: (sheet.generations, getattr(sheet, "descendant_generations", 0) or 0)
             for _ in range(5):
                 try:
                     sheet = layout(*args, **kwargs)
-                except Exception:
+                except ChartDoesNotFit:
                     if first is None:
                         raise
                     sheet = None   # the notes have no room on a sheet that was asked for exactly
-                if first is not None and (sheet is None or sheet.generations < first.generations):
+                if first is not None and (sheet is None or any(now < was for now, was in zip(depth(sheet), depth(first)))):
                     first.warnings.append("The footer has no room to explain the signs and missing years.")
                     return first
                 first = first or sheet
                 # The line takes room itself, so the count can still grow. It never says fewer than are missing.
                 people = max(people, getattr(sheet, "years_left_out", 0))
+                texts.update(text.text for page in sheet.pages for text in page.texts)   # of all passes: signs only join
                 notes = tuple(filter(None, (
-                    sign_legend((text.text for page in sheet.pages for text in page.texts), sheet.chart.locale),
+                    sign_legend(texts, sheet.chart.locale),
                     left_out_note(people, sheet.chart.locale))))
                 if set(notes) <= set(_NOTES.get()):
                     break

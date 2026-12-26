@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,7 +15,7 @@ if str(ROOT) not in sys.path:
 from engine.core.book_model import strings_for
 from engine.core.couple_chart import _years
 from engine.core.book_model import _person_date
-from engine.core.year_text import (count_years, fitting_years, life_years, narrow_years, short_years, sign_legend,
+from engine.core.year_text import (count_years, explains_signs, fitting_years, life_years, narrow_years, short_years, sign_legend, sign_notes,
                                    year_rows, year_text, written_year)
 
 CASES = json.loads((ROOT / "tests" / "fixtures" / "year_texts.json").read_text(encoding="utf-8"))
@@ -86,3 +87,24 @@ def test_ranges_count_as_two_years_in_either_form():
     assert count_years("1920/1930") == count_years("1920/30") == 2 and count_years("≈1850–<1902") == 2
     assert narrow_years("1895/1905–1950") == ["1895/1905–", "1950"]
     assert sign_legend(["Smith < Jones", "≈1850"], "en") == "≈ about"
+
+
+def _sheet(text, up=2, down=2, left_out=0):
+    page = SimpleNamespace(texts=[SimpleNamespace(text=text)])
+    return SimpleNamespace(pages=[page], chart=SimpleNamespace(locale="en"), generations=up, descendant_generations=down,
+                           years_left_out=left_out, warnings=[])
+
+
+def test_the_footer_never_costs_a_descendant_generation():
+    first = _sheet("≈1850", left_out=1)
+    drawn = explains_signs(lambda: _sheet("", down=1) if sign_notes() else first)()
+    assert drawn is first and "no room" in first.warnings[0]
+
+
+def test_signs_that_come_and_go_are_all_explained():
+    def layout():
+        notes = " ".join(sign_notes())
+        return _sheet(notes + " " + ("≈1850" if "before" in notes else "≈1850–<1902"))
+
+    text = explains_signs(layout)().pages[0].texts[0].text
+    assert "≈ about" in text and "< before" in text

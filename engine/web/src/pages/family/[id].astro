@@ -3,7 +3,7 @@ import Base from '../../layouts/Base.astro';
 import { getProjectConfig } from '../../lib/db.ts';
 import { getFamilyPage, listStaticFamilyIds } from '../../lib/views.ts';
 import { personStatusBadge } from '../../lib/personLabels.ts';
-import { withYearWord } from '../../lib/yearText.ts';
+import { eventDateText } from '../../lib/yearText.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -67,7 +67,7 @@ const fmtYrs = (p: any) => p.years;
       <ul style="padding-left:1.2rem">
         {data.marriages.map((m: any) => (
           <li>
-            <b>{withYearWord(formatIsoDate(m.date_iso, t.locale, m.orig_date), m.precision, t.locale) || '—'}</b>
+            <b>{eventDateText(formatIsoDate(m.date_iso, t.locale, m.orig_date), m, t.locale) || '—'}</b>
             {m.place_name && <> · {m.place_name}</>}
             {m.detail && <span class="muted small"> – {m.detail}</span>}
           </li>

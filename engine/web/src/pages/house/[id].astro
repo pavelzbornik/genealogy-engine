@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import HouseMap from '../../components/HouseMap.astro';
 import { getAddressPage, getProjectConfig, listStaticSlugs } from '../../lib/db.ts';
-import { withYearWord, yearWord } from '../../lib/yearText.ts';
+import { eventDateText, yearWord } from '../../lib/yearText.ts';
 import { formatIsoDate, getDictionary, getRoutes, tpl } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -123,8 +123,8 @@ const mapHouse = {
                     ))}
                     {ev.participants.length > 0 && ' – '}
                     {t.eventKinds[ev.kind] ?? ev.kind}
-                    {(yearWord(ev.precision, t.locale) || (ev.date_iso && ev.date_iso !== grp.year)) && (
-                      <span class="muted"> ({withYearWord(formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar) || grp.year, ev.precision, t.locale)})</span>
+                    {((ev.year != null && (yearWord(ev.precision, t.locale) || (ev.precision === 'range' && ev.year_end))) || (ev.date_iso && ev.date_iso !== grp.year)) && (
+                      <span class="muted"> ({eventDateText(formatIsoDate(ev.date_iso, t.locale, ev.orig_date, ev.orig_calendar), ev, t.locale)})</span>
                     )}
                     {ev.detail && <span class="muted"> ({ev.detail})</span>}
                   </>
