@@ -115,12 +115,12 @@ def test_the_partners_names_stand_on_the_same_side(wide, depth):
     assert abs(bold["Jules"] - bold["Camille"]) < .01
 
 
-def children_and_partners(tmp_path, count):
+def children_and_partners(tmp_path, count, surname="Sund"):
     """A couple with `count` married children and no grandchildren. Everybody but the couple is living."""
     people = {"Paul Lind": ("M", 1930), "Anne Berg": ("F", 1932)}
     marriages = [("Paul Lind", "Anne Berg", [])]
     for i in range(count):
-        child, spouse = f"Hugo{i} Lind", f"Vera{i} Sund"
+        child, spouse = f"Hugo{i} Lind", f"Vera{i} {surname}"
         people.update({child: ("M", 1961), spouse: ("F", 1963)})
         marriages[0][2].append(child)
         marriages.append((child, spouse, []))
@@ -139,17 +139,14 @@ def test_a_descendant_without_children_has_the_partner_below_the_name(tmp_path, 
     assert "Sund" not in words(private) and not {ids["Vera0 Sund"], ids["Vera1 Sund"]} & private.shown
 
 
-def test_partners_give_way_before_the_names_of_the_descendants_shrink(tmp_path, monkeypatch):
-    from engine.core import canopy_chart
-
-    con, ids = children_and_partners(tmp_path, 9)
-    size = lambda s: next(t.size_pt for t in s.pages[0].texts if t.text.startswith("Hugo0"))    # noqa: E731
-    sheet = layout_canopy(con, ids["Paul Lind"], layout="page", descendants=1, name_living=True)
-    monkeypatch.setattr(canopy_chart._Canvas, "mates", lambda *a: [])
-    without = layout_canopy(con, ids["Paul Lind"], layout="page", descendants=1, name_living=True)
+def test_partners_give_way_before_the_names_of_the_descendants_shrink(tmp_path):
+    """The surname fits a place in the row only in smaller type."""
+    con, ids = children_and_partners(tmp_path, 20, "Sundfalkenbergdornhausen")
+    sheet = layout_canopy(con, ids["Paul Lind"], layout="a0", descendants=1, name_living=True)
     con.close()
-    assert_clean(sheet, 7)
-    assert size(sheet) == size(without)
+    assert_clean(sheet, 8.5)
+    assert next(t.size_pt for t in sheet.pages[0].texts if t.text.startswith("Hugo0")) == pytest.approx(15.5)
+    assert "Vera" not in words(sheet) and ids["Vera0 Sundfalkenbergdornhausen"] not in sheet.shown
 
 
 @pytest.mark.parametrize("layout", ("page", "a0"))
