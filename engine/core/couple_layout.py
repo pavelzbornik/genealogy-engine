@@ -360,6 +360,8 @@ class _Builder:
             if compact and card.years and card.kind == "person":
                 room = inner - (self.measure(tag + " ", "sans", det) if tag else 0.0)
                 text = fitting_years(f"{top} \u00b7 {card.years}", lambda t: self.measure(t, "sans", det), room)
+                if text != f"{top} \u00b7 {card.years}" and self.measure(text, "sans", det) > room:
+                    text = text.replace(" \u00b7 ", "\u00b7")   # a last millimetre for a rough year
                 rows.append(("sans", det, "regular", "ink-soft", text, "start", tag))
             else:
                 rows.append(("mono", self.label_pt(det), "regular", "ink-soft", top, "start", tag))
