@@ -47,7 +47,8 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
     INSERT INTO research_items(id,public_title) VALUES ('q1','Where was Zork born?'),('q2','Where did Carl live?');
     INSERT INTO research_item_persons(item_id,person_id) VALUES ('q1','zork'),('q2','I3');
     INSERT INTO research_events(id,public_text,item_ids_json) VALUES ('e1','Zork found','["q1"]'),('e2','Carl found','["q2"]');
-    INSERT INTO search_log(id,person_ids_json,record_ids_json,text) VALUES ('g1','["zork"]','[]','Looked for Zork'),('g2','["I3"]','[]','Looked for Carl'),('g3','[]','["rec_z"]','Read about Zork'),('g4','[]','[]','Read about Zork too');
+    INSERT INTO search_log(id,person_ids_json,record_ids_json,text) VALUES ('g1','["zork"]','[]','Looked for Zork'),('g2','["I3"]','[]','Looked for Carl'),('g3','[]','["rec_z"]','Read about Zork'),('g4','[]','[]','Read about Zork too'),('g5','[]','[]','Compared @I77@ with others'),('g6','[]','[]','Zork Quill, once more'),('g7','[]','[]','zork: no such file'),('g8','[]','[]','Zorkville and I770');
+    INSERT INTO stories(path,title,body) VALUES ('data/news.md','News','- [Zork the elder](/person/zork-quill/) met [Carl](/person/carl/), see [him](/osoba/zork/#life).');
     INSERT INTO search_log_persons(log_id,person_id) VALUES ('g1','zork'),('g2','I3'),('g4','zork');
     INSERT INTO documents(id,caption,person_ids_json) VALUES ('d1','Zork''s letter','["zork"]'),('d2','Carl''s letter','["I3"]');
     INSERT INTO document_persons(document_id,person_id) VALUES ('d1','zork'),('d2','I3');`);
@@ -71,7 +72,7 @@ test('without a mark every table reads as it is, from the database itself', (t) 
 test('no table shows the id, name, page name, old id or dates of a marked person', (t) => {
   const file = makeDb(t);
   for (const [table, rows] of Object.entries(dump(file))) {
-    assert.doesNotMatch(JSON.stringify(rows), /zork|1947|p7|I77|1999/i, table);
+    assert.doesNotMatch(JSON.stringify(rows).replace('Zorkville and I770', ''), /zork|1947|p7|I77|1999/i, table);
   }
 });
 
@@ -89,6 +90,10 @@ test('the position in the tree stays, under a neutral name', (t) => {
 test('names drawn next to the dots of a branch drawing are neutral too', (t) => {
   const drawing = JSON.parse(dump(makeDb(t)).branch_drawings[0].data_json);
   for (const d of [drawing.wide, drawing.narrow, drawing.trees[0], drawing.clusters[0]]) assert.deepEqual(d.names.map((n) => n[5]), ['Private person', 'Carl 1920']);
+});
+
+test('a link to the person in a story becomes plain text, other links stay', (t) => {
+  assert.equal(withDb((db) => db.prepare('SELECT body FROM stories').get().body, makeDb(t)), '- Zork the elder met [Carl](/person/carl/), see him.');
 });
 
 test('old addresses of a marked person are forgotten, those of others stay', (t) => {
@@ -137,7 +142,7 @@ test('what concerns only others stays as it is', (t) => {
   assert.equal(now.event_participants.find((p) => p.event_id === 'wed').person_id, 'I2');
   assert.deepEqual(now.research_items.map((r) => r.id), ['q2']);
   assert.deepEqual(now.research_events.map((r) => r.id), ['e2']);
-  assert.deepEqual(now.search_log.map((r) => r.id), ['g2']);
+  assert.deepEqual(now.search_log.map((r) => r.id), ['g2', 'g8']); // g8 only looks similar
   assert.deepEqual(now.documents.map((r) => r.id), ['d2']);
 });
 
@@ -218,7 +223,8 @@ const CALLS = {
   },
 };
 const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
-const plain = (value) => JSON.stringify(value, (key, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)) ?? '';
+// g8 in the log only looks similar and has to stay.
+const plain = (value) => (JSON.stringify(value, (key, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)) ?? '').replaceAll('Zorkville and I770', '');
 
 test('every function that reads the database for the site is listed here', () => {
   const dir = new URL('../src/lib/', import.meta.url);

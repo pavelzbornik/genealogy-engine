@@ -173,6 +173,25 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
     ? new RegExp(`(?<![\\p{L}\\p{N}_@-])(?:${[...names.keys()].sort((a, b) => b.length - a.length).map(escape).join('|')})(?![\\p{L}\\p{N}_@-])`, 'gu') : null;
   db.function('without_ids', { deterministic: true }, (text) => (typeof text === 'string' && inText ? text.replace(inText, (m) => names.get(m)!) : text));
 
+  // What a text can call them by: id, page name, old ids and full name. A bare number says too little.
+  const calls = new Set<string>();
+  const pages = new Set<string>();
+  const oldIds = db.prepare("SELECT 1 FROM main.sqlite_master WHERE name = 'person_legacy_ids'").get() ? db.prepare('SELECT legacy_id FROM main.person_legacy_ids WHERE person_id = ?') : null;
+  for (const id of hidden) {
+    const p = db.prepare('SELECT slug, full_name FROM main.persons WHERE id = ?').get(id) as { slug: string | null; full_name: string | null };
+    const own = [id, p.slug, ...(oldIds?.all(id).map((r) => String(r.legacy_id)) ?? [])].filter((x): x is string => Boolean(x));
+    for (const name of own) pages.add(name);
+    for (const name of [...own, p.full_name]) if (name && name.length > 1 && !/^\d+$/.test(name)) calls.add(name);
+  }
+  const called = calls.size ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${[...calls].map(escape).join('|')})(?![\\p{L}\\p{N}_-])`, 'u') : null;
+  db.function('names_hidden', { deterministic: true }, (text) => (typeof text === 'string' && called?.test(text) ? 1 : 0));
+  // [text](/person/page-name/) becomes its text.
+  db.function('without_links', { deterministic: true }, (text) => (typeof text !== 'string' ? text : text.replace(/\[([^\]]*)\]\(([^)\s]*)\)/g, (all, label, url) => {
+    const last = url.replace(/[?#].*$/, '').split('/').filter(Boolean).at(-1) ?? '';
+    let page = last;
+    try { page = decodeURIComponent(last); } catch { /* not encoded */ }
+    return pages.has(page) ? label : all;
+  })));
   db.function('without_routes', { deterministic: true }, (text) => withoutRoutes(text, hidden) as string);
 
   db.function('without_drawn_names', { deterministic: true }, (text) => withoutDrawnNames(text, hidden, labelText) as string);
@@ -266,7 +285,8 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
     research_items: { keep: 't.id NOT IN (SELECT id FROM hidden_item)' },
     research_item_persons: { keep: 't.item_id NOT IN (SELECT id FROM hidden_item)' },
     research_events: { keep: `NOT ${lists('item_ids_json', 'hidden_item')}` },
-    search_log: { keep: `NOT ${lists('person_ids_json', 'hidden_person')} AND NOT ${lists('record_ids_json', 'hidden_record')}
+    stories: { set: { body: (c) => `without_links(t.${c})` } },
+    search_log: { keep: `NOT names_hidden(t.text) AND NOT ${lists('person_ids_json', 'hidden_person')} AND NOT ${lists('record_ids_json', 'hidden_record')}
       AND t.id NOT IN (SELECT s.log_id FROM main.search_log_persons s JOIN hidden_person h ON h.id = s.person_id)` },
     search_log_persons: { keep: 't.log_id NOT IN (SELECT s.log_id FROM main.search_log_persons s JOIN hidden_person h ON h.id = s.person_id)' },
     documents: { keep: `NOT ${lists('person_ids_json', 'hidden_person')}` },

@@ -6,7 +6,8 @@ visitors' search index, which a view can't filter. tests/test_restricted_search.
 from __future__ import annotations
 
 import json
-from typing import FrozenSet, NamedTuple, Optional, Set, Tuple
+import re
+from typing import FrozenSet, NamedTuple, Optional, Pattern, Set, Tuple
 
 # The person whose event it is. A parent, godparent or witness only takes part in it.
 SUBJECT = ("principal", "bride", "groom", "resident")
@@ -48,6 +49,16 @@ def _ids(raw: Optional[str]) -> Set[str]:
     return {str(v) for v in value} if isinstance(value, list) else set()
 
 
+def _called(con, people: Set[str]) -> Optional[Pattern[str]]:
+    """Finds what a text can call them by: id, page name, old ids and full name. A bare number says too little."""
+    names = set(people)
+    for pid in people:
+        names.update(con.execute("SELECT slug, full_name FROM persons WHERE id = ?", (pid,)).fetchone())
+        names.update(r[0] for r in con.execute("SELECT legacy_id FROM person_legacy_ids WHERE person_id = ?", (pid,)))
+    names = {n for n in names if n and len(n) > 1 and not n.isdigit()}
+    return re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(map(re.escape, sorted(names)))) if names else None
+
+
 def restricted_ids(con) -> Optional[Restricted]:
     """What to leave out, or None when nobody is marked."""
     people, kinds = _marks(con)
@@ -81,8 +92,8 @@ def restricted_ids(con) -> Optional[Restricted]:
             organizations.add(oid)
     items = {r[0] for r in con.execute("SELECT item_id, person_id FROM research_item_persons") if r[1] in people}
     log = {r[0] for r in con.execute("SELECT log_id, person_id FROM search_log_persons") if r[1] in people}
-    for lid, person_ids, record_ids in con.execute(
-            "SELECT id, person_ids_json, record_ids_json FROM search_log WHERE person_ids_json <> '[]' OR record_ids_json <> '[]'"):
-        if _ids(person_ids) & people or _ids(record_ids) & records:
+    called = _called(con, people)
+    for lid, person_ids, record_ids, text in con.execute("SELECT id, person_ids_json, record_ids_json, text FROM search_log"):
+        if (called and called.search(text or "")) or _ids(person_ids) & people or _ids(record_ids) & records:
             log.add(lid)
     return Restricted(*map(frozenset, (people, events, records, blank, organizations, items, log)))
