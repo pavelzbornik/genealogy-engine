@@ -21,7 +21,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.32"
+SCHEMA_VERSION = "1.3.33"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -58,9 +58,10 @@ CREATE TABLE IF NOT EXISTS persons (
 );
 
 CREATE TABLE IF NOT EXISTS person_legacy_ids (
-    legacy_id TEXT PRIMARY KEY,
+    legacy_id TEXT NOT NULL,
     person_id TEXT NOT NULL,
-    source_file TEXT NOT NULL
+    source_file TEXT NOT NULL,
+    PRIMARY KEY (legacy_id, person_id)
 );
 CREATE INDEX IF NOT EXISTS idx_legacy_person ON person_legacy_ids(person_id);
 

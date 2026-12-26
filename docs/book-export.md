@@ -237,7 +237,8 @@ The publisher switches the catalog only after all volumes finish. A failed build
 
 After a sync the previous set stays online until the next one is ready, so a download can be out of date. The catalog carries a guard that SSR checks against the current database on each request. All book links return 404 at once when:
 
-- a person who could appear in the set becomes living or restricted, gets another restricted event, or is removed or merged into another person;
+- a person who could appear in the set becomes living or restricted, gets another restricted event, or is removed;
+- a person was merged or renamed, and the person who has the old id today breaks one of these rules, or the old id is unclear: it leads nowhere, in a circle or to more than one person. Undoing a merge is checked the same way for the restored person. Sets from before this rule hide after every merge;
 - a record becomes private, or a printed scan or map is removed;
 - a living or restricted person is added to a printed scan, or a restricted one to a cited record;
 - a living person becomes restricted, even one the books do not name;

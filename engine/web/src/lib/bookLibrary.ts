@@ -27,6 +27,7 @@ interface Guard {
   restricted_events: Record<string, string[]>;
   records: string[];
   images: {path: string; record: string | null; withheld: string[]}[];
+  old_ids?: Record<string, string[]>;
 }
 
 const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -35,6 +36,8 @@ function wellFormed(guard: any): guard is Guard {
   return guard?.version === 1 && [guard.people, guard.living, guard.records].every(strings)
     && guard.restricted_events !== null && typeof guard.restricted_events === 'object'
     && !Array.isArray(guard.restricted_events) && Object.values(guard.restricted_events).every(strings)
+    && (!('old_ids' in guard) || (guard.old_ids !== null && typeof guard.old_ids === 'object'
+      && !Array.isArray(guard.old_ids) && Object.values(guard.old_ids).every(strings)))
     && Array.isArray(guard.images) && guard.images.every((image: any) => typeof image?.path === 'string'
       && strings(image.withheld) && (image.record === null || typeof image.record === 'string'));
 }
@@ -77,6 +80,38 @@ function livingPolicyAllowsGuard(current: unknown, guardPolicy: unknown): boolea
   return SENSITIVE_ORG_CATS.every((cat) => grdSens[cat] !== 'show' || curSens[cat] === 'show');
 }
 
+/** The id that a person of the set has today, or null when that is not certain. Same as _current_id in
+ *  core/book_library.py. */
+function currentId(db: DatabaseSync, id: string): string | null {
+  const live = db.prepare('SELECT 1 FROM persons WHERE id = ?');
+  const next = db.prepare('SELECT DISTINCT person_id id FROM person_legacy_ids WHERE legacy_id = ?');
+  const seen = new Set<string>();
+  while (!seen.has(id)) {
+    seen.add(id);
+    const alive = live.get(id) !== undefined;
+    const targets = new Set(next.all(id).map(row => String(row.id)));
+    if (alive) targets.add(id);
+    if (targets.size !== 1) return null;
+    if (alive) return id;
+    [id] = targets;
+  }
+  return null;
+}
+
+/** People of the set whose id, or an old id of theirs, no longer means what it did when the set was made.
+ *  All others are who they were, so the plain checks cover them. */
+function movedIds(db: DatabaseSync, ids: string[], oldIds: Record<string, string[]>): {name: string; owner: string}[] {
+  const moved = db.prepare(`SELECT g.value name, g.value owner FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value
+    WHERE p.id IS NULL OR EXISTS (SELECT 1 FROM person_legacy_ids l WHERE l.legacy_id = g.value AND l.person_id <> g.value)`)
+    .all(JSON.stringify(ids));
+  const known = ids.filter(id => Object.hasOwn(oldIds, id)).map(id => [id, oldIds[id]]);
+  const old = db.prepare(`SELECT a.value name, g.value ->> 0 owner FROM json_each(?) g JOIN json_each(g.value, '$[1]') a
+    WHERE EXISTS (SELECT 1 FROM persons p WHERE p.id = a.value)
+      OR (SELECT group_concat(l.person_id, char(10)) FROM person_legacy_ids l WHERE l.legacy_id = a.value) IS NOT g.value ->> 0`)
+    .all(JSON.stringify(known));
+  return [...moved, ...old].map(row => ({ name: String(row.name), owner: String(row.owner) }));
+}
+
 /** True while the current database still allows all that the set shows. Same rules as guard_problem in
  *  core/book_library.py; a guard that is missing, damaged or from another version hides the set. */
 function allowed(db: DatabaseSync, guard: unknown, root: string) {
@@ -86,12 +121,32 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
 
   // SQLite looks up only the listed ids: this runs on every request.
   const any = (sql: string, ids: string[]) => db.prepare(sql + ' LIMIT 1').get(JSON.stringify(ids)) !== undefined;
+  const follow = guard.old_ids !== undefined;
+  const now = (id: string) => (follow ? currentId(db, id) : null);
+  const moved = (ids: string[]) => (follow ? movedIds(db, ids, guard.old_ids!) : []);
+  const person = db.prepare(`SELECT p.extra_json, ${WITHHELD} withheld, ${RESTRICTED} restricted FROM persons p
+    LEFT JOIN person_computed c ON c.person_id = p.id WHERE p.id = ?`);
+  const newKinds = (extra: unknown, known: string[]) => restrictedKinds(extra).some(kind => !known.includes(kind));
+
+  const movedPeople = moved(guard.people);
+  for (const { name, owner } of movedPeople) {
+    const id = now(name);
+    const row = id === null ? undefined : person.get(id);
+    if (!row || row.withheld || newKinds(row.extra_json, guard.restricted_events[owner] ?? [])) return false;
+  }
+  for (const { name, owner } of moved(guard.living)) {
+    if (!any('SELECT 1 FROM json_each(?) g WHERE g.value IN (SELECT id FROM persons) OR g.value IN (SELECT legacy_id FROM person_legacy_ids)', [name])) continue; // removed
+    const id = now(name);
+    const row = id === null ? undefined : person.get(id);
+    if (!row || row.restricted || (id !== owner && newKinds(row.extra_json, []))) return false;
+  }
+  const followed = new Set(movedPeople.map(({ name }) => name));
+  const people = guard.people.filter(id => !followed.has(id));
   if (any(`SELECT 1 FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value
-    LEFT JOIN person_computed c ON c.person_id = p.id WHERE ${WITHHELD}`, guard.people)) return false;
+    LEFT JOIN person_computed c ON c.person_id = p.id WHERE ${WITHHELD}`, people)) return false;
   for (const p of db.prepare(`SELECT p.id, p.extra_json FROM json_each(?) g JOIN persons p ON p.id = g.value
-    WHERE p.extra_json LIKE '%restricted_events%'`).all(JSON.stringify(guard.people))) {
-    const known = guard.restricted_events[String(p.id)] ?? [];
-    if (restrictedKinds(p.extra_json).some(kind => !known.includes(kind))) return false;
+    WHERE p.extra_json LIKE '%restricted_events%'`).all(JSON.stringify(people))) {
+    if (newKinds(p.extra_json, guard.restricted_events[String(p.id)] ?? [])) return false;
   }
   // A restricted person's records and lineage are left out, a living person's are not.
   if (any(`SELECT 1 FROM json_each(?) g JOIN persons p ON p.id = g.value WHERE ${RESTRICTED}`, guard.living)) return false;
@@ -108,7 +163,8 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
     if (!statSync(join(root, image.path), { throwIfNoEntry: false })?.isFile()) return false;
     if (image.record === null) return maps.has(parse(image.path).name);
     return record.get(image.record) !== undefined
-      && withheld.all(image.record).every(({ id }) => image.withheld.includes(String(id)));
+      && withheld.all(image.record).every(({ id }) => image.withheld.includes(String(id))
+        || image.withheld.some(known => now(known) === String(id)));
   });
 }
 

@@ -61,7 +61,7 @@ def holds(root, db):
     "UPDATE persons SET privacy='private' WHERE id='I8'",
     "UPDATE persons SET extra_json='{\"restricted_events\": [\"birth\"]}' WHERE id='I8'",
     "DELETE FROM persons WHERE id='I8'",
-    "DELETE FROM persons WHERE id='I8'; INSERT INTO person_legacy_ids VALUES ('I8', 'I9', 'p')",
+    "DELETE FROM persons WHERE id='I8'; INSERT INTO person_legacy_ids VALUES ('I8', 'I2', 'p')",
     "DELETE FROM person_computed WHERE person_id='I8'",
     "UPDATE records SET private=1 WHERE id='rec_1750_bapt'",
     "UPDATE records SET private=1 WHERE id='rec_1780_marr'",
@@ -151,7 +151,7 @@ def test_an_unknown_guard_fails_closed(workspace):
         assert library.guard_problem(con, root, None)
         good = library.build_guard(con, root, [])
         assert library.guard_problem(con, root, good) is None
-        for guard in ({}, "x", {"version": 0}, {**good, "version": True}, {"version": 99}, *({k: v for k, v in good.items() if k != key} for key in good),
+        for guard in ({}, "x", {"version": 0}, {**good, "version": True}, {"version": 99}, *({k: v for k, v in good.items() if k != key} for key in good if key != "old_ids"),
                       {**good, "people": 7}, {**good, "people": ""}, {**good, "images": ""}, {**good, "restricted_events": 7}):
             assert library.guard_problem(con, root, guard)
 
