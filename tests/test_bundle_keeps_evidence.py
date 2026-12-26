@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
 
 from test_coverage_warnings import _workspace
 from engine.core.batch import run_manifest
-from engine.core.edits import edit_relationship
+from engine.core.edits import edit_relationship, remove_event_participant, set_participant_role
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 from engine.core.writer import ValidationError, apply_record_bundle
 
@@ -121,8 +121,10 @@ def test_a_disputed_relationship_stays_disputed_when_the_bundle_says_nothing(tmp
     root = _workspace(tmp_path)
     apply_record_bundle(root, _bundle(new=True))
     edit_relationship(root, "update", "rel_mum", {"status": "disputed"}, "Two women of this name")
-    apply_record_bundle(root, _bundle("death"))
+    result = apply_record_bundle(root, _bundle("death"))
     assert _rel(root)["status"] == "disputed" and _cited(root) == ["rec_baptism", "rec_death"]
+    assert result["relationships"][0]["status"] == "disputed"
+    assert any("rel_mum" in w and "is still disputed" in w for w in result["warnings"])
 
 
 def test_a_couple_named_the_other_way_round_is_the_same_couple(tmp_path):
@@ -245,6 +247,54 @@ def test_another_record_takes_no_participant_away(stored):
     other["events"].append(dict(_bundle()["events"][0], date_mismatch_note="Quoted"))
     apply_record_bundle(root, other)
     assert [p["person_id"] for p in read_json(path)["ev_baptism"]["participants"]] == ["KID", "MUM"]
+
+
+@pytest.mark.parametrize("right", [None, "MAN"])
+def test_a_participant_that_stays_is_named_with_the_command_that_removes_it(stored, right):
+    root, path = stored
+    other = _bundle("death")
+    other["events"].append(dict(_bundle()["events"][0], date_mismatch_note="Quoted"))
+    apply_record_bundle(root, other)
+    again = _bundle()
+    if right:
+        again["events"][0]["participants"].append({"person_id": right, "role": "father"})
+    result = apply_record_bundle(root, again)
+    assert result["kept_participants"] == [{"event_id": "ev_baptism", "person_id": "MUM", "role": "mother"}]
+    warning, = [w for w in result["warnings"] if "remove-participant" in w and "MUM" in w]
+    assert "person remove-participant ev_baptism MUM --role mother" in warning and "rec_death" in warning
+
+
+def test_a_role_for_one_person_is_not_filled_twice_by_a_corrected_reading(stored):
+    root, path = stored
+    other = _bundle("death")
+    other["events"].append(dict(_bundle()["events"][0], date_mismatch_note="Quoted"))
+    apply_record_bundle(root, other)
+    before = Path(path).read_bytes()
+    again = _bundle()
+    again["events"][0]["participants"] = [{"person_id": "MAN", "role": "principal"}]
+    with pytest.raises(ValidationError) as error:
+        apply_record_bundle(root, again)
+    assert "person remove-participant ev_baptism KID --role principal" in str(error.value)
+    assert Path(path).read_bytes() == before
+
+
+def test_a_misread_only_participant_can_be_replaced_as_the_message_says(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle(new=True))
+    other = _bundle("death")
+    other["events"].append(dict(_bundle()["events"][0], date_mismatch_note="Quoted"))
+    apply_record_bundle(root, other)
+    again = _bundle()
+    again["events"][0]["participants"] = [{"person_id": "MAN", "role": "principal"}]
+    with pytest.raises(ValidationError) as error:
+        apply_record_bundle(root, again)
+    message = str(error.value)
+    assert message.index("person set-role ev_baptism KID") < message.index("person remove-participant ev_baptism KID")
+    set_participant_role(root, "ev_baptism", "KID", "godparent", reason="Misread")
+    apply_record_bundle(root, again)
+    remove_event_participant(root, "ev_baptism", "KID", "Misread")
+    event = read_json(CanonicalStore(root).event_shard_path({"volume_id": "vol_x"}))["ev_baptism"]
+    assert [p["person_id"] for p in event["participants"]] == ["MAN"] and len(event["evidence"]) == 2
 
 
 def test_a_persons_names_and_notes_are_out_of_a_bundles_reach(stored):
