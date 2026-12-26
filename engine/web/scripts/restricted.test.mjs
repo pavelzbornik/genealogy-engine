@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { getPersonProfile, getPersonUrlsByIds, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, withDb, withUnfilteredDb } from '../src/lib/db.ts';
+import { getPersonProfile, getPersonUrlsByIds, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 
 // The engine's own schema, so a new column is checked too. Required columns get a default, to keep the fixture short.
 const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
@@ -42,7 +42,7 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
     INSERT INTO address_events(address_id,event_id,year) VALUES ('a1','birth_z',1947),('a1','birth_c',1920);
     INSERT INTO branches(id,founder_ids_json,extra_json) VALUES ('b1','["zork","I3"]','{"person_map":{"zork-quill-1947":"zork","carl":"I3"}}');
     INSERT INTO derived_branches(position,line_slug,slug,root_person_id,attach_person_id,name,auto_name,auto_slug,married_in_json) VALUES (1,'l','b-zork','zork','I3','Zork Quill 1947',1,'b-zork','["zork"]'),(2,'l','main','I3',NULL,'Carl',0,'main','[]');
-    INSERT INTO derived_branch_members(line_slug,person_id,parent_id,year) VALUES ('l','zork','I3',1947),('l','I1','zork',1980);
+    INSERT INTO derived_branch_members(line_slug,person_id,parent_id,year) VALUES ('l','zork','I3',1950),('l','I1','zork',1978);
     INSERT INTO branch_drawings(line_slug,data_json) VALUES ('l','{"wide":{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]},"narrow":{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]},"trees":[{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]}],"clusters":[{"box":[0,0,10,10],"center":[5,5],"dots":[["zork",1,2,1,"b-zork"],["I3",3,4,1,"line"]],"curves":[["b-zork",1,0.5,[1,2,3,4]]],"rings":[],"names":[["zork","b-zork",1,2,"start","Zork 1947"],["I3","line",3,4,"start","Carl 1920"]]}],"groups":[{"key":"line","color":"#000","people":1,"branches":[]},{"key":"b-zork","color":"#111","people":1,"branches":["b-zork"]}],"families":[{"key":"b-zork","color":"#111","people":1}]}');
     INSERT INTO research_items(id,public_title) VALUES ('q1','Where was Zork born?'),('q2','Where did Carl live?');
     INSERT INTO research_item_persons(item_id,person_id) VALUES ('q1','zork'),('q2','I3');
@@ -173,6 +173,77 @@ test('a restricted event disappears with its date, a baptism with the birth, and
   assert.deepEqual(now.events.map((e) => e.id), ['wed', 'birth_a', 'birth_c', 'm1', 'm2', 'm3']);
   assert.ok(!now.records.some((r) => r.id === 'rec_z'));
   assert.ok(now.records.some((r) => r.id === 'rec_w'));
+});
+
+test('a mark that names nothing changes nothing', (t) => {
+  for (const value of ['[]', 'null']) {
+    const file = makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":${value}}' WHERE id='zork'`);
+    assert.deepEqual(dump(file), dump(file, withUnfilteredDb));
+    assert.equal(withDb((db) => db.location(), file), withUnfilteredDb((db) => db.location(), file), 'no copy is made');
+  }
+});
+
+test('a restricted birth can not be worked out from the page name, ages, or a record cited for the parents', (t) => {
+  const file = makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["birth"]}', slug='zork-quill-1947' WHERE id='zork';
+    UPDATE event_participants SET age_text='28', recorded_json='{"age":28}' WHERE event_id='wed' AND person_id='zork';
+    UPDATE event_participants SET age_text='25' WHERE event_id='wed' AND person_id='I2';
+    INSERT INTO records(id,title,kind,private) VALUES ('rec_p','Baptism of a son','baptism',0),('rec_f','Baptism of his child','baptism',0);
+    INSERT INTO relationship_evidence(relationship_id,record_id) VALUES ('r2','rec_p');
+    INSERT INTO person_records(person_id,record_id,via) VALUES ('zork','rec_p','relationship'),('I3','rec_p','relationship'),('zork','rec_f','event');
+    INSERT INTO event_evidence(event_id,record_id) VALUES ('birth_a','rec_f');
+    INSERT INTO stories(path,title,body) VALUES ('data/s.md','S','[Zork](/osoba/zork-quill-1947/)')`);
+  const now = dump(file);
+  assert.equal(now.persons.find((p) => p.id === 'zork').slug, null);
+  assert.equal(getPersonProfile('zork', file).person.full_name, 'Zork Quill');
+  assert.equal(getPersonProfile('zork-quill-1947', file), null);
+  const wed = now.event_participants.filter((p) => p.event_id === 'wed');
+  assert.deepEqual(wed.map((p) => [p.person_id, p.age_text || '', p.recorded_json || '{}']), [['zork', '', '{}'], ['I2', '25', '{"husband":"Zork"}']]);
+  assert.ok(!now.records.some((r) => r.id === 'rec_p'), 'the baptism cited for the parents');
+  assert.ok(now.records.some((r) => r.id === 'rec_f'), 'the baptism of his child is not his');
+  assert.equal(isPrivateRecordMedia('rec_p.jpg', file), true);
+  assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 'data/s.md'").get().body, file), 'Zork');
+});
+
+test('a restricted death takes the succession along, a restricted divorce goes for both', (t) => {
+  const more = `INSERT INTO events(id,kind,status,year) VALUES ('estate','succession','accepted',2000),('split','divorce','accepted',1980),('mourns','death','accepted',2001);
+    INSERT INTO event_participants(event_id,person_id,role) VALUES ('estate','zork','principal'),('split','zork','spouse'),('split','I2','spouse'),('mourns','I2','principal'),('mourns','zork','spouse');`;
+  const ids = (mark) => dump(makeDb(t, `${more} UPDATE persons SET extra_json='{"restricted_events":["${mark}"]}' WHERE id='zork'`)).events.map((e) => e.id);
+  assert.ok(!ids('death').includes('estate') && ids('death').includes('mourns'), 'the death of his wife stays');
+  assert.ok(!ids('divorce').includes('split'));
+});
+
+test('the address of a branch keeps no id, whatever the id looks like', (t) => {
+  for (const [id, slug] of [['jan_novak', 'b-jan-novak'], ['Šimon.K', 'b-simon-k'], ['@I77x@', 'b-i77x-2']]) {
+    const file = makeDb(t, `PRAGMA foreign_keys=OFF; INSERT INTO persons(id,full_name,privacy) VALUES ('${id}','Hidden One','restricted');
+      INSERT INTO derived_branches(line_slug,position,slug,root_person_id,name,auto_slug,parent_slug) VALUES ('l',9,'${slug}','${id}','x','${slug}','main'),('l',10,'child','I3','y','b-i3','${slug}')`);
+    assert.doesNotMatch(JSON.stringify(dump(file).derived_branches), new RegExp(slug.slice(2).replace(/-2$/, '')), slug);
+  }
+});
+
+test('the search shows nobody whom the site hides, also when the index was made by an older sync', (t) => {
+  const file = makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork';
+    INSERT INTO visitor_fts VALUES ('person','zork','Zork Quill','zork quill',NULL,'zork'),('person','I3','Carl Quill','carl quill',NULL,'carl'),('record','rec_z','Quill baptism','quill',NULL,'quill'),('organization','o_zork_only','Quill Ltd','quill',NULL,'quill')`);
+  assert.deepEqual(searchFts('quill', undefined, 20, file).map((r) => r.entity_id ?? r.id).filter((x) => /zork|rec_z/i.test(x)), []);
+  assert.match(plain(searchFts('quill', undefined, 20, file)), /Carl Quill/);
+});
+
+test('a real id or page name that looks like a made-up one keeps its page', (t) => {
+  const file = makeDb(t, "UPDATE persons SET slug='private-ryan' WHERE id='I3'; INSERT INTO persons(id,full_name) VALUES ('private-abc','Real Person')");
+  assert.equal(getPersonProfile('private-ryan', file).person.full_name, 'Carl Quill');
+  assert.equal(getPersonProfile('private-abc', file).person.full_name, 'Real Person');
+  assert.ok(listStaticSlugs(file).ancestors.includes('private-ryan'));
+});
+
+test('an old id that is an ordinary word takes only links to people away', (t) => {
+  const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='zork'; UPDATE stories SET body='[line](/rod/quill/) and [him](/osoba/quill/)'");
+  assert.equal(withDb((db) => db.prepare('SELECT body FROM stories').get().body, file), '[line](/rod/quill/) and him');
+});
+
+test('a folder the site can not write to does not stop it', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, (t) => {
+  const file = makeDb(t);
+  const setup = new DatabaseSync(file); setup.exec('PRAGMA journal_mode=DELETE'); setup.close();
+  fs.chmodSync(path.dirname(file), 0o500);
+  try { assert.equal(getPersonProfile('zork', file), null); assert.equal(getPersonProfile('carl', file).person.full_name, 'Carl Quill'); } finally { fs.chmodSync(path.dirname(file), 0o700); }
 });
 
 test('an unknown privacy value and a damaged event mark hide rather than show', (t) => {

@@ -11,8 +11,9 @@ from typing import FrozenSet, NamedTuple, Optional, Pattern, Set, Tuple
 
 # The person whose event it is. A parent, godparent or witness only takes part in it.
 SUBJECT = ("principal", "bride", "groom", "resident")
+_COUPLE = ("marriage", "banns", "divorce")  # events of both spouses; elsewhere a spouse only takes part
 _EVENTS_OF = {"birth": ("birth", "baptism"), "baptism": ("birth", "baptism"),
-              "death": ("death", "burial"), "burial": ("death", "burial")}
+              "death": ("death", "burial", "succession"), "burial": ("death", "burial", "succession")}
 
 
 class Restricted(NamedTuple):
@@ -31,7 +32,8 @@ def _marks(con) -> Tuple[Set[str], Set[Tuple[str, str]]]:
     kinds: Set[Tuple[str, str]] = set()
     for pid, extra in con.execute("SELECT id, extra_json FROM persons WHERE instr(extra_json, 'restricted_events') > 0"):
         try:
-            found = json.loads(extra).get("restricted_events") or []
+            found = json.loads(extra).get("restricted_events")
+            found = [] if found is None else found
             if not isinstance(found, list):
                 raise ValueError
         except (ValueError, AttributeError):
@@ -47,6 +49,29 @@ def _ids(raw: Optional[str]) -> Set[str]:
     except ValueError:
         return set()
     return {str(v) for v in value} if isinstance(value, list) else set()
+
+
+def _subjects(kind: Optional[str], participants) -> Set[str]:
+    return {pid for pid, role in participants if role in SUBJECT or (role == "spouse" and kind in _COUPLE)}
+
+
+def _cited(con, kinds: Set[Tuple[str, str]]) -> Set[str]:
+    """Records of a restricted kind that are cited for the parents or linked by hand, without an event of their own."""
+    found = set()
+    for pid, kind in kinds:
+        own = {k for p, k in kinds if p == pid}
+        for (rid,) in con.execute(
+                "SELECT r.id FROM records r WHERE r.kind = ? AND (r.id IN (SELECT record_id FROM person_records WHERE person_id = ?) "
+                "OR r.id IN (SELECT re.record_id FROM relationship_evidence re JOIN relationships rel ON rel.id = re.relationship_id "
+                "WHERE rel.kind = 'parent_child' AND rel.to_person_id = ?))", (kind, pid, pid)).fetchall():
+            others = any(
+                event_kind in own and _subjects(event_kind, con.execute(
+                    "SELECT person_id, role FROM event_participants WHERE event_id = ?", (eid,)).fetchall()) - {pid}
+                for eid, event_kind in con.execute(
+                    "SELECT e.id, e.kind FROM event_evidence ee JOIN events e ON e.id = ee.event_id WHERE ee.record_id = ?", (rid,)).fetchall())
+            if not others:
+                found.add(rid)
+    return found
 
 
 def _called(con, people: Set[str]) -> Optional[Pattern[str]]:
@@ -74,7 +99,7 @@ def restricted_ids(con) -> Optional[Restricted]:
     for eid in near:
         kind, org = con.execute("SELECT kind, organization_id FROM events WHERE id = ?", (eid,)).fetchone() or (None, None)
         parts = con.execute("SELECT person_id, role FROM event_participants WHERE event_id = ?", (eid,)).fetchall()
-        subjects = {pid for pid, role in parts if role in SUBJECT}
+        subjects = _subjects(kind, parts)
         if (subjects & people and not subjects - people) or any((pid, kind) in kinds for pid in subjects):
             events.add(eid)
         if not {pid for pid, _ in parts} - people:
@@ -83,6 +108,7 @@ def restricted_ids(con) -> Optional[Restricted]:
         f"SELECT record_id FROM person_records WHERE person_id IN ({','.join('?' * len(people))})", sorted(people))}
     named |= {rid for eid in events for (rid,) in con.execute(
         "SELECT record_id FROM event_evidence WHERE event_id = ? AND record_id IS NOT NULL", (eid,))}
+    named |= _cited(con, kinds)
     blank = {rid for rid in named if (con.execute("SELECT private FROM records WHERE id = ?", (rid,)).fetchone() or (0,))[0]}
     records, gone = named - blank, events | only_theirs
 

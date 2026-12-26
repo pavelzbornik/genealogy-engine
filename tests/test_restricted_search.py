@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.core.db import sync_db  # noqa: E402
-from engine.core.restricted import restricted_ids  # noqa: E402
+from engine.core.restricted import Restricted, restricted_ids  # noqa: E402
 from engine.core.storage import CanonicalStore, append_jsonl, write_json_atomic  # noqa: E402
 
 
@@ -125,12 +125,14 @@ def test_a_new_log_line_about_a_marked_person_stays_out(ws):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-@pytest.mark.parametrize("mark", [{"privacy": "restricted"}, {"privacy": "Whatever"}, {"restricted_events": ["baptism"]}])
+@pytest.mark.parametrize("mark", [
+    {"privacy": "restricted"}, {"privacy": "Whatever"}, {"restricted_events": ["baptism"]}, {"restricted_events": ["marriage"]},
+    {"restricted_events": []}, {"restricted_events": None}, {"restricted_events": ""}, {"restricted_events": {}}, {"restricted_events": 0}])
 def test_the_site_hides_the_same_records_events_and_organisations(ws, mark):
     ws.save(Zork=mark)
     with closing(sqlite3.connect(ws.db)) as con:
         con.row_factory = sqlite3.Row
-        ours = restricted_ids(con)
+        ours = restricted_ids(con) or Restricted(*[frozenset()] * len(Restricted._fields))
         every = {t: {r[0] for r in con.execute(f"SELECT id FROM {t}")} for t in ("records", "events", "organizations", "research_items", "search_log")}
     code = """const { withDb } = await import(process.argv[1]); console.log(JSON.stringify(withDb((db) => Object.fromEntries(
       ['records', 'events', 'organizations', 'research_items', 'search_log'].map((t) => [t, db.prepare(`SELECT id FROM ${t}`).all().map((r) => r.id)])), process.argv[2])));"""

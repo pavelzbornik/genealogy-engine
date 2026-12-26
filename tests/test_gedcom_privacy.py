@@ -163,6 +163,13 @@ def test_import_keeps_individual_restrictions_apart_from_living(tmp_path):
         con.close()
 
 
+def test_the_page_name_of_an_import_holds_no_restricted_birth_year(tmp_path):
+    ws, _ = _import(tmp_path)
+    slugs = {pid: p["slug"] for pid, p in _persons(ws).items()}
+    assert slugs["I5"] == "hedda-pirelle"      # her birth in 1904 is confidential
+    assert slugs["I6"] == "anton-selvane-1902"
+
+
 def test_import_reports_restrictions_without_disclosing_hidden_facts(tmp_path):
     ws, res = _import(tmp_path)
     warnings = res["privacy_warnings"]

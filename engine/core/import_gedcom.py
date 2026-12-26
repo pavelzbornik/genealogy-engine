@@ -535,7 +535,8 @@ def _import_tree(
     for pid, ind in indis.items():
         by = None
         for ev in ind["events"]:
-            if ev["kind"] in ("birth", "baptism") and ev.get("date") and ev["date"].get("year"):
+            if (ev["kind"] in ("birth", "baptism") and ev.get("date") and ev["date"].get("year")
+                    and not _restricts(ev.get("resn") or set())):
                 by = ev["date"]["year"]
                 break
         full_name = f"{ind['given_name']} {ind['surname']}".strip() or pid
