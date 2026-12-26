@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Iterable, Optional, Sequence
+import re
+from typing import Callable, Iterable, Optional, Sequence
 
 NBSP = "\u00a0"
 
 with open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "ontology", "year_words.json"), encoding="utf-8") as _f:
     _WORDS = json.load(_f)
+_SIGN_OF = {word: _WORDS["signs"][precision] for locale, words in _WORDS.items() if locale != "signs"
+            for precision, word in words.items()}
+_WORD_BEFORE_YEAR = re.compile(rf"\b({'|'.join(sorted(_SIGN_OF, key=len, reverse=True))}){NBSP}(?=\d)")
 
 
 def year_word(precision: Optional[str], locale: Optional[str]) -> str:
@@ -34,6 +38,16 @@ def year_text(year: Optional[int], precision: Optional[str], year_end: Optional[
         return f"{_WORDS['signs'].get(precision, '')}{year}"
     words = _WORDS.get((locale or "en").lower().split("-")[0], _WORDS["en"])
     return f"{words[precision]}{NBSP}{year}" if precision in words else str(year)
+
+
+def short_years(text: str) -> str:
+    """A finished text of years with signs instead of its words: "asi 1850 – před 1902" is "≈1850–<1902"."""
+    return _WORD_BEFORE_YEAR.sub(lambda m: _SIGN_OF[m.group(1)], text).replace(f"{NBSP}\u2013 ", "\u2013")
+
+
+def fitting_years(text: str, measure: Callable[[str], float], width: float) -> str:
+    """The years in words, or with signs where the words are wider than `width`."""
+    return text if not text or measure(text) <= width else short_years(text)
 
 
 def sign_legend(texts: Iterable[str], locale: Optional[str]) -> str:

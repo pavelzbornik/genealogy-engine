@@ -26,6 +26,7 @@ from .couple_layout import EPS, Box, Line, Sheet, _fonts
 from .descendant_layout import (_WORDS, PlateChart, _Composer, _Ctx, _arrangement, _natural_width, _params,
                                 generations_label)
 from .descendants import DCard, DNode, build_descendants
+from .year_text import fitting_years, short_years
 
 VARIANTS = ("rect", "curved")
 
@@ -101,7 +102,8 @@ def card_rows(plate: Plate, chart: AncestorChart, card: Card, width: float, name
         raise Fit()
     extras: List[Row] = []
     if card.years:
-        extras.append(("sans", det_pt, "regular", "ink-soft", card.years))
+        years = fitting_years(card.years, lambda t: plate.measure(t, "sans", det_pt), width)
+        extras.append(("sans", det_pt, "regular", "ink-soft", years))
     if places and card.place and plate.measure(card.place, "sans", det_pt) <= width:
         extras.append(("sans", det_pt, "regular", "ink-soft", card.place))
     if card.kind == "repeat":
@@ -206,11 +208,13 @@ def _natural(plate: Plate, chart: AncestorChart, cards: Sequence[Card], name_pt:
             style = "italic" if c.kind in ("withheld", "unknown", "unnamed") else "regular"
             longest = max(longest, plate.measure(c.name, "serif", name_pt, style))
             word = max(word, max(plate.measure(w, "serif", name_pt, style) for w in _WORDS.findall(c.name)))
-        for text in (c.years, cs["repeat"].format(ref=ref(chart, c.repeat_of)) if c.repeat_of else "",
+        for text in (short_years(c.years), cs["repeat"].format(ref=ref(chart, c.repeat_of)) if c.repeat_of else "",
                      ref(chart, c.number) if c.number is not None else "",
                      cs["more"].format(n=c.more) if c.more else ""):
             if text:
                 extra = max(extra, plate.measure(text, "sans", det_pt))
+        if c.years:
+            longest = max(longest, plate.measure(c.years, "sans", det_pt))
     return max(longest, extra), max(word, extra)
 
 
@@ -221,8 +225,9 @@ def _focus_width(plate: Plate, chart: AncestorChart, name_pt: float, det_pt: flo
     longest = plate.measure(focus.name, "serif", size, style) if focus.name else 0.0
     word = max((plate.measure(w, "serif", size, style) for w in _WORDS.findall(focus.name or "")), default=0.0)
     # The place is optional on the focus card (printed on the poster only when it fits), so it sets no width.
-    extra = plate.measure(focus.years, "sans", det_pt) if focus.years else 0.0
-    return max(longest, extra), max(word, extra)
+    natural, narrow = (plate.measure(years, "sans", det_pt) if years else 0.0
+                       for years in (focus.years, short_years(focus.years)))
+    return max(longest, natural), max(word, narrow)
 
 
 def _finish(fmt: PlateFormat, plate_pages, generations: int, chart_like: Any, fonts, warnings) -> Sheet:
@@ -291,7 +296,8 @@ class _Bowtie:
         style = "italic" if focus.kind == "withheld" else "bold"
         frows: List[Row] = [("serif", self.focus_pt, style, "ink", line) for line in name_lines]
         if focus.years:
-            frows.append(("sans", self.det_pt, "regular", "ink-soft", focus.years))
+            years = fitting_years(focus.years, lambda t: plate.measure(t, "sans", self.det_pt), inner_f)
+            frows.append(("sans", self.det_pt, "regular", "ink-soft", years))
         if fmt.name == "poster" and focus.place and plate.measure(focus.place, "sans", self.det_pt) <= inner_f:
             frows.append(("sans", self.det_pt, "regular", "ink-soft", focus.place))
         if focus.paths > 1 and focus.number is not None:

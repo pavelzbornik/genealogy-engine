@@ -14,6 +14,7 @@ withheld.
 """
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -24,6 +25,7 @@ from .couple_chart import Card, ChartDoesNotFit, chart_strings
 from .couple_layout import EPS, Box, Shape, Sheet, _fonts
 from .descendant_layout import PlateChart, generations_label
 from .wing_layout import _finish, footer_surnames, notes, stack, wing_strings
+from .year_text import fitting_years, short_years
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -78,19 +80,23 @@ class _Pedigree:
     def number(self, card: Card) -> str:
         return f"{self.chart.prefix} {card.number}"
 
-    def top_row(self, card: Card) -> Tuple[str, str]:
+    def top_row(self, card: Card, inner: float) -> Tuple[str, str]:
         left = self.number(card)
-        if self.compact and card.years and card.kind != "repeat":
-            left += " \u00b7 " + card.years
         right = self.cs["more"].format(n=card.more) if card.more else ""
+        if self.compact and card.years and card.kind != "repeat":
+            left = fitting_years(f"{left} \u00b7 {card.years}", lambda t: self.row_width(t, right), inner)
         return left, right
+
+    def row_width(self, left: str, right: str) -> float:
+        measure, size = self.plate.measure, self.num_pt
+        return measure(left, "sans", size, "bold") + (measure(right, "sans", size, "bold") + em(size) if right else 0.0)
 
     def meta(self, card: Card, inner: float) -> str:
         if card.kind == "repeat":
             return self.cs["repeat"].format(ref=f"{self.chart.prefix}\u00a0{card.repeat_of}")
         if self.compact:
             return ""
-        meta = card.years
+        meta = fitting_years(card.years, lambda t: self.plate.measure(t, "sans", self.det_pt), inner)
         if card.place:
             with_place = (meta + " \u00b7 " if meta else "") + card.place
             if self.plate.measure(with_place, "sans", self.det_pt) <= inner:
@@ -154,7 +160,7 @@ class _Pedigree:
             plate.shapes.append(Shape(box, kind, card.evidence, side, card, "paper-deep"))
             x = box.x + bar + self.pad
             y = box.y + self.pad
-            num, mark = self.top_row(card)
+            num, mark = self.top_row(card, inner)
             w_num = plate.measure(num, "sans", self.num_pt, "bold")
             w_mark = plate.measure(mark, "sans", self.num_pt, "bold") if mark else 0.0
             if w_num + (w_mark + em(self.num_pt) if mark else 0.0) > inner + EPS:
@@ -178,16 +184,14 @@ class _Pedigree:
         for c in self.chart.cards():
             if c.kind == "blank":
                 continue
-            num, mark = self.top_row(c)
-            row = plate.measure(num, "sans", self.num_pt, "bold") + (
-                plate.measure(mark, "sans", self.num_pt, "bold") + em(self.num_pt) if mark else 0.0)
+            row, narrow = (self.row_width(*self.top_row(c, room)) for room in (math.inf, 0.0))
             meta = c.years if self.compact or c.kind == "repeat" else \
                 (c.years + (" \u00b7 " + c.place if c.place else ""))
             if c.kind == "repeat":
                 meta = self.cs["repeat"].format(ref=f"{self.chart.prefix}\u00a0{c.repeat_of}")
             longest = max(longest, row, plate.measure(c.name, "serif", self.name_pt, "bold"),
                           plate.measure(meta, "sans", self.det_pt))
-            word = max([word, row, plate.measure(self.meta_min(c), "sans", self.det_pt)]
+            word = max([word, narrow, plate.measure(self.meta_min(c), "sans", self.det_pt)]
                        + [plate.measure(w, "serif", self.name_pt, "bold") for w in c.name.split()])
         frame = 1.6 + 2 * self.pad + 0.4
         return longest + frame, word + frame
@@ -195,7 +199,7 @@ class _Pedigree:
     def meta_min(self, card: Card) -> str:
         if card.kind == "repeat":
             return self.cs["repeat"].format(ref=f"{self.chart.prefix}\u00a0{card.repeat_of}")
-        return "" if self.compact else card.years
+        return "" if self.compact else short_years(card.years)
 
 
 def layout_pedigree(chart: AncestorChart, layout: str = "poster", theme: Optional[str] = None, auto: bool = True,
