@@ -443,3 +443,24 @@ def test_the_drawn_dots_are_the_people_reported(family):
 
     sheet = layout_branch_tree(load_inputs(family[2]), "vole", "page")
     assert sum(color != "paper" for *_, color in sheet.pages[0].dots) == len(sheet.drawn) == len(set(sheet.drawn)) == 64
+
+
+@pytest.mark.parametrize("locale, note", [
+    ("cs", "Na listu chybí roky, počet lidí: 1"),
+    ("fr", "Années absentes de la feuille, personnes : 1"),
+    ("en", "Years missing on this sheet, people: 1"),
+])
+def test_missing_years_count_each_named_person_once_and_only_on_the_tree(family, locale, note):
+    from dataclasses import replace
+    from engine.core.branches import load_inputs
+
+    inputs = load_inputs(family[2])
+    inputs.people["L2"] = replace(inputs.people["L2"], death=1933)
+    inputs.people["L3"] = replace(inputs.people["L3"], death=1901, hidden_events=frozenset({"death"}))
+    inputs.people["Cyrilx1"] = replace(inputs.people["Cyrilx1"], death=1910)
+    small = branch_chart.layout_branch_tree(inputs, "vole", "page", locale=locale)
+    assert note in words(small.pages[0]) and small.years_left_out == 1
+    assert all(note not in words(p) for p in small.pages[1:])
+    large = branch_chart.layout_branch_tree(inputs, "vole", "a0", locale=locale)
+    assert "1933" in words(large.pages[0]) and large.years_left_out == 0
+    assert note not in words(large.pages[0])

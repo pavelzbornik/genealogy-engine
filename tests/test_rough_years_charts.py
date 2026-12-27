@@ -39,10 +39,20 @@ def _precisions(con, rough):
 def _draw(con, out, kind, variant, layout, rough):
     _precisions(con, rough)
     partner = "I2" if "partner" in CHART_KINDS[kind]["options"] else None
-    report = render_chart(con, out.parent, str(out), kind=kind, person="I1", partner=partner,
+    target = "I1"
+    if kind == "branch-tree":
+        target = "brook"
+        con.execute("""UPDATE _meta SET value=json_set(value, '$.lineages',
+                       json('[{"slug":"brook","anchor_person_id":"I1","forms":["Podhradská"]}]'))
+                       WHERE key='project_json'""")
+    report = render_chart(con, out.parent, str(out), kind=kind, person=target, partner=partner,
                           layout=layout, variant=variant, locale="cs")
     con.rollback()
     page = out.read_text(encoding="utf-8") if report.get("path") else ""
+    if kind == "branch-tree":
+        # The list on the following sheets supplies the years the drawing lacks.
+        assert not report["unsupported"], report
+        page = page.split("</section>", 1)[0]
     texts = [html.unescape(t) for t in re.findall(r">([^<]+)<", re.sub(r"<(style|script|title).*?</\1>", "", page, flags=re.S))]
     return report, page, texts
 
@@ -85,7 +95,7 @@ def unique(tmp_path_factory):
     con.close()
 
 
-SHEETS = [(kind, variant, layout) for kind, spec in CHART_KINDS.items() if kind != "branch-tree"
+SHEETS = [(kind, variant, layout) for kind, spec in CHART_KINDS.items()
           for variant in dict.fromkeys(None if v in ("boxed", "couple", "person") else v for v in spec.get("variants") or (None,))
           for layout in ("poster", "page") if layout in spec["layouts"]]
 

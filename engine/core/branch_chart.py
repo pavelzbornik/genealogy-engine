@@ -24,6 +24,7 @@ from .chart_text import PT_MM, ellipsize, family_for, line_height_mm, width_mm
 from .couple_chart import ChartDoesNotFit, chart_strings
 from .couple_layout import Box, Line, Page, _fonts
 from .couple_render import _mix, chart_html, write_chart
+from .year_text import left_out_note
 
 TEXT: Dict[str, Dict[str, str]] = {
     "en": {
@@ -148,6 +149,7 @@ class BranchSheet:
     continued: List[Dict[str, Any]] = field(default_factory=list)
     named: List[str] = field(default_factory=list)      # everyone with a name beside their dot
     living_named: int = 0
+    years_left_out: int = 0
     list_pages: List[Page] = field(default_factory=list)   # "Who is who", when it is kept apart
 
 
@@ -220,6 +222,7 @@ class _Sheet:
         self.colors = {g.key: g.color for g in groups(tree)}
         self.arcs: List[Tuple[Tuple[float, float], float]] = []         # centre and radius of each ring
         self.named: List[str] = []
+        self.missing_years: Set[str] = set()
         self.paper = get_theme(theme).css_vars.get("--paper", "#FBF9F5")
         self.plate = Plate(self.fmt, _fonts(theme))
         self.drawn: List[str] = []
@@ -229,6 +232,7 @@ class _Sheet:
         self.plate.inset = self.fmt.margin          # the rules end where the two columns do
         top = self.plate.header(title, subtitle)
         bottom = self.plate.footer(t["caption"], surname, notes)
+        self.last_note = self.plate.texts[-1] if notes else None
         safe, f = self.plate.safe, self.f
         self.body = Box(safe.x, top, safe.w, bottom - top)
         families = layout_families(tree, [(150, 92)], dot=1.7, scale=.6)
@@ -297,7 +301,9 @@ class _Sheet:
         while shown < len(rows) and at + lh * len(rows[shown][0]) <= last - (lh if shown < len(rows) - 1 else 0):
             at += lh * len(rows[shown][0])
             shown += 1
-        for name_lines, year in rows[:shown]:
+        for pid, (name_lines, year) in zip(self.tree.line, rows[:shown]):
+            if pid not in self.withheld and branch_names.years(self.inputs.people[pid], self.hidden)[1] is not None:
+                self.missing_years.add(pid)
             for n, text in enumerate(name_lines):
                 item = plate.add_text(text, box.x, y, "serif", f.name)
                 if year and n == len(name_lines) - 1:
@@ -416,8 +422,15 @@ class _Sheet:
                                    "bold" if bold else "regular").h = line_height_mm(name.size, 1.0)
                 if name.leader:
                     plate.rules.append(Line([(name.ask.x, name.ask.y), name.leader], color, .5))
-                self.named.append(name.ask.id)
-                self.names.append(people[name.ask.id].name)
+                # Every dot label gives the birth if known. Only the longer forms include a death.
+                pid = name.ask.id
+                if branch_names.years(people[pid], self.hidden)[1] is not None:
+                    if tuple(line[0] for line in name.lines) == name.ask.texts[-1]:
+                        self.missing_years.add(pid)
+                    else:
+                        self.missing_years.discard(pid)
+                self.named.append(pid)
+                self.names.append(people[pid].name)
         clear = line_height_mm(fmt.min_pt) * .25
         boxes = [t.box for t in plate.texts]
         arcs: List[Line] = []
@@ -706,9 +719,19 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
             try:
                 made = _Sheet(tree, inputs, title, subtitle, surname, notes, labels, t, layout, theme, hidden, label_pt,
                               share)
+                made.finish(names, thorough=separate_list)
+                if names and made.missing_years:
+                    # An extra footer line changes the space for names. Count again on the final drawing.
+                    note = left_out_note(len(made.missing_years), locale)
+                    made = _Sheet(tree, inputs, title, subtitle, surname, [*notes, note], labels, t, layout, theme,
+                                  hidden, label_pt, share)
+                    made.finish(names, thorough=separate_list)
+                    footer = made.last_note
+                    assert footer is not None and footer.text == note
+                    footer.text = left_out_note(len(made.missing_years), locale)
+                    footer.w = made.plate.measure(footer.text, footer.font, footer.size_pt)
             except Fit:
                 continue
-            made.finish(names, thorough=separate_list)
             pages = [made.plate.page()]
             listed = _List(made, title, surname, notes, _LIST_PLATE if separate_list else None).pages() if names else []
             if not separate_list:
@@ -723,7 +746,8 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
                                min(x.size_pt for page in pages for x in page.texts), _depth(tree), tree.total,
                                made.drawn, withheld, left_out, made.names,
                                SimpleNamespace(title=title, project_name=name, locale=(locale or "en")),
-                               made.plate.fonts, made.warnings, named=made.named, living_named=living_named, list_pages=listed)
+                               made.plate.fonts, made.warnings, named=made.named, living_named=living_named,
+                               years_left_out=len(made.missing_years), list_pages=listed)
     raise ChartDoesNotFit(f"The branches of {name} do not fit the {layout} at a legible size.")
 
 
@@ -809,6 +833,7 @@ def render_branch_tree(con: sqlite3.Connection, out_path: str, lineage: str, lay
         "generations": sheet.generations, "requested_generations": sheet.generations,
         "total": sheet.total, "audience": audience, "clearance": [] if audience == "shared" else None,
         "people_shown": len(set(sheet.drawn) - withheld), "named_on_tree": len(sheet.named),
+        "years_left_out": sheet.years_left_out,
         "living_named": sheet.living_named, "continued": sheet.continued, "withheld": len(withheld),
         "privacy": _privacy(con, [{"id": pid} for pid in sorted(withheld)]), "warnings": sheet.warnings,
         "min_pt": sheet.min_pt,

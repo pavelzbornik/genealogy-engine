@@ -277,6 +277,8 @@ The direct line is the dark trunk, earliest ancestor at the bottom. Distance fro
 
 Dots carry names where there is room: the direct line first, then everyone with two or more children, then the others. A thin line joins a name to its dot when they stand apart. "Who is who" sheets of the same size follow the tree and list every parent with their children in the order they stand on it, so the PDF has more than one page. A program can have the list as an A4 file of its own instead: `render_branch_tree(..., list_path=...)`.
 
+The footer counts people named on the tree sheet whose labels leave out a known year. It counts each person once, even if they also appear in the direct line column. Protected dates do not count. The report gives the same count in `years_left_out`.
+
 The paper decides how much a name says. All sheets are landscape, and larger ones also fit more names. Of the other kinds, only the couple chart has `a3` to `a0`.
 
 | `--layout` | A name says |
