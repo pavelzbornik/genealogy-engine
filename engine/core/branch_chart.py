@@ -232,7 +232,6 @@ class _Sheet:
         self.plate.inset = self.fmt.margin          # the rules end where the two columns do
         top = self.plate.header(title, subtitle)
         bottom = self.plate.footer(t["caption"], surname, notes)
-        self.last_note = self.plate.texts[-1] if notes else None
         safe, f = self.plate.safe, self.f
         self.body = Box(safe.x, top, safe.w, bottom - top)
         families = layout_families(tree, [(150, 92)], dot=1.7, scale=.6)
@@ -720,18 +719,27 @@ def layout_branch_tree(inputs: Inputs, lineage: str, layout: str, theme: Optiona
                 made = _Sheet(tree, inputs, title, subtitle, surname, notes, labels, t, layout, theme, hidden, label_pt,
                               share)
                 made.finish(names, thorough=separate_list)
-                if names and made.missing_years:
-                    # An extra footer line changes the space for names. Count again on the final drawing.
-                    note = left_out_note(len(made.missing_years), locale)
-                    made = _Sheet(tree, inputs, title, subtitle, surname, [*notes, note], labels, t, layout, theme,
-                                  hidden, label_pt, share)
-                    made.finish(names, thorough=separate_list)
-                    footer = made.last_note
-                    assert footer is not None and footer.text == note
-                    footer.text = left_out_note(len(made.missing_years), locale)
-                    footer.w = made.plate.measure(footer.text, footer.font, footer.size_pt)
             except Fit:
                 continue
+            if names and made.missing_years:
+                # Count again with the extra line. Keep the original drawing if the footer would displace it.
+                note = left_out_note(len(made.missing_years), locale)
+                try:
+                    revised = _Sheet(tree, inputs, title, subtitle, surname, [*notes, note], labels, t, layout, theme,
+                                     hidden, label_pt, share)
+                    revised.finish(names, thorough=separate_list)
+                    footer = next((line for line in revised.plate.texts if line.text == note), None)
+                    if footer is None:
+                        raise Fit()
+                except Fit:
+                    made.warnings.append("The footer has no room to explain the signs and missing years.")
+                else:
+                    made = revised
+                    if made.missing_years:
+                        footer.text = left_out_note(len(made.missing_years), locale)
+                        footer.w = made.plate.measure(footer.text, footer.font, footer.size_pt)
+                    else:
+                        made.plate.texts.remove(footer)
             pages = [made.plate.page()]
             listed = _List(made, title, surname, notes, _LIST_PLATE if separate_list else None).pages() if names else []
             if not separate_list:
