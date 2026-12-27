@@ -5,6 +5,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -224,6 +225,24 @@ def test_merge_refuses_conflicting_person_fields(tmp_path):
         write_json_atomic(path, people)
     with pytest.raises(ValueError, match='living_override'):
         merge_person(str(tmp_path), 'keep', 'drop')
+
+
+@pytest.mark.parametrize('first', ['keep', 'drop'])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_duplicate_relationship_keeps_the_existing_id_in_either_shard_order(tmp_path, monkeypatch, first, reverse):
+    parents = [first, 'drop' if first == 'keep' else 'keep']
+    make_workspace(tmp_path, {'keep': 'M', 'drop': 'M', 'child': 'U'},
+                   [('parent_child', pid, 'child', 'father') for pid in parents])
+    glob = merge_module.glob.glob
+
+    def ordered(pattern, *args, **kwargs):
+        paths = glob(pattern, *args, **kwargs)
+        return sorted(paths, reverse=reverse) if Path(pattern).parent.name == 'relationships' else paths
+
+    monkeypatch.setattr(merge_module.glob, 'glob', ordered)
+    merge_person(str(tmp_path), 'keep', 'drop')
+    ids = [rid for path in (tmp_path / 'data' / 'relationships').glob('*.json') for rid in read_json(str(path))]
+    assert ids == ['r' + str(parents.index('keep'))]
 
 
 def test_merge_keeps_relationship_proof_and_notes(tmp_path):

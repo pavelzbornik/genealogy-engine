@@ -298,8 +298,16 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
         for path, data in files.items():
             if os.path.basename(os.path.dirname(path)) == 'relationships':
                 rels.extend((path, rid, rel) for rid, rel in data.items())
+
+        def relationship_order(item):
+            # The first copy survives. Prefer the link already on the kept person
+            # over one moved from the dropped person, regardless of shard order.
+            path, rid, _ = item
+            before = original[path][rid]
+            return drop in (before['from_person_id'], before['to_person_id']), rid
+
         seen = {}
-        for path, rid, rel in rels:
+        for path, rid, rel in sorted(rels, key=relationship_order):
             kind = rel.get('kind', 'parent_child')
             a, b = rel['from_person_id'], rel['to_person_id']
             if a == drop: a = rel['from_person_id'] = keep
