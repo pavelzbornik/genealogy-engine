@@ -172,6 +172,13 @@ def _discard(deploy_id: str, token: str) -> None:
     urllib.request.urlopen(req, timeout=60).close()
 
 
+# Paths relative to web/. Preserve the sibling imports without copying the rest of the engine or workspace.
+_BUILD_INPUTS = (
+    "src", "gate", "scripts", "package.json", "package-lock.json", "tsconfig.json", "astro.config.mjs", "netlify.toml",
+    "../ontology/glossary.json", "../ontology/year_words.json",
+)
+
+
 def _build_library(root: Path, source: Path, stage: Path) -> List[str]:
     """Build the private site and a fresh catalog from one isolated database."""
     from .db import sync_db
@@ -179,10 +186,13 @@ def _build_library(root: Path, source: Path, stage: Path) -> List[str]:
     project = read_json(root / "project.json", {})
     if not invites.load(root):
         raise DeployError("Add an invite before building the private site.")
-    for name in ("src", "gate", "scripts"):
-        shutil.copytree(source / name, stage / name)
-    for name in ("package.json", "package-lock.json", "tsconfig.json", "astro.config.mjs", "netlify.toml"):
-        shutil.copyfile(source / name, stage / name)
+    for name in _BUILD_INPUTS:
+        src, dest = source / name, stage / name
+        if src.is_dir():
+            shutil.copytree(src, dest)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
     db = stage / "engine.sqlite"
     sync_db(str(root), db_path=str(db))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NETLIFY_", "GENEALOGY_"))}
@@ -246,7 +256,8 @@ def deploy_netlify(root, web_dir, prod: bool = True, message: Optional[str] = No
     work = Path(folder(str(root), "work"))
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="family-site-", dir=work) as directory:
-        stage = Path(directory)
+        stage = Path(directory) / "web"
+        stage.mkdir()
         try:
             paths = _build_library(root, Path(web_dir).resolve(), stage)
         except (OSError, ValueError, subprocess.CalledProcessError) as exc:
