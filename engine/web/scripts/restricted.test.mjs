@@ -356,6 +356,56 @@ test('a public page and branch with a restricted year survive another worker and
   assert.notEqual(listStaticSlugs(makeDb(t, mark)).relatives[0], first.slug, 'each workspace has its own key');
 });
 
+const familySetup = "UPDATE relationships SET role='mother' WHERE id='r3'; INSERT INTO relationships(id,kind,from_person_id,to_person_id,status) VALUES ('pair','couple','zork','I2','accepted');";
+
+test('a family with a hidden parent has the same address in a static build and a live worker', t => {
+  const file = makeDb(t, familySetup);
+  const { listStaticFamilyIds, getFamilyPage } = lib.views;
+  const original = listStaticFamilyIds(file);
+  assert.ok(original.includes('zork-quill-a-bea'));
+  const change = sql => {
+    const db = new DatabaseSync(file);
+    try { db.exec(sql); } finally { db.close(); }
+  };
+  change("UPDATE persons SET privacy='restricted' WHERE id='zork'");
+  const code = `const { listStaticFamilyIds } = await import(${JSON.stringify(new URL('../src/lib/views.ts', import.meta.url).href)});
+    console.log(JSON.stringify(listStaticFamilyIds(process.argv[1])));`;
+  const built = () => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code, file],
+    { encoding: 'utf8', env: { ...process.env, GENEALOGY_MODE: 'static' } }));
+  const urls = built();
+  assert.deepEqual(urls, listStaticFamilyIds(file));
+  const families = urls.filter(id => id.startsWith('family-'));
+  assert.equal(families.length, 1);
+  const page = getFamilyPage(families[0], file);
+  assert.equal(page.father.full_name, 'Private person');
+  assert.equal(page.mother.full_name, 'Bea Moss');
+  assert.deepEqual(page.children.map(c => c.full_name), ['Anna Quill']);
+  assert.ok(!JSON.stringify(page.father).includes(families[0]));
+  assert.ok(!JSON.stringify(lib.familyTreeGraph.buildFullFamilyGraph(file)).includes(families[0]));
+  assert.equal(getFamilyPage('zork-quill-a-bea', file), null);
+  assert.equal(getFamilyPage('zork-a-bea', file), null);
+  assert.equal(getFamilyPage(page.father.id + '-a-bea', file), null);
+  change("UPDATE persons SET privacy='default', slug='zork-quill-1947', extra_json='{\"restricted_events\":[\"birth\"]}' WHERE id='zork'");
+  assert.deepEqual(built(), listStaticFamilyIds(file));
+  assert.ok(built().includes('zork-a-bea'));
+  assert.equal(getFamilyPage(families[0], file), null);
+  change("UPDATE persons SET slug='zork-quill', extra_json='{}' WHERE id='zork'");
+  assert.deepEqual(built(), original);
+});
+
+test('a family of hidden parents stays only for a public child', t => {
+  const file = makeDb(t, familySetup + "UPDATE persons SET privacy='restricted' WHERE id IN ('zork','I2')");
+  const { listStaticFamilyIds, getFamilyPage } = lib.views;
+  const family = listStaticFamilyIds(file).find(id => id.startsWith('family-'));
+  assert.ok(family);
+  assert.equal(getFamilyPage(family, file).children[0].full_name, 'Anna Quill');
+  const db = new DatabaseSync(file);
+  db.exec("UPDATE persons SET privacy='restricted' WHERE id='I1'");
+  db.close();
+  assert.ok(!listStaticFamilyIds(file).includes(family));
+  assert.equal(getFamilyPage(family, file), null);
+});
+
 test('a damaged address key stops the page instead of changing its address', (t) => {
   const file = makeDb(t, `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}')`);
   fs.writeFileSync(path.join(path.dirname(file), '.person-url-key'), '', { mode: 0o600 });
@@ -364,6 +414,17 @@ test('a damaged address key stops the page instead of changing its address', (t)
 
 const datedMark = `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}')`;
 const posixModes = { skip: process.platform === 'win32' || process.getuid?.() === 0 };
+
+test('a missing key on a read-only site blocks hidden family addresses and leaves relatives readable', posixModes, t => {
+  const file = makeDb(t, familySetup + "UPDATE persons SET privacy='restricted' WHERE id='zork'");
+  const db = new DatabaseSync(file); db.exec('PRAGMA journal_mode=DELETE'); db.close();
+  fs.chmodSync(path.dirname(file), 0o500);
+  try {
+    assert.throws(() => lib.views.listStaticFamilyIds(file), /build once with write access/i);
+    assert.equal(lib.views.getFamilyPage('zork-quill-a-bea', file), null);
+    assert.equal(getPersonProfile('bea', file).person.full_name, 'Bea Moss');
+  } finally { fs.chmodSync(path.dirname(file), 0o700); }
+});
 
 test('a read-only site without an address key explains how to prepare it', posixModes, t => {
   const file = makeDb(t, datedMark);

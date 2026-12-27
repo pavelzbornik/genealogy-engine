@@ -60,6 +60,16 @@ function addressKey(source: string): Buffer {
   return fs.readFileSync(file);
 }
 
+/** A family can have a public page even when a parent has no page. Only the family gets a stable address. */
+export function familyAddress(db: DatabaseSync, source: string) {
+  const key = createHmac('sha256', addressKey(source)).update('family:').digest();
+  const originals = new Map(db.prepare('SELECT alias, id FROM temp.hidden_person').all().map(r => [String(r.alias), String(r.id)]));
+  return (parents: string[]) => {
+    const ids = parents.map(id => originals.get(id) ?? id).sort();
+    return 'family-' + createHmac('sha256', key).update(JSON.stringify(ids)).digest('hex').slice(0, 24);
+  };
+}
+
 /** The person whose event it is. A parent, godparent or witness only takes part in it. */
 const isSubject = (ep: string, e: string) => `(${ep}.role IN ('principal', 'bride', 'groom', 'resident', 'household_head') OR (${ep}.role = 'spouse' AND ${e}.kind IN ('marriage', 'banns', 'divorce')))`;
 const EVENTS_OF: Record<string, string[]> = { birth: ['birth', 'baptism'], baptism: ['birth', 'baptism'], death: ['death', 'burial', 'succession'], burial: ['death', 'burial', 'succession'] };

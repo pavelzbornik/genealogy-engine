@@ -4,9 +4,10 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { publicResearchFields, withDb, getProjectConfig, PUBLIC_LOG_KINDS, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl, formatRecordTitleAndSummary } from './db.ts';
+import type { DatabaseSync } from 'node:sqlite';
+import { publicResearchFields, resolveDbPath, withDb, getProjectConfig, PUBLIC_LOG_KINDS, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl, formatRecordTitleAndSummary } from './db.ts';
 import { YEAR_COLUMNS, personYears } from './yearText.ts';
-import { isRestrictedId } from './restricted.ts';
+import { familyAddress, isRestrictedId } from './restricted.ts';
 import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
@@ -1105,19 +1106,25 @@ export function getRecordsByIds(ids: string[], dbPath?: string) {
 export function getFamilyPage(familyId: string, dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
   return withDb((db) => {
-    const fetchPerson = (slugOrId: string) =>
+    const fetchPerson = (slugOrId: string, byId = false) =>
       db.prepare(`
         SELECT p.id, p.slug, p.full_name, p.sex, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule,
                pc.derived_status, ${YEAR_COLUMNS}, pc.is_living
         FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
         WHERE p.slug = ? OR p.id = ?
         LIMIT 1
-      `).get(slugOrId, slugOrId) as Record<string, any> | undefined;
+      `).get(byId ? null : slugOrId, slugOrId) as Record<string, any> | undefined;
 
     let father: Record<string, any> | undefined;
     let mother: Record<string, any> | undefined;
 
-    if (familyId.endsWith('-rodina')) {
+    const opaque = /^family-[0-9a-f]{24}$/.test(familyId);
+    if (opaque) {
+      const pair = familyRoutes(db, dbPath).get(familyId);
+      if (!pair) return null;
+      if (pair.f) father = fetchPerson(pair.f, true);
+      if (pair.m) mother = fetchPerson(pair.m, true);
+    } else if (familyId.endsWith('-rodina')) {
       const single = fetchPerson(familyId.slice(0, -7));
       if (!single) return null;
       if (single.sex === 'F') mother = single;
@@ -1142,6 +1149,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
       return null;
     }
 
+    if (!opaque && (isRestrictedId(father?.id) || isRestrictedId(mother?.id))) return null;
     const parentIds = [father?.id, mother?.id].filter(Boolean).map(String);
     let children: Array<any> = [];
     if (parentIds.length === 2) {
@@ -1446,56 +1454,69 @@ export function exportGedcom551(dbPath?: string): string {
   }, dbPath);
 }
 
+type Parents = { f?: string; m?: string };
+const families = new WeakMap<DatabaseSync, Map<string, Parents>>();
+
+function familyRoutes(db: DatabaseSync, dbPath?: string) {
+  const cached = families.get(db);
+  if (cached) return cached;
+  const slugById = new Map<string, { slug: string; sex: string }>();
+  const pRows = db.prepare(`
+    SELECT p.id, COALESCE(p.slug, p.id) AS slug, p.sex
+    FROM persons p
+    JOIN person_computed pc ON pc.person_id = p.id
+    WHERE pc.in_main_component = 1
+  `).all() as Array<{ id: string; slug: string; sex: string }>;
+  for (const p of pRows) slugById.set(String(p.id), { slug: String(p.slug), sex: String(p.sex || 'U') });
+
+  const seen = new Map<string, Parents>();
+  let address: ReturnType<typeof familyAddress> | undefined;
+  function add(pair: Parents, child?: string) {
+    const parents = [pair.f, pair.m].filter((id): id is string => !!id);
+    if (parents.some(isRestrictedId)) {
+      // With no visible parent, only a visible child gives the family a page.
+      if (parents.every(isRestrictedId) && (!child || isRestrictedId(child))) return;
+      address ??= familyAddress(db, dbPath || resolveDbPath());
+      seen.set(address(parents), pair);
+    } else {
+      const slugs = parents.map(id => slugById.get(id)!.slug);
+      seen.set(slugs.length === 2 ? slugs.join('-a-') : slugs[0] + '-rodina', pair);
+    }
+  }
+
+  const couples = db.prepare(`
+    SELECT from_person_id AS a, to_person_id AS b
+    FROM relationships
+    WHERE kind = 'couple' AND status = 'accepted'
+  `).all() as Array<{ a: string; b: string }>;
+  for (const c of couples) {
+    const pa = slugById.get(String(c.a));
+    const pb = slugById.get(String(c.b));
+    if (!pa || !pb) continue;
+    add(pa.sex === 'F' && pb.sex !== 'F' ? { f: c.b, m: c.a } : { f: c.a, m: c.b });
+  }
+
+  const parentGroups = new Map<string, Parents>();
+  const pcRows = db.prepare(`
+    SELECT from_person_id AS parent_id, to_person_id AS child_id, role
+    FROM relationships
+    WHERE kind = 'parent_child' AND status = 'accepted'
+  `).all() as Array<{ parent_id: string; child_id: string; role: string }>;
+  for (const r of pcRows) {
+    if (!slugById.has(String(r.parent_id)) || !slugById.has(String(r.child_id))) continue;
+    const g = parentGroups.get(String(r.child_id)) ?? {};
+    if (r.role === 'mother' || r.role === 'adoptive_mother') g.m = String(r.parent_id);
+    else g.f = String(r.parent_id);
+    parentGroups.set(String(r.child_id), g);
+  }
+  for (const [child, pair] of parentGroups) add(pair, child);
+  // Each filtered connection holds a single immutable snapshot. Keep its aliases only for its lifetime.
+  if (address) families.set(db, seen);
+  return seen;
+}
+
 export function listStaticFamilyIds(dbPath?: string): string[] {
-  return withDb((db) => {
-    const slugById = new Map<string, { slug: string; sex: string }>();
-    const pRows = db.prepare(`
-      SELECT p.id, COALESCE(p.slug, p.id) AS slug, p.sex
-      FROM persons p
-      JOIN person_computed pc ON pc.person_id = p.id
-      WHERE pc.in_main_component = 1
-    `).all() as Array<{ id: string; slug: string; sex: string }>;
-    for (const p of pRows) slugById.set(String(p.id), { slug: String(p.slug), sex: String(p.sex || 'U') });
-
-    const seen = new Set<string>();
-    const couples = db.prepare(`
-      SELECT from_person_id AS a, to_person_id AS b
-      FROM relationships
-      WHERE kind = 'couple' AND status = 'accepted'
-    `).all() as Array<{ a: string; b: string }>;
-    for (const c of couples) {
-      const pa = slugById.get(String(c.a));
-      const pb = slugById.get(String(c.b));
-      if (!pa || !pb) continue;
-      if (pa.sex === 'F' && pb.sex !== 'F') seen.add(`${pb.slug}-a-${pa.slug}`);
-      else seen.add(`${pa.slug}-a-${pb.slug}`);
-    }
-
-    const parentGroups = new Map<string, { f?: string; m?: string }>();
-    const pcRows = db.prepare(`
-      SELECT from_person_id AS parent_id, to_person_id AS child_id, role
-      FROM relationships
-      WHERE kind = 'parent_child' AND status = 'accepted'
-    `).all() as Array<{ parent_id: string; child_id: string; role: string }>;
-    for (const r of pcRows) {
-      if (!slugById.has(String(r.parent_id)) || !slugById.has(String(r.child_id))) continue;
-      const g = parentGroups.get(String(r.child_id)) ?? {};
-      if (r.role === 'mother' || r.role === 'adoptive_mother') g.m = String(r.parent_id);
-      else g.f = String(r.parent_id);
-      parentGroups.set(String(r.child_id), g);
-    }
-    for (const g of parentGroups.values()) {
-      if (g.f && g.m) {
-        const pf = slugById.get(g.f);
-        const pm = slugById.get(g.m);
-        if (pf && pm) seen.add(`${pf.slug}-a-${pm.slug}`);
-      } else {
-        const one = slugById.get(g.f || g.m || '');
-        if (one) seen.add(`${one.slug}-rodina`);
-      }
-    }
-    return Array.from(seen).sort();
-  }, dbPath);
+  return withDb(db => Array.from(familyRoutes(db, dbPath).keys()).sort(), dbPath);
 }
 
 export function listStaticBranchPaths(dbPath?: string): {
