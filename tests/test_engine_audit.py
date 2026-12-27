@@ -83,6 +83,15 @@ def test_duplicates_match_names_and_dates_but_skip_linked_people():
     assert any(f.code == "duplicate_familysearch_id" and set(f.entity_ids) == {"a", "b"} for f in findings)
 
 
+def test_two_persons_with_one_page_address_are_an_error():
+    con = _memory_db()
+    for ident, slug in [("a", "jan-novak"), ("b", "jan-novak"), ("c", "jan-novak-2"), ("d", None), ("e", None),
+                        ("f", ""), ("g", ""), ("petr-maly", "petr-maly"), ("h", "c")]:
+        con.execute("INSERT INTO persons (id, slug, full_name, source_file) VALUES (?, ?, ?, 't')", (ident, slug, ident))
+    findings = [f for f in check_duplicates(con) if f.code == "duplicate_person_slug"]
+    assert [(f.severity, f.entity_ids) for f in findings] == [("error", ["c", "h"]), ("error", ["a", "b"])]
+
+
 def test_missing_references_and_record_media_are_reported(tmp_path):
     con = _memory_db()
     con.execute("INSERT INTO records (id,volume_id,source_file) VALUES ('r','missing','')")

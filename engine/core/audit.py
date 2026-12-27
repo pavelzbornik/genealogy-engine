@@ -314,6 +314,24 @@ def check_duplicates(con, main_only: bool = False) -> List[AuditFinding]:
                 )
             )
 
+    # A person page opens by slug or by id, so two persons sharing one leave the second without a page.
+    tokens: Dict[str, Set[str]] = defaultdict(set)
+    for ident, slug in con.execute("SELECT id, slug FROM persons"):
+        tokens[ident].add(ident)
+        if slug:
+            tokens[slug].add(ident)
+    for token, owners in sorted(tokens.items()):
+        if len(owners) > 1 and (allowed is None or owners & allowed):
+            findings.append(
+                AuditFinding(
+                    "duplicates",
+                    "error",
+                    "duplicate_person_slug",
+                    f"Persons share the page address '{token}': rename one with `person set-name <id> --refresh-slug`",
+                    sorted(owners),
+                )
+            )
+
     if _table_exists(con, "person_legacy_ids"):
         for leg_id, ids in con.execute(
             "SELECT legacy_id, group_concat(DISTINCT person_id) FROM person_legacy_ids "
