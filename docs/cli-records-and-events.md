@@ -92,7 +92,7 @@ genealogy-engine record media rec_1 --remove --reason "Wrong page" --dry-run
 
 A marriage, baptism or burial needs a place or at least a year. If you know only the year, give the event a date such as `"1820"` and leave out `place_id`. To clear the place later, use `event update ev_1 '{"place_id":null}'`. These rules also apply in a batch. Banns, residence, census and property still need a place.
 
-`check` counts accepted marriages, baptisms and burials without a place in one line. `check --json` lists the event IDs under `missing_place_ids`. For each such event that cites a parish or civil register, look for `register_missing_place` under `info` and check the act for the place. The finding does not block a write.
+`check` counts accepted marriages, baptisms and burials without a place in one line. `check --json` lists the event IDs under `missing_place_ids`. For each such event that cites its own parish or civil register entry, look for `register_missing_place` under `info` and check the act for the place. The finding does not block a write.
 
 ```bash
 # Inspect and edit events

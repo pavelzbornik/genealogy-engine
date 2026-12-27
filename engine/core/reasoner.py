@@ -749,6 +749,8 @@ def run_reasoner(
             vid, _, vkind, rkind = rec_volume.get(rid, ("", "", "", ""))
             if vkind in non_registry_kinds or rkind in non_registry_kinds:
                 continue
+            if rkind in _REGISTRY_ACTS and rkind not in _REGISTRY_ACTS[events_by_id[eid]["kind"]]:
+                continue
             if vid in register_volumes or vkind in register_kinds:
                 add_finding("register_missing_place", [eid],
                             f"Check the register for the place of {events_by_id[eid]['kind']} {eid}")

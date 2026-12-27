@@ -1737,7 +1737,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if res["missing_place_ids"]:
                 count = len(res["missing_place_ids"])
                 registers = sum(f["rule_id"] == "register_missing_place" for f in res["info"])
-                hint = f" Check {registers} against registers." if registers else ""
+                hint = f" {registers} cite{'s' if registers == 1 else ''} a parish or civil register." if registers else ""
                 print(f"  {count} event{'s' if count != 1 else ''} without a place "
                       f"(marriage, baptism or burial).{hint} Use check --json for IDs.")
             for r in (fixed or {}).get("removed", []):

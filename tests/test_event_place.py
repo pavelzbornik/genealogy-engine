@@ -29,6 +29,8 @@ def root(tmp_path):
         "family": {"title": "Family notes", "portal": "family"},
         "parish": {"title": "Oldtown", "kind": "parish_register", "portal": "iiif"},
         "civil": {"title": "Oldtown", "kind": "civil_registry", "portal": "iiif"},
+        "stone": {"title": "Inscription", "kind": "gravestone", "portal": "iiif"},
+        "tree": {"title": "Tree", "kind": "external_tree", "portal": "iiif"},
         "vol_lhota_1": {"title": "Lhota", "portal": "digi"},
     })
     return store.root
@@ -62,10 +64,12 @@ def test_year_or_place_on_apply_and_update(root, kind):
 @pytest.mark.parametrize("kind", KINDS)
 def test_batch_requires_year_or_place(root, kind):
     invalid = {"op": "record apply", "bundle": _bundle(kind, None)}
-    assert not run_manifest(root, {"steps": [invalid]})["ok"]
+    result = run_manifest(root, {"steps": [invalid]})
+    assert not result["ok"] and "missing_place_id" in result["steps"][0]["error"]
     apply = {"op": "record apply", "bundle": _bundle(kind, {"iso": "1820"})}
     edit = {"op": "event update", "event_id": "ev_" + kind, "entry": {"date": None}}
-    assert not run_manifest(root, {"steps": [apply, edit]})["ok"]
+    result = run_manifest(root, {"steps": [apply, edit]})
+    assert not result["ok"] and "requires a place" in result["steps"][1]["error"]
     edit["entry"] = {"date": "1821", "place_id": None}
     assert run_manifest(root, {"steps": [apply, edit]})["ok"]
 
@@ -84,13 +88,39 @@ def test_check_summarizes_missing_places_and_identifies_registers(root, capsys):
     assert main(["--root", root, "check"]) == 0
     out = capsys.readouterr().out
     assert out.count("without a place") == 1 and "3 events without a place" in out
-    assert "Check 3 against registers" in out
+    assert "3 cite a parish or civil register." in out
     assert "ev_" not in out
     assert main(["--root", root, "check", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["missing_place_ids"] == ["ev_baptism", "ev_burial", "ev_marriage"]
     assert [f["entity_ids"] for f in report["info"] if f["rule_id"] == "register_missing_place"] == [
         ["ev_baptism"], ["ev_burial"], ["ev_marriage"]]
+
+
+@pytest.mark.parametrize("volume,act", [("stone", "burial"), ("tree", "burial"), ("parish", "marriage")])
+def test_missing_place_only_flags_a_direct_register_entry(root, capsys, volume, act):
+    bundle = _bundle("burial", volume=volume)
+    bundle["record"]["kind"] = act
+    apply_record_bundle(root, bundle)
+    assert main(["--root", root, "check", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["missing_place_ids"] == ["ev_burial"]
+    assert not any(f["rule_id"] == "register_missing_place" for f in report["info"])
+
+
+@pytest.mark.parametrize("fields,expected", [
+    ({"precision": "approx"}, "ABT 1820"),
+    ({"precision": "before"}, "BEF 1820"),
+    ({"precision": "range", "year_end": 1830}, "BET 1820 AND 1830"),
+    ({"year_end": 1830}, "BET 1820 AND 1830"),
+    ({"precision": "month", "month": 3}, "MAR 1820"),
+    ({"precision": "exact", "month": 3, "day": 7}, "7 MAR 1820"),
+])
+def test_gedcom_preserves_date_without_iso(root, fields, expected):
+    apply_record_bundle(root, _bundle("baptism", {"year": 1820, **fields}))
+    with closing(connect_db(default_db_path(root))) as con:
+        ged = export_gedcom(con, only_main_component=False, privacy="full")
+    assert f"1 CHR\n2 DATE {expected}\n" in ged
 
 
 def test_family_source_and_year_only_exports(root, capsys):

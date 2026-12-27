@@ -309,7 +309,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     try:
         ev_rows = con.execute("""
-            SELECT e.id, e.kind, e.date_iso, e.year, e.precision, e.orig_date, e.place_id, e.address_id,
+            SELECT e.id, e.kind, e.date_iso, e.year, e.month, e.day, e.year_end,
+                   e.precision, e.orig_date, e.place_id, e.address_id,
                    e.organization_id, e.organization_role, e.occupation, e.detail,
                    ep.person_id, ep.role
             FROM events e
@@ -318,7 +319,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         """).fetchall()
     except sqlite3.OperationalError:
         ev_rows = con.execute("""
-            SELECT e.id, e.kind, e.date_iso, e.year, e.precision, e.orig_date, e.place_id, e.address_id,
+            SELECT e.id, e.kind, e.date_iso, e.year, e.month, e.day, e.year_end,
+                   e.precision, e.orig_date, e.place_id, e.address_id,
                    NULL AS organization_id, NULL AS organization_role, NULL AS occupation, e.detail,
                    ep.person_id, ep.role
             FROM events e
@@ -464,8 +466,16 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     def event_lines(level, ev):
         result = []
-        iso = ev.get('date_iso') or str(ev.get('year') or '')
+        iso = ev.get('date_iso')
+        if not iso and ev.get('year'):
+            iso = str(ev['year'])
+            if ev.get('month'):
+                iso += f"-{ev['month']}"
+                if ev.get('day'):
+                    iso += f"-{ev['day']}"
         date = _ged_date(iso, ev.get('precision', 'exact'), ev.get('orig_date', ''))
+        if not ev.get('date_iso') and (ev.get('precision') == 'range' or ev.get('year_end')):
+            date = f"BET {date} AND {ev['year_end']}" if date and ev.get('year_end') else ''
         if date:
             result.extend(_ged_lines(level, 'DATE', date))
         place = places.get(ev.get('place_id') or '', '')
