@@ -5,7 +5,7 @@ Implements:
   `living_policy.gedcom_redact_living` is True, living persons appear only as
   locale-labeled masked entries with opaque xrefs and family links, with no
   name, sex, dates, notes, sources, media, or custom tags; `private` also masks
-  people deceased within 30 years; `full` exports all data unmasked).
+  people deceased within 30 years; all profiles respect explicit restrictions).
 - Source citations with PAGE (volume + scan) and QUAY (3=doc, 2=prob, 1=fam, 0=mh).
 - _FSFTID tag for FamilySearch IDs.
 - ASSO tags with RELA Godparent / RELA Witness for event participants.
@@ -136,7 +136,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         persons = [p for p in persons if p['id'] in selected]
     pid_set: Set[str] = {p["id"] for p in persons}
 
-    from .restricted import restricted_ids
+    from .restricted import event_marks, restricted_ids
     restricted = restricted_ids(con)
     living_label, protected_label = _masked_labels(proj.get("locale"))
     recent_burials = {r[0] for r in con.execute("""
@@ -178,9 +178,13 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         if len(pid) >= 5 and not re.fullmatch(r'I?\d+', pid)
     ]
 
+    dated_marks = set()
+    if restricted:
+        dated_marks = {p["id"] for p in persons
+                       if re.search(r"\d{4}", p["id"]) and event_marks(p["extra_json"])}
+
     def _needs_opaque_xref(pid: str) -> bool:
-        return (hidden(pid) or any(hid in pid for hid in named_hidden_ids)
-                or bool(restricted and re.search(r"\d{4}", pid)))
+        return hidden(pid) or pid in dated_marks or any(hid in pid for hid in named_hidden_ids)
 
     xref_p: Dict[str, str] = {}
     used_xrefs: Set[str] = set()

@@ -676,3 +676,23 @@ def test_gedcom_exports_respect_individual_and_event_restrictions(tmp_path):
             assert "Hedda /Pirelle/" in text and "1980" in text
     finally:
         con.close()
+
+
+def test_full_gedcom_keeps_unmarked_xrefs_when_another_person_hides_a_year(tmp_path):
+    from engine.core.export_gedcom import export_gedcom
+
+    ws, _ = _import(tmp_path)
+    con = connect_db(default_db_path(str(ws)))
+    try:
+        con.execute("UPDATE persons SET privacy='default', extra_json='{}'")
+        for pid in ("I4567", "brook_jon_1947", "reed_alice_1932"):
+            con.execute("INSERT INTO persons(id,full_name,source_file) VALUES (?, 'Example', 'sample')", (pid,))
+            con.execute("INSERT INTO person_computed(person_id,in_main_component) VALUES (?,1)", (pid,))
+        unmarked = export_gedcom(con, privacy="full")
+        con.execute("UPDATE persons SET extra_json=? WHERE id='brook_jon_1947'", (json.dumps({"restricted_events": ["birth"]}),))
+        marked = export_gedcom(con, privacy="full")
+        for xref in ("@I4567@", "@Ireed_alice_1932@"):
+            assert xref in unmarked and xref in marked
+        assert "@Ibrook_jon_1947@" in unmarked and "1947" not in marked
+    finally:
+        con.close()

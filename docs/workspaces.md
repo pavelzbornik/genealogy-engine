@@ -56,6 +56,8 @@ The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts wha
 - `private` masks living people and anyone deceased within 30 years (`Chráněná osoba`, `Personne protégée`, or `Protected person`).
 - `full` (or `--no-redact`) turns off the living and recent-death rules for the owner's archive. All three profiles respect explicit restrictions on people and events.
 
+If anyone has a restriction, even a full GEDCOM export leaves out data. Back up the workspace's own data files to keep a complete copy.
+
 ## Living-person policy (`living_policy`)
 
 `project.json` controls how living people appear across the website, search, news, GEDCOM exports, and books under `living_policy`:
@@ -103,6 +105,8 @@ In a batch the step is `{"op": "person privacy", "person_id": "...", "privacy": 
 - The reason stands in the research log, which never shows that line on the site.
 
 `restricted_events` on a person, for example `["birth"]` from a GEDCOM import, hides only that kind of event with its date, place and record.
+
+If a person's ID contains a restricted year, the site gives the page a new address. The first build or server that needs one creates `.person-url-key` beside the database in the private work folder. Keep this file private and share it across server processes. Preserve it when moving the workspace so existing bookmarks keep working. For a read-only server, build once with write access first.
 
 ## Family branches
 
