@@ -380,17 +380,52 @@ test('a family with a hidden parent has the same address in a static build and a
   assert.equal(page.father.full_name, 'Private person');
   assert.equal(page.mother.full_name, 'Bea Moss');
   assert.deepEqual(page.children.map(c => c.full_name), ['Anna Quill']);
-  assert.ok(!JSON.stringify(page.father).includes(families[0]));
+  assert.match(page.father.id, /^private-[0-9a-f]{12}$/);
+  assert.equal(page.father.profile_url, undefined);
+  assert.ok(!families[0].includes(page.father.id));
+  assert.ok(!families[0].includes('zork'));
   assert.ok(!JSON.stringify(lib.familyTreeGraph.buildFullFamilyGraph(file)).includes(families[0]));
   assert.equal(getFamilyPage('zork-quill-a-bea', file), null);
   assert.equal(getFamilyPage('zork-a-bea', file), null);
   assert.equal(getFamilyPage(page.father.id + '-a-bea', file), null);
+  assert.equal(getFamilyPage('bea-a-' + page.father.id, file), null);
+  assert.equal(getFamilyPage(page.father.id + '-rodina', file), null);
+  assert.equal(getFamilyPage('@I77@-a-bea', file), null);
   change("UPDATE persons SET privacy='default', slug='zork-quill-1947', extra_json='{\"restricted_events\":[\"birth\"]}' WHERE id='zork'");
   assert.deepEqual(built(), listStaticFamilyIds(file));
   assert.ok(built().includes('zork-a-bea'));
   assert.equal(getFamilyPage(families[0], file), null);
   change("UPDATE persons SET slug='zork-quill', extra_json='{}' WHERE id='zork'");
   assert.deepEqual(built(), original);
+});
+
+test('a childless couple keeps the visible partner on the right side when the first partner is hidden', t => {
+  const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='I2'; " +
+    "INSERT INTO relationships(id,kind,from_person_id,to_person_id,status) VALUES ('pair','couple','I2','I3','accepted')");
+  const address = lib.views.listStaticFamilyIds(file).find(id => id.startsWith('family-'));
+  const page = lib.views.getFamilyPage(address, file);
+  assert.equal(page.father.full_name, 'Carl Quill');
+  assert.equal(page.mother.full_name, 'Private person');
+});
+
+const unknownFamily = 'family-' + '0'.repeat(24);
+
+test('a made-up family address does not scan an unmarked tree or rescan an empty result', t => {
+  const plain = makeDb(t, null);
+  const hidden = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='zork'; DELETE FROM relationships");
+  const prepare = t.mock.method(DatabaseSync.prototype, 'prepare');
+  const scans = () => prepare.mock.calls.filter(c => /SELECT from_person_id AS a, to_person_id AS b/.test(c.arguments[0])).length;
+  assert.equal(lib.views.getFamilyPage(unknownFamily, plain), null);
+  assert.equal(scans(), 0);
+  assert.equal(lib.views.getFamilyPage(unknownFamily, hidden), null);
+  assert.equal(lib.views.getFamilyPage(unknownFamily, hidden), null);
+  assert.equal(scans(), 1);
+});
+
+test('a damaged key stops a hidden family lookup', t => {
+  const file = makeDb(t, familySetup + "UPDATE persons SET privacy='restricted' WHERE id='zork'");
+  fs.writeFileSync(path.join(path.dirname(file), '.person-url-key'), '', { mode: 0o600 });
+  assert.throws(() => lib.views.getFamilyPage(unknownFamily, file), /address key/i);
 });
 
 test('a family of hidden parents stays only for a public child', t => {
@@ -421,6 +456,7 @@ test('a missing key on a read-only site blocks hidden family addresses and leave
   fs.chmodSync(path.dirname(file), 0o500);
   try {
     assert.throws(() => lib.views.listStaticFamilyIds(file), /build once with write access/i);
+    assert.throws(() => lib.views.getFamilyPage(unknownFamily, file), /build once with write access/i);
     assert.equal(lib.views.getFamilyPage('zork-quill-a-bea', file), null);
     assert.equal(getPersonProfile('bea', file).person.full_name, 'Bea Moss');
   } finally { fs.chmodSync(path.dirname(file), 0o700); }

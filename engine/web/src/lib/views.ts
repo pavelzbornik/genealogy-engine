@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { publicResearchFields, resolveDbPath, withDb, getProjectConfig, PUBLIC_LOG_KINDS, foldAscii, mediaFile, resolveMediaRoot, recordMediaFlags, vitalRegisterDocIds, isRecordHiddenBySensitiveOrg, isOrganizationSlugHidden, organizationPrefix, sanitizeRecordUrl, formatRecordTitleAndSummary } from './db.ts';
 import { YEAR_COLUMNS, personYears } from './yearText.ts';
-import { familyAddress, isRestrictedId } from './restricted.ts';
+import { familyAddress, hasHiddenPeople, isRestrictedId } from './restricted.ts';
 import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
@@ -1120,6 +1120,7 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
 
     const opaque = /^family-[0-9a-f]{24}$/.test(familyId);
     if (opaque) {
+      if (!hasHiddenPeople(db)) return null;
       const pair = familyRoutes(db, dbPath).get(familyId);
       if (!pair) return null;
       if (pair.f) father = fetchPerson(pair.f, true);
@@ -1493,7 +1494,9 @@ function familyRoutes(db: DatabaseSync, dbPath?: string) {
     const pa = slugById.get(String(c.a));
     const pb = slugById.get(String(c.b));
     if (!pa || !pb) continue;
-    add(pa.sex === 'F' && pb.sex !== 'F' ? { f: c.b, m: c.a } : { f: c.a, m: c.b });
+    // A hidden partner has no sex in this copy. Place the visible partner by their own sex.
+    const swap = isRestrictedId(c.a) ? pb.sex === 'M' : pa.sex === 'F' && pb.sex !== 'F';
+    add(swap ? { f: c.b, m: c.a } : { f: c.a, m: c.b });
   }
 
   const parentGroups = new Map<string, Parents>();
@@ -1511,7 +1514,7 @@ function familyRoutes(db: DatabaseSync, dbPath?: string) {
   }
   for (const [child, pair] of parentGroups) add(pair, child);
   // Each filtered connection holds a single immutable snapshot. Keep its aliases only for its lifetime.
-  if (address) families.set(db, seen);
+  families.set(db, seen);
   return seen;
 }
 

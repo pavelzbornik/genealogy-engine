@@ -60,6 +60,11 @@ function addressKey(source: string): Buffer {
   return fs.readFileSync(file);
 }
 
+export function hasHiddenPeople(db: DatabaseSync): boolean {
+  return !!db.prepare("SELECT 1 FROM sqlite_temp_master WHERE name = 'hidden_person'").get()
+    && !!db.prepare('SELECT 1 FROM temp.hidden_person LIMIT 1').get();
+}
+
 /** A family can have a public page even when a parent has no page. Only the family gets a stable address. */
 export function familyAddress(db: DatabaseSync, source: string) {
   const key = createHmac('sha256', addressKey(source)).update('family:').digest();
