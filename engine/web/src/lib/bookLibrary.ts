@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import { resolveDbPath, resolveMediaRoot, withDb } from './db.ts';
+import { resolveDbPath, resolveMediaRoot, withUnfilteredDb } from './db.ts';
 
 export function printOnly(prerendered: boolean, authMode?: string, enabled = process.env.GENEALOGY_STATIC_BOOKS) {
   return prerendered && !(authMode === 'netlify-invites' && enabled === '1');
@@ -44,11 +44,10 @@ function wellFormed(guard: any): guard is Guard {
 }
 
 function restrictedKinds(extra: unknown): string[] {
-  try {
-    return JSON.parse(String(extra || '{}')).restricted_events ?? [];
-  } catch {
-    return [];
-  }
+  if (!String(extra).includes('restricted_events')) return [];
+  const kinds = JSON.parse(String(extra)).restricted_events ?? [];
+  if (!strings(kinds) || kinds.some((kind: string) => !kind.trim())) throw new Error('Unreadable event restriction');
+  return kinds;
 }
 
 const RESTRICTED = "coalesce(nullif(p.privacy, ''), 'default') <> 'default'";
@@ -194,23 +193,13 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
   });
 }
 
-/** All queries of `allowed` see the same state of the database, even when a sync commits meanwhile. */
-function allowedNow(db: DatabaseSync, guard: unknown, root: string) {
-  db.exec('BEGIN');
-  try {
-    return allowed(db, guard, root);
-  } finally {
-    db.exec('ROLLBACK');
-  }
-}
-
 function load(dbPath: string, root: string) {
   const path = join(dirname(dbPath), 'books', 'catalog.json');
   if (!existsSync(path)) return;
   try {
     const data = JSON.parse(readFileSync(path, 'utf8'));
     if (!/^[a-f0-9]{32}$/.test(data.id)) return;
-    if (!withDb(db => allowedNow(db, data.guard, root), dbPath)) return;
+    if (!withUnfilteredDb(db => allowed(db, data.guard, root), dbPath)) return;
     return data;
   } catch (error) {
     // A damaged catalog or guard hides the books and leaves the rest of the site alone.

@@ -572,6 +572,7 @@ export const en: Dictionary = {
     otherParentUnknown: 'other parent unknown',
     birth: 'Birth',
     death: 'Death',
+    privatePerson: 'Private person',
     livingPerson: 'Living person',
     rootSubtitle: 'Root person of this tree',
     commonAncestor: 'Common ancestor:',

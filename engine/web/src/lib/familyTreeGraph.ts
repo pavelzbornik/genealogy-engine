@@ -2,6 +2,7 @@
  * Builds the interactive Velká rodina graph JSON directly from engine.sqlite
  * (matching the exact schema consumed by legacy web/src/pages/velka-rodina.astro & vrTree.ts).
  */
+import { isRestrictedId } from './restricted.ts';
 import { withDb, getProjectConfig } from './db.ts';
 import { formatIsoDate, getDictionary, type Locale } from '../i18n/index.ts';
 import { MARRIAGE_ROLES, sqlRoleList } from './roles.ts';
@@ -292,7 +293,7 @@ export function buildFullFamilyGraph(dbPath?: string) {
         male,
         by,
         k: isDirect ? k : null,
-        slug: isDirect ? slug || id : null,
+        slug: isDirect && !isRestrictedId(id) ? slug || id : null,
         page: !isDirect && slug ? slug : null,
         st,
         pageDoc: !isDirect && docPersonIds.has(id),

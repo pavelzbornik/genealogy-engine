@@ -15,8 +15,9 @@ from statistics import median
 from typing import AbstractSet, Any, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .calendars import fold_ascii
-from .publication_privacy import is_restricted, restricted_events
 from .year_text import written_year
+from .publication_privacy import is_restricted
+from .restricted import event_marks
 
 GENERATION = 30         # years between a parent and a child, for estimated years only
 UNLINKED_MIN = 15       # an unlinked family from this size gets its own tree and page
@@ -489,8 +490,8 @@ def _auto_name(person: Person, hidden: AbstractSet[str]) -> str:
 
 def _hidden_events(extra: Optional[str]) -> FrozenSet[str]:
     """The restricted events; a baptism dates the birth and a burial the death, so these go with them."""
-    kinds = restricted_events({"extra_json": extra})
-    return kinds | ({"birth"} if "baptism" in kinds else set()) | ({"death"} if "burial" in kinds else set())
+    kinds = event_marks(extra) if extra and "restricted_events" in extra else frozenset()
+    return frozenset(("birth", "death")) if kinds is None else kinds  # an unreadable mark hides both
 
 
 def load_inputs(con: sqlite3.Connection) -> Inputs:

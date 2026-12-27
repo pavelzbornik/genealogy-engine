@@ -3,6 +3,7 @@
  * ported directly from legacy tools/fan_chart.py and fed live from engine.sqlite.
  * Works identically for Czech and French family repositories via ProjectConfig.
  */
+import { isRestrictedId } from './restricted.ts';
 import { withDb, getProjectConfig } from './db.ts';
 import { getDictionary, tpl } from '../i18n/index.ts';
 import { YEAR_COLUMNS, leftOutNote, personYears, signLegend } from './yearText.ts';
@@ -211,7 +212,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
       const yrs = personYears(r, cfg.locale, extra.years_text);
       const shortYears = personYears(r, cfg.locale, extra.years_text, true);
       const token = r.slug ? String(r.slug) : String(r.id);
-      const href = `${ancPrefix}${token}/`;
+      const href = isRestrictedId(r.id) ? '' : `${ancPrefix}${token}/`;
 
       // A parent mark only counts while no accepted relationship gives that parent (audit flags the clash).
       let unnamed: FanPerson['unnamed'];

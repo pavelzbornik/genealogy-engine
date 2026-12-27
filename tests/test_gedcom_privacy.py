@@ -163,6 +163,13 @@ def test_import_keeps_individual_restrictions_apart_from_living(tmp_path):
         con.close()
 
 
+def test_the_page_name_of_an_import_holds_no_restricted_birth_year(tmp_path):
+    ws, _ = _import(tmp_path)
+    slugs = {pid: p["slug"] for pid, p in _persons(ws).items()}
+    assert slugs["I5"] == "hedda-pirelle"      # her birth in 1904 is confidential
+    assert slugs["I6"] == "anton-selvane-1902"
+
+
 def test_import_reports_restrictions_without_disclosing_hidden_facts(tmp_path):
     ws, res = _import(tmp_path)
     warnings = res["privacy_warnings"]
@@ -654,3 +661,18 @@ def test_privacy_warnings_read_naturally_for_one_and_many(tmp_path):
     assert "Withheld 2 people whose records carry a privacy restriction." in many["privacy_warnings"]
     for warning in one["privacy_warnings"] + many["privacy_warnings"]:
         assert "(s)" not in warning
+
+
+def test_gedcom_exports_respect_individual_and_event_restrictions(tmp_path):
+    from engine.core.export_gedcom import export_gedcom
+
+    ws, _ = _import(tmp_path)
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        for profile in ("web", "private", "full"):
+            text = export_gedcom(con, privacy=profile)
+            assert "Varnow" not in text and "Harrowgate" not in text
+            assert "Coldwater" not in text and "1904" not in text
+            assert "Hedda /Pirelle/" in text and "1980" in text
+    finally:
+        con.close()

@@ -60,6 +60,7 @@ def holds(root, db):
     "UPDATE person_computed SET is_living=1 WHERE person_id='I8'",
     "UPDATE persons SET privacy='private' WHERE id='I8'",
     "UPDATE persons SET extra_json='{\"restricted_events\": [\"birth\"]}' WHERE id='I8'",
+    "UPDATE persons SET extra_json='{\"restricted_events\": broken' WHERE id='I8'",
     "DELETE FROM persons WHERE id='I8'",
     "DELETE FROM persons WHERE id='I8'; INSERT INTO person_legacy_ids VALUES ('I8', 'I2', 'p')",
     "DELETE FROM person_computed WHERE person_id='I8'",

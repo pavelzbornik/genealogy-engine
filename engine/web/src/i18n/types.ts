@@ -498,6 +498,7 @@ export interface Dictionary {
     otherParentUnknown: string;
     birth: string;
     death: string;
+    privatePerson: string;
     livingPerson: string;
     rootSubtitle: string;
     commonAncestor: string;
