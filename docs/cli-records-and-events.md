@@ -154,9 +154,11 @@ The record then holds the time, the user and the reason of the undo, and a secon
 
 ### Checking old merge records
 
-Run `merge compact` in a temporary copy with full Git history. The default dry run reports the number of records it can prove, the number it skipped, a reason for each skip and the change in bytes. Check those figures with the owner before running `merge compact --apply`. The latter replaces only proven records, one at a time. Running it again leaves converted records alone. It never rewrites Git history.
+Get the owner's approval before a dry run on real data. Run `merge compact` in a temporary copy with full Git history. The default dry run reports how many records passed the checks, how many it skipped, the stage where each skip occurred and the change in bytes. Check those figures with the owner before running `merge compact --apply`. The latter replaces only records that passed, one at a time. Running it again leaves converted records alone. It never rewrites Git history.
 
-The converter finds the commit that added each record. It replays the merge on the saved files in a temporary directory, compares the affected entries with the commit and checks that undo restores the saved JSON, including list order. It retains the original actor, time and reason. A later edit to an unrelated entry stays outside the undo record. The old snapshots cannot establish which earlier consistency problems the merge resolved, so undo gets no exemptions. Check the current data with `merge undo <merge_id> --dry-run` before undoing a converted merge.
+The converter finds the commit that added each record. It replays the merge on the saved files in a temporary directory and checks that undoing the replay restores the saved JSON, including list order. It then checks the entries the replay changed against the commit. After undoing those changes in memory on the committed files, it counts entries that still differ from the saved files. The report gives `unexplained_entries` per record and in total. The converter skips the record if any such entry mentions either merged ID. Other differences stay outside the undo record. Review them before applying the conversion because the check cannot tell what caused them.
+
+The converter retains the original actor, time and reason. `merge list` marks converted records with `"converted": true`. The old snapshots cannot establish which earlier consistency problems the merge resolved, so undo gets no exemptions. Check the current data with `merge undo <merge_id> --dry-run` before undoing a converted merge.
 
 ### Stated ages and age backfill
 

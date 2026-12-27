@@ -5,11 +5,11 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
-from tempfile import TemporaryDirectory
 
-from . import merge_records
+from . import merge_records, write_checks
 from .merge import _write, merge_person, rename_person
 from .place_merge import merge_address, merge_place
+from .scratch import CHECK_PREFIX, scratch_dir
 from .storage import read_json, workspace_lock, write_json_atomic
 
 
@@ -49,23 +49,22 @@ def _replay(temp, record, kind):
     return read_json(temp / "data/merges" / (result["merge_id"] + ".json"))
 
 
-def _prove(root, path, raw, record):
+def _prove(root, path, raw, record, row):
     name = path.relative_to(root).as_posix()
     if not re.fullmatch(r"[\w-]+", path.stem):
         raise ValueError("Unsafe record path")
-    if _git(root, "rev-parse", "--is-shallow-repository").strip() != b"false":
-        raise ValueError("Incomplete Git history")
-    commits = _git(root, "log", "--diff-filter=A", "--format=%H", "--", name).decode().splitlines()
+    commits = _git(root, "log", "--diff-filter=A", "--format=%H %P", "--", name).decode().splitlines()
     if len(commits) != 1:
         raise ValueError("No unique adding commit")
-    commit, = commits
+    commit, *parents = commits[0].split()
     if _git(root, "show", f"{commit}:{name}").replace(b"\r\n", b"\n") != raw.replace(b"\r\n", b"\n"):
         raise ValueError("Record changed since its adding commit")
     before = record["before"]
     if not before or sorted(before) != sorted(record["files"]) or {"undone", "changes", "resolved"} & record.keys():
         raise ValueError("Incomplete or retired record")
     kind = record.get("kind", "person")
-    with TemporaryDirectory(prefix="merge-replay-") as directory:
+    row["reason"] = "Replay failed"
+    with scratch_dir(CHECK_PREFIX) as directory:
         temp = Path(directory)
         for rel, data in before.items():
             if rel != "project.json" and not re.fullmatch(r"data/(?!merges/)(?:[\w-]+/)*[\w.-]+\.jsonl?", rel):
@@ -76,19 +75,31 @@ def _prove(root, path, raw, record):
         if kind == "address" and "data/places.json" not in before:
             # Address validation needs the registry even though the merge left it alone.
             (temp / "data/places.json").write_bytes(_git(root, "show", f"{commit}:data/places.json"))
-        replay = _replay(temp, record, kind)
+        # Check the result against Git below. Today's reasoner only sees part of the old workspace.
+        with write_checks.deferred_check_changes():
+            replay = _replay(temp, record, kind)
+        row["reason"] = "Commit or undo disagrees with replay"
         if set(replay["changes"]) != set(before):
             raise ValueError("Replay changed a different set of files")
+        related = False
         for rel, change in replay["changes"].items():
+            if before[rel] == {} and parents and not _git(root, "ls-tree", parents[0], "--", rel):
+                change["created"] = True
             written = _read((temp / rel).read_bytes(), rel)
             restored, conflicts = merge_records.revert_changes(written, change)
             if conflicts or merge_records._key(restored) != merge_records._key(before[rel]):
                 raise ValueError("Undo did not reproduce the snapshot")
-            # Check only the entries the merger wrote. The commit can also contain unrelated edits.
             committed = _read(_git(root, "show", f"{commit}:{rel}"), rel)
-            _, conflicts = merge_records.revert_changes(committed, change)
+            reverted, conflicts = merge_records.revert_changes(committed, change)
             if conflicts or not change["entries"]:
                 raise ValueError("Commit disagrees with replay")
+            # The commit can contain other edits, including work an older merger did differently.
+            extra = merge_records.entry_changes(before[rel], reverted)["entries"]
+            row["unexplained_entries"] += len(extra)
+            for entry in extra:
+                data = merge_records._key([entry.get(key) for key in ("id", "old", "new")])
+                if record["keep_id"] in data or record["drop_id"] in data:
+                    related = True
             if change["type"] == "list":
                 # Undo can reinsert a deleted row without an ID even if the commit still has it.
                 actual = Counter(map(merge_records._key, committed))
@@ -98,10 +109,13 @@ def _prove(root, path, raw, record):
                         key = merge_records._key(entry["old"])
                         if actual[key] != expected[key]:
                             raise ValueError("Commit disagrees with removed or replaced row")
+        if related:
+            row["reason"] = "Unexplained entries mention a merged ID"
+            raise ValueError(row["reason"])
     # Partial snapshots cannot prove which consistency findings the original merge resolved.
     # Give undo no exemptions. Preserve the original timestamp, actor and other audit fields.
     compact = {key: value for key, value in record.items() if key != "before"}
-    compact.update(version=merge_records.VERSION, kind=kind, changes=replay["changes"],
+    compact.update(version=merge_records.VERSION, kind=kind, converted=True, changes=replay["changes"],
                    resolved={"findings": [], "problems": []})
     return compact, commit
 
@@ -110,8 +124,13 @@ def compact_merges(root, apply=False):
     root = Path(root).resolve()
     records = []
     report = dict(dry_run=not apply, proven=0, converted=0, skipped=0, current=0, bytes_saved=0, records=records)
+    try:
+        full_history = _git(root, "rev-parse", "--is-shallow-repository").strip() == b"false"
+    except ValueError:
+        full_history = False
     for path in sorted((root / "data/merges").glob("*.json")):
-        row = {"merge_id": path.stem}
+        # Only fixed stage labels may reach the report. Exceptions can contain names, IDs and paths.
+        row = {"merge_id": path.stem, "unexplained_entries": 0, "reason": "Unreadable or unknown record"}
         records.append(row)
         try:
             if path.resolve() != path:
@@ -123,8 +142,14 @@ def compact_merges(root, apply=False):
                     raise ValueError("Unknown record version")
                 report["current"] += 1
                 row.update(state="current")
+                del row["reason"]
                 continue
-            compact, commit = _prove(root, path, raw, record)
+            if not full_history:
+                row["reason"] = "Incomplete Git history"
+                raise ValueError(row["reason"])
+            row["reason"] = "Cannot verify the original record"
+            compact, commit = _prove(root, path, raw, record, row)
+            row["reason"] = "Cannot write compact record"
             size = len((json.dumps(compact, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode())
             if apply:
                 with workspace_lock(str(root)):
@@ -135,7 +160,9 @@ def compact_merges(root, apply=False):
             report["proven"] += 1
             report["bytes_saved"] += len(raw) - size
             row.update(state="converted" if apply else "proven", commit=commit, old_bytes=len(raw), new_bytes=size)
-        except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, sqlite3.Error) as exc:
+            del row["reason"]
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, sqlite3.Error, RecursionError):
             report["skipped"] += 1
-            row.update(state="skipped", reason=str(exc))
+            row.update(state="skipped")
+    report["unexplained_entries"] = sum(row["unexplained_entries"] for row in records)
     return report

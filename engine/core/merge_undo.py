@@ -28,6 +28,7 @@ def list_merges(root, entity_id=None):
             continue
         rows.append({'merge_id': os.path.basename(path)[:-len('.json')],
                      'kind': record.get('kind', 'person'), **({'renamed': True} if record.get('renamed') else {}),
+                     **({'converted': True} if record.get('converted') else {}),
                      **{key: record.get(key) for key in ('keep_id', 'drop_id', 'timestamp', 'reason')},
                      'state': _state(record)})
     return sorted(rows, key=lambda row: (row['timestamp'] or '', row['merge_id']))
@@ -75,14 +76,21 @@ def undo_merge(root, merge_id, reason='', dry_run=False, db_path=None, allow_sof
             if uses:
                 raise ValueError(f'{keep} is still used, nothing was undone: ' + ', '.join(uses))
         resolved = record['resolved']
+        note = (' This converted record has no exemptions for earlier consistency problems.'
+                if record.get('converted') else '')
         problems = data_problems(store, after) - data_problems(store, files) - set(resolved['problems'])
         if problems:
             raise ValueError('The undo would leave the data inconsistent, nothing was undone: '
-                             + '; '.join(sorted(problems)))
+                             + '; '.join(sorted(problems)) + note)
         checked = {path: data for path, data in reverted.items()
                    if _kind_for_rel(os.path.relpath(path, root)) != 'story'}
-        check_changes(root, checked, write_file=_write, db_path=db_path, allow_soft=allow_soft,
-                      known=resolved['findings'])
+        try:
+            check_changes(root, checked, write_file=_write, db_path=db_path, allow_soft=allow_soft,
+                          known=resolved['findings'])
+        except ValueError as exc:
+            if note:
+                raise ValueError(str(exc) + note) from exc
+            raise
         result = {'merge_id': merge_id, 'kind': kind, 'keep_id': keep, 'drop_id': drop, 'reason': reason,
                   'files': sorted(record['changes'])}
         if dry_run:
