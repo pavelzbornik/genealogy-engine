@@ -183,6 +183,8 @@ def _build_library(root: Path, source: Path, stage: Path) -> List[str]:
     """Build the private site and a fresh catalog from one isolated database."""
     from .db import sync_db
 
+    if stage.parent.resolve() == Path(folder(root, "work")).resolve():
+        raise DeployError("The web project and ontology need an isolated staging directory.")
     project = read_json(root / "project.json", {})
     if not invites.load(root):
         raise DeployError("Add an invite before building the private site.")

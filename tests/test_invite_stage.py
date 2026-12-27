@@ -46,18 +46,43 @@ def test_staged_site_loads_its_year_words_and_glossary(staged):
     assert result.returncode == 0, result.stderr
 
 
-def test_relative_imports_stay_in_the_staged_files(staged):
+def check_imports(staged):
     imports = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|(?:require|new URL)\(\s*)['"`](\.\.?/[^'"`]+)['"`]""")
     for file in staged.rglob("*"):
-        if file.suffix not in (".astro", ".ts", ".js", ".mjs") or ".test." in file.name:
+        if file.suffix not in (".astro", ".ts", ".js", ".mjs", ".jsx", ".tsx", ".cjs", ".mts") or ".test." in file.name:
             continue
-        for name in imports.findall(file.read_text(encoding="utf-8")):
+        text = file.read_text(encoding="utf-8")
+        if file.is_relative_to(staged / "src"):
+            # db.ts probes workspace locations only when no explicit database or media root was set.
+            if file == staged / "src/lib/db.ts":
+                text = re.sub(r"path\.resolve\(process\.cwd\(\), '[.][.]'[^)]*\)", "", text)
+            assert not re.search(r"""\b(?:join|resolve|readFileSync|readFile)\([^)]*['"`]\.\.(?:/|['"`])""", text), file
+        for name in imports.findall(text):
             target = (file.parent / name).resolve()
             # Pagefind generates its own modules beside the search script.
             if file.name == "pagefind-search.js" and name in {
                     "./pagefind.js.native.js", "./searchLetters.js", "./pages.js", "./spellings.js", "./words-${initial}.js"}:
                 continue
             assert target.is_relative_to(staged.parent) and target.is_file(), (file.name, name)
+
+
+def test_relative_imports_stay_in_the_staged_files(staged):
+    check_imports(staged)
+
+
+@pytest.mark.parametrize("suffix", [".tsx", ".jsx", ".cjs", ".mts", ".ts"])
+def test_new_dependencies_outside_the_stage_fail_the_check(staged, suffix):
+    source = "path.join(import.meta.dirname, '..', 'extra.json')" if suffix == ".ts" else "import '../../../outside.js'"
+    (staged / "src" / ("extra" + suffix)).write_text(source, encoding="utf-8")
+    with pytest.raises(AssertionError):
+        check_imports(staged)
+
+
+def test_the_ontology_cannot_be_written_into_the_shared_work_folder(tmp_path):
+    stage = tmp_path / "work" / "web"
+    stage.mkdir(parents=True)
+    with pytest.raises(deploy.DeployError, match="isolated"):
+        deploy._build_library(tmp_path, ROOT / "engine/web", stage)
 
 
 def test_staging_excludes_private_files_and_published_assets(staged):
