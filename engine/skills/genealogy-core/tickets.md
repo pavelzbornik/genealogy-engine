@@ -8,7 +8,7 @@ FamilySearch, the Arkothèque portals and SOA Třeboň require a granted ticket 
 |---|---|
 | `scripts_allowed` | engine tools may fetch it at the listed spacing (for some sources only certain pages) |
 | `browser_only` | read it in a browser under a ticket |
-| `consent_per_tool` | Matricula requires a yes per tool and a browser ticket (`archives-at`) |
+| `consent_per_tool` | Each tool needs its own yes. Matricula also requires a browser ticket (`archives-at`) |
 | `browser_needs_yes` | the user reads it in their own browser; an agent drives one only after the user's yes (`trawl.md`), and also under a ticket where the text says "with a ticket" (SOA Třeboň) |
 | `manual_only` | no scripts, no `trawl`, no automated browser: the user opens it and gives you the citation or a screenshot. `take` refuses with the reason |
 
