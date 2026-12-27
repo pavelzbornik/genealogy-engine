@@ -16,7 +16,8 @@ ADAPTERS = ROOT / "engine" / "adapters"
 CZ, COMMON = ADAPTERS / "cz", ADAPTERS / "common"
 SHARED = {p.stem for p in COMMON.glob("*.py")} - {"__init__"}
 # Adapters that import a common module inside a function: the call that reaches it.
-LAZY = {"kramerius7.py": "_fetch('https://example.org/')", "parishes.py": "save_parishes({})"}
+LAZY = {"death_sources.py": "_fetch('https://example.org/')", "kramerius7.py": "_fetch('https://example.org/')",
+        "parishes.py": "save_parishes({})"}
 
 # Stops at the first import of a common module and prints the file it resolves to, so no adapter reaches the network.
 PROBE = """

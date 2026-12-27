@@ -47,6 +47,9 @@ FROZEN_LIMITS = {
     "memoiredeshommes.defense.gouv.fr": (3.0, 3.0),
     "familysearch.org": (4.0, 4.0),
     "deces.matchid.io": (2.0, 2.0),
+    "evidencevh.mo.gov.cz": (5.0, 5.0),
+    "ceskehrbitovy.cz": (5.0, 5.0),
+    "pohrebniradce.cz": (10.0, 10.0),
     "matricula-online.eu": (10, 10),
 }
 
@@ -83,6 +86,8 @@ FROZEN_BANNED_PATTERNS = {
     "findagrave.com": r"(?!)",
     "matricula-online.eu": r"(?!)",
     "noela.findbuch.net": r"(?!)",
+    "ceskehrbitovy.cz": r"/(?!(?:admin|obce|village|nahledhm)(?:/|$))",
+    "tichavzpominka.cz": r"(?!)",
 }
 
 FROZEN_BAN_TEXT_PATTERNS = {

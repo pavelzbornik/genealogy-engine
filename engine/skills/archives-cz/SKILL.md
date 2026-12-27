@@ -21,7 +21,7 @@ description: "Czech archive research. Use for regional parish registers, civil r
 6. **Census, cemeteries, 20th-century victim archives & health checks:**
    - **West Bohemian censuses (1857–1921):** `portafontium.py census [village] [district]` and `portafontium.py houses <id>` (then `info`/`scan`/`link` on the numeric house id). Note 1857 sheets record birth year only.
    - **Slovak 1930–1940 census:** Browse Slovakiana (`slovakiana.sk`) census sheets by enumeration district (*sčítací obvod*) for post-1900 Slovak lines.
-   - **Browserless Central-European tools:** `cintoriny.py` (Slovak & selected Czech graves; `01.01.` dates are often year-only placeholders), `brno_encyklopedie.py` (Brno biographies/addresses/graves), `mauthausen.py` (Raum der Namen), `arolsen.py` (Arolsen Archives), and `holocaust.py` (holocaust.cz). `arolsen.py` and `holocaust.py` require interactive user terms consent (`consent` subcommand; agents never accept terms on the user's behalf).
+   - **Browserless Central-European tools:** `death_sources.py` (war dead, graves, death notices; `genealogy-core/graves-and-notices.md`), `cintoriny.py` (Slovak, some Czech graves; `01.01.` often means year only), `brno_encyklopedie.py` (Brno biographies/addresses/graves), `mauthausen.py` (Raum der Namen), `arolsen.py` (Arolsen Archives), and `holocaust.py` (holocaust.cz). The last two need the user's own terms consent (`consent` subcommand).
    - **Adapter health check:** Run `smoke_test.py` (`--list` to inspect) to verify live archive endpoints without downloading scans.
 
 [Telephone directories](../genealogy-places/directories.md#czechia) · [Surname counts and offline research](../genealogy-places/directories.md#czech-surname-counts-and-offline-research)

@@ -1,6 +1,6 @@
 # Recent deaths, death notices and graves
 
-Civil registers from recent decades are rarely online. In France, births stay closed for 75 years, and a recent death act has to be requested from the mairie. Three kinds of online source fill that gap for the 20th and 21st centuries. None of them is an act, so nothing read from them is `doc`.
+Civil registers from recent decades are rarely online. In France, births stay closed for 75 years, and a recent death act has to be requested from the mairie. Online death files, press notices and grave databases fill that gap for the 20th and 21st centuries. None of them is an act, so nothing read from them is `doc`.
 
 | Source | Registry name | Covers | How to read it |
 | --- | --- | --- | --- |
@@ -8,6 +8,10 @@ Civil registers from recent decades are rarely online. In France, births stay cl
 | Libra Memoria (French press notices) | `libramemoria` | Notices from recent years | The user's own browser only |
 | BillionGraves | `billiongraves` | Photographed gravestones, worldwide | The user's own browser only |
 | Find a Grave | `findagrave` | Memorials, some with photos | The user's own browser only |
+| Czech war graves (Ministry of Defence) | `cevh` | War dead buried or commemorated in Czechia, and Czech war dead abroad | `death_sources.py war-dead` |
+| České a moravské hřbitovy | `ceskehrbitovy` | About 150 mapped municipal cemeteries | `death_sources.py graves` and `grave` |
+| Pohřební rádce (Czech notices) | `pohrebniradce` | Notices from funeral services, mostly from autumn 2026 on | `death_sources.py notices` |
+| Tichá vzpomínka (Czech notices) | `tichavzpominka` | Notices since early 2026 | The user's own browser, or an agent's with the user's yes |
 
 The rules for each host live in `adapters/common/sources.py`; `brake` enforces them. The robots.txt files of Libra Memoria, BillionGraves and Find a Grave disallow AI agents by name (`Claude-User`, `ChatGPT-User` and others), so `trawl` and automated browsers stay off them too (`trawl.md`).
 
@@ -54,3 +58,21 @@ Treat a grave entry as a lead. The dates are a volunteer's transcription of the 
 - Log the grave with `research add`, quoting the grave URL, until an act or the user confirms who it is.
 - Once confirmed, record it in a volume for that site, kind `other`, confidence `prob`, with the grave URL in `url`. The photos belong to the people who took them, so do not download them or publish them with `record media`. A photo the family took goes in a family volume instead (SKILL.md, section 3).
 - Log each search with `log add entry.json --person <ID>:searched --outcome found|not_found|limited` (`limited` when only part was searched), with a `coverage` entry naming the site and `"access": "browser"` (`log add --help`).
+
+## Czech sources (`death_sources.py`)
+
+Checked in December 2026. Search in this order:
+
+1. **War dead** (`death_sources.py war-dead "Novák Josef"`): the best of these sources, with the birth date, birthplace, death date, place and cause for many people. The search looks for the text anywhere in the name, maiden names included, and names are stored in both orders, so search the surname alone when the full name finds nothing. A result has a permanent page.
+2. **Graves** (`graves "Nováková Anna"`, then `grave <id>`): the surname comes first. The site sends at most 15 names and doesn't say when it leaves some out. After the "may be missing" warning, search again with the given name before you log a miss. Check the [list of mapped cemeteries](https://www.ceskehrbitovy.cz/zmapovane-hrbitovy) too: a miss says nothing about a village that isn't on it. Some municipalities entered no dates, so read who else lies in the grave.
+3. **Recent notices** (`notices "Novák"`): a stem finds both the man's and the woman's surname. Most notices are from autumn 2026 on, with a few older remembrances. The site's rules let AI services read and quote pages with a link, and forbid copying a substantial part of the database. A notice's own page (`engine brake curl <url>`) carries its text: the age, often the maiden name ("rozená"), the relatives by role and sometimes by name, and the funeral. Check the image when the text looks cut.
+4. **Local newspapers and town newsletters** (`kramerius7.py search "Nováková" --from 1990`): the only one of these sources with notices from the decades before 2026. Some town newsletters print the names, ages and villages of the dead each month. For a page that isn't public, use the snippet and have the user read the page in the library.
+
+Other sites:
+
+- **Tichá vzpomínka** (`tichavzpominka`): its terms allow single records for personal use and forbid repeated automated download. `robots.txt` disallows the name search, and the site answered a script with 403. Ask the user to search there, or ask for a `browser` allowance (`trawl.md`).
+- **kdozemrel.cz** answers with a bot check. **smutecnioznameni.eu** is a web app that a script can't read. Leave both to the user's browser.
+- **Prague cemeteries** (`https://mapy.hrbitovy.cz/#/plugin/cemetery`): search in a browser, without accents. A grave opens at `https://mapy.hrbitovy.cz/basproxy/sph/mpo_sph/sphm.do?id_hrobu=<id>`. The register lists living tenants of graves with their birth dates, so an entry without a death date doesn't prove a death.
+- A funeral service's own site usually shows notices for a few weeks only. Many cemetery offices keep their register offline. A letter to one is a request (genealogy-requests).
+
+Record an accepted match in a volume for the site, kind `other`, confidence `prob`, with the result's address in `url` and the organisation that runs the site in the volume description. Accept it only when the birth date, or the age and the place, or named relatives agree with the tree. The rules above for relatives, living people, leads and the search log apply here too.
