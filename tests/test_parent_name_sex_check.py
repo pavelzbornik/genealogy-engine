@@ -175,3 +175,20 @@ def test_gertraud_as_mother_and_as_father(tmp_path: Path):
         ws = _setup_family(tmp_path, father_name=name, mother_name="Marie", subdir=f"de_swap{i}")
         hits = [f for f in run_reasoner(ws)["soft"] if f["rule_id"] == "parent_name_sex_mismatch"]
         assert [f["entity_ids"][0] for f in hits] == ["p_father"], name
+
+
+def test_english_womens_names_in_a_czech_family(tmp_path: Path):
+    for name in ("Kathryn", "Frances", "Mildred", "Ethel", "Gladys", "Dolores"):
+        ws = _setup_family(tmp_path, father_name=name, mother_name=name, subdir=name,
+                           adapters=["cz", "global"])
+        try:
+            hits = _name_sex_hits(run_reasoner(ws))
+            assert [f["entity_ids"] for f in hits] == [["p_father"]], name
+        finally:
+            ws.close()
+
+
+def test_english_womens_names_exclude_common_mens_names():
+    female = json.loads((ROOT / "engine/ontology/coverage/en.json").read_text(encoding="utf-8"))["given_name_sex"]["female"]
+    assert not set(female) & {"francis", "jan", "kim", "lee", "lynn", "marian", "pat", "robin", "toni"}
+    assert female == sorted(set(female))
