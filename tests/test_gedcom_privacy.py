@@ -685,7 +685,7 @@ def test_full_gedcom_keeps_unmarked_xrefs_when_another_person_hides_a_year(tmp_p
     con = connect_db(default_db_path(str(ws)))
     try:
         con.execute("UPDATE persons SET privacy='default', extra_json='{}'")
-        for pid in ("I4567", "brook_jon_1947", "reed_alice_1932"):
+        for pid in ("I4567", "brook_jon_1947", "brook_jon_1947-son", "reed_alice_1932"):
             con.execute("INSERT INTO persons(id,full_name,source_file) VALUES (?, 'Example', 'sample')", (pid,))
             con.execute("INSERT INTO person_computed(person_id,in_main_component) VALUES (?,1)", (pid,))
         unmarked = export_gedcom(con, privacy="full")

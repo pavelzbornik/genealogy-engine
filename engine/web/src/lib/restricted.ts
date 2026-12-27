@@ -30,24 +30,32 @@ function madeUpId(id: string): string {
   return value;
 }
 
-// Public addresses must survive a restart. Keep the key beside the source database in the private work folder.
+// Invite builds use a temporary database. All builds and workers share only the workspace's private key.
 function addressKey(source: string): Buffer {
-  const file = path.join(path.dirname(source), '.person-url-key');
+  const folder = process.env.GENEALOGY_PERSON_URL_KEY_DIR || path.dirname(source);
+  const file = path.join(folder, '.person-url-key');
+  removeAbandoned(folder);
   if (!fs.existsSync(file)) {
     // Install a complete key atomically. Concurrent workers all read the winner's file.
-    const temporary = `${file}.${randomBytes(12).toString('hex')}`;
-    fs.writeFileSync(temporary, randomBytes(32), { flag: 'wx', mode: 0o600 });
+    const temporary = `${file}.${process.pid}.${randomBytes(12).toString('hex')}`;
     try {
+      fs.writeFileSync(temporary, randomBytes(32), { flag: 'wx', mode: 0o600, flush: true });
       fs.linkSync(temporary, file);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw new Error(`Cannot create ${file}. Build once with write access to the private work folder.`, { cause: error });
+      }
     } finally {
-      fs.unlinkSync(temporary);
+      fs.rmSync(temporary, { force: true });
     }
   }
   const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.size !== 32 || (process.platform !== 'win32' && (stat.mode & 0o077))) {
-    throw new Error('Invalid or exposed person address key');
+  if (!stat.isFile() || stat.size !== 32) throw new Error(`Invalid person address key: ${file}`);
+  if (process.platform !== 'win32' && (stat.mode & 0o077)) {
+    try { fs.chmodSync(file, 0o600); } catch { /* check the actual mode below, also on mounts that ignore chmod */ }
+    if (fs.statSync(file).mode & 0o077) {
+      throw new Error(`Cannot protect ${file}. Use a private filesystem that supports mode 0600.`);
+    }
   }
   return fs.readFileSync(file);
 }
@@ -213,7 +221,8 @@ export const copyInUse = (): boolean => copy !== null;
 /** Files of a process that ended while it made a copy. They can still hold everyone. */
 function removeAbandoned(folder: string) {
   for (const name of fs.readdirSync(folder)) {
-    const pid = /^\.filtered-(\d+)-[0-9a-f]+\.sqlite$/.exec(name)?.[1];
+    const pid = /^\.filtered-(\d+)-[0-9a-f]+\.sqlite$/.exec(name)?.[1]
+      ?? /^\.person-url-key\.(\d+)\.[0-9a-f]{24}$/.exec(name)?.[1];
     if (!pid || Number(pid) === process.pid) continue;
     try { process.kill(Number(pid), 0); } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ESRCH') continue;
@@ -346,6 +355,13 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
   const pages = new Set<string>();
   const words = new Set<string>(); // of these, the ones that are an ordinary word
   const noYear = new Set(kinds.filter(([id, kind]) => !hidden.has(id) && (kind === 'birth' || kind === 'death')).map(([id]) => id));
+  // A relative's id can contain the whole marked id, for example brook_1947-son.
+  const dated = [...noYear, ...hidden].filter(id => YEAR.test(id));
+  if (dated.length) {
+    for (const { id } of db.prepare("SELECT id FROM main.persons WHERE id GLOB '*[0-9][0-9][0-9][0-9]*'").all()) {
+      if (!hidden.has(String(id)) && dated.some(mark => String(id).includes(mark))) noYear.add(String(id));
+    }
+  }
   const known = new Map<string, string>(); // any name of a marked person -> id
   const oldIds = db.prepare("SELECT 1 FROM main.sqlite_master WHERE name = 'person_legacy_ids'").get() ? db.prepare('SELECT legacy_id FROM main.person_legacy_ids WHERE person_id = ?') : null;
   for (const id of hidden) {
@@ -528,7 +544,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
     // `others`: a new column of this table is blank for a marked person until someone decides otherwise.
     persons: { set: { id, given_name: blank(ofPerson, label), full_name: blank(ofPerson, label), surname: blank(ofPerson, "''"), sex: blank(ofPerson, "'U'"),
       notes: (c) => `CASE WHEN ${ofPerson} OR t.id IN (SELECT id FROM quiet_person) THEN '' ELSE t.${c} END`, name_variants_json: blank(ofPerson, "'[]'"), external_ids_json: blank(ofPerson, "'{}'"), extra_json: (c) => `CASE WHEN ${ofPerson} THEN '{}' ELSE without_facts(t.${c}, t.id) END`,
-      slug: blank(`${ofPerson} OR (t.id IN (SELECT id FROM hidden_kind) AND t.slug GLOB '*[0-9][0-9][0-9][0-9]*')`), privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
+      slug: blank(`${ofPerson} OR (t.id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person) AND t.slug GLOB '*[0-9][0-9][0-9][0-9]*')`), privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
     person_computed: { set: { person_id: id, ...Object.fromEntries(['in_main_component', 'is_direct_ancestor', 'primary_kekule', 'all_kekules_json', 'blood_relation', 'is_blood']
       .map((c) => [c, (column: string) => `t.${column}`])),
       // Use 0 for every private placeholder so the living policy cannot distinguish living people from deceased ones.
@@ -541,9 +557,9 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
       ...Object.fromEntries(['birth_year', 'birth_year_end', 'birth_precision', 'birth_date', 'birth_place_id', 'birth_place_derived'].map((c) => [c, noKind('birth')])),
       ...Object.fromEntries(['death_year', 'death_year_end', 'death_precision', 'death_date', 'death_place_id', 'death_place_derived'].map((c) => [c, noKind('death')])),
       ...Object.fromEntries(['est_birth_min', 'est_birth_max', 'est_death_min', 'est_death_max'].map((c) => [c, blank('t.person_id IN (SELECT id FROM near_person)')])),
-      profile_url: blank(`${isHidden('person_id')} OR t.person_id IN (SELECT id FROM hidden_kind)`) },
+      profile_url: blank(`${isHidden('person_id')} OR t.person_id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person)`) },
       others: blank(isHidden('person_id')) },
-    person_legacy_ids: { keep: `NOT ${isHidden('person_id')} AND NOT (t.person_id IN (SELECT id FROM hidden_kind) AND t.legacy_id GLOB '*[0-9][0-9][0-9][0-9]*')` },
+    person_legacy_ids: { keep: `NOT ${isHidden('person_id')} AND NOT (t.person_id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person) AND t.legacy_id GLOB '*[0-9][0-9][0-9][0-9]*')` },
     relationships: { set: { from_person_id: id, to_person_id: id, proof_json: blank(eitherEnd), notes: blank(eitherEnd) } },
     relationship_evidence: { set: { note: blank(`coalesce(t.record_id, '') IN (SELECT id FROM blank_record) OR t.relationship_id IN (SELECT r.id FROM main.relationships r WHERE r.from_person_id IN (SELECT id FROM hidden_kind) OR r.to_person_id IN (SELECT id FROM hidden_kind))`) }, keep: `t.relationship_id NOT IN (SELECT r.id FROM main.relationships r WHERE r.from_person_id IN (SELECT id FROM hidden_person)
       OR r.to_person_id IN (SELECT id FROM hidden_person)) AND coalesce(t.record_id, '') NOT IN (SELECT id FROM hidden_record)` },

@@ -56,7 +56,7 @@ The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts wha
 - `private` masks living people and anyone deceased within 30 years (`Chráněná osoba`, `Personne protégée`, or `Protected person`).
 - `full` (or `--no-redact`) turns off the living and recent-death rules for the owner's archive. All three profiles respect explicit restrictions on people and events.
 
-If anyone has a restriction, even a full GEDCOM export leaves out data. Back up the workspace's own data files to keep a complete copy.
+If anyone has a restriction, even a full GEDCOM export leaves out data. Back up the workspace's own data files to keep a complete copy. The private key for page addresses needs a separate backup.
 
 ## Living-person policy (`living_policy`)
 
@@ -106,7 +106,9 @@ In a batch the step is `{"op": "person privacy", "person_id": "...", "privacy": 
 
 `restricted_events` on a person, for example `["birth"]` from a GEDCOM import, hides only that kind of event with its date, place and record.
 
-If a person's ID contains a restricted year, the site gives the page a new address. The first build or server that needs one creates `.person-url-key` beside the database in the private work folder. Keep this file private and share it across server processes. Preserve it when moving the workspace so existing bookmarks keep working. For a read-only server, build once with write access first.
+If an ID contains a restricted year, the site gives the page a new address. The first build or server that needs one creates `.person-url-key` in the workspace's private work folder. Invite-only deployments reuse that key even though each build starts with a fresh database. For a read-only server, build once with write access first.
+
+Keep the key away from site visitors. With the key and a guessable ID pattern, someone could try each year and identify the one that produces the published address. Store the key separately from the data-file backup and restore it on every server that builds or serves the site. Restoring only the data files changes these addresses on the next build and breaks existing bookmarks.
 
 ## Family branches
 

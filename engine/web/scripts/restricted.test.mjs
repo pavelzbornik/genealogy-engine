@@ -7,6 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { getPersonProfile, getPersonUrlsByIds, getPlacePage, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
+import { copyInUse } from '../src/lib/restricted.ts';
+
+const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'views'];
+const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
 
 // g8 in the log only looks similar and has to stay.
 const plain = (value) => (JSON.stringify(value, (key, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)) ?? '').replaceAll('Zorkville and I770', '');
@@ -178,7 +182,6 @@ test('a restricted event disappears with its date, a baptism with the birth, and
   assert.ok(now.records.some((r) => r.id === 'rec_w'));
 });
 
-const { copyInUse } = await import('../src/lib/restricted.ts');
 
 test('a mark that names nothing changes nothing', (t) => {
   for (const value of ['[]', 'null']) {
@@ -359,6 +362,41 @@ test('a damaged address key stops the page instead of changing its address', (t)
   assert.throws(() => listStaticSlugs(file), /address key/i);
 });
 
+const datedMark = `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}')`;
+const posixModes = { skip: process.platform === 'win32' || process.getuid?.() === 0 };
+
+test('a read-only site without an address key explains how to prepare it', posixModes, t => {
+  const file = makeDb(t, datedMark);
+  const db = new DatabaseSync(file); db.exec('PRAGMA journal_mode=DELETE'); db.close();
+  fs.chmodSync(path.dirname(file), 0o500);
+  try { assert.throws(() => listStaticSlugs(file), /\.person-url-key.*build once with write access/i); }
+  finally { fs.chmodSync(path.dirname(file), 0o700); }
+});
+
+test('repair the address key permissions once and refuse a mount that ignores chmod', posixModes, t => {
+  const file = makeDb(t, datedMark);
+  const key = path.join(path.dirname(file), '.person-url-key');
+  fs.writeFileSync(key, Buffer.alloc(32), { mode: 0o600 });
+  fs.chmodSync(key, 0o777);
+  listStaticSlugs(file);
+  assert.equal(fs.statSync(key).mode & 0o777, 0o600);
+  const second = makeDb(t, datedMark);
+  const other = path.join(path.dirname(second), '.person-url-key');
+  fs.copyFileSync(key, other);
+  fs.chmodSync(other, 0o777);
+  const chmod = t.mock.method(fs, 'chmodSync', () => {});
+  assert.throws(() => listStaticSlugs(second), /\.person-url-key.*0600/);
+  assert.equal(chmod.mock.callCount(), 1);
+});
+
+test('abandoned temporary address keys are removed', t => {
+  const file = makeDb(t, datedMark);
+  const stale = path.join(path.dirname(file), '.person-url-key.2147483647.0123456789abcdef01234567');
+  fs.writeFileSync(stale, '');
+  listStaticSlugs(file);
+  assert.equal(fs.existsSync(stale), false);
+});
+
 test('the filtered copy erases deleted rows', (t) => {
   assert.equal(withDb(db => db.prepare('PRAGMA secure_delete').get().secure_delete, makeDb(t)), 1);
 });
@@ -366,6 +404,10 @@ test('the filtered copy erases deleted rows', (t) => {
 test('the branch of someone whose id holds a restricted year keeps working under a new address', (t) => {
   const drawing = (own) => ({ box: [0, 0, 9, 9], center: [1, 1], dots: [[own, 1, 2, 1, 'b-quill-jon-1947']], curves: [], rings: [], names: [] });
   const file = makeDb(t, `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}'),('quill_jon_1947-son','Jon Son','{}'); INSERT INTO person_computed(person_id,is_living) VALUES ('quill_jon_1947',0);
+    INSERT INTO persons(id,full_name) VALUES ('I4567','Other Person');
+    UPDATE persons SET slug='quill-jon-1947-son' WHERE id='quill_jon_1947-son';
+    INSERT INTO person_computed(person_id,in_main_component,is_living,profile_url) VALUES ('quill_jon_1947-son',1,0,'/relative/quill-jon-1947-son/');
+    INSERT INTO person_legacy_ids VALUES ('son-1947','quill_jon_1947-son','x');
     UPDATE derived_branches SET root_person_id='quill_jon_1947', slug='b-quill-jon-1947', auto_slug='b-quill-jon-1947', name='Jon' WHERE slug='b-zork'; INSERT INTO derived_branch_members(line_slug,person_id,part,branch_slug) VALUES ('l','quill_jon_1947','side','b-quill-jon-1947');
     UPDATE branch_drawings SET data_json='${JSON.stringify({ wide: drawing('quill_jon_1947'), narrow: null, trees: [], clusters: [], groups: [{ key: 'b-quill-jon-1947', color: '#111', people: 1, branches: ['b-quill-jon-1947'] }], families: [{ key: 'b-quill-jon-1947', color: '#111', people: 1 }] })}';
     UPDATE stories SET body='[his branch](/rod/l/b-quill-jon-1947/)'`);
@@ -375,7 +417,12 @@ test('the branch of someone whose id holds a restricted year keeps working under
   const slug = now.derived_branches.find((b) => b.name === 'Jon').slug;
   assert.ok(JSON.stringify(now.branch_drawings).includes(slug), 'the drawing and the branch agree');
   assert.doesNotMatch(plain(CALLS.branchTree.branchTree(file)), /1947/);
-  assert.ok(now.persons.some((p) => p.id === 'quill_jon_1947-son'), 'a longer id is another person');
+  const son = now.persons.find((p) => p.full_name === 'Jon Son');
+  assert.doesNotMatch(son.id, /quill_jon_1947/);
+  assert.notEqual(son.id, now.persons.find((p) => p.full_name === 'Jon Quill').id);
+  assert.equal(getPersonProfile(son.id, file).person.full_name, 'Jon Son');
+  assert.doesNotMatch(plain([listStaticSlugs(file), now.person_legacy_ids, now.person_computed]), /son-1947|1947-son/);
+  assert.ok(now.persons.some((p) => p.id === 'I4567'));
 });
 
 test('the finished map of an older branch goes when a marked person belongs to the branch', (t) => {
@@ -485,7 +532,6 @@ test('one connection sees one state, also when a sync marks someone meanwhile', 
 });
 
 // Everything that feeds a page or data file. A new exported function with a database must be added here.
-const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'views'];
 const viaDb = (fn) => (file) => withDb(fn, file);
 const CALLS = {
   branchTree: { derivedBranches: viaDb((db, m) => lib.branchTree.derivedBranches(db)), branchTree: viaDb((db) => lib.branchTree.branchTree(db, 'l', { name: 'L', locale: 'en', base: '/lineage/l/', focus: '' })), hasDerivedBranches: viaDb((db) => lib.branchTree.hasDerivedBranches(db)) },
@@ -521,7 +567,6 @@ const CALLS = {
     exportGedcom551: (f) => lib.views.exportGedcom551(f), listStaticFamilyIds: (f) => lib.views.listStaticFamilyIds(f), listStaticBranchPaths: (f) => lib.views.listStaticBranchPaths(f),
   },
 };
-const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
 
 test('every function that reads the database for the site is listed here', () => {
   const dir = new URL('../src/lib/', import.meta.url);

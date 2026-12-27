@@ -178,13 +178,14 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         if len(pid) >= 5 and not re.fullmatch(r'I?\d+', pid)
     ]
 
-    dated_marks = set()
     if restricted:
-        dated_marks = {p["id"] for p in persons
-                       if re.search(r"\d{4}", p["id"]) and event_marks(p["extra_json"])}
+        # A scoped export can include a relative whose id embeds a marked person's year, but not that person.
+        named_hidden_ids.extend(pid for pid, extra in con.execute(
+            "SELECT id, extra_json FROM persons WHERE instr(extra_json, 'restricted_events') > 0"
+        ) if re.search(r"\d{4}", pid) and event_marks(extra))
 
     def _needs_opaque_xref(pid: str) -> bool:
-        return hidden(pid) or pid in dated_marks or any(hid in pid for hid in named_hidden_ids)
+        return hidden(pid) or any(hid in pid for hid in named_hidden_ids)
 
     xref_p: Dict[str, str] = {}
     used_xrefs: Set[str] = set()
