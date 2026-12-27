@@ -1175,10 +1175,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_mig.add_argument("--force", action="store_true", help="Run although tracked files have uncommitted changes")
 
     # merge (the records of person, place and address merges)
-    p_merge = sub.add_parser("merge", help="List and undo recorded merges and renames of people, places and addresses")
+    p_merge = sub.add_parser("merge", help="List, compact and undo recorded merges and renames")
     merge_sub = p_merge.add_subparsers(dest="merge_cmd", required=True)
     p_merge_list = merge_sub.add_parser("list", help="List merges and renames as JSON, with the ID that undo takes")
     p_merge_list.add_argument("id", nargs="?", help="Only merges that kept or dropped this person, place or address")
+    p_compact = merge_sub.add_parser("compact", help="Check old records against Git and report the space saved")
+    p_compact.add_argument("--apply", action="store_true", help="Replace only verified records (default: dry run)")
     p_merge_undo = merge_sub.add_parser(
         "undo", help="Put back the entries one merge or rename changed; refuses if one was changed again since")
     p_merge_undo.add_argument("merge_id", help="From `merge list` or the output of the merge")
@@ -2925,6 +2927,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
         try:
             if args.merge_cmd == "list":
                 res = list_merges(root, args.id)
+            elif args.merge_cmd == "compact":
+                from .core.merge_compact import compact_merges
+                res = compact_merges(root, apply=args.apply)
             else:
                 res = undo_merge(root, args.merge_id, args.reason, args.dry_run, db_path=db_path,
                                  allow_soft=args.allow_soft)
