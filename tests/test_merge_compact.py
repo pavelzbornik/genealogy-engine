@@ -64,6 +64,7 @@ def test_dry_run_then_convert_only_proven_entries(tmp_path, capsys):
     assert (first.read_bytes(), second.read_bytes()) == old and _data(tmp_path) == after
     result = run(tmp_path, capsys, "--apply")
     assert result["converted"] == 2 and _data(tmp_path) == after
+    assert result["unexplained_entries"] == 1
     saved = sum(map(len, old)) - first.stat().st_size - second.stat().st_size
     assert saved == dry["bytes_saved"] == result["bytes_saved"] and saved > 10000
     assert all(r["state"] == "can be undone" and r["converted"] for r in list_merges(tmp_path))
@@ -100,7 +101,7 @@ def test_other_record_kinds(tmp_path, capsys, kind):
         assert shard.exists() == (kind == "rename into empty shard")
 
 
-@pytest.mark.parametrize("error", [ValueError, KeyError, OSError])
+@pytest.mark.parametrize("error", [ValueError, KeyError, OSError, RuntimeError])
 def test_replay_refusal_does_not_disclose_data(tmp_path, capsys, monkeypatch, error):
     make_workspace(tmp_path, {"keep": "M", "drop": "M"})
     old_merge(tmp_path, merge_person, "keep", "drop")
@@ -127,7 +128,8 @@ def test_skip_unexplained_merge_entry(tmp_path, capsys, extra):
     raw = path.read_bytes()
     report = run(tmp_path, capsys, "--apply")
     assert report["skipped"] == 1 and path.read_bytes() == raw
-    assert report["unexplained_entries"] == report["records"][0]["unexplained_entries"] == 1
+    assert report["records"][0]["unexplained_entries"] == 1
+    assert report["unexplained_entries"] == 0
 
 
 def test_replay_defers_checks_and_undo_explains_missing_exemptions(tmp_path, capsys, monkeypatch):
@@ -186,6 +188,7 @@ def test_unproven_record_is_untouched(tmp_path, capsys, monkeypatch, problem):
         _edit(store.person_shard_path("keep"), lambda d: d["keep"].update(notes="Edited in same commit"))
     if problem == "unsafe":
         _edit(path, lambda d: d["before"].update({"../outside.json": {}}))
+        _edit(path, lambda d: d["files"].append("../outside.json"))
     if problem == "unknown":
         _edit(path, lambda d: d.update(kind="unknown"))
     if problem == "bad round trip":
@@ -197,6 +200,8 @@ def test_unproven_record_is_untouched(tmp_path, capsys, monkeypatch, problem):
     raw = path.read_bytes()
     result = run(tmp_path, capsys, "--apply")
     assert result["skipped"] == 1 and result["records"][0]["reason"]
+    if problem == "unsafe":
+        assert result["records"][0]["reason"] == "Cannot verify the original record"
     assert path.read_bytes() == raw
 
 

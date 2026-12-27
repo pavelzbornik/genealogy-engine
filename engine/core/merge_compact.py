@@ -3,7 +3,6 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
-import sqlite3
 import subprocess
 
 from . import merge_records, write_checks
@@ -63,7 +62,6 @@ def _prove(root, path, raw, record, row):
     if not before or sorted(before) != sorted(record["files"]) or {"undone", "changes", "resolved"} & record.keys():
         raise ValueError("Incomplete or retired record")
     kind = record.get("kind", "person")
-    row["reason"] = "Replay failed"
     with scratch_dir(CHECK_PREFIX) as directory:
         temp = Path(directory)
         for rel, data in before.items():
@@ -76,6 +74,7 @@ def _prove(root, path, raw, record, row):
             # Address validation needs the registry even though the merge left it alone.
             (temp / "data/places.json").write_bytes(_git(root, "show", f"{commit}:data/places.json"))
         # Check the result against Git below. Today's reasoner only sees part of the old workspace.
+        row["reason"] = "Replay failed"
         with write_checks.deferred_check_changes():
             replay = _replay(temp, record, kind)
         row["reason"] = "Commit or undo disagrees with replay"
@@ -83,6 +82,7 @@ def _prove(root, path, raw, record, row):
             raise ValueError("Replay changed a different set of files")
         related = False
         for rel, change in replay["changes"].items():
+            # Without a parent commit, undo keeps the empty shard because it may have existed before.
             if before[rel] == {} and parents and not _git(root, "ls-tree", parents[0], "--", rel):
                 change["created"] = True
             written = _read((temp / rel).read_bytes(), rel)
@@ -123,7 +123,8 @@ def _prove(root, path, raw, record, row):
 def compact_merges(root, apply=False):
     root = Path(root).resolve()
     records = []
-    report = dict(dry_run=not apply, proven=0, converted=0, skipped=0, current=0, bytes_saved=0, records=records)
+    report = dict(dry_run=not apply, proven=0, converted=0, skipped=0, current=0, bytes_saved=0,
+                  unexplained_entries=0, records=records)
     try:
         full_history = _git(root, "rev-parse", "--is-shallow-repository").strip() == b"false"
     except ValueError:
@@ -158,11 +159,11 @@ def compact_merges(root, apply=False):
                     write_json_atomic(path, compact)
                 report["converted"] += 1
             report["proven"] += 1
+            report["unexplained_entries"] += row["unexplained_entries"]
             report["bytes_saved"] += len(raw) - size
             row.update(state="converted" if apply else "proven", commit=commit, old_bytes=len(raw), new_bytes=size)
             del row["reason"]
-        except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, sqlite3.Error, RecursionError):
+        except Exception:
             report["skipped"] += 1
             row.update(state="skipped")
-    report["unexplained_entries"] = sum(row["unexplained_entries"] for row in records)
     return report
