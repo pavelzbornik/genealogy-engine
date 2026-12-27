@@ -584,11 +584,12 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     Source(
         name="tichavzpominka",
         hosts=("tichavzpominka.cz",),
+        consent_per_tool=True,
         script_paths=_NO_SCRIPTS,
         ban_message=(
             "Ticha vzpominka's terms (section 10) forbid repeated automated download, single records included, and its "
-            "robots.txt disallows the name search. Have the user search in a normal browser, or ask before an agent's "
-            "browser reads a page (genealogy-core, graves-and-notices.md). Do not work around this."
+            "robots.txt disallows the name search. Have the user search in a normal browser, or explain this and ask before "
+            "using each tool (genealogy-core, graves-and-notices.md). Do not work around this."
         ),
         note="Tichá vzpomínka (Czech death notices since 2026): no scripts, terms forbid automated download.",
     ),
@@ -732,7 +733,8 @@ def access_policy(src: Source) -> Tuple[str, str]:
     if not src.automated_browser:
         return "manual_only", "manual only (no scripts, no automated browser)"
     if src.consent_per_tool:
-        return "consent_per_tool", "each tool needs the user's yes, browser batches also need a ticket"
+        return "consent_per_tool", "each tool needs the user's yes" + (
+            ", browser batches also need a ticket" if src.browser is not None else "")
     if src.own_route:
         return "browser_only", "browser only" + (", with a ticket" if src.browser is not None else "")
     if src.ban_message is None:

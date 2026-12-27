@@ -64,6 +64,20 @@ def test_war_dead_goes_on_from_the_last_index_and_says_when_it_stopped_early(mon
     assert second["page"] == ["2"] and second["LastPersonIndex"] == ["7"]
 
 
+def test_people_repeated_across_pages_do_not_make_the_answer_complete(monkeypatch):
+    _network(monkeypatch, json.dumps({"Data": [_war_item(7)], "Total": 3}),
+             json.dumps({"Data": [_war_item(7), _war_item(8)], "Total": 3}), json.dumps({"Data": [_war_item(9)], "Total": 3}))
+    found = ds.war_dead("Vzorný", pages=3)
+    assert len(found["results"]) == 3 and found["complete"] is True
+
+
+@pytest.mark.parametrize("row", [{**_war_item(), "EntityType": 9}, {**_war_item(), "Item": None}, {"EntityType": 2}])
+def test_war_dead_rejects_rows_it_cannot_read(monkeypatch, row):
+    _network(monkeypatch, json.dumps({"Data": [row], "Total": 1}))
+    with pytest.raises(ValueError, match="evidencevh"):
+        ds.war_dead("Vzorný")
+
+
 def test_war_dead_rejects_an_answer_without_results(monkeypatch):
     _network(monkeypatch, json.dumps({"message": "maintenance"}))
     with pytest.raises(ValueError, match="evidencevh"):
@@ -90,7 +104,7 @@ def test_a_full_page_of_graves_is_not_a_complete_answer(monkeypatch):
     assert ds.graves("Vzorná")["complete"] is False
 
 
-@pytest.mark.parametrize("answer", ["<html>error</html>", '{"error": "x"}'])
+@pytest.mark.parametrize("answer", ["<html>error</html>", '{"error": "x"}', '[{"name": "x"}]'])
 def test_graves_reject_an_answer_that_is_not_a_list(monkeypatch, answer):
     _network(monkeypatch, answer)
     with pytest.raises(ValueError, match="ceskehrbitovy"):
@@ -148,6 +162,18 @@ def test_no_notice_found_ignores_the_newest_ones_shown_instead(monkeypatch):
     assert ds.notices("Vzorn") == {"total": 0, "complete": True, "results": []}
 
 
+def test_notices_reject_cards_they_cannot_read(monkeypatch):
+    _network(monkeypatch, NOTICES.replace("/parte/oznameni/", "/oznameni/"))
+    with pytest.raises(ValueError, match="pohrebniradce"):
+        ds.notices("Vzorn")
+
+
+def test_more_than_a_thousand_notices_are_not_a_complete_answer(monkeypatch):
+    _network(monkeypatch, NOTICES.replace(": 2 parte", ": 1\u00a0234 parte"))
+    found = ds.notices("Vzorn")
+    assert found["total"] == 1234 and found["complete"] is False
+
+
 def test_notices_reject_an_unknown_page(monkeypatch):
     _network(monkeypatch, "<html>Údržba</html>")
     with pytest.raises(ValueError, match="pohrebniradce"):
@@ -170,6 +196,13 @@ def test_cli_prints_the_warning_and_json(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["complete"] is False
 
 
+def test_cli_tells_a_birth_from_a_death(monkeypatch, capsys):
+    _network(monkeypatch, json.dumps({"Data": [_war_item(DateOfBirth="")], "Total": 1}))
+    assert ds.main(["war-dead", "Vzorný"]) == 0
+    out = capsys.readouterr().out
+    assert "† 5.6.1915" in out and "* 5.6.1915" not in out
+
+
 def test_scripts_are_paced_and_kept_off_disallowed_paths():
     for name, host, gap in (("cevh", "evidencevh.mo.gov.cz", 5.0), ("ceskehrbitovy", "ceskehrbitovy.cz", 5.0),
                             ("pohrebniradce", "pohrebniradce.cz", 10.0)):
@@ -183,4 +216,12 @@ def test_scripts_are_paced_and_kept_off_disallowed_paths():
 
 def test_tichavzpominka_needs_the_users_yes():
     src = sources.source_for("https://www.tichavzpominka.cz/parte/jana-vzorna-1")
-    assert src.name == "tichavzpominka" and sources.access_policy(src)[0] == "browser_needs_yes"
+    assert src.name == "tichavzpominka" and sources.access_policy(src) == ("consent_per_tool", "each tool needs the user's yes")
+
+
+def test_no_layer_reads_tichavzpominka_without_a_yes(tmp_path):
+    from engine.adapters.common import page_reader
+
+    (tmp_path / "project.json").write_text('{"optional_tools": ["camoufox"], "layer_consent": "ask"}', encoding="utf-8")
+    rungs = page_reader._ladder(str(tmp_path), "tichavzpominka.cz", str(tmp_path))
+    assert {r["layer"] for r in rungs if r["applies"] and not r["needs_consent"]} <= {"user"}

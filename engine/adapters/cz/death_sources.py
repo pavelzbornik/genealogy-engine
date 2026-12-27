@@ -32,6 +32,7 @@ NOTICES = "https://pohrebniradce.cz"
 GRAVES_LIMIT = 15        # ceskehrbitovy.cz sends no more names and does not say that there are more
 WAR_PAGE = 80            # the page size of the register's own web page
 _WAR_INDEXES = ("LastGraveIndex", "LastForeignGraveIndex", "LastPersonIndex", "LastForeignPersonIndex")
+_MARKS = {"born": "* ", "died": "† ", "age": "age "}
 _WAR_KINDS = {2: "People", 3: "ForeignPeople"}
 
 
@@ -70,28 +71,26 @@ def war_dead(name: str, pages: int = 1) -> dict:
     """People in the war-grave register whose name contains `name` (maiden names are part of the name there)."""
     query = {"Query": _name(name), "People": "true", "ForeignPeople": "true", "Graves": "false",
              "ForeignGraves": "false", "sort": "", "pageSize": WAR_PAGE, "group": "", "filter": ""}
-    results, read, total, indexes = {}, 0, 0, {}
+    results, total, indexes = {}, 0, {}
     for page in range(1, pages + 1):
         answer = _json(_fetch(WAR + "/Home/Select", urllib.parse.urlencode({**query, "page": page, **indexes})),
                        "evidencevh.mo.gov.cz")
         if not isinstance(answer, dict) or not isinstance(answer.get("Data"), list) or not isinstance(answer.get("Total"), int):
             raise ValueError("Unexpected answer from evidencevh.mo.gov.cz: the results are missing.")
         rows, total = answer["Data"], answer["Total"]
-        read += len(rows)
         for row in rows:
-            kind = _WAR_KINDS.get(row.get("EntityType"))
-            if kind is None:
-                continue
-            item = row["Item"]
-            url = f"{WAR}/{kind}/Detail/{row['Id']}"   # neighbouring pages can repeat a person
+            try:
+                item, url = dict(row["Item"]), f"{WAR}/{_WAR_KINDS[row['EntityType']]}/Detail/{row['Id']}"
+            except (KeyError, TypeError) as e:
+                raise ValueError("Unexpected answer from evidencevh.mo.gov.cz: a person cannot be read.") from e
             results[url] = {"name": _text(item.get("FullName")), "born": _text(item.get("DateOfBirth")),
                             "birth_place": _text(item.get("BirthLocation")), "died": _text(item.get("DateOfDeath")),
                             "death_place": _text(item.get("DeathLocation")), "cause": _text(item.get("CauseOfDeath")),
                             "url": url}
-        if read >= total or not rows:
+        if len(results) >= total or not rows:   # neighbouring pages can repeat a person
             break
         indexes = {key: rows[-1].get(key, 0) for key in _WAR_INDEXES}
-    return {"total": total, "complete": read >= total, "results": list(results.values())}
+    return {"total": total, "complete": len(results) >= total, "results": list(results.values())}
 
 
 def graves(name: str) -> dict:
@@ -102,8 +101,12 @@ def graves(name: str) -> dict:
         raise ValueError("Unexpected answer from ceskehrbitovy.cz: the results are missing.")
     results = []
     for hit in answer:
-        person, _, place = _text(hit["label"]).partition(", ")
-        results.append({"name": person, "place": place, "grave_id": hit["id_grave"], "url": _grave_url(hit["id_grave"])})
+        try:
+            label, grave_id = hit["label"], hit["id_grave"]
+        except (KeyError, TypeError) as e:
+            raise ValueError("Unexpected answer from ceskehrbitovy.cz: a grave cannot be read.") from e
+        person, _, place = _text(label).partition(", ")
+        results.append({"name": person, "place": place, "grave_id": grave_id, "url": _grave_url(grave_id)})
     return {"total": len(results), "complete": len(results) < GRAVES_LIMIT, "results": results}
 
 
@@ -119,7 +122,7 @@ def grave(grave_id: int) -> dict:
                for m in m if _text(m)]
     people = []
     for block in re.findall(r'<article class="grave-detail-person">(.*?)</article>', page, re.S):
-        dates = {_text(k): _text(v) for k, v in re.findall(r"<span>(.*?)</span>\s*<strong>(.*?)</strong>", block, re.S)}
+        dates = {_text(k): _text(v) for k, v in re.findall(r"<span>([^<]*)</span>\s*<strong>([^<]*)</strong>", block)}
         dates = {k: "" if v == "nezadáno" else v for k, v in dates.items()}
         person = re.search(r'grave-detail-person-name">(.*?)</div>', block, re.S)
         people.append({"name": _text(person.group(1)) if person else "", "born": dates.get("Narození", ""),
@@ -132,7 +135,7 @@ def notices(name: str) -> dict:
     page = _fetch(f"{NOTICES}/parte/hledat/?{urllib.parse.urlencode({'q': _name(name)})}")
     if "nebylo nalezeno žádné parte" in _text(page):
         return {"total": 0, "complete": True, "results": []}   # the page then shows the newest notices instead
-    count = re.search(r'id="parte-list-heading"[^>]*>[^<]*:\s*(\d+)\s', page)
+    count = re.search(r'id="parte-list-heading"[^>]*>[^<]*:\s*(\d[\d\s]*?)\s*parte', html.unescape(page))
     cards = re.search(r'<ul class="parte-cards">(.*?)</ul>', page, re.S)
     if not count or not cards:
         raise ValueError("Unexpected answer from pohrebniradce.cz: the results are missing.")
@@ -146,7 +149,9 @@ def notices(name: str) -> dict:
         results.append({"name": _text(person.group(1)) if person else "", "died": died.group(1) if died else "",
                         "age": age.group(1) if age else "", "place": _text(city.group(1)) if city else "",
                         "url": NOTICES + href})
-    total = int(count.group(1))
+    if not results:
+        raise ValueError("Unexpected answer from pohrebniradce.cz: the notices cannot be read.")
+    total = int(re.sub(r"\s", "", count.group(1)))
     return {"total": total, "complete": len(results) >= total, "results": results}
 
 
@@ -191,7 +196,7 @@ def main(argv=None) -> int:
     else:
         print(f"Found {found['total']}, listed {len(found['results'])}.")
         for row in found["results"]:
-            print("- " + " | ".join(str(v) for k, v in row.items() if v and k != "grave_id"))
+            print("- " + " | ".join(_MARKS.get(k, "") + str(v) for k, v in row.items() if v and k != "grave_id"))
     if not found.get("complete", True):
         print("Warning: results may be missing. Search again with the given name, or read more --pages of war-dead.",
               file=sys.stderr)
