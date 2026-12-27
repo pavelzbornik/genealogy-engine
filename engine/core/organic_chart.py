@@ -293,6 +293,14 @@ class _Builder:
 # The sheet -------------------------------------------------------------------------------------------------------
 
 
+def _frame(family: _Family, fmt: PlateFormat, theme: Optional[str]) -> Tuple[Plate, Box]:
+    plate = Plate(fmt, _fonts(theme))
+    plate.inset = fmt.margin
+    top = plate.header(*family.header)
+    bottom = plate.footer(family.caption, family.surnames, family.notes)
+    return plate, Box(plate.safe.x, top, plate.safe.w, bottom - top)
+
+
 class _Attempt:
     """The sheet with one set of positions. `missing` counts the names that found no place."""
 
@@ -301,13 +309,10 @@ class _Attempt:
         self.family, self.fmt, self.shape, self.tune, self.left_out = family, fmt, shape, tune, left_out
         self.k = 1.0 if fmt.name == "poster" else .5
         self.paper = get_theme(theme).css_vars.get("--paper", "#FBF9F5")
-        plate = self.plate = Plate(fmt, _fonts(theme))
-        plate.inset = fmt.margin
-        top = plate.header(*family.header)
-        bottom = plate.footer(family.caption, family.surnames, family.notes)
-        self.body = Box(plate.safe.x, top, plate.safe.w, bottom - top)
+        self.plate, self.body = _frame(family, fmt, theme)
+        self.frame_texts = len(self.plate.texts)
         self.small = fmt.min_pt * 1.1                   # years of the people in the centre
-        self.sans = family_for(plate.fonts["sans"])
+        self.sans = family_for(self.plate.fonts["sans"])
         self.tones = tones((n.id for n in family.up.walk()), _COLORS)
         self.printed: List[DCard] = []                  # the partners named beside a descendant
         self.unnamed: List[str] = []
@@ -410,6 +415,8 @@ class _Attempt:
                 plate.rules.append(Line([(found.ask.x, found.ask.y), found.leader], color, .4))
             if entry.partners and text[-1].startswith("× "):
                 self.printed += entry.partners
+
+    def finish(self) -> None:
         if not self.unnamed:
             self.labels()
             self.arcs()
@@ -610,6 +617,7 @@ def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, pa
     for n, tune in enumerate(tunes(bool(family.down and family.down.kids))[:attempts]):
         try:
             sheet = _Attempt(family, fmt, theme, shape, tune, left_out)
+            sheet.finish()
         except Fit:
             return None                                 # the header or the footer has no room
         left = _missing(sheet)
@@ -647,8 +655,12 @@ def _with_more_years(made: _Attempt, family: _Family, fmt: PlateFormat, theme: O
                 except Fit:
                     continue
                 left = _without_years(sheet)
-                if not _missing(sheet) and len(left) < len(lost):
-                    best, lost = sheet, left
+                # Headings can rule a sheet out, but cannot put back a year. A missing heading
+                # has no dot, so it never changes the order in which the next attempt places names.
+                if len(left) < len(lost):
+                    sheet.finish()
+                    if not _missing(sheet):
+                        best, lost = sheet, left
                 first.update([*sheet.unnamed, *left])
     finally:
         for key, entry in family.entries.items():
@@ -891,28 +903,45 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
     # The children alone say nothing about the depth below them, and measuring it walks the whole tree.
     selection = _Selection(con, kind, person, partner, shape, want, want_down, locale, audience,
                            measure=kind != "couple" or descendants is not None, name_living=name_living)
-    return _lay_out(selection, layout, theme, generations is not None, (want, want_down))
+    return _lay_out(selection, layout, theme, generations is not None, (want, want_down), {}, {})
 
 
 @explains_signs
-def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bool, wanted: Tuple[int, int]) -> Sheet:
-    """The sheet for a finished selection, which a second pass uses again."""
+def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bool, wanted: Tuple[int, int],
+             fits: Dict[Tuple[int, int, PlateFormat, float], Optional[_Attempt]], best: Dict[_Attempt, _Attempt]) -> Sheet:
+    """Share the search results between footer passes, then release them when this drawing is done."""
     kind, shape, audience = selection.kind, selection.shape, selection.audience
     up, down = selection.depth_up, selection.depth_down
     fmt, scale = _format(layout)
     floor = f"{fmt.min_pt * scale:g}"
     for u, d in _depths(up, down, exact):
         family, facts = selection.family(u, d)
-        made = _fit(family, fmt, theme, shape, patient=exact)
+
+        def fit(size: PlateFormat, growing: bool = False) -> Optional[_Attempt]:
+            # A legend often fits on the existing caption line. Only a change in the room
+            # between the rules can change which names fit, even at depths we gave up on.
+            try:
+                _, body = _frame(family, size, theme)
+            except Fit:
+                return None
+            key = (u, d, size, body.h)
+            if key not in fits:
+                fits[key] = _fit(family, size, theme, shape, patient=exact and not growing,
+                                 attempts=6 if growing else None)
+            return fits[key]
+
+        made = fit(fmt)
         if made is None:
             continue
         for growth in _GROWTH[1:] if kind == "couple" and layout != "page" else ():
             larger, larger_scale = _format(layout, growth)
-            grown = _fit(family, larger, theme, shape, patient=False, attempts=6)
+            grown = fit(larger, growing=True)
             if grown is None:
                 break
             made, fmt, scale = grown, larger, larger_scale
-        made = _with_more_years(made, family, fmt, theme, shape)
+        if made not in best:
+            best[made] = _with_more_years(made, family, fmt, theme, shape)
+        made = best[made]
         chart = selection.chart
         warnings = list(chart.warnings)
         for drawn, asked, what in ((u, up, "ancestor generations"), (d, down, "generations of descendants")):
@@ -920,6 +949,8 @@ def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bo
                 warnings.append(f"Showing {drawn} of the {asked} {what} so that everyone has a name of at least "
                                 f"{floor} pt.")
         laid_out = made.plate.page()
+        frame, _ = _frame(family, fmt, theme)
+        laid_out.texts = frame.texts + laid_out.texts[made.frame_texts:]
         page = laid_out if scale == 1.0 else _printed(laid_out, scale)
         sheet = Sheet(layout, [page], (round(page.trim_w), round(page.trim_h)), fmt.bleed, u,
                       min(t.size_pt for t in page.texts),

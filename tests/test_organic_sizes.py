@@ -133,6 +133,34 @@ def test_a_small_family_grows_and_its_title_does_not(tmp_path, monkeypatch, shap
     assert max(t.size_pt for t in grown.pages[0].texts if t.y < 60) == pytest.approx(title, rel=.02)
 
 
+def test_year_retries_only_place_headings_for_a_better_sheet(fr, monkeypatch):
+    con = fr[1]
+    family, _ = organic_chart._Selection(con, "couple", fid(con, "A"), None, "wings", 3, 1, None, "shared").family(3, 1)
+    fmt = organic_chart.PLATE_FORMATS["poster"]
+    made = organic_chart._fit(family, fmt, None, "wings", patient=True)
+    assert made is not None
+    # All six attempts lose the same year, so none can win.
+    monkeypatch.setattr(organic_chart, "_without_years", lambda sheet: [sheet.names[0].ask.id])
+    monkeypatch.setattr(organic_chart._Attempt, "labels", lambda self: pytest.fail("placing discarded headings"))
+    assert organic_chart._with_more_years(made, family, fmt, None, "wings") is made
+
+
+def test_short_legend_reuses_the_drawing(fr, monkeypatch):
+    from engine.core import year_text
+
+    calls, place = [], organic_chart.branch_names.place
+
+    def counted(*args, **kwargs):
+        calls.append(year_text.sign_notes())
+        return place(*args, **kwargs)
+
+    monkeypatch.setattr(organic_chart.branch_names, "place", counted)
+    monkeypatch.setattr(year_text, "sign_legend", lambda *_: "≈ vers")
+    sheet = couple(fr[1], fid(fr[1], "A"), "wings", "poster")
+    assert "≈ vers" in words(sheet)
+    assert calls and not any(calls)
+
+
 def test_growing_is_given_up_early(full, monkeypatch):
     """A dense tree must not try every arrangement at a size it cannot have."""
     tried, attempt = [], organic_chart._Attempt
