@@ -1,6 +1,7 @@
 """The organic couple chart on A3 to A0, and how a small family grows on the sheet. Everyone is invented."""
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 
@@ -14,6 +15,7 @@ import couple_fixture as fx  # noqa: E402
 from engine.core import organic_chart  # noqa: E402
 from engine.core.charts import render_chart  # noqa: E402
 from engine.core.couple_chart import ChartDoesNotFit  # noqa: E402
+from engine.core.couple_render import chart_html  # noqa: E402
 from test_couple_chart import _can_render_pdf, _pdf_boxes  # noqa: E402
 from test_descendant_chart import _assert_clean  # noqa: E402
 from test_organic_chart import assert_owners_are_clear, fid, fr, full, lay, visible, words  # noqa: E402,F401
@@ -159,6 +161,32 @@ def test_short_legend_reuses_the_drawing(fr, monkeypatch):
     sheet = couple(fr[1], fid(fr[1], "A"), "wings", "poster")
     assert "≈ vers" in words(sheet)
     assert calls and not any(calls)
+
+
+def test_rough_years_match_the_original_sheet(tmp_path):
+    _, con = fx.build_workspace(tmp_path, "fr", extended=True)
+    try:
+        con.execute("UPDATE person_computed SET birth_precision='approx', death_precision='before'")
+        sheet = couple(con, fid(con, "A"), "wings", "page")
+    finally:
+        con.close()
+    assert "≈ vers · < avant" in words(sheet)
+    # Complete HTML of the same invented family at be497ff3, before layout reuse.
+    assert hashlib.sha256(chart_html(sheet).encode()).hexdigest() == \
+        "d339cebae5128045b42504a59af47c206a0c8dd7c925ad7ba869c085fd5115d0"
+
+
+def test_growth_has_its_own_attempt_limit_even_at_the_same_size(fr, monkeypatch):
+    fit, limits = organic_chart._fit, []
+
+    def counted(*args, **kwargs):
+        limits.append(kwargs.get("attempts"))
+        return fit(*args, **kwargs)
+
+    monkeypatch.setattr(organic_chart, "_fit", counted)
+    monkeypatch.setattr(organic_chart, "_GROWTH", (1.0, 1.0))
+    couple(fr[1], fid(fr[1], "A"), "wings", "poster")
+    assert 6 in limits
 
 
 def test_growing_is_given_up_early(full, monkeypatch):

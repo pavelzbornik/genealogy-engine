@@ -908,7 +908,8 @@ def layout_organic(con: sqlite3.Connection, kind: str, person: str, shape: str, 
 
 @explains_signs
 def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bool, wanted: Tuple[int, int],
-             fits: Dict[Tuple[int, int, PlateFormat, float], Optional[_Attempt]], best: Dict[_Attempt, _Attempt]) -> Sheet:
+             fits: Dict[Tuple[int, int, PlateFormat, float, bool], Optional[_Attempt]],
+             best: Dict[_Attempt, _Attempt]) -> Sheet:
     """Share the search results between footer passes, then release them when this drawing is done."""
     kind, shape, audience = selection.kind, selection.shape, selection.audience
     up, down = selection.depth_up, selection.depth_down
@@ -924,7 +925,7 @@ def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bo
                 _, body = _frame(family, size, theme)
             except Fit:
                 return None
-            key = (u, d, size, body.h)
+            key = (u, d, size, body.h, growing)
             if key not in fits:
                 fits[key] = _fit(family, size, theme, shape, patient=exact and not growing,
                                  attempts=6 if growing else None)
@@ -950,6 +951,7 @@ def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bo
                                 f"{floor} pt.")
         laid_out = made.plate.page()
         frame, _ = _frame(family, fmt, theme)
+        # Equal body heights put the footer's gold rule at the same position, so only its text needs replacing.
         laid_out.texts = frame.texts + laid_out.texts[made.frame_texts:]
         page = laid_out if scale == 1.0 else _printed(laid_out, scale)
         sheet = Sheet(layout, [page], (round(page.trim_w), round(page.trim_h)), fmt.bleed, u,
