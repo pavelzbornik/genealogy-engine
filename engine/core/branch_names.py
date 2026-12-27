@@ -185,7 +185,7 @@ def asks(tree: LineageBranches, people: Mapping[str, Person], dots: Sequence[Dot
 
 def place(wanted: Sequence[Ask], fixed: Free, dots: Sequence[DotAt], measure: Measure, leading: Callable[[float], float],
           base: float, key: float, reach: float = REACH, retry: bool = False,
-          branches: Sequence[Sequence[Tuple[float, float]]] = ()) -> List[Name]:
+          branches: Sequence[Sequence[Tuple[float, float]]] = (), reserved: Sequence[Name] = ()) -> List[Name]:
     """Give each name a free place near its dot. `fixed` holds what is already on the sheet. Everyone first gets the
     shortest text in the `base` size, the direct line in the `key` size where it fits. What room is left then goes to
     the `key` size for the people the family branches from, and to longer texts. `reach` is how far a name of the
@@ -259,6 +259,9 @@ def place(wanted: Sequence[Ask], fixed: Free, dots: Sequence[DotAt], measure: Me
         names.add([(b.x - margin, b.y - margin, b.right + margin, b.bottom + margin)]
                   + ([(x, y, x, y) for x, y in along(name.ask, *name.leader)] if name.leader else []), by)
 
+    # A second pass must keep both labels and hairlines clear of the first pass.
+    for name in reserved:
+        mark(name, 1)
     placed: Dict[str, Name] = {}
     for a in wanted:
         far = (REACH_KEY if a.key else reach) * lh

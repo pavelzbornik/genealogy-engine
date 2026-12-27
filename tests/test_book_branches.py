@@ -267,6 +267,41 @@ def test_all_main_line_names_fit_on_a_crowded_tree():
     assert set(page.tree.line) <= {name.split()[0] for name in names}
 
 
+def test_side_leaders_stay_clear_of_main_line_names(monkeypatch):
+    from engine.core import book_branches, branch_names
+
+    placed = []
+    monkeypatch.setattr(book_branches, "_names", lambda names, *_: placed.extend(names) or "")
+    book_branches.render(crowded_page(), {}, "en", False)
+    side = [n for n in placed if n.ask.rank and n.leader]
+    main = [n for n in placed if not n.ask.rank]
+    assert side and main
+    for name in side:
+        start = (name.ask.x, name.ask.y)
+        for trunk in main:
+            b = trunk.box
+            corners = [(b.x, b.y), (b.right, b.y), (b.right, b.bottom), (b.x, b.bottom)]
+            edges = list(zip(corners, corners[1:] + corners[:1]))
+            if trunk.leader:
+                edges.append(((trunk.ask.x, trunk.ask.y), trunk.leader))
+            assert not any(branch_names._cross(start, name.leader, p, q) for p, q in edges), (name.ask.id, trunk.ask.id)
+
+
+def test_an_ordinary_page_keeps_its_tree_and_family_sizes(family):  # noqa: F811
+    from engine.core import book_branches
+
+    model, markup = book(family)
+    page = model.branch_page
+    assert len(page.families) == 1
+    # One row of family miniatures at their original 150:92 aspect ratio.
+    height = 54 * 92 / 150
+    room = 255 - 44 - 6.4 * (1 + len(page.rows)) - 14 - (height + 13)
+    drawing = book_branches._drawing(page, 174, min(142, room))
+    expected = drawing.box[3] * 174 / drawing.box[2]
+    assert f'width:174.00mm;height:{expected:.2f}mm' in section(markup)
+    assert f'width:54.00mm;height:{height:.2f}mm' in section(markup)
+
+
 @pytest.mark.parametrize("locale", ["en", "cs", "fr"])
 def test_the_closing_note_fits_on_a_crowded_tree_page(family, locale):  # noqa: F811
     weasyprint = pytest.importorskip("weasyprint")

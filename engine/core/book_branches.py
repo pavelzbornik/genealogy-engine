@@ -198,10 +198,10 @@ def _tree(page: BranchPage, drawing: Optional[Drawing], css: Mapping[str, str], 
                         curve.width * scale / 2 + pad)
     wanted = branch_names.asks(page.tree, page.people, dots, page.hidden, ())
 
-    def place(asks, grid, retry=False):
+    def place(asks, grid, retry=False, reserved=()):
         return branch_names.place(asks, grid, dots,
                                   lambda text, size, bold: width_mm(text, sans, size, "bold" if bold else "regular"),
-                                  lambda size: line_height_mm(size, 1.0), NAME_PT, NAME_PT, retry=retry)
+                                  lambda size: line_height_mm(size, 1.0), NAME_PT, NAME_PT, retry=retry, reserved=reserved)
 
     # Reserve the main line before the branch headings and years. Its paper-backed labels may cover a curve,
     # but never another dot. Other names must fit between the curves.
@@ -221,10 +221,9 @@ def _tree(page: BranchPage, drawing: Optional[Drawing], css: Mapping[str, str], 
             main = fallback
     for name in main:
         b = name.box
-        for grid in (free, space):
-            grid.take(b.x - pad, b.y - pad, b.right + pad, b.bottom + pad)
-            if name.leader:
-                grid.take_line([(name.ask.x, name.ask.y), name.leader], pad)
+        free.take(b.x - pad, b.y - pad, b.right + pad, b.bottom + pad)
+        if name.leader:
+            free.take_line([(name.ask.x, name.ask.y), name.leader], pad)
     name_h, note_h = line_height_mm(LABEL_PT), line_height_mm(NOTE_PT)
     for row in page.rows:
         if row.key == "small":
@@ -256,7 +255,7 @@ def _tree(page: BranchPage, drawing: Optional[Drawing], css: Mapping[str, str], 
         if ring.label and free.is_free(x, y, x + w, y + year_h):
             space.take(x - pad, y - pad, x + w + pad, y + year_h + pad)
             out.append(f'<span class="br-year" style="left:{x:.2f}mm;top:{y:.2f}mm">{ring.year}</span>')
-    out.append(_names(main + place([a for a in wanted if a.rank], space), colors, width, high))
+    out.append(_names(main + place([a for a in wanted if a.rank], space, reserved=main), colors, width, high))
     return (f'<div class="br-tree" style="width:{width:.2f}mm;height:{high:.2f}mm">'
             f'{_svg(drawing, colors, paper, width, high)}{"".join(out)}</div>')
 
@@ -296,11 +295,13 @@ def render(page: BranchPage, css: Mapping[str, str], locale: str, mobile: bool) 
     drawings = _families(page.tree)
     cell = (width - 6 * (columns - 1)) / columns
     family_h = cell * 92 / 150
-    if not mobile and len(page.families) > columns:
-        # Two rows of unlinked families must also leave room for the closing note.
-        family_h = 19
     # What the tree leaves for the rest of the page, so that everything stands on one A4 sheet.
-    used = 50 + 6.8 * len(rows) + (14 if page.families else 0) + math.ceil(len(page.families) / columns) * (family_h + 13)
+    family_rows = math.ceil(len(page.families) / columns)
+    used = 44 + 6.4 * len(rows) + (14 if family_rows else 0) + family_rows * (family_h + 13)
+    if not mobile and page.line and used + 90 > 255 and family_rows > 1:
+        # Even the shortest tree would overflow. Shrink the miniatures and allow for the closing note.
+        family_h = 19
+        used = 50 + 6.8 * len(rows) + 14 + family_rows * (family_h + 13)
     drawing = _drawing(page, width, 84 if mobile else min(142, max(90, 255 - used)))
     tree = _tree(page, drawing, css, t, c, width)
 
