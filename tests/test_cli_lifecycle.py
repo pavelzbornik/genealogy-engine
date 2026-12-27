@@ -105,6 +105,7 @@ OTHER = {
         'import gedcom',
         'init',
         'migrate',
+        'merge compact',
         'merge-driver install|json|jsonl|news',
         'hook install|uninstall|check',
         'backfill',
