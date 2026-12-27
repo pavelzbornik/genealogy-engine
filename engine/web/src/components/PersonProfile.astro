@@ -12,7 +12,7 @@ import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
 import { readingBadge } from '../lib/readingBadge.ts';
-import { eventTimelineYear, formatPersonEventDate, formatRecordDate, isDatabaseVolume, isUsefulBirthWindow, personRelationLabel, personStatusBadge, repeatsDate } from '../lib/personLabels.ts';
+import { eventTimelineYear, formatPersonEventDate, formatRecordDate, isDatabaseVolume, isUsefulBirthWindow, personRelationLabel, personStatusBadge, recordGroups, recordKindLabel, repeatsDate } from '../lib/personLabels.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../i18n/index.ts';
 import { withYearWord, yearText } from '../lib/yearText.ts';
 
@@ -599,20 +599,21 @@ function fmtAge(ageText: string | null | undefined): string {
     </section>
   )}
 
+  {recordGroups(data.records, t).map(({ heading, records }) => (
   <section>
-    <h2>{t.record.headingAll}</h2>
-    {data.records.length === 0 ? (
+    <h2>{heading}</h2>
+    {records.length === 0 ? (
       <p class="muted">{t.person.recordsEmpty}</p>
     ) : (
       <div class="recs">
-        {data.records.map((r: any) => {
+        {records.map((r: any) => {
           const rb = readingBadge(r, t);
           const recDate = formatRecordDate(r.date_text, r.date_iso, t.locale);
           const scanLabel = isDatabaseVolume(r.volume_kind) ? t.recordsPage.tableEntry : t.record.scan;
           return (
           <article class="rec" id={`zapis-${r.id}`}>
             <div class="meta">
-              <span class="chip st-doc">{t.eventKinds[r.kind] ?? r.kind}</span>{' '}
+              <span class="chip st-doc">{recordKindLabel(r.kind, t)}</span>{' '}
               {rb && <><span class={`chip ${rb.cls}`} title={rb.note || undefined}>{rb.label}</span>{' '}</>}
               {recDate && <span>{recDate}</span>}
               {r.volume_title && <span> · {r.volume_title}</span>}
@@ -651,6 +652,7 @@ function fmtAge(ageText: string | null | undefined): string {
       </div>
     )}
   </section>
+  ))}
 
   {(data.researchItems.length > 0 || openQuestions.length > 0) && (
     <section>

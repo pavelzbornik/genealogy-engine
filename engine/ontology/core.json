@@ -9,7 +9,8 @@
   "record_kinds": [
     "birth", "baptism", "marriage", "banns", "divorce", "death", "burial",
     "residence", "census", "occupation", "military", "membership", "migration", "legitimation",
-    "property", "cadastre", "succession", "fiscal", "index", "page_text", "other"
+    "property", "cadastre", "succession", "fiscal", "index", "page_text",
+    "family_tree", "family_document", "family_testimony", "interview", "gravestone", "correspondence", "other"
   ],
   "organization_kinds": [
     "company", "trade", "association", "owners_association", "cooperative",

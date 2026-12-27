@@ -6,6 +6,7 @@
 import { withDb, getProjectConfig } from './db.ts';
 import { getDictionary, tpl } from '../i18n/index.ts';
 import { YEAR_COLUMNS, leftOutNote, personYears, signLegend } from './yearText.ts';
+import { recordKindLabel } from './personLabels.ts';
 
 const RINGS: Array<[number, number]> = [
   [0, 240],
@@ -185,7 +186,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
       const rec = db.prepare('SELECT kind, year FROM records WHERE id = ?').get(id) as { kind?: string; year?: number } | undefined;
       if (!rec) return '';
       // Lowercase so the line continues the label ("křest 1871") rather than reading as a heading.
-      const kind = rec.kind ? (dict.eventKinds[rec.kind] ?? rec.kind).toLocaleLowerCase(cfg.locale || 'cs') : '';
+      const kind = rec.kind ? recordKindLabel(rec.kind, dict).toLocaleLowerCase(cfg.locale || 'cs') : '';
       return [kind, rec.year ?? ''].filter(Boolean).join(' ');
     };
     const map = new Map<number, FanPerson>();

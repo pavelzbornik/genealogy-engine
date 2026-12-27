@@ -152,6 +152,7 @@ export interface Dictionary {
     soleTraderOwnName: string;
   };
   record: {
+    headingFamily: string;
     headingAll: string;
     volume: string;
     scan: string;

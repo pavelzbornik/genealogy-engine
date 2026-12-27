@@ -2,7 +2,7 @@
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig, getRecordPage, listStaticSlugs } from '../../lib/db.ts';
 import { readingBadge } from '../../lib/readingBadge.ts';
-import { formatPersonEventDate, formatRecordDate, isDatabaseVolume, repeatsDate } from '../../lib/personLabels.ts';
+import { formatPersonEventDate, formatRecordDate, isDatabaseVolume, recordKindLabel, repeatsDate } from '../../lib/personLabels.ts';
 import { getDictionary, getRoutes } from '../../i18n/index.ts';
 
 export function getStaticPaths() {
@@ -37,7 +37,7 @@ const fmtAge = (ageText: string | null | undefined) => {
   <p class="crumbs">
     <a href={routes.records}>{isDatabase ? t.recordsPage.breadcrumbSources : t.recordsPage.title}</a>
     <span>·</span>
-    <span class="chip" style="text-transform:uppercase;font-size:0.75rem;padding:0.08rem 0.5rem">{t.eventKinds[r.kind] ?? r.kind}</span>
+    <span class="chip" style="text-transform:uppercase;font-size:0.75rem;padding:0.08rem 0.5rem">{recordKindLabel(r.kind, t)}</span>
     {rBadge && (
       <>
         <span>·</span>

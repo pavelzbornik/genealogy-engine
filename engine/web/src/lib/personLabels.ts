@@ -6,6 +6,25 @@ import { formatIsoDate, kekuleRelation } from '../i18n/index.ts';
 import { withYearWord, yearText } from './yearText.ts';
 import type { Dictionary, Locale } from '../i18n/types.ts';
 
+const FAMILY_SOURCES = new Set(['family_tree', 'family_document', 'family_testimony', 'interview', 'gravestone', 'correspondence']);
+
+export function recordKindLabel(kind: string, t: Dictionary): string {
+  return Object.hasOwn(t.eventKinds, kind) ? t.eventKinds[kind] : t.eventKinds.other;
+}
+
+export function recordGroups<T extends { kind: string; volume_kind?: string; portal?: string }>(records: T[], t: Dictionary) {
+  const archive: T[] = [];
+  const family: T[] = [];
+  for (const record of records) {
+    const source = record.portal === 'family' || FAMILY_SOURCES.has(record.kind) || FAMILY_SOURCES.has(record.volume_kind ?? '');
+    (source ? family : archive).push(record);
+  }
+  const groups = [];
+  if (archive.length || !family.length) groups.push({ heading: t.record.headingAll, records: archive });
+  if (family.length) groups.push({ heading: t.record.headingFamily, records: family });
+  return groups;
+}
+
 export interface LineageLike {
   name?: string;
   forms?: string[];

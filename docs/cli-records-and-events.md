@@ -6,6 +6,8 @@ Run commands as `python -I -X utf8 -m engine --root ./my-family-tree <command>` 
 
 ## Records
 
+Use `index` for an index entry. The person page groups `family_tree`, `family_document`, `family_testimony`, `interview`, `gravestone` and `correspondence` under "Family sources". It also puts records from family volumes and the `family` portal there.
+
 Inspect records, apply transcribed source bundles, preview updates, manage media, and verify extraction coverage:
 
 ```bash
