@@ -81,7 +81,7 @@ def war_dead(name: str, pages: int = 1) -> dict:
         for row in rows:
             try:
                 item, url = dict(row["Item"]), f"{WAR}/{_WAR_KINDS[row['EntityType']]}/Detail/{row['Id']}"
-            except (KeyError, TypeError) as e:
+            except (KeyError, TypeError, ValueError) as e:
                 raise ValueError("Unexpected answer from evidencevh.mo.gov.cz: a person cannot be read.") from e
             results[url] = {"name": _text(item.get("FullName")), "born": _text(item.get("DateOfBirth")),
                             "birth_place": _text(item.get("BirthLocation")), "died": _text(item.get("DateOfDeath")),
@@ -106,7 +106,8 @@ def graves(name: str) -> dict:
         except (KeyError, TypeError) as e:
             raise ValueError("Unexpected answer from ceskehrbitovy.cz: a grave cannot be read.") from e
         person, _, place = _text(label).partition(", ")
-        results.append({"name": person, "place": place, "grave_id": grave_id, "url": _grave_url(grave_id)})
+        results.append({"name": person, "place": place, "grave_id": grave_id,
+                        "url": _grave_url(grave_id) if grave_id else ""})   # 0: the site has no page for this grave
     return {"total": len(results), "complete": len(results) < GRAVES_LIMIT, "results": results}
 
 

@@ -71,7 +71,7 @@ def test_people_repeated_across_pages_do_not_make_the_answer_complete(monkeypatc
     assert len(found["results"]) == 3 and found["complete"] is True
 
 
-@pytest.mark.parametrize("row", [{**_war_item(), "EntityType": 9}, {**_war_item(), "Item": None}, {"EntityType": 2}])
+@pytest.mark.parametrize("row", [{**_war_item(), "EntityType": 9}, {**_war_item(), "Item": None}, {**_war_item(), "Item": "text"}, {"EntityType": 2}])
 def test_war_dead_rejects_rows_it_cannot_read(monkeypatch, row):
     _network(monkeypatch, json.dumps({"Data": [row], "Total": 1}))
     with pytest.raises(ValueError, match="evidencevh"):
@@ -97,6 +97,11 @@ def test_graves_list_the_place_and_a_link_to_the_grave(monkeypatch):
                                  "grave_id": 101,
                                  "url": "https://www.ceskehrbitovy.cz/scripts/grave_detail_modal.php?grave_id=101"}]
     assert parse_qs(urlsplit(calls[0][0]).query)["term"] == ["Vzorná"]
+
+
+def test_a_grave_without_a_page_has_no_link(monkeypatch):
+    _network(monkeypatch, json.dumps([{**_grave_hit(1), "id_grave": 0}]))
+    assert ds.graves("Vzorná")["results"][0]["url"] == ""
 
 
 def test_a_full_page_of_graves_is_not_a_complete_answer(monkeypatch):
