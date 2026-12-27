@@ -439,20 +439,75 @@ test('a branch with a hidden founder has the same address in a static build and 
   assert.equal(lib.lineages.getBranchPageData('l', 'b-zork', file), null);
   const { alias } = withDb(db => db.prepare("SELECT alias FROM temp.hidden_person WHERE id = 'zork'").get(), file);
   assert.ok(!branch.vetev.includes(alias.replace('private-', '')));
+  const other = lib.views.listStaticBranchPaths(makeDb(t)).branches.find(b => b.vetev.startsWith('b-'));
+  assert.notEqual(other.vetev, branch.vetev, 'each workspace has its own key');
+});
+
+test('every place that names the branch of a hidden founder agrees on its address', t => {
+  const file = makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork';
+    INSERT INTO derived_branches(line_slug,position,slug,root_person_id,name,auto_slug,parent_slug) VALUES
+      ('l',8,'b-zork-2','zork','x','b-zork-2','b-zork'),('l',9,'own','I3','y','b-zork','main');
+    INSERT INTO derived_branch_members(line_slug,person_id,parent_id,branch_slug) VALUES ('l','I2','I3','b-zork');
+    UPDATE _meta SET value=json_set(value, '$.branch_redirects', json('{"branches":{"l/old":"l/b-zork"}}')) WHERE key='project_json'`);
+  const { branches, members, drawing, project } = withDb(db => ({
+    branches: db.prepare('SELECT slug, auto_slug, parent_slug FROM derived_branches ORDER BY position').all(),
+    members: db.prepare("SELECT branch_slug FROM derived_branch_members WHERE person_id='I2'").get(),
+    drawing: db.prepare('SELECT data_json FROM branch_drawings').get().data_json,
+    project: db.prepare("SELECT value FROM _meta WHERE key='project_json'").get().value,
+  }), file);
+  const address = branches[0].slug;
+  assert.match(address, /^b-[0-9a-f]{24}$/);
+  assert.deepEqual([branches.find(b => b.parent_slug === address).slug, branches.find(b => b.slug === 'own').auto_slug, members.branch_slug],
+    [address + '-2', address, address]);
+  for (const text of [drawing, project]) {
+    assert.ok(text.includes(address));
+    assert.doesNotMatch(text, /b-private-|b-zork/);
+  }
+});
+
+test('a missing or damaged address key stops a build that needs the address of a branch', t => {
+  const code = `const { listStaticBranchPaths } = await import(${JSON.stringify(new URL('../src/lib/views.ts', import.meta.url).href)});
+    listStaticBranchPaths(process.argv[1]);`;
+  const build = (file, env) => () => execFileSync(process.execPath, ['--input-type=module', '-e', code, file],
+    { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GENEALOGY_MODE: 'static', ...env } });
+  const file = makeDb(t), folder = path.dirname(file);
+  assert.throws(build(file, { GENEALOGY_PERSON_URL_KEY_DIR: path.join(folder, 'gone') }), /ENOENT|build once with write access/i);
+  assert.ok(!fs.existsSync(path.join(folder, '.person-url-key')));
+  fs.writeFileSync(path.join(folder, '.person-url-key'), '', { mode: 0o600 });
+  assert.throws(() => lib.views.listStaticBranchPaths(file), /address key/i);
+});
+
+test('a dangling link in place of the address key stops the live site too', posixModes, t => {
+  const file = makeDb(t);
+  fs.symlinkSync('nowhere', path.join(path.dirname(file), '.person-url-key'));
+  assert.throws(() => lib.views.listStaticBranchPaths(file), /address key/i);
+});
+
+test('hiding someone who founded no branch creates no address key', t => {
+  const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='I2'");
+  assert.equal(getPersonProfile('bea', file), null);
+  assert.ok(!fs.existsSync(path.join(path.dirname(file), '.person-url-key')));
 });
 
 test('a read-only site without an address key keeps running when a hidden person founded a branch', posixModes, t => {
   const file = makeDb(t);
   const db = new DatabaseSync(file); db.exec('PRAGMA journal_mode=DELETE'); db.close();
+  const warn = t.mock.method(console, 'warn', () => {});
+  const code = `const { listStaticBranchPaths } = await import(${JSON.stringify(new URL('../src/lib/views.ts', import.meta.url).href)});
+    listStaticBranchPaths(process.argv[1]);`;
   fs.chmodSync(path.dirname(file), 0o500);
   try {
     const [branch] = lib.views.listStaticBranchPaths(file).branches.filter(b => b.vetev.startsWith('b-'));
     assert.match(branch.vetev, /^b-private-/);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.throws(() => execFileSync(process.execPath, ['--input-type=module', '-e', code, file],
+      { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GENEALOGY_MODE: 'static' } }), /build once with write access/i);
   } finally { fs.chmodSync(path.dirname(file), 0o700); }
 });
 
 test('a damaged key stops a hidden family lookup', t => {
-  const file = makeDb(t, familySetup + "UPDATE persons SET privacy='restricted' WHERE id='zork'");
+  // I2 founded no branch, so only the family address needs the key here.
+  const file = makeDb(t, familySetup + "UPDATE persons SET privacy='restricted' WHERE id='I2'");
   fs.writeFileSync(path.join(path.dirname(file), '.person-url-key'), '', { mode: 0o600 });
   assert.throws(() => lib.views.getFamilyPage(unknownFamily, file), /address key/i);
 });
