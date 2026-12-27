@@ -103,7 +103,7 @@ For accurate page breaks, export directly to PDF. The exporter measures rows wit
 
 ## Family branches page
 
-A lineage or surname book has a "Family branches" page in its overview when the lineage has branches to show. A family book has the page for its primary lineage. It holds the [branch tree](couple-chart.md#branch-tree), a table of the coloured branches with years, number of people and page references, and the families without a proven link. Names stand beside the dots as on the [A4 chart](couple-chart.md#branch-tree). A reference leads to the branch's chapter, or to its founder in the register when there is no chapter. The page takes the place of the timeline of lines. A lineage too small for the page keeps the timeline, and branch books do not have the page.
+A lineage or surname book has a "Family branches" page in its overview when the lineage has branches to show. A family book has the page for its primary lineage. It holds the [branch tree](couple-chart.md#branch-tree), a table of the coloured branches with years, number of people and page references, and the families without a proven link. Names stand beside the dots as on the [A4 chart](couple-chart.md#branch-tree). The main line gets space first. On a crowded tree its birth years can sit below the names. A reference leads to the branch's chapter, or to its founder in the register when there is no chapter. The page takes the place of the timeline of lines. A lineage too small for the page keeps the timeline, and branch books do not have the page.
 
 A "Who is who" list follows the page. It gives every parent with their children in the order they stand on the tree, including the families without a proven link, and links to the people who have an entry in the book.
 

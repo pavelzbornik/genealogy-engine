@@ -217,3 +217,63 @@ def test_the_names_stay_inside_the_drawing(family, profile):  # noqa: F811
     width, high = map(float, re.search(r'class="br-tree" style="width:([\d.]+)mm;height:([\d.]+)mm', page).groups())
     found = [tuple(map(float, b)) for b in re.findall(r'class="br-name" style="left:([\d.-]+)mm;top:([\d.-]+)mm', page)]
     assert found and all(0 <= x < width and 0 <= y < high for x, y in found)
+
+
+def crowded_page():
+    """Six side branches, younger siblings near the last dot and four unlinked families."""
+    from engine.core import book_branches
+    from engine.core.branches import Branch, LineageBranches, Member, Person
+
+    line = ["Andrew", "Dominic", "Jonathan", "Theodore", "Cornelius", "Christopher"]
+    tree = LineageBranches("brook", line, {}, [], {})
+    people = {}
+
+    def add(pid, parent, year, part, branch=""):
+        people[pid] = Person(pid, pid + " Brook", "Brook", year=year)
+        tree.members[pid] = Member(pid, parent, part, branch, year=year)
+        if parent:
+            tree.children.setdefault(parent, []).append(pid)
+
+    for i, pid in enumerate(line):
+        add(pid, line[i - 1] if i else None, 1700 + 30 * i, "line")
+    for i in range(10):
+        top = f"Family{i}"
+        parent = line[i // 2] if i < 6 else None
+        kind = "side" if parent else "unlinked"
+        tree.branches.append(Branch(top, kind, top, parent, 16, name=top))
+        add(top, parent, 1730 + 30 * (i // 2), kind, top)
+        for j in range(15):
+            add(f"{top}x{j}", top if j < 5 else f"{top}x{j // 3}", 1760 + 30 * (i // 2) + (30 if j >= 5 else 0) + j, kind, top)
+    for i, ancestor in enumerate(line[:-1]):
+        for j in range(4):
+            parent = ancestor
+            for generation in range(i, 5):
+                child = f"Cousin{i}_{j}_{generation}"
+                add(child, parent, 1720 + 30 * generation + 2 * j, "twig")
+                parent = child
+    add("Sylvia", "Family5x14", 1885, "side", "Family5")
+    add("Ellen", "Sylvia", 1920, "side", "Family5")
+    tree.branches[5].people += 2
+    rows = [book_branches.BranchRow(g.key, g.color, g.key, g.people, "1730–1850") for g in book_branches.groups(tree)]
+    families = [book_branches.BranchRow(b.root, color, b.name, b.people)
+                for b, color in zip(tree.branches[6:], book_branches.FAMILY_COLORS)]
+    return book_branches.BranchPage(tree, rows[0], rows[1:], families, 2, True, people)
+
+
+def test_all_main_line_names_fit_on_a_crowded_tree():
+    from engine.core.book_branches import render
+    page = crowded_page()
+    names = re.findall(r'class="br-name"[^>]*>([^<]+)<', section(render(page, {}, "en", False)))
+    assert set(page.tree.line) <= {name.split()[0] for name in names}
+
+
+@pytest.mark.parametrize("locale", ["en", "cs", "fr"])
+def test_the_closing_note_fits_on_a_crowded_tree_page(family, locale):  # noqa: F811
+    weasyprint = pytest.importorskip("weasyprint")
+    model, _ = book(family)
+    model.locale = locale
+    model.branch_page = crowded_page()
+    markup = build_book_html(model, profile="print")
+    css = re.search(r"<style.*?</style>", markup, re.S).group()
+    doc = weasyprint.HTML(string=css + section(markup)).render()
+    assert len(doc.pages) == 1
