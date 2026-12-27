@@ -31,8 +31,9 @@ function madeUpId(id: string): string {
 }
 
 // Invite builds use a temporary database. All builds and workers share only the workspace's private key.
+const keyFolder = (source: string) => process.env.GENEALOGY_PERSON_URL_KEY_DIR || path.dirname(source);
 function addressKey(source: string): Buffer {
-  const folder = process.env.GENEALOGY_PERSON_URL_KEY_DIR || path.dirname(source);
+  const folder = keyFolder(source);
   const file = path.join(folder, '.person-url-key');
   removeAbandoned(folder, /^\.person-url-key\.(\d+)\.[0-9a-f]{24}$/);
   if (!fs.existsSync(file)) {
@@ -73,6 +74,19 @@ export function familyAddress(db: DatabaseSync, source: string) {
     const ids = parents.map(id => originals.get(id) ?? id).sort();
     return 'family-' + createHmac('sha256', key).update(JSON.stringify(ids)).digest('hex').slice(0, 24);
   };
+}
+
+/** The page of a derived branch is named after its founder, so a hidden founder needs a stable address too. */
+function branchAddress(source: string) {
+  let key: Buffer;
+  try {
+    key = createHmac('sha256', addressKey(source)).update('branch:').digest();
+  } catch (error) {
+    // A read-only server without a key keeps running with the placeholder. A damaged key still stops it.
+    if (fs.existsSync(path.join(keyFolder(source), '.person-url-key'))) throw error;
+    return null;
+  }
+  return (id: string) => createHmac('sha256', key).update(id).digest('hex').slice(0, 24);
 }
 
 /** The person whose event it is. A parent, godparent or witness only takes part in it. */
@@ -354,14 +368,17 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
   const alias = new Map([...hidden].map((id) => [id, madeUpId(id)]));
   // An id also stands inside JSON and in the page name of a derived branch, which may end in a number ("b-…-2").
   const oneOf = (names: Iterable<string>) => [...names].sort((a, b) => b.length - a.length).map(escape).join('|');
-  const replacer = (ids: Map<string, string>) => {
+  const replacer = (ids: Map<string, string>, address?: ((id: string) => string) | null) => {
     if (!ids.size) return (text: unknown) => text;
-    const branches = new Map([...ids].map(([id, to]) => [`b-${branchSlug(id)}`, `b-${to}`]));
+    const branches = new Map([...ids].map(([id, to]) => [`b-${branchSlug(id)}`, `b-${address?.(id) ?? to}`]));
     const inText = new RegExp(`(?<![\\p{L}\\p{N}_@-])(?:(${oneOf(ids.keys())})|(${oneOf(branches.keys())})(-\\d+)?)(?![\\p{L}\\p{N}_@-])`, 'gu');
     return (text: unknown) => (typeof text !== 'string' ? text
       : text.replace(inText, (m, id, branch, number) => (id ? ids.get(id)! : `${branches.get(branch)}${number ?? ''}`)));
   };
-  db.function('without_ids', { deterministic: true }, replacer(alias) as (text: unknown) => string);
+  const founders = new Set(columns('derived_branches').length
+    ? db.prepare('SELECT root_person_id AS id FROM main.derived_branches').all().map((r) => String(r.id)) : []);
+  const founder = [...hidden].some((id) => founders.has(id));
+  db.function('without_ids', { deterministic: true }, replacer(alias, founder ? branchAddress(source) : null) as (text: unknown) => string);
 
   // What a text can call them by: id, page name, old ids and full name. A bare number says too little, and an old id
   // or page name that is one ordinary word stands for much else.

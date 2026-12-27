@@ -402,8 +402,9 @@ test('a family with a hidden parent has the same address in a static build and a
 test('a childless couple keeps the visible partner on the right side when the first partner is hidden', t => {
   const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='I2'; " +
     "INSERT INTO relationships(id,kind,from_person_id,to_person_id,status) VALUES ('pair','couple','I2','I3','accepted')");
-  const address = lib.views.listStaticFamilyIds(file).find(id => id.startsWith('family-'));
-  const page = lib.views.getFamilyPage(address, file);
+  // Two families here have a hidden parent, and their addresses sort by a random key.
+  const page = lib.views.listStaticFamilyIds(file).filter(id => id.startsWith('family-'))
+    .map(id => lib.views.getFamilyPage(id, file)).find(p => JSON.stringify(p).includes('Carl Quill'));
   assert.equal(page.father.full_name, 'Carl Quill');
   assert.equal(page.mother.full_name, 'Private person');
 });
@@ -420,6 +421,34 @@ test('a made-up family address does not scan an unmarked tree or rescan an empty
   assert.equal(lib.views.getFamilyPage(unknownFamily, hidden), null);
   assert.equal(lib.views.getFamilyPage(unknownFamily, hidden), null);
   assert.equal(scans(), 1);
+});
+
+const posixModes = { skip: process.platform === 'win32' || process.getuid?.() === 0 };
+
+test('a branch with a hidden founder has the same address in a static build and a live worker', t => {
+  const file = makeDb(t);
+  const { listStaticBranchPaths } = lib.views;
+  const code = `const { listStaticBranchPaths } = await import(${JSON.stringify(new URL('../src/lib/views.ts', import.meta.url).href)});
+    console.log(JSON.stringify(listStaticBranchPaths(process.argv[1])));`;
+  const built = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code, file],
+    { encoding: 'utf8', env: { ...process.env, GENEALOGY_MODE: 'static' } }));
+  assert.deepEqual(built, listStaticBranchPaths(file));
+  const [branch] = built.branches.filter(b => b.vetev.startsWith('b-'));
+  assert.match(branch.vetev, /^b-[0-9a-f]{24}$/);
+  assert.ok(lib.lineages.getBranchPageData('l', branch.vetev, file));
+  assert.equal(lib.lineages.getBranchPageData('l', 'b-zork', file), null);
+  const { alias } = withDb(db => db.prepare("SELECT alias FROM temp.hidden_person WHERE id = 'zork'").get(), file);
+  assert.ok(!branch.vetev.includes(alias.replace('private-', '')));
+});
+
+test('a read-only site without an address key keeps running when a hidden person founded a branch', posixModes, t => {
+  const file = makeDb(t);
+  const db = new DatabaseSync(file); db.exec('PRAGMA journal_mode=DELETE'); db.close();
+  fs.chmodSync(path.dirname(file), 0o500);
+  try {
+    const [branch] = lib.views.listStaticBranchPaths(file).branches.filter(b => b.vetev.startsWith('b-'));
+    assert.match(branch.vetev, /^b-private-/);
+  } finally { fs.chmodSync(path.dirname(file), 0o700); }
 });
 
 test('a damaged key stops a hidden family lookup', t => {
@@ -448,7 +477,6 @@ test('a damaged address key stops the page instead of changing its address', (t)
 });
 
 const datedMark = `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}')`;
-const posixModes = { skip: process.platform === 'win32' || process.getuid?.() === 0 };
 
 test('a missing key on a read-only site blocks hidden family addresses and leaves relatives readable', posixModes, t => {
   const file = makeDb(t, familySetup + "UPDATE persons SET privacy='restricted' WHERE id='zork'");
@@ -775,7 +803,8 @@ test('pages stay fast in a large tree with a marked person, and a change of the 
   db.exec("UPDATE persons SET privacy = 'default'");
   assert.equal(getPersonProfile('zork-quill', file).person.full_name, 'Zork Quill', 'the last mark lifted');
   db.close();
-  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => !/^test\.sqlite(-wal|-shm)?$/.test(f)), [], 'no file is left behind');
+  // The address key stays on purpose. A hidden founder of a branch needs it.
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => !/^(test\.sqlite(-wal|-shm)?|\.person-url-key)$/.test(f)), [], 'no file is left behind');
 });
 
 test('a page that is being made keeps its copy when the data changes meanwhile', (t) => {
