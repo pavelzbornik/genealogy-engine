@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from '../src/i18n/routes.ts';
-import { withDb } from '../src/lib/db.ts';
+import { withUnfilteredDb } from '../src/lib/db.ts';
 
 // A single path component, never a Netlify placeholder, wildcard or extra rule.
 const segment = key => /^[\p{L}\p{M}\p{N}_@~-][\p{L}\p{M}\p{N}_@.~-]*(?::[\p{L}\p{N}_-]+)*$/u.test(key);
@@ -69,7 +69,8 @@ export function staticRedirects(outDir, dbPath, log = console.log) {
     }
   }
   // Netlify matches the first rule and normalizes trailing slashes.
-  const { rules, ambiguous } = withDb(db => formerPages(db, outDir), dbPath);
+  // The filtered copy has already discarded the aliases that disqualify an ambiguous redirect.
+  const { rules, ambiguous } = withUnfilteredDb(db => formerPages(db, outDir), dbPath);
   log(`[build-static] ${rules.length} person redirects. Skipped ${ambiguous} ambiguous ${ambiguous === 1 ? 'alias' : 'aliases'}.`);
   for (const rule of rules) lines.push(rule);
   for (const [alias, target] of PREFIX_ROUTE_REWRITES) {

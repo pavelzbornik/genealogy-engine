@@ -46,6 +46,15 @@ test('former slugs and GEDCOM ids resolve like both SSR routes, before localized
   }
 });
 
+test('a hidden person still reserves their current and former addresses', t => {
+  const { db, dbPath, root } = fixture(t);
+  db.exec(`UPDATE persons SET privacy='restricted' WHERE id='B';
+    INSERT INTO person_legacy_ids VALUES ('bea','A','x'),('old-bea','A','x'),('old-bea','B','x'),('old-ada','A','x');`);
+  const rules = staticRedirects(root, dbPath).filter(line => / 30[12]$/.test(line));
+  assert.ok(rules.includes('/person/old-ada /person/ada/ 302'));
+  assert.deepEqual(rules.filter(line => line.includes('bea')), []);
+});
+
 test('hidden and ambiguous addresses, missing pages, loops and rule syntax never enter the file', t => {
   const { db, dbPath, root, page } = fixture(t);
   for (const name of ['living','restricted','events','outside','absent']) {
