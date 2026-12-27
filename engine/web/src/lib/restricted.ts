@@ -34,7 +34,7 @@ function madeUpId(id: string): string {
 function addressKey(source: string): Buffer {
   const folder = process.env.GENEALOGY_PERSON_URL_KEY_DIR || path.dirname(source);
   const file = path.join(folder, '.person-url-key');
-  removeAbandoned(folder);
+  removeAbandoned(folder, /^\.person-url-key\.(\d+)\.[0-9a-f]{24}$/);
   if (!fs.existsSync(file)) {
     // Install a complete key atomically. Concurrent workers all read the winner's file.
     const temporary = `${file}.${process.pid}.${randomBytes(12).toString('hex')}`;
@@ -218,11 +218,10 @@ export function releaseCopy(): void {
 
 export const copyInUse = (): boolean => copy !== null;
 
-/** Files of a process that ended while it made a copy. They can still hold everyone. */
-function removeAbandoned(folder: string) {
+/** Clean up only the kind of temporary file this operation owns. */
+function removeAbandoned(folder: string, pattern: RegExp) {
   for (const name of fs.readdirSync(folder)) {
-    const pid = /^\.filtered-(\d+)-[0-9a-f]+\.sqlite$/.exec(name)?.[1]
-      ?? /^\.person-url-key\.(\d+)\.[0-9a-f]{24}$/.exec(name)?.[1];
+    const pid = pattern.exec(name)?.[1];
     if (!pid || Number(pid) === process.pid) continue;
     try { process.kill(Number(pid), 0); } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ESRCH') continue;
@@ -263,7 +262,7 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): Da
   // Beside the database if possible, readable by the owner only. It holds less than the database does.
   let folder = path.dirname(source);
   try { fs.accessSync(folder, fs.constants.W_OK); } catch { folder = os.tmpdir(); }
-  removeAbandoned(folder);
+  removeAbandoned(folder, /^\.filtered-(\d+)-[0-9a-f]+\.sqlite$/);
   const file = path.join(folder, `.filtered-${process.pid}-${randomBytes(4).toString('hex')}.sqlite`);
   fs.writeFileSync(file, '', { mode: 0o600 });
   try {
@@ -358,8 +357,10 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
   // A relative's id can contain the whole marked id, for example brook_1947-son.
   const dated = [...noYear, ...hidden].filter(id => YEAR.test(id));
   if (dated.length) {
+    // Keep in step with export_gedcom.py. I1947-son embeds I1947, but I19470 and ÉI1947 do not.
+    const embeds = new RegExp(`(?<![\\p{L}\\p{N}])(?:${oneOf(dated)})(?!\\p{Nd})`, 'u');
     for (const { id } of db.prepare("SELECT id FROM main.persons WHERE id GLOB '*[0-9][0-9][0-9][0-9]*'").all()) {
-      if (!hidden.has(String(id)) && dated.some(mark => String(id).includes(mark))) noYear.add(String(id));
+      if (!hidden.has(String(id)) && embeds.test(String(id))) noYear.add(String(id));
     }
   }
   const known = new Map<string, string>(); // any name of a marked person -> id

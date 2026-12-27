@@ -397,6 +397,40 @@ test('abandoned temporary address keys are removed', t => {
   assert.equal(fs.existsSync(stale), false);
 });
 
+test('looking up a key outside the stage leaves filtered copies in that folder alone', t => {
+  const file = makeDb(t, datedMark);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-key-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const copy = path.join(work, '.filtered-2147483647-abcd.sqlite');
+  fs.writeFileSync(copy, '');
+  const previous = process.env.GENEALOGY_PERSON_URL_KEY_DIR;
+  process.env.GENEALOGY_PERSON_URL_KEY_DIR = work;
+  try { listStaticSlugs(file); } finally {
+    if (previous === undefined) delete process.env.GENEALOGY_PERSON_URL_KEY_DIR;
+    else process.env.GENEALOGY_PERSON_URL_KEY_DIR = previous;
+  }
+  assert.ok(fs.existsSync(copy));
+});
+
+test('a marked id inside another id respects digit and Unicode letter boundaries', t => {
+  const kept = ['I19470', 'I194700', 'ÉI1947', '李I1947', 'é柯1947', 'ØÉté1947'];
+  const renamed = ['I1947', 'I1947-son', 'child_I1947', '柯1947', '子-柯1947', 'Été1947', 'Été1947-fille'];
+  const file = makeDb(t, null);
+  const db = new DatabaseSync(file);
+  for (const id of [...kept, ...renamed]) {
+    const mark = ['I1947', '柯1947', 'Été1947'].includes(id) ? '{"restricted_events":["birth"]}' : '{}';
+    db.prepare('INSERT INTO persons(id, slug, full_name, extra_json) VALUES (?,?,?,?)').run(id, id + '-page', 'Example', mark);
+    db.prepare('INSERT INTO person_legacy_ids VALUES (?, ?, ?)').run('old-' + id, id, 'x');
+  }
+  db.close();
+  const now = dump(file);
+  for (const id of kept) {
+    assert.ok(now.persons.some(p => p.id === id && p.slug === id + '-page'), id);
+    assert.ok(now.person_legacy_ids.some(r => r.legacy_id === 'old-' + id), id);
+  }
+  for (const id of renamed) assert.ok(!now.persons.some(p => p.id === id), id);
+});
+
 test('the filtered copy erases deleted rows', (t) => {
   assert.equal(withDb(db => db.prepare('PRAGMA secure_delete').get().secure_delete, makeDb(t)), 1);
 });

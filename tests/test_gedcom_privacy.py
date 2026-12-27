@@ -696,3 +696,24 @@ def test_full_gedcom_keeps_unmarked_xrefs_when_another_person_hides_a_year(tmp_p
         assert "@Ibrook_jon_1947@" in unmarked and "1947" not in marked
     finally:
         con.close()
+
+
+def test_gedcom_dated_ids_respect_digits_and_unicode_letter_boundaries(tmp_path):
+    from engine.core.export_gedcom import export_gedcom
+
+    ws, _ = _import(tmp_path)
+    con = connect_db(default_db_path(str(ws)))
+    try:
+        marks = ("I1947", "柯1947", "Été1947")
+        relatives = ("I1947-son", "child_I1947", "子-柯1947", "Été1947-fille")
+        kept = ("I19470", "I194700", "ÉI1947", "李I1947", "é柯1947", "ØÉté1947")
+        for pid in (*marks, *relatives, *kept):
+            extra = json.dumps({"restricted_events": ["birth"]}) if pid in marks else "{}"
+            con.execute("INSERT INTO persons(id,full_name,source_file,extra_json) VALUES (?,?, 'test',?)",
+                        (pid, "Example", extra))
+            con.execute("INSERT INTO person_computed(person_id,in_main_component) VALUES (?,1)", (pid,))
+        for pid in (*marks, *relatives, *kept):
+            output = export_gedcom(con, privacy="full", root_person_id=pid)
+            assert ("1947" in output) == (pid in kept), pid
+    finally:
+        con.close()

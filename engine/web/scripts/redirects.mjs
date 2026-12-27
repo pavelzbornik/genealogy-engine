@@ -1,36 +1,46 @@
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXACT_ROUTE_REWRITES, PREFIX_ROUTE_REWRITES } from '../src/i18n/routes.ts';
-import { withUnfilteredDb } from '../src/lib/db.ts';
+import { withDb, withUnfilteredDb } from '../src/lib/db.ts';
 
 // A single path component, never a Netlify placeholder, wildcard or extra rule.
 const segment = key => /^[\p{L}\p{M}\p{N}_@~-][\p{L}\p{M}\p{N}_@.~-]*(?::[\p{L}\p{N}_-]+)*$/u.test(key);
 
-function formerPages(db, outDir) {
-  const owners = new Map(), pages = new Map(), former = new Set();
+const aliases = old => [old, old.replace(/^@(.+)@$/, '$1')];
+
+function addressClaims(db) {
+  const owners = new Map();
   function claim(key, id) {
     if (!key) return;
     owners.set(key, owners.has(key) && owners.get(key) !== id ? null : id);
   }
   // Reserve hidden people's addresses too. A shared alias cannot safely identify either owner.
+  for (const { id, slug } of db.prepare('SELECT id, slug FROM persons').all()) {
+    claim(id, id);
+    claim(slug, id);
+  }
+  for (const { legacy_id, person_id } of db.prepare('SELECT legacy_id, person_id FROM person_legacy_ids').all()) {
+    for (const key of aliases(legacy_id)) claim(key, person_id);
+  }
+  return owners;
+}
+
+function formerPages(db, outDir, owners) {
+  const pages = new Map(), former = new Set();
   for (const p of db.prepare(`SELECT p.id, coalesce(p.slug,p.id) slug, p.privacy, p.extra_json,
       c.is_living, c.is_direct_ancestor, c.in_main_component
       FROM persons p LEFT JOIN person_computed c ON c.person_id=p.id`).all()) {
-    claim(p.id, p.id);
-    claim(p.slug, p.id);
     if (p.is_living !== 0 || p.privacy !== 'default' || !segment(p.slug)) continue;
-    const restricted = JSON.parse(p.extra_json)?.restricted_events;
+    let restricted;
+    try { restricted = JSON.parse(p.extra_json)?.restricted_events; } catch { continue; }
     if (restricted != null && (!Array.isArray(restricted) || restricted.length)) continue;
     const prefix = p.is_direct_ancestor === 1 ? '/person/' : p.in_main_component === 1 ? '/relative/' : null;
     if (!prefix || !statSync(join(outDir, prefix, p.slug, 'index.html'), { throwIfNoEntry: false })?.isFile()) continue;
     pages.set(p.id, { slug: p.slug, dest: prefix + p.slug + '/' });
   }
-  for (const { legacy_id: old, person_id: id } of db.prepare('SELECT * FROM person_legacy_ids').all()) {
+  for (const { legacy_id: old, person_id: id } of db.prepare('SELECT legacy_id, person_id FROM person_legacy_ids').all()) {
     // getPersonProfile also looks up I7 as @I7@.
-    for (const key of [old, old.replace(/^@(.+)@$/, '$1')]) {
-      claim(key, id);
-      former.add(key);
-    }
+    for (const key of aliases(old)) if (owners.get(key) === id || owners.get(key) === null) former.add(key);
   }
   const prefixes = ['/person/', '/relative/'];
   const localized = PREFIX_ROUTE_REWRITES.filter(([, target]) => prefixes.includes(target));
@@ -70,7 +80,8 @@ export function staticRedirects(outDir, dbPath, log = console.log) {
   }
   // Netlify matches the first rule and normalizes trailing slashes.
   // The filtered copy has already discarded the aliases that disqualify an ambiguous redirect.
-  const { rules, ambiguous } = withUnfilteredDb(db => formerPages(db, outDir), dbPath);
+  const owners = withUnfilteredDb(addressClaims, dbPath);
+  const { rules, ambiguous } = withDb(db => formerPages(db, outDir, owners), dbPath);
   log(`[build-static] ${rules.length} person redirects. Skipped ${ambiguous} ambiguous ${ambiguous === 1 ? 'alias' : 'aliases'}.`);
   for (const rule of rules) lines.push(rule);
   for (const [alias, target] of PREFIX_ROUTE_REWRITES) {

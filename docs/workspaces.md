@@ -106,7 +106,7 @@ In a batch the step is `{"op": "person privacy", "person_id": "...", "privacy": 
 
 `restricted_events` on a person, for example `["birth"]` from a GEDCOM import, hides only that kind of event with its date, place and record.
 
-If an ID contains a restricted year, the site gives the page a new address. The first build or server that needs one creates `.person-url-key` in the workspace's private work folder. Invite-only deployments reuse that key even though each build starts with a fresh database. For a read-only server, build once with write access first.
+If an ID contains a restricted year, the site gives the page a new address. The first build or server that needs one creates `.person-url-key` in the workspace's private work folder. When you set `GENEALOGY_ENGINE_DB`, the key sits beside that database. Invite-only deployments always reuse the workspace key even though each build starts with a fresh database. For a read-only server, build once with write access first.
 
 Keep the key away from site visitors. With the key and a guessable ID pattern, someone could try each year and identify the one that produces the published address. Store the key separately from the data-file backup and restore it on every server that builds or serves the site. Restoring only the data files changes these addresses on the next build and breaks existing bookmarks.
 
