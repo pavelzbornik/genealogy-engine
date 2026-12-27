@@ -470,6 +470,50 @@ def test_revoke_during_draft_check_stops_publication(tmp_path):
     assert discard.calls and not publish.calls
 
 
+def test_book_links_follow_the_volume_across_deploys(tmp_path, monkeypatch):
+    ws, web = _gated(tmp_path)
+    work = Path(deploy.folder(str(ws), "work"))
+    (work / "books").mkdir(parents=True, exist_ok=True)
+    old, older, first, second = [c * 32 for c in "abcd"]
+    previous = {older: {"4": [None, "general"], "5": [None, "personal"], "6": ["gone", "general"]}}
+    (work / "books/catalog.json").write_text(json.dumps({
+        "id": old, "volumes": [{"slug": None, "edition": "general"}], "previous": previous}))
+    generations = iter(["e" * 32, "f" * 32, first, second])
+    rules = []
+
+    def build(root, source, stage):
+        generation = next(generations)
+        shutil.copytree(web, stage, dirs_exist_ok=True)
+        _stamp(ws, stage)
+        files = stage / "books" / generation
+        files.mkdir(parents=True)
+        page = stage / "dist-static/book"
+        page.mkdir()
+        (page / "index.html").write_text(f"{generation}/0.pdf {generation}/0-1.jpg")
+        for name in ("0.pdf", "0-1.jpg"):
+            (files / name).write_bytes(b"book")
+        volume = dict(slug=None, edition="general", file="0.pdf", images=["0-1.jpg"])
+        (files.parent / "catalog.json").write_text(json.dumps(dict(id=generation, volumes=[volume])))
+        (page.parent / "_redirects").write_text("/existing /current 200\n")
+        return deploy._bundle_books(stage, {})
+
+    def run(cmd, cwd, env):
+        rules.append((Path(cwd) / "dist-static/_redirects").read_text().splitlines())
+        return _Runner()(cmd, cwd, env)
+
+    monkeypatch.setattr(deploy, "_build_library", build)
+    assert deploy.deploy_netlify(ws, web, runner=lambda *_: (1, "")) == 1
+    assert deploy.deploy_netlify(ws, web, prod=False, runner=run, probe=_Probe()) == 0
+    assert not (work / "netlify-book-links.json").exists()
+    for generation in (first, second):
+        assert deploy.deploy_netlify(ws, web, runner=run, probe=_Probe(), publish=_Publish()) == 0
+        expected = ["/existing /current 200"]
+        for source, number in [(old, 0), (older, 4)] + ([(first, 0)] if generation == second else []):
+            for suffix in (".pdf", "-1.jpg"):
+                expected.append(f"/books/{source}/{number}{suffix} /books/{generation}/0{suffix} 302")
+        assert sorted(rules[-1]) == sorted(expected)
+
+
 def test_visibility_change_during_upload_blocks_personal_books(tmp_path):
     ws, web = _gated(tmp_path)
     publish, discard = _Publish(), _Discard()
