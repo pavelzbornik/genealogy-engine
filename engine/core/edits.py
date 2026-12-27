@@ -1156,11 +1156,12 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
             for field in ("cadastral", "estate"):
                 if ev.get(field) is not None and field not in kind.get("structured_fields", []):
                     raise ValueError(f"The proposed event kind cannot hold {field} data")
-        if changes.keys() & {"place_id", "address_id", "address_unresolved", "kind", "date"}:
+        location_changed = changes.keys() & {"place_id", "address_id", "address_unresolved", "kind"}
+        if location_changed or ("date" in changes and kind.get("requires_place_or_year")):
             place_error = event_place_error(ev, kind)
             if place_error:
                 raise ValueError("This event " + place_error)
-        if changes.keys() & {"place_id", "address_id", "address_unresolved", "kind"}:
+        if location_changed:
             place, address = ev.get("place_id"), ev.get("address_id")
             if place and place not in read_json(store.places_path(), {}):
                 raise ValueError("Unknown place: " + place)
