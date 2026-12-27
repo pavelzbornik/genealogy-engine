@@ -330,6 +330,39 @@ test('an id that holds the restricted year of birth is replaced everywhere, and 
   assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 'data/j.md'").get().body, file), 'Jon and again');
 });
 
+test('a public page and branch with a restricted year survive another worker and a restart', (t) => {
+  const mark = `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}');
+    INSERT INTO person_computed(person_id,in_main_component) VALUES ('quill_jon_1947',1);
+    UPDATE derived_branches SET root_person_id='quill_jon_1947', slug='b-quill-jon-1947', auto_slug='b-quill-jon-1947', name='Jon' WHERE slug='b-zork'`;
+  const file = makeDb(t, mark);
+  const code = `const { listStaticSlugs, getPersonProfile, withDb } = await import(${JSON.stringify(new URL('../src/lib/db.ts', import.meta.url).href)});
+    const [, file, bookmark] = process.argv;
+    const slug = listStaticSlugs(file).relatives[0];
+    const branch = withDb(db => db.prepare("SELECT slug FROM derived_branches WHERE name='Jon'").get().slug, file);
+    console.log(JSON.stringify({slug, branch, name: getPersonProfile(bookmark || slug, file)?.person.full_name}));`;
+  const worker = (bookmark = '') => JSON.parse(execFileSync(process.execPath,
+    ['--input-type=module', '-e', code, file, bookmark], { encoding: 'utf8' }));
+  const first = worker();
+  assert.equal(first.name, 'Jon Quill');
+  assert.equal(first.branch, 'b-' + first.slug);
+  assert.doesNotMatch(first.slug, /quill|1947/);
+  const key = fs.statSync(path.join(path.dirname(file), '.person-url-key'));
+  if (process.platform !== 'win32') assert.equal(key.mode & 0o077, 0);
+  assert.equal(getPersonProfile(first.slug, file)?.person.full_name, first.name);
+  assert.deepEqual(worker(first.slug), first);
+  assert.notEqual(listStaticSlugs(makeDb(t, mark)).relatives[0], first.slug, 'each workspace has its own key');
+});
+
+test('a damaged address key stops the page instead of changing its address', (t) => {
+  const file = makeDb(t, `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}')`);
+  fs.writeFileSync(path.join(path.dirname(file), '.person-url-key'), '', { mode: 0o600 });
+  assert.throws(() => listStaticSlugs(file), /address key/i);
+});
+
+test('the filtered copy erases deleted rows', (t) => {
+  assert.equal(withDb(db => db.prepare('PRAGMA secure_delete').get().secure_delete, makeDb(t)), 1);
+});
+
 test('the branch of someone whose id holds a restricted year keeps working under a new address', (t) => {
   const drawing = (own) => ({ box: [0, 0, 9, 9], center: [1, 1], dots: [[own, 1, 2, 1, 'b-quill-jon-1947']], curves: [], rings: [], names: [] });
   const file = makeDb(t, `INSERT INTO persons(id,full_name,extra_json) VALUES ('quill_jon_1947','Jon Quill','{"restricted_events":["birth"]}'),('quill_jon_1947-son','Jon Son','{}'); INSERT INTO person_computed(person_id,is_living) VALUES ('quill_jon_1947',0);

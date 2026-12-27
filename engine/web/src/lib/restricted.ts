@@ -7,7 +7,7 @@
  *  The person stays as a position in the tree: a neutral label under a made-up id, because real ids can hold names.
  *  Records that name them are left out like in the books (core/publication_privacy.py, core/book_model.py).
  *  Not covered here: the search index, which the sync filters (visitor_fts in core/db.py), and free text by others. */
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,12 +30,26 @@ function madeUpId(id: string): string {
   return value;
 }
 
-// Their page name can hold the year as well; this one is not a hidden person.
-const newNames = new Map<string, string>();
-function newId(id: string): string {
-  let value = newNames.get(id);
-  if (!value) newNames.set(id, value = `person-${randomBytes(6).toString('hex')}`);
-  return value;
+// Public addresses must survive a restart. Keep the key beside the source database in the private work folder.
+function addressKey(source: string): Buffer {
+  const file = path.join(path.dirname(source), '.person-url-key');
+  if (!fs.existsSync(file)) {
+    // Install a complete key atomically. Concurrent workers all read the winner's file.
+    const temporary = `${file}.${randomBytes(12).toString('hex')}`;
+    fs.writeFileSync(temporary, randomBytes(32), { flag: 'wx', mode: 0o600 });
+    try {
+      fs.linkSync(temporary, file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    } finally {
+      fs.unlinkSync(temporary);
+    }
+  }
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.size !== 32 || (process.platform !== 'win32' && (stat.mode & 0o077))) {
+    throw new Error('Invalid or exposed person address key');
+  }
+  return fs.readFileSync(file);
 }
 
 /** The person whose event it is. A parent, godparent or witness only takes part in it. */
@@ -248,8 +262,8 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): Da
     try { from.exec(`VACUUM INTO ${quote(file)}`); } finally { from.close(); }
     const db = new DatabaseSync(file);
     copy = { of: state, db, file };
-    db.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; BEGIN');
-    const views = hideRestricted(db, () => labelOf(db));
+    db.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; PRAGMA secure_delete = ON; BEGIN');
+    const views = hideRestricted(db, source, () => labelOf(db));
     // Work out every table from the untouched data first, then put the results in place of the tables.
     for (const { table } of views) db.exec(`CREATE TEMP TABLE left_${table} AS SELECT * FROM temp.${table}`);
     for (const { table, columns } of views) {
@@ -297,7 +311,7 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): Da
 }
 
 /** Puts temporary views that leave restricted people out over the tables, and returns which. */
-function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table: string; columns: string }> {
+function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string): Array<{ table: string; columns: string }> {
   // table_xinfo, because table_info leaves out calculated columns.
   const columns = (table: string) => db.prepare(`SELECT name FROM pragma_table_xinfo(${quote(table)}, 'main') WHERE hidden <> 1`).all().map((r) => String(r.name));
   const personColumns = columns('persons');
@@ -361,7 +375,12 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
   const kindsOf = new Map<string, Set<string>>();
   for (const [id, kind] of kinds) kindsOf.set(id, (kindsOf.get(id) ?? new Set()).add(kind));
   // An id that holds a restricted year gets a new one everywhere. The person keeps their page.
-  const newIds = new Map([...noYear].filter((id) => YEAR.test(id)).map((id) => [id, newId(id)]));
+  const newIds = new Map<string, string>();
+  const datedIds = [...noYear].filter((id) => YEAR.test(id));
+  if (datedIds.length) {
+    const key = addressKey(source);
+    for (const id of datedIds) newIds.set(id, 'person-' + createHmac('sha256', key).update(id).digest('hex').slice(0, 24));
+  }
   db.function('with_new_ids', { deterministic: true }, replacer(newIds) as (text: unknown) => string);
   const everyone = new Set<string>();
   const plainId = (name: unknown) => String(name ?? '').replace(/^@|@$/g, '');
@@ -512,6 +531,7 @@ function hideRestricted(db: DatabaseSync, labelOf: () => string): Array<{ table:
       slug: blank(`${ofPerson} OR (t.id IN (SELECT id FROM hidden_kind) AND t.slug GLOB '*[0-9][0-9][0-9][0-9]*')`), privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
     person_computed: { set: { person_id: id, ...Object.fromEntries(['in_main_component', 'is_direct_ancestor', 'primary_kekule', 'all_kekules_json', 'blood_relation', 'is_blood']
       .map((c) => [c, (column: string) => `t.${column}`])),
+      // Use 0 for every private placeholder so the living policy cannot distinguish living people from deceased ones.
       // Someone with a restricted death counts as living as long as their birth allows it, like anyone without a known death.
       is_living: (c) => `CASE WHEN ${isHidden('person_id')} THEN 0 WHEN (t.person_id, 'death') IN (SELECT id, kind FROM hidden_kind) AND (coalesce(t.birth_year, t.est_birth_max, 0) > ${cutoff}
         OR t.birth_precision = 'after' OR (t.birth_precision = 'range' AND (t.birth_year_end IS NULL OR t.birth_year_end > ${cutoff}))
