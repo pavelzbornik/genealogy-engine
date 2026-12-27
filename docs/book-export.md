@@ -271,7 +271,7 @@ Before deploying an invite-only site, check each item on the draft. Get the owne
 - [ ] Run the refusal test without an invite or saved cookies. The homepage, person pages, old addresses, PDFs and previews must all return the invite login with HTTP 401. Check that no page or file gets through.
 - [ ] Confirm the owner approved this deployment.
 
-The static build sends former IDs and page names in `legacy_ids` straight to the person's current page. It skips ambiguous addresses, missing pages, living people and people with restrictions. The English, Czech and French prefixes work even when a relative has become a direct ancestor or vice versa.
+The static build sends former IDs and page names in `legacy_ids` straight to the person's current page. These former addresses work with both the ancestor and relative prefixes in English, Czech and French. The current page name works only under its current prefix. The build skips ambiguous addresses, missing pages, living people and people with restrictions.
 
 The invite-only deploy adds old book links when it copies the downloads. It matches the family and edition in the local library catalog and the last 20 production sets. Keep `netlify-book-links.json` in the workspace work directory when moving deployments to another machine. The file records volume numbers, families and editions. Check older hand-written links separately if neither source records their set.
 

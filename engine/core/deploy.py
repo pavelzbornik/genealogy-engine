@@ -261,17 +261,21 @@ def _book_redirects(stage: Path, work: Path, history: Path) -> list:
     # of the local library, whose catalog can change between two deployments.
     saved = read_json(history, [])
     local = read_json(work / "books/catalog.json", {})
+    if not isinstance(saved, list) or not isinstance(local, dict):
+        raise ValueError("Invalid book catalog or link history.")
     previous = dict(local.get("previous", {}))
     if local.get("id"):
         previous[local["id"]] = volumes(local)
     previous.update(saved)
     lines = []
     for old, entries in previous.items():
-        if old == generation or not re.fullmatch("[0-9a-f]{32}", old):
+        if not re.fullmatch("[0-9a-f]{32}", old) or not isinstance(entries, dict):
+            raise ValueError("Invalid book generation in link history.")
+        if old == generation:
             continue
         for number, family in entries.items():
-            if not re.fullmatch("[0-9]+", number):
-                continue
+            if not re.fullmatch("[0-9]+", number) or not isinstance(family, list) or len(family) != 2:
+                raise ValueError("Invalid book volume in link history.")
             matches = [v for v in current["volumes"] if [v["slug"], v["edition"]] == family]
             if len(matches) != 1:
                 continue
@@ -303,7 +307,7 @@ def deploy_netlify(root, web_dir, prod: bool = True, message: Optional[str] = No
         try:
             paths = _build_library(root, Path(web_dir).resolve(), stage)
             links = _book_redirects(stage, work, history)
-        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as exc:
             raise DeployError(f"Book build failed before upload: {exc}") from exc
         result = _upload_static(root, stage, book_paths=paths, **options)
         if prod and result == 0 and links:

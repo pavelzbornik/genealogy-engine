@@ -39,7 +39,7 @@ test('former slugs and GEDCOM ids resolve like both SSR routes, before localized
     const { id } = getPersonProfile(key, dbPath).person;
     const dest = id === 'A' ? '/person/ada/' : '/relative/bea/';
     for (const prefix of ['person','osoba','personne','relative','pribuzny','parent']) {
-      const rule = `/${prefix}/${key} ${dest} 301`;
+      const rule = `/${prefix}/${key} ${dest} 302`;
       assert.ok(lines.includes(rule), rule);
       assert.ok(lines.indexOf(rule) < lines.findIndex(line => line.includes('*') && line.startsWith('/osoba/')));
     }
@@ -64,6 +64,14 @@ test('hidden and ambiguous addresses, missing pages, loops and rule syntax never
   for (const key of ['*', '../x', ':splat', 'a\n/foo /bar', '%2f', 'bad name']) {
     db.prepare("INSERT INTO person_legacy_ids VALUES (?,'A','x')").run(key);
   }
-  const rules = staticRedirects(root, dbPath).filter(line => line.endsWith(' 301'));
+  const rules = staticRedirects(root, dbPath).filter(line => / 30[12]$/.test(line));
   assert.deepEqual(rules, []);
+});
+
+test('build logs counts without disclosing addresses', t => {
+  const { db, dbPath, root } = fixture(t);
+  db.exec(`INSERT INTO person_legacy_ids VALUES ('former','A','x'),('disputed','A','x'),('disputed','B','x')`);
+  const messages = [];
+  staticRedirects(root, dbPath, line => messages.push(line));
+  assert.deepEqual(messages, ['[build-static] 6 person redirects. Skipped 1 ambiguous alias.']);
 });

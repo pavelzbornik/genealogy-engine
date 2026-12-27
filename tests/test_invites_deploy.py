@@ -470,6 +470,26 @@ def test_revoke_during_draft_check_stops_publication(tmp_path):
     assert discard.calls and not publish.calls
 
 
+@pytest.mark.parametrize("file,data", [("books/catalog.json", {"id": "a" * 32, "volumes": [{}]}),
+                                       ("netlify-book-links.json", [["b" * 32, None]])])
+def test_malformed_book_history_stops_before_upload(tmp_path, monkeypatch, file, data):
+    ws, web = _gated(tmp_path)
+    bad = Path(deploy.folder(str(ws), "work")) / file
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_text(json.dumps(data))
+
+    def build(root, source, stage):
+        (stage / "books").mkdir()
+        (stage / "books/catalog.json").write_text(json.dumps({"id": "c" * 32, "volumes": []}))
+        return []
+
+    monkeypatch.setattr(deploy, "_build_library", build)
+    run = _Runner()
+    with pytest.raises(deploy.DeployError, match="before upload"):
+        deploy.deploy_netlify(ws, web, runner=run)
+    assert not run.calls
+
+
 def test_book_links_follow_the_volume_across_deploys(tmp_path, monkeypatch):
     ws, web = _gated(tmp_path)
     work = Path(deploy.folder(str(ws), "work"))
