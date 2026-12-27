@@ -8,8 +8,12 @@ import type { Dictionary, Locale } from '../i18n/types.ts';
 
 const FAMILY_SOURCES = new Set(['family_tree', 'family_document', 'family_testimony', 'interview', 'gravestone', 'correspondence']);
 
+export function recordKindKey(kind: string, t: Dictionary): string {
+  return Object.hasOwn(t.eventKinds, kind) ? kind : 'other';
+}
+
 export function recordKindLabel(kind: string, t: Dictionary): string {
-  return Object.hasOwn(t.eventKinds, kind) ? t.eventKinds[kind] : t.eventKinds.other;
+  return t.eventKinds[recordKindKey(kind, t)];
 }
 
 export function recordGroups<T extends { kind: string; volume_kind?: string; portal?: string }>(records: T[], t: Dictionary) {

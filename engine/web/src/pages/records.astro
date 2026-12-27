@@ -2,7 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { getProjectConfig, listVisibleRecordsForPage, foldAscii } from '../lib/db.ts';
 import { isUncertainReading, readingBadge } from '../lib/readingBadge.ts';
-import { formatRecordDate, recordKindLabel } from '../lib/personLabels.ts';
+import { formatRecordDate, recordKindKey, recordKindLabel } from '../lib/personLabels.ts';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
@@ -10,7 +10,8 @@ const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
 const isStatic = process.env.GENEALOGY_MODE === 'static';
 const q = isStatic ? '' : (Astro.url.searchParams.get('q') || '');
-const kind = isStatic ? '' : (Astro.url.searchParams.get('druh') || '');
+const requested = isStatic ? '' : Astro.url.searchParams.get('druh');
+const kind = requested ? recordKindKey(requested, t) : '';
 const uncertainOnly = isStatic ? false : Astro.url.searchParams.get('cteni') === 'nejiste';
 const page = isStatic ? 1 : Math.max(1, Number(Astro.url.searchParams.get('p') || '1') || 1);
 const perPage = isStatic ? 5000 : 80;
@@ -21,13 +22,13 @@ const { total, matched, items, kindCounts, uncertainCount } = (() => {
   const counts: Record<string, number> = {};
   let uncCount = 0;
   for (const r of rows) {
-    const k = String(r.kind || 'other');
+    const k = recordKindKey(r.kind, t);
     counts[k] = (counts[k] || 0) + 1;
     if (isUncertainReading(r)) uncCount += 1;
   }
   const qf = foldAscii(q.trim());
   const filtered = rows.filter((r) => {
-    if (kind && String(r.kind) !== kind) return false;
+    if (kind && recordKindKey(r.kind, t) !== kind) return false;
     if (uncertainOnly && !isUncertainReading(r)) return false;
     if (qf) {
       const hay = foldAscii(`${r.title} ${r.summary || ''} ${r.volume_title || ''} ${r.date_text || ''} ${r.reading_note || ''}`);

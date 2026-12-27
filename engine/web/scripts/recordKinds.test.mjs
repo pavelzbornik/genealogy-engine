@@ -12,6 +12,13 @@ test('the record editor accepts all family sources', () => {
 
 for (const locale of ['cs', 'fr', 'en']) {
   const t = getDictionary(locale);
+  test(`one Other filter includes all unknown record codes in ${locale}`, () => {
+    const kinds = ['other', 'unknown_a', 'index', 'unknown_b', 'constructor'];
+    const groups = Object.groupBy(kinds, kind => labels.recordKindKey(kind, t));
+    assert.deepEqual(Object.keys(groups), ['other', 'index']);
+    assert.deepEqual(groups.other, ['other', 'unknown_a', 'unknown_b', 'constructor']);
+  });
+
   test(`every record kind has a label in ${locale}`, () => {
     for (const kind of new Set([...core.record_kinds, ...family])) {
       assert.ok(t.eventKinds[kind]?.trim(), kind);
