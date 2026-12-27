@@ -187,6 +187,7 @@ class Ontology:
             "kind": kind,
             "category": ev.get("category"),
             "requires_place": ev.get("requires_place", False),
+            "requires_place_or_year": ev.get("requires_place_or_year", False),
             "after_event": ev.get("after_event"),
             "sets_life_bound": ev.get("sets_life_bound"),
             "required_roles": ev.get("required_roles", []),

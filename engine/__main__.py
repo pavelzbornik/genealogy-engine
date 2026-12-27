@@ -1734,6 +1734,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 f"Reasoner: hard={res['hard_count']}, soft={res['soft_count']} "
                 f"(suppressed={res['suppressed_soft_count']}), info={res['info_count']}"
             )
+            if res["missing_place_ids"]:
+                count = len(res["missing_place_ids"])
+                registers = sum(f["rule_id"] == "register_missing_place" for f in res["info"])
+                hint = f" Check {registers} against registers." if registers else ""
+                print(f"  {count} event{'s' if count != 1 else ''} without a place "
+                      f"(marriage, baptism or burial).{hint} Use check --json for IDs.")
             for r in (fixed or {}).get("removed", []):
                 print(f"  Removed stale copy of {r['id']} from {r['file']} (kept {r['kept']}"
                       + (f"; it differed in {', '.join(r['changed'])})" if r["changed"] else ")"))

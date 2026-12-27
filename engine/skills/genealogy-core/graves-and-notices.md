@@ -38,7 +38,7 @@ Libra Memoria's `robots.txt` disallows AI agents by name and disallows paged lis
 
 Record a notice in a press volume (for example `presse_<newspaper>_avis_deces`), kind `other`, confidence `prob`, with a note that the act was not read. Then:
 
-- Add every relative the notice names as a `mentioned` participant on the funeral or burial event, with the date the notice gives for it (often a day after publication). A burial event needs a `place_id`; when the notice names no cemetery, use an `other` event for the funeral. Leave the date out when the notice gives none.
+- Add every relative the notice names as a `mentioned` participant on the funeral or burial event, with the date the notice gives for it (often a day after publication). A burial needs a place or at least a year. If the notice gives the burial date but no cemetery, omit `place_id`. Use an `other` event for a funeral when the notice gives no burial details.
 - Add a relationship only where the notice states it ("son épouse", "ses enfants"). "Ses petits-enfants Paul et Anne" does not say which child is their parent.
 - Mark each relative the notice names as surviving with `person living <id> true`, unless the tree already records their death or the notice calls them deceased. The override outranks death events, so remove it (`person living <id> auto`) when a death turns up later. An estimated birth year does not do this reliably: anyone estimated more than `presumed_dead_after_years` (default 100) back counts as dead. Add a birth estimate (`about`, `prob`) only when the notice supports one, such as an age.
 - A bundle adds its record to the evidence of a relationship that is already stored, and the earlier evidence stays. Give the same ID, people, kind and role.

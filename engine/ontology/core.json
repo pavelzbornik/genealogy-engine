@@ -69,7 +69,7 @@
       "required_roles": ["principal"],
       "allowed_roles": ["principal", "father", "mother", "godparent", "midwife", "officiant", "witness", "mentioned"],
       "role_cardinality": {"principal": [1, 1], "father": [0, 1], "mother": [0, 1]},
-      "requires_place": true,
+      "requires_place_or_year": true,
       "after_event": "birth",
       "sets_life_bound": "alive_or_birth"
     },
@@ -78,7 +78,7 @@
       "required_roles": ["groom", "bride"],
       "allowed_roles": ["groom", "bride", "father", "mother", "witness", "officiant", "mentioned"],
       "role_cardinality": {"groom": [1, 1], "bride": [1, 1]},
-      "requires_place": true,
+      "requires_place_or_year": true,
       "sets_life_bound": "alive"
     },
     "banns": {
@@ -109,7 +109,7 @@
       "required_roles": ["principal"],
       "allowed_roles": ["principal", "spouse", "father", "mother", "officiant", "witness", "mentioned"],
       "role_cardinality": {"principal": [1, 1]},
-      "requires_place": true,
+      "requires_place_or_year": true,
       "after_event": "death",
       "sets_life_bound": "post_death"
     },
@@ -238,6 +238,7 @@
     "organization_modern_role_underage": {"severity": "soft", "description": "Person is younger than 18 at a modern official organisation role"},
     "search_window_inferred": {"severity": "info", "description": "Inferred birth/death search window from temporal graph propagation"},
     "missing_jurisdiction_data": {"severity": "info", "description": "Place has no jurisdiction record covering the event year"},
+    "register_missing_place": {"severity": "info", "description": "Check the parish or civil register for the missing event place"},
     "cross_record_name": {"severity": "info", "description": "A person's given name or surname is read three different ways, or two ways with no majority, across their records"},
     "cross_record_birth_surname": {"severity": "info", "description": "A woman's birth surname is read three different ways, or two ways with no majority, across her records"},
     "cross_record_birth_year": {"severity": "info", "description": "Ages given in a person's records imply birth years more than 2 years apart (5 past age 60)"},

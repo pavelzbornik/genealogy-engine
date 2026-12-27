@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from .calendars import (OLD_PRECISIONS, PRECISIONS, date_text_error, fold_ascii, parse_date, read_precision,
                         to_ordinal_date)
 from .consistency import new_form_warnings, recorded_error
-from .db import connect_db, default_db_path, sync_db
+from .db import _iso_ymd, connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
 from .scratch import VALIDATION_PREFIX, scratch_dir
@@ -624,6 +624,17 @@ def page_text_missing(rec: Dict[str, Any]) -> List[str]:
     return [name for name, value in values.items() if not str(value or "").strip()]
 
 
+def event_place_error(ev, spec):
+    if not ev.get("place_id"):
+        if spec.get("requires_place"):
+            return "requires a place (`place_id`)"
+        if spec.get("requires_place_or_year"):
+            year, _, _ = _iso_ymd(_normalize_date_field(ev.get("date")))
+            if type(year) is not int or not 1 <= year <= 9999:
+                return "requires a place (`place_id`) or a date with at least a year"
+    return None
+
+
 def record_event_errors(bundle, ont, places, family):
     """Check record completeness and consistency with its linked events."""
     rec = bundle["record"]
@@ -972,9 +983,10 @@ def validate_record_bundle(
 
         pl_id = ev.get("place_id")
         addr_id = ev.get("address_id")
-        if ev_spec.get("requires_place") and not pl_id:
+        place_error = event_place_error(ev, ev_spec)
+        if place_error:
             errors.append({"severity": "hard", "code": "missing_place_id",
-                           "message": f"Event '{eid}' ({ekind}) requires `place_id`"})
+                           "message": f"Event '{eid}' ({ekind}) {place_error}"})
         if pl_id and pl_id not in places:
             errors.append({"severity": "hard", "code": "unknown_place",
                            "message": f"Event '{eid}' references unknown place_id '{pl_id}'"})

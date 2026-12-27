@@ -464,7 +464,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     def event_lines(level, ev):
         result = []
-        date = _ged_date(ev.get('date_iso'), ev.get('precision', 'exact'), ev.get('orig_date', ''))
+        iso = ev.get('date_iso') or str(ev.get('year') or '')
+        date = _ged_date(iso, ev.get('precision', 'exact'), ev.get('orig_date', ''))
         if date:
             result.extend(_ged_lines(level, 'DATE', date))
         place = places.get(ev.get('place_id') or '', '')

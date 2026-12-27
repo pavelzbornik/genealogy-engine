@@ -232,7 +232,7 @@ def _extract_event_for_record(
         return None, "unknown_precision"
 
     place_id, address_id = _match_place_and_address(rec, place_matchers, addr_index, volume_place)
-    if kind in ("baptism", "marriage", "burial", "census") and not place_id:
+    if kind == "census" and not place_id:
         return None, "missing_place"
 
     title_text = str(rec.get("title") or "")

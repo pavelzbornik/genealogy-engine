@@ -20,6 +20,7 @@ from .writer import (
     _normalize_transcription,
     _principal_birth_years,
     coverage_warnings,
+    event_place_error,
     extraction_warnings,
     id_error,
     validate_relationship_fields,
@@ -1155,10 +1156,12 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
             for field in ("cadastral", "estate"):
                 if ev.get(field) is not None and field not in kind.get("structured_fields", []):
                     raise ValueError(f"The proposed event kind cannot hold {field} data")
+        if changes.keys() & {"place_id", "address_id", "address_unresolved", "kind", "date"}:
+            place_error = event_place_error(ev, kind)
+            if place_error:
+                raise ValueError("This event " + place_error)
         if changes.keys() & {"place_id", "address_id", "address_unresolved", "kind"}:
             place, address = ev.get("place_id"), ev.get("address_id")
-            if not place and kind.get("requires_place"):
-                raise ValueError("This event requires a place")
             if place and place not in read_json(store.places_path(), {}):
                 raise ValueError("Unknown place: " + place)
             if address:
