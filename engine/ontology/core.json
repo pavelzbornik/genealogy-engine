@@ -228,7 +228,7 @@
     "marriage_age_soft": {"severity": "soft", "description": "Spouse age at marriage unusually young"},
     "participant_min_age_soft": {"severity": "soft", "description": "Witness/godparent unusually young for role"},
     "max_age_soft": {"severity": "soft", "description": "Lifespan exceeds 100 years"},
-    "jurisdiction_mismatch": {"severity": "soft", "description": "Record parish/civil registry does not match place jurisdiction for the event year"},
+    "jurisdiction_mismatch": {"severity": "soft", "description": "The register for the act does not match the place's jurisdiction in the event year."},
     "geographic_jump": {"severity": "soft", "description": "Consecutive dated events for the same person jump an unusual distance in a short time"},
     "place_country_mismatch": {"severity": "soft", "description": "Event place country conflicts with an explicit country or state named in the event detail"},
     "parent_name_sex_mismatch": {"severity": "soft", "description": "Parent given name appears to conflict with their recorded sex (possible swapped father/mother)"},

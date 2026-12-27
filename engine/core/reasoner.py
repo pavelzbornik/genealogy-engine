@@ -26,6 +26,11 @@ _US_DETAIL_RE = re.compile(
     r"USA|U\.S\.A\.|United\s+States)\b)|\b(?:IA|MN)\b"
 )
 _EUROPEAN_COUNTRIES = frozenset({"CZ", "AT", "DE", "SK", "FR", "IT", "PL", "HU"})
+_REGISTRY_ACTS = {
+    kind: pair
+    for pair in (("birth", "baptism"), ("marriage", "banns"), ("death", "burial"))
+    for kind in pair
+}
 
 INF = 100000
 # Years on either side that an "about" date may be off.
@@ -735,7 +740,7 @@ def run_reasoner(
     fr_hist = ont.adapters.get("fr", {}).get("historical_rules", {})
     for eid, ev in events_by_id.items():
         pl_id, yr = ev.get("place_id"), ev.get("year")
-        if pl_id and yr and pl_id in jurisdictions and ev["kind"] in ("birth", "baptism", "marriage", "banns", "death", "burial"):
+        if pl_id and yr and pl_id in jurisdictions and ev["kind"] in _REGISTRY_ACTS:
             reg_jurs = [
                 j for j in jurisdictions[pl_id]
                 if j["kind"] in ("parish", "civil_registry", "commune")
@@ -755,6 +760,10 @@ def run_reasoner(
                 for rid in ev_recs.get(eid, []):
                     vid, vtitle, vkind, rkind = rec_volume.get(rid, ("", "", "", ""))
                     if vkind in non_registry_kinds or rkind in non_registry_kinds:
+                        continue
+                    # A different act can mention the event (e.g. age at marriage).
+                    # Keep checking unclassified records and the event's own register pair.
+                    if rkind in _REGISTRY_ACTS and rkind not in _REGISTRY_ACTS[ev["kind"]]:
                         continue
                     if vid and vid not in all_vids:
                         ftitle = fold_ascii(vtitle)
