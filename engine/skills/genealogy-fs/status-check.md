@@ -3,6 +3,7 @@
 `fs-status-check.js`, beside this file, tells whether FamilySearch answered a page you loaded in the browser without a refusal. Use it after every page you load yourself, image pages and others. Don't write your own check: an empty error list proves nothing. The file reads what the browser already recorded and sends no request. You still need a ticket for the page (genealogy-core `tickets.md`).
 
 ## Use
+Always open image addresses with `?view=explore`. Without it, FamilySearch rewrites the address and opens the older viewer, which skips the image orchestration request. The verdict is `unknown` with `page-changed` and `own-request-missing`.
 1. Load the page with `preview_navigate` and readiness `none`. Right after that, evaluate the whole content of `fs-status-check.js` in the tab. Every new document needs this again, also after a sign-in, a redirect or a reload. The browser keeps 250 requests by default and one image page makes about 248, so a late start misses entries. On real pages the file found 36 and 5 entries this way, but 236 after `preview_open`.
 2. Evaluate the check. It waits 10 seconds for the page to finish, then answers:
    ```js
