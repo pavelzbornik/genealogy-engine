@@ -1,7 +1,9 @@
 """A person's own restriction keeps them, and what names them, out of the visitors' search index."""
 from __future__ import annotations
 
+import itertools
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -116,6 +118,15 @@ def test_a_log_line_that_only_spells_the_person_out_leaves_too(ws):
         append_jsonl(log, {"id": lid, "date": "2026-03-01", "text": text})
     ws.save(Zork={"privacy": "restricted", "legacy_ids": ["@I9@", "blossom"]})
     assert ws.found("logword") == ["l_b", "t_other", "t_word"]
+
+
+def test_names_are_found_like_one_pattern_of_all_names_would():
+    from engine.core.restricted import _Names
+    names = ["Zork", "Zork Quill", "@I9@", "a-b", "zork.quill", "Éva Quill", "I7", "²x", "-dash"]
+    pattern = re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(map(re.escape, names)))
+    parts = [*names, " ", "-", ".", "@", "_", "x", "7", "Quill", "é", "e\u0301", "\n", "²"]
+    for text in ("".join(p) for size in (1, 2, 3) for p in itertools.product(parts, repeat=size)):
+        assert _Names(names).search(text) == bool(pattern.search(text)), repr(text)
 
 
 def test_the_index_holds_no_notes_with_a_restricted_year(ws):

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Pattern, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from .calendars import fold_ascii
 
@@ -105,7 +105,31 @@ def _quiet(con, kinds: Set[Tuple[str, str]], events: Set[str]) -> Set[str]:
     return quiet
 
 
-def _called(con, people: Set[str]) -> Optional[Pattern[str]]:
+class _Names:
+    """Finds whole names in a text. One pattern of all names is too slow once every living person is among them, so this
+    looks up each word of the text among the first words of the names."""
+
+    _START = re.compile(r"[\w-]+|[^\w-]")
+
+    def __init__(self, names: Iterable[str]):
+        self._by_start: Dict[str, List[str]] = {}
+        for name in names:
+            self._by_start.setdefault(self._START.match(name).group(), []).append(name)
+
+    def search(self, text: str) -> bool:
+        after_word = False
+        for found in self._START.finditer(text):
+            word = found.group()
+            is_word = word[0] == "-" or word[0] == "_" or word[0].isalnum()
+            for name in () if after_word else self._by_start.get(word, ()):
+                end = found.start() + len(name)
+                if text.startswith(name, found.start()) and not re.match(r"[\w-]", text[end:end + 1]):
+                    return True
+            after_word = is_word
+        return False
+
+
+def _called(con, people: Set[str]) -> Optional[_Names]:
     """Finds what a text can call them by: id, page name, old ids and full name. A bare number says too little, and an
     old id or page name that is one ordinary word stands for much else."""
     names = set(people)
@@ -115,7 +139,7 @@ def _called(con, people: Set[str]) -> Optional[Pattern[str]]:
         names.update(n for n in [slug, *old] if n and not n.isalpha() and not n.isdigit())
         if " " in (full_name or "").strip():
             names.add(full_name)
-    return re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(map(re.escape, sorted(names)))) if names else None
+    return _Names(filter(None, names)) if names else None
 
 
 def _strings(value: Any) -> Iterable[str]:
@@ -133,8 +157,7 @@ def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
     if not people and not kinds:
         return None
     concerned = people | {pid for pid, _ in kinds}
-    marks = ",".join("?" * len(concerned))
-    near = {r[0] for r in con.execute(f"SELECT DISTINCT event_id FROM event_participants WHERE person_id IN ({marks})", sorted(concerned))}
+    near = {r[0] for pid in concerned for r in con.execute("SELECT event_id FROM event_participants WHERE person_id = ?", (pid,))}
     events, only_theirs = set(), set()
     for eid in near:
         kind, org = con.execute("SELECT kind, organization_id FROM events WHERE id = ?", (eid,)).fetchone() or (None, None)
@@ -144,8 +167,7 @@ def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
             events.add(eid)
         if not {pid for pid, _ in parts} - people:
             only_theirs.add(eid)
-    named = {r[0] for r in con.execute(
-        f"SELECT record_id FROM person_records WHERE person_id IN ({','.join('?' * len(people))})", sorted(people))}
+    named = {r[0] for pid in people for r in con.execute("SELECT record_id FROM person_records WHERE person_id = ?", (pid,))}
     named |= {rid for eid in events for (rid,) in con.execute(
         "SELECT record_id FROM event_evidence WHERE event_id = ? AND record_id IS NOT NULL", (eid,))}
     named |= _cited(con, kinds)
