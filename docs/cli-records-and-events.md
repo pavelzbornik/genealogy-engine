@@ -128,6 +128,16 @@ Supersede a claim when a better reading replaces it. Remove an event entered by 
 
 Commit the workspace first. Check the IDs and files in the preview, then omit `--dry-run` to apply the change and log the reason. Removal lists blocking references, including project roots, relationships, participants on superseded events, research entries, and exceptions. Resolve them before retrying. Keep the entry if removing it would mean rewriting history.
 
+### Finding duplicate people
+
+`audit --section duplicates` lists pairs that may be one person, and `report backlog` ranks those with a direct ancestor first. A pair with the same given name and surname, ignoring accents, needs a birth or death year at most 3 years apart, or the same full date.
+
+Two known fathers, or two known mothers, must have at least one given name in common, unless both people have the same exact date of birth or death. Adoptive parents are not compared.
+
+A pair is also listed as "spelled differently" when the names match by the adapters' spelling rules: `Jacob` and `Jakub`, `Wrabetz` and `Vrabec`, `Maria Anna` and `Anna Maria`, or a surname that matches the other person's maiden surname. These pairs must agree on more. Two known sexes must be the same. No other known year may be more than 3 years apart, unless an exact date is the same. A date that is only a bound or a range (`BEF 1900`) counts neither for nor against a pair.
+
+Each pair is a lead to check in the records. The engine never merges people by itself.
+
 ### Merging duplicate events
 
 When two records describe one event, such as two newspaper reports of one wedding, fold the second event into the first with `person merge-events <keep_event_id> <drop_event_id> --reason "..." [--dry-run]`.

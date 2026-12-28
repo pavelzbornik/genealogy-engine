@@ -254,6 +254,9 @@ def check_cardinality_and_conflicts(con, main_only: bool = False) -> List[AuditF
 
 def check_duplicates(con, main_only: bool = False) -> List[AuditFinding]:
     """Find possible duplicate people, repeated identifiers, and double links (`dvoji`)."""
+    from .duplicates import DuplicateCheck
+    from .ontology import load_ontology
+
     findings: List[AuditFinding] = []
     allowed = _main_person_set(con) if main_only else None
     groups: Dict[str, List[Any]] = defaultdict(list)
@@ -271,6 +274,8 @@ def check_duplicates(con, main_only: bool = False) -> List[AuditFinding]:
         frozenset((a, b))
         for a, b in con.execute("SELECT from_person_id, to_person_id FROM relationships WHERE status='accepted'")
     }
+    check = DuplicateCheck(con, load_ontology(_project_json(con).get("adapters") or ("cz", "fr")))
+    same_spelling: Set[frozenset] = set()
     for group in groups.values():
         for i, a in enumerate(group):
             for b in group[i + 1 :]:
@@ -286,7 +291,8 @@ def check_duplicates(con, main_only: bool = False) -> List[AuditFinding]:
                     x and y and len(x) == 10 and x == y
                     for x, y in ((a[5], b[5]), (a[6], b[6]))
                 )
-                if close or exact:
+                if (close or exact) and not check.parents_differ(a[0], b[0]):
+                    same_spelling.add(frozenset((a[0], b[0])))
                     findings.append(
                         AuditFinding(
                             "duplicates",
@@ -296,6 +302,16 @@ def check_duplicates(con, main_only: bool = False) -> List[AuditFinding]:
                             [a[0], b[0]],
                         )
                     )
+    for a_id, b_id in check.spelling_variants(allowed, linked | same_spelling):
+        findings.append(
+            AuditFinding(
+                "duplicates",
+                "warning",
+                "candidate_duplicate",
+                f"Possible duplicate persons, spelled differently: {a_id} / {b_id}",
+                [a_id, b_id],
+            )
+        )
 
     for fs_id, ids in con.execute(
         "SELECT familysearch_id, group_concat(id, char(31)) FROM persons "
