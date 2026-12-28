@@ -73,8 +73,13 @@ def _note(index, shown, steps, partial):
     for r in shown:
         e = index.events[r.event]
         date = year_text(e["year"], e["precision"], e["year_end"], "en") or "undated"
+        if e["date_iso"] and e["precision"] in ("exact", "month"):
+            date = e["date_iso"]
+        place = index.places.get(e["place_id"])
         subject = index.names.get(r.subject)
         label = e["kind"] + (f" of {subject}" if subject and r.participant != r.subject else "")
+        if place:
+            label += f" in {place}"
         lines.append(f"{index.names[r.participant]} ({r.role}), {label}, {date} [{r.record}].")
     for step in steps:
         a, b = index.names[step["from"]], index.names[step["to"]]

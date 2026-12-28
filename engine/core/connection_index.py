@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 from typing import NamedTuple
 
 from . import restricted
+from .ontology import load_ontology
 
 GUESTS = {"witness", "godparent"}
 
@@ -20,11 +21,12 @@ class Appearance(NamedTuple):
 
 def _citations(con, table, column, records):
     result = defaultdict(dict)
-    for key, record, confidence in con.execute(
-        f"SELECT {column},record_id,confidence FROM {table} ORDER BY confidence"
-    ):
+    ontology = load_ontology()
+    for key, record, confidence in con.execute(f"SELECT {column},record_id,confidence FROM {table}"):
         if record in records:
-            result[key].setdefault(record, confidence)
+            current = result[key].setdefault(record, confidence)
+            if ontology.confidence_better(confidence, current):
+                result[key][record] = confidence
     return result
 
 

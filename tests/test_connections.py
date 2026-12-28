@@ -132,3 +132,48 @@ def test_branch_includes_parts_and_marks_direct_line():
     c.execute("UPDATE persons SET privacy='restricted' WHERE id='fern1'")
     with pytest.raises(ValueError):
         query(c, "branch", ["first", "away"])
+
+
+def test_one_act_cannot_create_folded_leads():
+    c = family()
+    c.execute("DELETE FROM event_participants WHERE person_id='cora'")
+    act(c, "third", "max", "iris")
+    act(c, "fourth", "other", "iris")
+    c.execute("UPDATE event_evidence SET record_id='fern_42'")
+    for mode, ids in [("scan", []), ("person", ["ada"])]:
+        result = query(ready(c), mode, ids)
+        assert result["status"] == "empty" and result["frequent"]["total"] == 0
+
+
+def test_note_keeps_date_place_and_best_citation_confidence():
+    c = family()
+    c.execute("UPDATE events SET date_iso='1880-06-02',precision='exact' WHERE id='a'")
+    c.execute("UPDATE event_evidence SET confidence='fam' WHERE event_id='a'")
+    c.execute("INSERT INTO event_evidence VALUES ('a','fern_42','prob','','')")
+    (group,) = query(ready(c), "person", ["ada"])["groups"]
+    assert group["appearances"][0]["confidence"] == "prob"
+    assert "1880-06-02" in group["note"] and "Fernford" in group["note"]
+
+
+@pytest.mark.parametrize(
+    "mode,ids",
+    [
+        ("person", ["ada"]),
+        ("between", ["ada", "bram"]),
+        ("record", ["fern_42"]),
+        ("witness", ["iris"]),
+        ("branch", ["first", "away"]),
+        ("scan", []),
+        ("house", ["east"]),
+        ("place", ["fern"]),
+        ("organization", ["guild"]),
+    ],
+)
+def test_no_eligible_evidence(mode, ids):
+    from test_connection_context import context
+
+    c = context(branches_fixture())
+    c.execute("DELETE FROM event_evidence")
+    result = query(c, mode, ids)
+    assert result["status"] == "empty" and result["page"]["total"] == 0
+    assert result["groups"] == []

@@ -86,6 +86,16 @@ class Leads:
             if self.target and self.target not in keys:
                 continue
             if frequency > 3 and mode != "between":
+                # Only fold a witness if expansion could actually reveal a lead.
+                # Without an owner, one shared act or event cannot establish recurrence.
+                if not owner:
+                    rows = set().union(*groups.values())
+                    if len({r.record for r in rows}) < 2 or len({r.event for r in rows}) < 2:
+                        continue
+                    if self.source:
+                        local = set().union(*(groups[f] for f in self.source & keys))
+                        if not _paired(local, rows - local):
+                            continue
                 if pid not in expand:
                     self.folded[pid] = frequency
                     continue

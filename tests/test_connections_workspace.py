@@ -94,8 +94,7 @@ def test_full_workspace(tmp_path, monkeypatch, adapter, country, capsys):
     remove_event_participant(root, "ev_B", "W", "Corrected reading", role="godparent")
     assert main(args) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "empty"
-    with closing(db.connect_db(db.default_db_path(root), read_only=True)) as c:
-        with pytest.raises(ValueError):
-            query(c, "person", ["AA"], evidence=group["key"])
+    with closing(db.connect_db(db.default_db_path(root), read_only=True)) as c, pytest.raises(ValueError):
+        query(c, "person", ["AA"], evidence=group["key"])
     guide = (Path(root) / ".agents/skills/genealogy-core/stalled-lines.md").read_text(encoding="utf-8")
     assert "connections person" in guide and "connections between" in guide
