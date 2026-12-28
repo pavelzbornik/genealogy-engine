@@ -226,31 +226,36 @@ def living_record_rules(con: Any) -> Dict[str, RecordRule]:
     return rules
 
 
+# The elements in which a book prints the text of a story.
+_STORY_TEXT = re.compile(r'<(p|div) class="(?:story-lead|prose-p|pull-quote)">.*?</\1>', re.S)
+
+
 def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[str],
-                    records: Iterable[Mapping[str, Any]], prose: str = "") -> List[str]:
+                    records: Iterable[Mapping[str, Any]], names: Iterable[str] = ()) -> List[str]:
     """Traces of records about, or mentioning, living people in a shared book; an empty list means none.
 
-    `records` are mappings with `id`, `left_out`, `url`, `summary` and `title` (empty when a printable record has the same)
-    and `dates` (the forms the exact date is printed in). `images` are the source files of the printed pictures and `printed_ids` the records the book lists.
-    `prose` is the text of the printed stories, which the author wrote and has to judge, and the published names. This cannot tell what an
-    image shows, or recognise a copy of a scan under another name.
+    `records` are mappings with `id`, `left_out`, `url`, `summary`, `title` (summary and title empty when a printable
+    record has the same) and `dates`, the forms the exact date is printed in. `images` are the source files of the
+    printed pictures, `printed_ids` the records the book lists and `names` the published names, which a short summary
+    can consist of. The text of stories is not searched for summaries and titles: the author wrote it and has to judge
+    it. This cannot tell what an image shows, or recognise a copy of a scan under another name.
     """
     def norm(value: Any) -> str:
         return " ".join(str(value or "").split()).casefold()
 
-    text, told = norm(_plain(markup)), norm(prose)
+    generated = _STORY_TEXT.sub(" ", markup)
+    text, published = norm(_plain(generated)), {norm(name) for name in names}
     links = {html.unescape(href).strip() for href in re.findall(r'href="([^"]*)"', markup)}
     scans = {re.split(r"[\\/]", str(path))[-1].rsplit(".", 1)[0] for path in images}
     words = text.split(" ")
     runs = {" ".join(words[i:i + n]) for n in (1, 2, 3) for i in range(len(words) - n + 1)}
-
-    nodes = {norm(html.unescape(node)) for node in re.findall(r">([^<>]+)<", markup)}
+    nodes = {norm(html.unescape(node)) for node in re.findall(r">([^<>]+)<", generated)}
 
     def printed(phrase: str) -> bool:
-        """Whether the phrase is in the text more often than the stories have it. A tree can hold many thousands of records, so the words inside the phrase,
+        """Whether the phrase is in the text. A tree can hold many thousands of records, so the words inside the phrase,
         which punctuation cannot touch, are looked up before the whole text is searched."""
         inner = phrase.split(" ")[1:-1][:3]
-        return (not inner or " ".join(inner) in runs) and text.count(phrase) > told.count(phrase)
+        return (not inner or " ".join(inner) in runs) and phrase in text
 
     problems: List[str] = []
     for record in records:
@@ -261,7 +266,7 @@ def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[
         if record.get("url") and record["url"] in links:
             problems.append(f"{rid}: link to a page that names a living person")
         # A short summary can be part of any sentence, so it counts when it stands alone.
-        if printed(summary) if len(summary) >= 40 else (summary.count(" ") > 1 and summary in nodes and summary not in told):
+        if printed(summary) if len(summary) >= 40 else (summary.count(" ") > 1 and summary in nodes and summary not in published):
             problems.append(f"{rid}: summary of a record that involves a living person")
         if record.get("left_out"):
             dates = [norm(d) for d in record.get("dates") or () if d]

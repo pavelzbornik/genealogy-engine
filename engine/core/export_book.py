@@ -1644,9 +1644,7 @@ def export_book(
                   f'>{_esc(t["living_privacy"])}<']
         problems = clearance_problems(html_doc, model.withheld_people, model.published_names, labels)
         printed = {s.record_id for s in model.sources} | {p.record_id for c in model.chapters for p in c.archival_plates}
-        prose = " ".join([*sorted(model.published_names), *(text for c in model.chapters for s in c.stories for text in (
-            s.lead, s.pull_quote or "", *(body for _, body in s.paragraphs)))])
-        problems += record_problems(html_doc, used_images, printed, model.guarded_records, prose)
+        problems += record_problems(html_doc, used_images, printed, model.guarded_records, model.published_names)
         if problems:
             raise SharedEditionBlocked(problems)
     os.makedirs(os.path.dirname(html_abs) or ".", exist_ok=True)

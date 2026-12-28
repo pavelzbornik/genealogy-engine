@@ -393,7 +393,7 @@ def test_the_check_finds_a_title_between_punctuation(title):
     record = {"id": "r", "left_out": True, "url": "", "summary": "", "title": title, "dates": ("1968-03-09",)}
     assert record_problems(f"<td>1968-03-09</td><td>\u201c<b>{title}</b>\u201d;</td>", (), (), [record])
     assert not record_problems(f"<td>1968-03-10</td><td>{title}</td>", (), (), [record])
-    assert not record_problems(f"<td>1968-03-09</td><td>{title}</td>", (), (), [record], prose=f"The {title} says")
+    assert not record_problems(f'<p class="prose-p">On 1968-03-09 the {title} says</p>', (), (), [record])
 
 
 @pytest.mark.parametrize("rendition", ["proof", "shared"])
@@ -407,27 +407,41 @@ def test_a_witness_without_computed_facts_is_not_named_either(ws, tmp_path, rend
     assert "Zvonek" not in build_book_html(model)
 
 
-def test_a_story_quote_or_a_short_summary_hides_no_leak():
-    def check(html, summary, prose=""):
-        return record_problems(html, (), (), [{"id": "r", "left_out": False, "url": "", "title": "", "summary": summary}], prose)
+STORY = ['<p class="story-lead">{}</p>', '<p class="prose-p"><span class="dropcap">x</span> {}</p>', '<div class="pull-quote">\u201c{}\u201d</div>']
 
-    assert not check(f"<p>{SUMMARY}</p>", SUMMARY, prose=SUMMARY)
-    assert check(f"<p>{SUMMARY}</p><td>{SUMMARY}</td>", SUMMARY, prose=SUMMARY)
-    assert check("<div>Born 9 March 1968</div>", "Born 9 March 1968")
-    assert not check("<p>She was born 9 March 1968 at the mill</p>", "Born 9 March 1968")
+
+@pytest.mark.parametrize("summary", [SUMMARY, "Born 9 March 1968"])
+@pytest.mark.parametrize("story", STORY)
+def test_a_story_quote_hides_no_leak_elsewhere(summary, story):
+    def check(html, **kw):
+        return record_problems(html, (), (), [{"id": "r", "left_out": False, "url": "", "title": "", "summary": summary}], **kw)
+
+    quoted = story.format(summary)
+    assert not check(quoted) and not check(quoted * 3)
+    assert check(quoted + f"<td>{summary}</td>") and check(f"<td>{summary}</td>" + quoted)
+
+
+def test_a_short_summary_counts_when_it_stands_alone():
+    def check(html, summary, **kw):
+        return record_problems(html, (), (), [{"id": "r", "left_out": False, "url": "", "title": "", "summary": summary}], **kw)
+
+    assert not check("<div>She was born 9 March 1968 at the mill</div>", "Born 9 March 1968")
     assert not check("<td>Death</td>", "Death")
-    assert not check("<b>Jan van Moss</b>", "Jan van Moss", prose="Jan van Moss")  # a published name
+    assert check("<b>Jan van Moss</b>", "Jan van Moss") and not check("<b>Jan van Moss</b>", "Jan van Moss", names={"Jan van Moss"})
 
 
-def test_a_pull_quote_repeats_the_story_and_is_no_leak(ws, tmp_path, monkeypatch):
+@pytest.mark.parametrize("body", [f"The archive writes: {SUMMARY}", f"First words.\n\nThe archive writes: {SUMMARY}\n\nLast words."])
+def test_a_quoting_story_passes_and_an_extra_copy_does_not(ws, tmp_path, monkeypatch, body):
+    """The first story has a pull quote that is never printed, the second one prints it."""
     add(ws, "death", (LIVING, "witness", "death"), (FATHER, "principal", "death"))
-    ws[1].execute("UPDATE stories SET body = body || ? WHERE path='data/pribeh.md'", (f"\n\n## Mill\n\n{SUMMARY}\n",))
+    ws[1].execute("UPDATE stories SET body = ? WHERE path='data/pribeh.md'", (f"---\ntitle: Mill\n---\n\n{body}\n",))
+    args = dict(out_path=str(tmp_path / "b.html"), rendition="shared")
+    assert export_book(ws[1], ws[0], **args)["privacy"]["clearance"] == "passed"
 
-    def quoted(*args, **kw):
-        model = build_book_model(*args, **kw)
-        for chapter in model.chapters:
-            for story in chapter.stories:
-                story.pull_quote = SUMMARY
+    def leaky(*a, **kw):
+        model = build_book_model(*a, **kw)
+        _source(model, "x", title=SUMMARY)
         return model
-    monkeypatch.setattr(book, "build_book_model", quoted)
-    assert export_book(ws[1], ws[0], out_path=str(tmp_path / "b.html"), rendition="shared")["privacy"]["clearance"] == "passed"
+    monkeypatch.setattr(book, "build_book_model", leaky)
+    with pytest.raises(SharedEditionBlocked):
+        export_book(ws[1], ws[0], **args)
