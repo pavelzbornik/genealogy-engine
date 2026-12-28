@@ -778,6 +778,8 @@ const CALLS = {
   mvcrCoverage: { mvcrCoverage: null }, inseeCoverage: { inseeCoverage: null }, // shares in per cent only
   scanMarks: { marksOfRecord: viaDb((db) => lib.scanMarks.marksOfRecord(db, JSON.stringify(['zork', 'I3'].map((id) => ({ id: 'm', box: [0, 0, 1, 1], text: 'kept', person_id: id }))), 'Living person', (r) => ({ name: r.full_name, years: String(r.birth_year), url: r.slug, living: false }))) },
 
+
+  logCoverage: { shownLogEntries: null }, // a condition for a query, no data
   personSearches: { personSearches: (f) => withDb((db) => ['I1', 'I2', 'I3', 'zork'].map((id) => lib.personSearches.personSearches(db, id, { birth: null, marriage: null, death: null }, '1')), f) },
   views: {
     getMapData: (f) => { const m = lib.views.getMapData(f); return { ...m, places: 0 }; }, getFanChartNodes: (f) => lib.views.getFanChartNodes(6, f), getLineagesAndBranches: (f) => lib.views.getLineagesAndBranches(f),
@@ -954,7 +956,7 @@ test('nothing else on the site opens the database or reads around the filter', (
   assert.deepEqual(found(/withUnfilteredDb/).sort(), ['lib/bookLibrary.ts', 'lib/db.ts']);
   assert.deepEqual(found(/\b(FROM|JOIN|INTO)\s+(main|temp)\s*\./i), ['lib/restricted.ts']);
   assert.deepEqual(found(/\bATTACH\b|loadExtension|node:child_process.*sqlite/), []);
-  assert.deepEqual(found(/['"`/]data\/(persons|events|records|relationships|log)|project\.json/), ['lib/db.ts', 'pages/log-index.json.ts']); // the folder layout, and a file name inside a query
+  assert.deepEqual(found(/['"`/]data\/(persons|events|records|relationships|log)|project\.json/), ['lib/db.ts', 'lib/logCoverage.ts']); // the folder layout, and a file name inside a query
 });
 
 test('restricted ranges and rough years disappear from the profile and stored year text', (t) => {
