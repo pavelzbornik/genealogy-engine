@@ -2,7 +2,7 @@
 
 A register page in the printed book shows neither which entry is meant nor what it says. Print readers can't click or zoom, so the plate should do both. This is the first step of the approved book-plate mock. The enlarged columns and the photo plates are not part of it.
 
-The same change repairs a print fault on the website.
+The same spec covers a print fault on the website. It ships as its own PR, because `engine/web/` waits for another change.
 
 ## Intended UI
 
@@ -54,7 +54,7 @@ Nobody creates or edits anything here, so there is no lifecycle table.
 - A book of an invented family shows the outline and the text in all four cases of the mock, on A4 and in the phone edition.
 - Tests cover translation, transcription only, no text, no boxes, several boxes, a box that fills the strip, a long text, and each privacy rule.
 - A plate without boxes and text gives the same HTML as before.
-- A PDF of a record page, printed with background graphics off, shows the handwriting inside the red border.
+- In the second PR, a PDF of a record page, printed with background graphics off, shows the handwriting inside the red border.
 - `built.png` stands beside the mock, and `docs/book-export.md` describes the plate.
 - `uvx --from pytest pytest -q` and the web tests pass.
 
@@ -66,4 +66,4 @@ Failing tests first, one commit per task.
 
 1. **Plate data and privacy.** `engine/core/book_model.py`: boxes, text and its kind on `ArchivalPlate`, and the privacy rules. `tests/test_book_plates.py`. Depends on: none.
 2. **Plate drawing.** `engine/core/export_book.py`: outline, text, image size, page breaks and report. `tests/test_book_plates.py`, `docs/book-export.md`, `built.png`. Depends on: 1.
-3. **Website print fault.** `engine/web/src/styles/global.css`. Depends on: the living-people fix on `main`.
+3. **Website print fault,** its own PR. `engine/web/src/styles/global.css`. Depends on: the living-people fix on `main`.
