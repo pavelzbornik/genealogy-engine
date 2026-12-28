@@ -772,4 +772,20 @@ export interface Dictionary {
     to_check: string;
     no_search: string;
   };
+  reader: {
+    label: string;
+    viewLabel: string;
+    linesLabel: string;
+    hintPoint: string;
+    hintTap: string;
+    handwriting: string;
+    typed: string;
+    previous: string;
+    next: string;
+    uncertain: string;
+    dashed: string;
+    fullPage: string;
+    atArchive: string;
+    wholeEntry: string;
+  };
 }

@@ -378,7 +378,7 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => Labels): Da
     }
     if (has('_meta')) db.exec("DELETE FROM main._meta WHERE key = 'restricted_log'");
     // The site never reads these. They hold the texts of private records and of everyone.
-    for (const table of ['search_fts', 'private_record_texts', 'legacy_record_links', 'reasoner_findings', 'exceptions']) {
+    for (const table of ['search_fts', 'private_record_texts', 'private_record_marks', 'legacy_record_links', 'reasoner_findings', 'exceptions']) {
       if (db.prepare("SELECT 1 FROM main.sqlite_master WHERE name = ?").get(table)) db.exec(`DELETE FROM main.${table}`);
     }
     db.exec('COMMIT; PRAGMA query_only = ON');

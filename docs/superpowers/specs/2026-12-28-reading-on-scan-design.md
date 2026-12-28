@@ -20,6 +20,14 @@ Source: [mock.html](2026-12-28-reading-on-scan/mock.html). Tier: low, one new wa
 
 Brief: a visitor who can't read the hand finds out what each word says without losing sight of the page.
 
+### As built
+
+![Built, desktop](2026-12-28-reading-on-scan/built-desktop.png)
+
+![Built, typed](2026-12-28-reading-on-scan/built-typed.png)
+
+![Built, phone](2026-12-28-reading-on-scan/built-phone.png)
+
 ### What differs from the mocks
 
 1. **The transcription stays when it holds more.** "The whole entry" replaces the original transcription only when the lines contain all of its words. Otherwise both stand there. A translation always stays.

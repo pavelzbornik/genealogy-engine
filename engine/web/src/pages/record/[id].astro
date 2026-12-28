@@ -1,6 +1,8 @@
 ---
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig, getRecordPage, listStaticSlugs } from '../../lib/db.ts';
+import ScanReader from '../../components/ScanReader.astro';
+import { marksCover } from '../../lib/scanMarks.ts';
 import { readingBadge } from '../../lib/readingBadge.ts';
 import { formatPersonEventDate, formatRecordDate, isDatabaseVolume, recordKindLabel, repeatsDate } from '../../lib/personLabels.ts';
 import { getDictionary, getRoutes } from '../../i18n/index.ts';
@@ -21,6 +23,9 @@ const isDatabase = isDatabaseVolume(r.volume_kind);
 const formattedDate = formatRecordDate(r.date_text, r.date_iso, t.locale);
 const rBadge = readingBadge(r, t);
 const boxes: number[][] = Array.isArray(r.boxes) ? r.boxes : [];
+// With readings on the scan the page has a reader. Without any it stays as it was.
+const hasReader = r.has_img && r.marks.length > 0;
+const showOrig = r.orig_text && !(hasReader && marksCover(r.marks, r.orig_text));
 const fmtYrs = (p: any) => p.years;
 const fmtAge = (ageText: string | null | undefined) => {
   const s = String(ageText || '').trim();
@@ -153,7 +158,8 @@ const fmtAge = (ageText: string | null | undefined) => {
     </table>
   </div>
 
-  {r.has_img && (
+  {hasReader && <ScanReader record={r} marks={r.marks} />}
+  {r.has_img && !hasReader && (
     <p style="margin-top:1rem">
       <a href={r.has_full ? `/sources/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">
         <span class="hl-wrap" style="border:1px solid var(--line);border-radius:8px">
@@ -174,10 +180,10 @@ const fmtAge = (ageText: string | null | undefined) => {
     </p>
   )}
 
-  {(r.orig_text || r.translation_text) && (
+  {(showOrig || r.translation_text) && (
     <div class="transcript" style="margin-top:1.2rem">
       <div class="tr-grid">
-        {r.orig_text && (
+        {showOrig && (
           <div>
             <h2>{t.record.transcriptionOrig}</h2>
             <p class="tr-orig">{r.orig_text}</p>

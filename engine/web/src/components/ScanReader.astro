@@ -1,0 +1,148 @@
+---
+// A scan whose lines can be read: point at one, tap it, or switch the entry to typed text. A phone opens zoomed in on
+// the entry. Without the script the page shows the scan and the whole entry as text.
+import { getDictionary } from '../i18n/index.ts';
+import { getProjectConfig } from '../lib/db.ts';
+import type { ScanMark } from '../lib/scanMarks.ts';
+
+const { record: r, marks }: { record: any; marks: ScanMark[] } = Astro.props;
+const t = getDictionary(getProjectConfig().locale);
+const w = t.reader;
+const boxes: number[][] = Array.isArray(r.boxes) ? r.boxes : [];
+const at = (b: readonly number[]) => `left:${b[0] * 100}%;top:${b[1] * 100}%;width:${(b[2] - b[0]) * 100}%;height:${(b[3] - b[1]) * 100}%`;
+const shown = (m: ScanMark) => (m.uncertain ? `${m.text} (?)` : m.text);
+const about = (m: ScanMark) => [m.person ? [m.person.name, m.person.years].filter(Boolean).join(' ') : '', m.note].filter(Boolean).join('. ');
+const said = (m: ScanMark) => [m.text, m.uncertain ? w.uncertain : '', about(m)].filter(Boolean).join('. ');
+---
+<section class="scan-reader" data-scan-reader aria-label={w.label}>
+  <div class="scan-bar" hidden data-controls>
+    <p><span class="scan-wide">{w.hintPoint}</span><span class="scan-narrow">{w.hintTap}</span></p>
+    <div class="scan-seg" role="group" aria-label={w.viewLabel}>
+      <button type="button" aria-pressed="true" data-view="hand">{w.handwriting}</button>
+      <button type="button" aria-pressed="false" data-view="typed">{w.typed}</button>
+    </div>
+  </div>
+  <div class="scan-frame">
+    <div class="scan-stage" data-stage>
+      <div class="scan-sheet" data-sheet>
+        <img src={`/img/${r.id}.jpg`} alt={`${t.recordsPage.cropAltPrefix} ${r.title}`} />
+        {boxes.map((b) => <span class="hl" style={at(b)}></span>)}
+        <div role="group" aria-label={w.linesLabel}>
+          {marks.map((m, i) => (
+            <button type="button" class:list={['scan-line', { unsure: m.uncertain }]} style={`${at(m.box)};--w:${(m.box[2] - m.box[0]) * 100}%;--h:${(m.box[3] - m.box[1]) * 100}%`} data-i={i} tabindex={i === 0 ? 0 : -1} aria-label={said(m)}><span aria-hidden="true">{shown(m)}</span></button>
+          ))}
+        </div>
+      </div>
+    </div>
+    <div class="scan-tip" data-tip hidden>
+      <button type="button" class="scan-step" data-step="-1" aria-label={w.previous}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
+      <div aria-live="polite">
+        {marks.map((m, i) => (
+          <p data-i={i} hidden>
+            <b>{shown(m)}</b>
+            {m.uncertain && <span>{w.uncertain}</span>}
+            {m.note && <span>{m.note}</span>}
+            {m.person && <span>{m.person.url ? <a href={m.person.url}>{m.person.name}</a> : m.person.name} {m.person.years}</span>}
+          </p>
+        ))}
+      </div>
+      <button type="button" class="scan-step" data-step="1" aria-label={w.next}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
+    </div>
+  </div>
+  <p class="small muted">
+    {marks.some((m) => m.uncertain) && <span class="scan-dashed">{w.dashed} </span>}
+    <a href={r.has_full ? `/sources/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">{w.fullPage}</a>
+    {r.url && <> · <a href={r.url} target="_blank" rel="noopener">{w.atArchive}</a></>}
+  </p>
+  <h2 class="scan-heading">{w.wholeEntry}</h2>
+  <ol class="tr-orig scan-entry" role="list">{marks.map((m, i) => <><li data-i={i}>{shown(m)}</li>{' '}</>)}</ol>
+</section>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-scan-reader]')) {
+    const one = <T extends HTMLElement>(q: string) => root.querySelector<T>(q)!;
+    const all = (q: string) => [...root.querySelectorAll<HTMLElement>(q)];
+    const [stage, sheet, tip] = [one('[data-stage]'), one('[data-sheet]'), one('[data-tip]')];
+    const [lines, texts, boxes] = [all('.scan-line'), all('[data-tip] p'), all('.hl')];
+    // Plain text until there is a script that gives choosing a word a meaning.
+    const words = all('.scan-entry li').map((li) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = li.textContent;
+      li.replaceChildren(b);
+      return b;
+    });
+    const both = [lines, words];
+    const image = one<HTMLImageElement>('img');
+    const phone = matchMedia('(max-width: 760px)');
+    let current = -1;
+
+    // On a phone the sheet is wider than the screen, so that the writing can be read. A low strip needs even more.
+    const size = () => {
+      const ratio = image.naturalWidth / image.naturalHeight || 1.4;
+      sheet.style.width = phone.matches ? `${Math.min(2600, Math.max(1080, stage.clientHeight * ratio))}px` : '';
+    };
+    const place = () => {
+      const line = lines[current];
+      if (!line) return;
+      if (phone.matches) {
+        const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+        stage.scrollTo({ left: line.offsetLeft + line.offsetWidth / 2 - stage.clientWidth / 2, top: line.offsetTop + line.offsetHeight / 2 - stage.clientHeight / 2, behavior });
+        tip.style.left = tip.style.top = '';
+      } else {
+        tip.style.left = `${Math.max(0, Math.min(line.offsetLeft, stage.clientWidth - tip.offsetWidth - 4))}px`;
+        // Below the whole entry, so that its other lines stay free, unless the entry ends far from the line.
+        const end = line.offsetTop + line.offsetHeight;
+        const entry = boxes.find((b) => b.offsetTop <= line.offsetTop + 4 && b.offsetTop + b.offsetHeight >= end - 4 && b.offsetTop + b.offsetHeight - end < 160);
+        tip.style.top = `${(entry ? entry.offsetTop + entry.offsetHeight : end) + 7}px`;
+      }
+    };
+    const hide = () => {
+      if (phone.matches) return;    // there the reading has its own bar and covers nothing
+      tip.hidden = true;
+      for (const e of [...lines, ...words]) e.classList.remove('on');
+    };
+    const show = (i: number) => {
+      current = (i + lines.length) % lines.length;
+      for (const list of both) list.forEach((e, n) => { e.classList.toggle('on', n === current); e.tabIndex = n === current ? 0 : -1; });
+      texts.forEach((e, n) => { e.hidden = n !== current; });
+      tip.hidden = false;
+      place();
+    };
+
+    for (const e of lines) {
+      const i = Number(e.dataset.i);
+      let rest = 0;
+      // Passing over a line on the way to a link in the note must not change the note.
+      e.addEventListener('pointerenter', (ev) => { if (ev.pointerType === 'mouse') rest = window.setTimeout(() => show(i), 120); });
+      e.addEventListener('pointerleave', () => clearTimeout(rest));
+    }
+    for (const list of both) list.forEach((e, i) => { e.tabIndex = i === 0 ? 0 : -1; for (const kind of ['focus', 'click']) e.addEventListener(kind, () => show(i)); });
+    for (const e of all('[data-step]')) e.addEventListener('click', () => show(current + Number(e.dataset.step)));
+    root.addEventListener('keydown', (ev) => {
+      const list = both.find((l) => l.includes(ev.target as HTMLElement));
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+      if (list && step) { ev.preventDefault(); show(current + step); list[current].focus({ preventScroll: phone.matches && list === lines }); }
+    });
+    // Anywhere on the page, because pointing at a line opens the note without moving the focus.
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && !tip.hidden) { if (tip.contains(document.activeElement)) lines[current].focus(); hide(); }
+    });
+    // A tablet has no Escape key.
+    document.addEventListener('pointerdown', (ev) => { const at = ev.target as HTMLElement; if (![tip, ...lines, ...words].some((e) => e.contains(at))) hide(); });
+    for (const b of all('[data-view]')) {
+      b.addEventListener('click', () => {
+        for (const o of all('[data-view]')) o.setAttribute('aria-pressed', String(o === b));
+        sheet.classList.toggle('typed', b.dataset.view === 'typed');
+        hide();
+      });
+    }
+
+    const start = () => { size(); if (phone.matches) show(Math.max(0, current)); else if (current < 0) tip.hidden = true; };
+    root.classList.add('ready');
+    one('[data-controls]').hidden = false;
+    if (image.complete) start(); else image.addEventListener('load', start);
+    phone.addEventListener('change', () => { size(); if (phone.matches) show(Math.max(0, current)); else if (lines[current] === document.activeElement) place(); else hide(); });
+    addEventListener('resize', () => { size(); if (!tip.hidden) place(); });
+  }
+</script>
