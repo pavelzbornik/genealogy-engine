@@ -11,7 +11,7 @@ from engine.core import marks
 from engine.core.audit import run_audit
 from engine.core.batch import run_manifest
 from engine.core.db import connect_db, default_db_path, sync_db
-from engine.core.edits import edit_graph_entry, set_person_privacy, upsert_registry
+from engine.core.edits import edit_graph_entry, remove_record, set_person_privacy, upsert_registry
 from engine.core.merge import merge_person
 from engine.core.restricted import restricted_ids
 from engine.core.storage import read_json, write_json_atomic
@@ -211,6 +211,27 @@ def test_audit_names_bad_marks(ws):
     sync_db(root, force=True)
     found = {(f["code"], f["message"].split(":")[0]) for f in run_audit(_db(root), root)["findings"] if f["code"].startswith("mark_")}
     assert found == {("mark_not_in_transcription", "rec_1, mark m2"), ("mark_invalid", "rec_1, mark m8"), ("mark_person_missing", "rec_1, mark m9")}
+
+
+@pytest.mark.parametrize("damage", [{"person_id": []}, {"person_id": {"a": 1}}, {"note": 3}, {"uncertain": "yes"}])
+def test_audit_names_a_mark_with_a_damaged_field(ws, damage):
+    root, path = ws
+    records = read_json(path)
+    records["rec_1"]["marks"] = [dict({"id": "m1", "box": BOX, "text": "mars"}, **damage)]
+    write_json_atomic(str(path), records)
+    sync_db(root, force=True)
+    assert [f["code"] for f in run_audit(_db(root), root)["findings"] if f["code"].startswith("mark_")] == ["mark_invalid"]
+    assert _db(root).execute("SELECT marks_json FROM records").fetchone()[0] == "[]"
+
+
+def test_removing_the_record_removes_its_marks(ws):
+    root, path = ws
+    marks.add_marks(root, "record", "rec_1", [{"box": BOX, "text": "Le", "person_id": "P1"}])
+    remove_record(root, "rec_1", cascade=True, keep_media=True)
+    assert "rec_1" not in read_json(path, {})
+    con = _db(root)
+    assert con.execute("SELECT count(*) FROM private_record_marks").fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM person_records WHERE via='mark'").fetchone()[0] == 0
 
 
 def test_preview_draws_the_numbered_boxes(ws, tmp_path, capsys):
