@@ -172,7 +172,7 @@ With `show_on_web` off, everyone who counts as living keeps their place in the a
 
 - A record that names a living person disappears with its scan, also for the deceased people in it. In a tree with many recent records that can be a large part. The same goes for documents, research questions and log lines about them.
 - Their own events disappear. An event they share with someone deceased stays on that person's page with its date and place, without the living person and without its free text.
-- An organisation, house or place known only through living people has no page.
+- An organisation, house or place known only through living people has no page. Neither does a town or region when that is true of every place in it.
 - If the start person is living, the fan and the family tree open on "Living person". The home page has no profile of its own and stays, with the site's name and texts.
 - A finished fan poster in the workspace (`plakat-vejir.png`) is not used, because nobody can check who is on it. The site draws its own.
 - Books stay online. They never list living people.
@@ -209,7 +209,7 @@ In a batch the step is `{"op": "person privacy", "person_id": "...", "privacy": 
 
 ### Page addresses of hidden people
 
-If an ID contains a restricted year, the site gives the page a new address. So it does when a relative's ID or page name contains the ID of a hidden living person, such as `eva_brook-son`, or their page name with a year. A family page with a hidden parent also gets a new address, separate from the placeholder in the tree. If every parent is hidden, the page stays only when a child is visible. A branch page named after a hidden founder gets a new address as well. Old addresses that name a hidden person stop working.
+If an ID contains a restricted year, the site gives the page a new address. So it does when a relative's ID or page name contains the ID or page name of a hidden living person, such as `eva_brook-son` or `eva-brook-son`. A deceased namesake keeps an address made of their own name. A family page with a hidden parent also gets a new address, separate from the placeholder in the tree. If every parent is hidden, the page stays only when a child is visible. A branch page named after a hidden founder gets a new address as well. Old addresses that name a hidden person stop working.
 
 The first build or server that needs one of these addresses creates `.person-url-key` in the workspace's private work folder. When you set `GENEALOGY_ENGINE_DB`, the key sits beside that database. Invite-only deployments always reuse the workspace key even though each build starts with a fresh database. For a read-only server, build once with write access first. Without the key the site refuses to generate the person and family addresses. A build stops as well when it needs the address of such a branch page. A read-only live server logs a warning instead and uses a temporary branch address, which differs between workers and after every restart. A hidden parent's relatives can still open their own profiles unless they also need a replacement ID.
 

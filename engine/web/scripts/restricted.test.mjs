@@ -1065,6 +1065,30 @@ test('a page name or old address that holds the id or dated page name of a livin
   assert.deepEqual(JSON.parse(data.branches[0].extra_json).person_map, { 'eva-brook': 'C3' });
 });
 
+test('another spelling of the id or page name of a living person counts too, unless it is the own name of the other', (t) => {
+  const people = [['eva_brook', 'eva-brook', 'Eva Brook', 1], ['D1', 'eva-brook-son', 'Ned Moss', 0], ['D2', 'syn-evy-Eva_Brook', 'Tim Moss', 0], ['D3', 'eva-brook-1850', 'Eva Brook', 0],
+    ['D4', 'eva-brookner', 'Eva Brookner', 0], ['eva_brook_1801', 'old-eva', 'Eva Brook', 0], ['D5', 'maria-moss', 'Maria Moss', 0], ['L2', 'maria', 'Maria', 1],
+    ['L3', 'eva-brook-1990', 'Eva Brook', 1], ['D6', 'eva-brook-1990-aunt', 'Eva Brook', 0]];
+  const file = makeDb(t, people.map(([id, slug, name, living]) => `INSERT INTO persons(id, slug, full_name) VALUES ('${id}', '${slug}', '${name}'); INSERT INTO person_computed(person_id, in_main_component, is_living) VALUES ('${id}', 1, ${living});`).join('')
+    + `INSERT INTO person_legacy_ids(legacy_id, person_id) VALUES ('eva-brook-jr', 'D1'); ${LIVING_OFF}`);
+  const { persons, person_legacy_ids: old } = dump(file);
+  const slugs = Object.fromEntries(persons.map((p) => [p.id, p.slug]));
+  assert.deepEqual([slugs.D1, slugs.D2, slugs.D3, slugs.D4, slugs.eva_brook_1801, slugs.D5, slugs.D6], [null, null, 'eva-brook-1850', 'eva-brookner', 'old-eva', 'maria-moss', null]);
+  assert.ok(!old.some((r) => r.legacy_id === 'eva-brook-jr'));
+  assert.ok(!lib.db.listStaticSlugs(file).relatives.some((s) => /eva-brook-son|syn-evy/.test(s)));
+});
+
+test('the seat of a hidden organisation and a town above hidden places go too', (t) => {
+  const more = `INSERT INTO places(id, name, parent_place_id) VALUES ('county', 'County', NULL), ('town', 'Town', 'county'), ('quarter', 'Quarter', 'town'), ('seat', 'Seat', NULL), ('shire', 'Shire', NULL), ('vale', 'Vale', 'shire'), ('hill', 'Hill', 'shire');
+    INSERT INTO events(id, kind, status, place_id) VALUES ('b1', 'birth', 'accepted', 'town'), ('b2', 'residence', 'accepted', 'quarter'), ('b3', 'residence', 'accepted', 'vale');
+    INSERT INTO event_participants(event_id, person_id, role, recorded_json) VALUES ('b1', 'zork', 'principal', '{}'), ('b2', 'zork', 'resident', '{}'), ('b3', 'zork', 'resident', '{}');
+    INSERT INTO addresses(id, place_id, label) VALUES ('office', 'seat', '1'), ('club', 'seat2', '2');
+    UPDATE organizations SET seat_address_id = 'office', seat_place_id = 'seat' WHERE id = 'o_zork_only'; UPDATE organizations SET seat_address_id = 'club' WHERE id = 'o_alone';`;
+  const left = (file) => withDb((db) => ['places', 'addresses'].map((table) => db.prepare(`SELECT id FROM ${table} ORDER BY id`).all().map((r) => r.id)), file);
+  assert.deepEqual(left(makeDb(t, more + LIVING_OFF)), [['hill', 'p9', 'shire'], ['club']]);
+  assert.equal(left(makeDb(t, more))[0].length, 8);
+});
+
 test('the living start person gives a neutral tree, no page and no first name on the buttons', (t) => {
   const file = makeDb(t, setPolicy({ show_on_web: false }));
   for (const [name, functions] of Object.entries(CALLS)) {

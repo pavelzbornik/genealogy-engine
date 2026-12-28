@@ -127,8 +127,8 @@ interface Who {
   /** The restricted kinds of someone who stays, by any of their names. */
   kinds: (name: unknown) => Set<string> | undefined;
   noYear: (name: unknown) => boolean;
-  /** Whether an id or address holds that of a living person who is hidden. */
-  embeds: (name: unknown) => boolean;
+  /** Whether an id or address gives a hidden living person away. `id` says whose it is, if it is not one of today's. */
+  exposes: (name: unknown, id?: unknown) => boolean;
   record: (id: unknown) => boolean;
   tells: (text: string) => boolean;
   /** Whether a text names a hidden person or one with a restricted birth or death. */
@@ -152,8 +152,8 @@ function withoutPeople(value: any, who: Who): any {
       spouses: withoutPeople(value.spouses ?? [], who), children: withoutPeople(value.children ?? [], who) };
   }
   const kept = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutPeople(v, who)]));
-  if (who.embeds(lastPart(kept.href))) kept.href = null;
-  for (const key of ['id', 'slug']) if (who.embeds(kept[key])) delete kept[key];
+  if (who.exposes(lastPart(kept.href))) kept.href = null;
+  for (const key of ['id', 'slug']) if (who.exposes(kept[key])) delete kept[key];
   if (Array.isArray(kept.records)) kept.records = kept.records.filter((id: unknown) => !who.record(id));
   const kinds = names.map(who.kinds).find(Boolean);
   if (kinds && (kinds.has('birth') || kinds.has('death'))) {
@@ -188,7 +188,7 @@ function withoutRoutes(raw: unknown, hidden: Set<string>, noYear: Set<string>, w
   let data: any;
   try { data = JSON.parse(raw); } catch { return '{}'; }
   // Older workspaces keep page names, and whole trees with names and years, beside the ids.
-  const others = (list: unknown) => (Array.isArray(list) ? list.filter((slug) => !who.is(slug) && !who.noYear(slug) && !who.embeds(slug)) : list);
+  const others = (list: unknown) => (Array.isArray(list) ? list.filter((slug) => !who.is(slug) && !who.noYear(slug) && !who.exposes(slug)) : list);
   // A finished map gives names, years and places in words, so it goes with any marked person of the branch.
   const marked = (name: unknown) => who.is(name) !== undefined || ['birth', 'death'].some((kind) => who.kinds(name)?.has(kind));
   const members = [...(Array.isArray(data?.member_slugs) ? data.member_slugs : []), ...Object.entries(data?.person_map ?? {}).flat()];
@@ -198,7 +198,7 @@ function withoutRoutes(raw: unknown, hidden: Set<string>, noYear: Set<string>, w
   if (data?.tree) data.tree = withoutPeople(data.tree, who);
   if (Array.isArray(data?.record_ids)) data.record_ids = data.record_ids.filter((id: unknown) => !who.record(id));
   for (const map of [data?.person_map, data?.branch_redirects?.persons]) {
-    if (map && typeof map === 'object') for (const [address, id] of Object.entries(map)) if (hidden.has(String(id)) || (noYear.has(String(id)) && YEAR.test(address)) || who.embeds(lastPart(address))) delete map[address];
+    if (map && typeof map === 'object') for (const [address, id] of Object.entries(map)) if (hidden.has(String(id)) || (noYear.has(String(id)) && YEAR.test(address)) || who.exposes(lastPart(address), id)) delete map[address];
   }
   return JSON.stringify(data);
 }
@@ -463,20 +463,34 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
   // An id that holds a restricted year gets a new one everywhere. The person keeps their page.
   const newIds = new Map<string, string>();
   const telling = new Set([...noYear].filter((id) => YEAR.test(id)));
-  // So does the id of a relative that holds the whole id of a living person, for example eva_brook-son. Numbers name nobody.
-  // A page name counts only with a year in it, because without one a dead namesake's own page name can hold it.
-  const pageName = db.prepare('SELECT slug FROM main.persons WHERE id = ?');
-  const naming = everyLiving.flatMap((id) => [id, String(pageName.get(id)?.slug ?? '')].filter((name, i) => name.length >= 5 && !/^\p{L}{0,2}\d+$/u.test(name) && (i === 0 || YEAR.test(name))));
-  const embedding = naming.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${oneOf(naming)})(?!\\p{Nd})`, 'u') : null;
-  const embeds = (name: unknown) => Boolean(embedding?.test(String(name ?? '')));
-  if (embedding) {
-    for (const r of db.prepare(`SELECT id, slug FROM main.persons${oldIds ? ' UNION ALL SELECT person_id, legacy_id FROM main.person_legacy_ids' : ''}`).all()) {
-      if (hidden.has(String(r.id))) continue;
-      if (embeds(r.id)) telling.add(String(r.id));
-      for (const name of [r.id, r.slug]) if (embeds(name)) pages.add(String(name)); // links to it in texts
-    }
+  // So does an id, page name or old id of a relative that holds that of a living person, for example eva_brook-son or
+  // eva-brook-son. Numbers name nobody, and a namesake's address may hold their own name.
+  const wordsOf = (name: unknown) => String(name ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const naming = new Set<string>();
+  const nameOf = db.prepare('SELECT slug, full_name FROM main.persons WHERE id = ?');
+  for (const id of everyLiving) {
+    if (id.length >= 5 && !/^\p{L}{0,2}\d+$/u.test(id)) naming.add(wordsOf(id).join('-'));
+    const page = wordsOf(nameOf.get(id)?.slug); // one word without a year is too common
+    if (page.length > 1 || YEAR.test(page[0] ?? '')) naming.add(page.join('-'));
   }
-  db.function('embeds_living', { deterministic: true }, (name) => (embeds(name) ? 1 : 0));
+  naming.delete('');
+  const embedding = naming.size ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...naming].sort((a, b) => b.length - a.length).map((name) => name + (/\p{Nd}$/u.test(name) ? '(?!\\p{Nd})' : '(?![\\p{L}\\p{N}])')).join('|')})`, 'gu') : null;
+  const exposes = (name: unknown, ownName: unknown) => {
+    const found = embedding && wordsOf(name).join('-').match(embedding);
+    if (!found) return false;
+    const own = new Set(wordsOf(ownName));
+    return found.some((part) => !part.split('-').every((word) => own.has(word)));
+  };
+  const exposing = new Set<string>(); // ids, page names and old ids
+  if (embedding) {
+    for (const r of db.prepare(`SELECT id, slug, full_name FROM main.persons${oldIds ? ' UNION ALL SELECT l.person_id, l.legacy_id, p.full_name FROM main.person_legacy_ids l JOIN main.persons p ON p.id = l.person_id' : ''}`).all()) {
+      if (hidden.has(String(r.id))) continue;
+      for (const name of [r.id, r.slug]) if (name && exposes(name, r.full_name)) exposing.add(String(name));
+      if (exposing.has(String(r.id))) telling.add(String(r.id));
+    }
+    for (const name of exposing) pages.add(name); // links to it in texts
+  }
+  db.function('exposes_living', { deterministic: true }, (name) => (exposing.has(lastPart(name)) ? 1 : 0));
   if (telling.size) {
     const key = addressKey(source);
     for (const id of telling) newIds.set(id, 'person-' + createHmac('sha256', key).update(id).digest('hex').slice(0, 24));
@@ -495,7 +509,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     is: (name) => { const id = idOf(name); return id === undefined ? undefined : alias.get(id); },
     kinds: (name) => { const id = idOf(name); return id === undefined || hidden.has(id) ? undefined : kindsOf.get(id); },
     noYear: (name) => { const id = idOf(name); return id !== undefined && noYear.has(id) && YEAR.test(String(name)); },
-    embeds,
+    exposes: (name, id) => exposing.has(String(name ?? '')) || (id !== undefined && exposes(name, nameOf.get(String(id))?.full_name)),
     record: (id) => namedRecords.has(String(id)),
     tells: (text) => Boolean(called?.test(text)),
     concerns: (text) => Boolean(concerned?.test(text)),
@@ -615,20 +629,24 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
 
   // So does a house or place known only through living people: it is likely where they live now.
   if (everyLiving.length && has('addresses') && has('address_events') && has('event_participants') && columns('events').includes('address_id')) {
+    const seats = columns('organizations').includes('seat_address_id');
     const at = '(e.address_id = a.id OR e.id IN (SELECT event_id FROM main.address_events WHERE address_id = a.id))';
     db.exec(`INSERT INTO hidden_address SELECT a.id FROM main.addresses a
-      WHERE EXISTS (SELECT 1 FROM main.events e WHERE ${at} AND ${gone})
+      WHERE (EXISTS (SELECT 1 FROM main.events e WHERE ${at} AND ${gone})${seats ? ' OR EXISTS (SELECT 1 FROM main.organizations o WHERE o.seat_address_id = a.id AND o.id IN (SELECT id FROM hidden_organization))' : ''})
         AND NOT EXISTS (SELECT 1 FROM main.events e WHERE ${at} AND e.status <> 'superseded' AND NOT ${gone})
-        ${columns('organizations').includes('seat_address_id') ? 'AND NOT EXISTS (SELECT 1 FROM main.organizations o WHERE o.seat_address_id = a.id AND o.id NOT IN (SELECT id FROM hidden_organization))' : ''}`);
+        ${seats ? 'AND NOT EXISTS (SELECT 1 FROM main.organizations o WHERE o.seat_address_id = a.id AND o.id NOT IN (SELECT id FROM hidden_organization))' : ''}`);
   }
   if (everyLiving.length && has('places') && has('addresses') && has('event_participants') && has('person_computed') && columns('events').includes('place_id')) {
-    db.exec(`WITH lived(place, hidden) AS (
+    // Again and again, because a place above hidden places can go only after them.
+    const add = db.prepare(`WITH lived(place, hidden) AS (
         SELECT birth_place_id, person_id IN (SELECT id FROM hidden_person) FROM main.person_computed UNION SELECT death_place_id, person_id IN (SELECT id FROM hidden_person) FROM main.person_computed
         UNION SELECT e.place_id, ${gone} FROM main.events e WHERE e.status <> 'superseded' OR ${gone}
         UNION SELECT place_id, id IN (SELECT id FROM hidden_address) FROM main.addresses
-        ${columns('organizations').includes('seat_place_id') ? 'UNION SELECT seat_place_id, id IN (SELECT id FROM hidden_organization) FROM main.organizations' : ''})
-      INSERT INTO hidden_place SELECT pl.id FROM main.places pl JOIN lived ON lived.place = pl.id
-        WHERE NOT EXISTS (SELECT 1 FROM main.places below WHERE below.parent_place_id = pl.id) GROUP BY pl.id HAVING min(lived.hidden)`);
+        ${columns('organizations').includes('seat_place_id') ? 'UNION SELECT seat_place_id, id IN (SELECT id FROM hidden_organization) FROM main.organizations' : ''}
+        ${has('place_jurisdictions') ? 'UNION SELECT seat_place_id, place_id IN (SELECT id FROM hidden_place) FROM main.place_jurisdictions' : ''}
+        UNION SELECT parent_place_id, id IN (SELECT id FROM hidden_place) FROM main.places)
+      INSERT OR IGNORE INTO hidden_place SELECT pl.id FROM main.places pl JOIN lived ON lived.place = pl.id GROUP BY pl.id HAVING min(lived.hidden)`);
+    while (add.run().changes) { /* until nothing is left to hide */ }
   }
 
   // The sync places living people of a lineage at an estimate. A drawing from an older sync gives their year away.
@@ -660,7 +678,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     // `others`: a new column of this table is blank for a marked person until someone decides otherwise.
     persons: { set: { id, given_name: blank(ofPerson, label('id')), full_name: blank(ofPerson, label('id')), surname: blank(ofPerson, "''"), sex: blank(ofPerson, "'U'"),
       notes: (c) => `CASE WHEN ${ofPerson} OR t.id IN (SELECT id FROM quiet_person) THEN '' ELSE t.${c} END`, name_variants_json: blank(ofPerson, "'[]'"), external_ids_json: blank(ofPerson, "'{}'"), extra_json: (c) => `CASE WHEN ${ofPerson} THEN '{}' ELSE without_facts(t.${c}, t.id) END`,
-      slug: blank(`${ofPerson} OR (t.id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person WHERE dated) AND t.slug GLOB '*[0-9][0-9][0-9][0-9]*') OR embeds_living(t.slug)`), privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
+      slug: blank(`${ofPerson} OR (t.id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person WHERE dated) AND t.slug GLOB '*[0-9][0-9][0-9][0-9]*') OR exposes_living(t.slug)`), privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
     person_computed: { set: { person_id: id, ...Object.fromEntries(['in_main_component', 'is_direct_ancestor', 'primary_kekule', 'all_kekules_json', 'blood_relation', 'is_blood']
       .map((c) => [c, (column: string) => `t.${column}`])),
       // 0 for every private placeholder, so nobody can tell living people from deceased ones.
@@ -673,9 +691,9 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
       ...Object.fromEntries(['birth_year', 'birth_year_end', 'birth_precision', 'birth_date', 'birth_place_id', 'birth_place_derived'].map((c) => [c, noKind('birth')])),
       ...Object.fromEntries(['death_year', 'death_year_end', 'death_precision', 'death_date', 'death_place_id', 'death_place_derived'].map((c) => [c, noKind('death')])),
       ...Object.fromEntries(['est_birth_min', 'est_birth_max', 'est_death_min', 'est_death_max'].map((c) => [c, blank('t.person_id IN (SELECT id FROM near_person)')])),
-      profile_url: blank(`${isHidden('person_id')} OR t.person_id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person) OR embeds_living(t.profile_url)`) },
+      profile_url: blank(`${isHidden('person_id')} OR t.person_id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person) OR exposes_living(t.profile_url)`) },
       others: blank(isHidden('person_id')) },
-    person_legacy_ids: { keep: `NOT ${isHidden('person_id')} AND NOT (t.person_id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person WHERE dated) AND t.legacy_id GLOB '*[0-9][0-9][0-9][0-9]*') AND NOT embeds_living(t.legacy_id)` },
+    person_legacy_ids: { keep: `NOT ${isHidden('person_id')} AND NOT (t.person_id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person WHERE dated) AND t.legacy_id GLOB '*[0-9][0-9][0-9][0-9]*') AND NOT exposes_living(t.legacy_id)` },
     relationships: { set: { from_person_id: id, to_person_id: id, proof_json: blank(eitherEnd), notes: blank(eitherEnd) } },
     relationship_evidence: { set: { note: blank(`coalesce(t.record_id, '') IN (SELECT id FROM blank_record) OR t.relationship_id IN (SELECT r.id FROM main.relationships r WHERE r.from_person_id IN (SELECT id FROM hidden_kind) OR r.to_person_id IN (SELECT id FROM hidden_kind))`) }, keep: `t.relationship_id NOT IN (SELECT r.id FROM main.relationships r WHERE r.from_person_id IN (SELECT id FROM hidden_person)
       OR r.to_person_id IN (SELECT id FROM hidden_person)) AND coalesce(t.record_id, '') NOT IN (SELECT id FROM hidden_record)` },
