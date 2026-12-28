@@ -377,7 +377,14 @@ def _save(path, data):
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(data, f)
-    os.replace(tmp, path)   # atomic, so concurrent processes never read a half-written file
+    for attempt in range(40):   # atomic, so concurrent processes never read a half-written file
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:   # Windows: another process is reading the state file without a lock (post-sleep recheck)
+            if attempt == 39:
+                raise
+            time.sleep(0.025)
 
 
 def _fmt_time(t):
@@ -469,6 +476,17 @@ def wait_turn(url_or_host, image=None):
             time.sleep(slot - now)
             if "://" in url_or_host:
                 check_banned(host, url_or_host)
+            # Another process or thread may have stopped the host while we slept. Read without a lock (writes are atomic)
+            # so we don't stall on Windows and bunch up requests.
+            after = time.time()
+            st = _load(path)
+            if st.get("stop", 0) > after:
+                _announce(group_name, st)
+                raise Stopped(EXIT_CODE)
+            elsewhere = _stop_elsewhere(group_name, after)
+            if elsewhere:
+                _announce(group_name, elsewhere)
+                raise Stopped(EXIT_CODE)
         if not recheck:
             return
 

@@ -316,3 +316,116 @@ def test_ebadatelna_logs_retries_to_stderr(monkeypatch, capsys):
     assert "503" in stderr
     assert "2/4" in stderr
 
+
+def test_aron_link_falls_back_to_published_when_no_tiles(tmp_path):
+    """v0.12.4: ARON link falls back TILE -> PUBLISHED -> THUMBNAIL for volumes without tiles."""
+    work = tmp_path / "pracovni"
+    cache = work / ".cache_aron"
+    cache.mkdir(parents=True)
+    apu = "12345678-aaaa-bbbb-cccc-000000000002"
+    dao_id = "dddddddd-1111-2222-3333-444444444445"
+    pub_id = "99999999-aaaa-bbbb-cccc-000000000009"
+    vol = {
+        "id": apu,
+        "name": "Fond: Dolní Lhota",
+        "digitalObjects": [{
+            "id": dao_id,
+            "files": [
+                {"id": pub_id, "type": "PUBLISHED", "order": 3, "referencedFile": "https://example.invalid/pub.jpg"},
+            ],
+        }],
+    }
+    (cache / f"{apu}.json").write_text(json.dumps(vol), encoding="utf-8")
+
+    run = _run_in_place("aron_img.py", apu, "link", "3", "--engine-root", str(tmp_path), cwd=tmp_path)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == f"https://aron.vychodoceskearchivy.cz/apu/{apu}/dao/{dao_id}/file/{pub_id}"
+
+
+def test_aron_tile_fallback_uses_half_res_without_explicit_level_or_crop():
+    """v0.12.4: tile fallback caps whole-page downloads at level >= 1 unless level or crop was explicit."""
+    aron_img = importlib.import_module("aron_img")
+    assert aron_img.tile_level(0, False, None) == 1
+    assert aron_img.tile_level(0, True, None) == 0
+    assert aron_img.tile_level(0, False, (0.0, 0.0, 0.5, 0.5)) == 0
+    assert aron_img.tile_level(2, False, None) == 2
+
+
+def test_kramerius_parenthesizes_query_rejects_unknown_flags_and_marks_private():
+    """v0.12.4: kramerius wraps user query in parens, rejects typos, and labels non-public docs."""
+    code = """
+import io, json, runpy, sys, urllib.request
+sys.path.insert(0, sys.argv[1])
+import slusne
+captured = {}
+def fake_open(url, timeout=90):
+    captured['url'] = url
+    doc = {'PID': 'uuid:1', 'root_title': 'Lidové noviny', 'datum_str': '1935', 'details': '', 'dostupnost': 'private'}
+    return io.BytesIO(json.dumps({'response': {'numFound': 1, 'docs': [doc]}, 'highlighting': {}}).encode('utf-8'))
+urllib.request.urlopen = fake_open
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+print('CAPTURED_URL:' + captured['url'])
+"""
+    run = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", code, str(COMMON),
+                          str(CZ / "kramerius.py"), 'text_ocr:"Novák" OR text_ocr:"Nowak"', "--all"],
+                         capture_output=True, encoding="utf-8", timeout=20)
+    assert run.returncode == 0, run.stderr
+    import urllib.parse
+    url_line = next(line for line in run.stdout.splitlines() if line.startswith("CAPTURED_URL:"))
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url_line.split("CAPTURED_URL:", 1)[1]).query)
+    assert qs["q"][0].startswith('(text_ocr:"Novák" OR text_ocr:"Nowak") AND fedora.model:page')
+    assert "PRIVATE (" in run.stdout
+
+    bad = subprocess.run([sys.executable, "-I", "-X", "utf8", str(CZ / "kramerius.py"),
+                          'text_ocr:"Novák"', "--bogus-flag"],
+                         capture_output=True, encoding="utf-8", timeout=20)
+    assert bad.returncode != 0
+
+
+def test_brake_rechecks_stop_after_sleep_and_retries_save_permission_error(tmp_path, monkeypatch):
+    """v0.12.4: brake re-checks stop after sleeping and retries os.replace on Windows PermissionError."""
+    brake = importlib.import_module("brake")
+    state_dir = tmp_path / "brake_state"
+    state_dir.mkdir()
+    monkeypatch.setattr(brake, "_state_dir", lambda: str(state_dir))
+    monkeypatch.setattr(brake, "_other_state_dirs", lambda: [])
+    host = "example-test-recheck.invalid"
+    state_path = Path(brake._state_path(host))
+    # Seed a future slot so wait_turn() sleeps, then simulate another process stopping the host during sleep.
+    import time as _time
+    now = _time.time()
+    state_path.write_text(json.dumps({"dalsi_dotaz": now + 0.5, "stop": 0}), encoding="utf-8")
+
+    def fake_sleep(_seconds):
+        state_path.write_text(json.dumps({"dalsi_dotaz": now + 0.5, "stop": _time.time() + 300, "duvod": "HTTP 429"}), encoding="utf-8")
+
+    monkeypatch.setattr(brake.time, "sleep", fake_sleep)
+    with pytest.raises(brake.Stopped):
+        brake.wait_turn(host)
+
+    # _save retries os.replace on PermissionError
+    attempts = {"n": 0}
+    real_replace = brake.os.replace
+
+    def flaky_replace(src, dst):
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            raise PermissionError("file in use")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(brake.os, "replace", flaky_replace)
+    monkeypatch.setattr(brake.time, "sleep", lambda _s: None)
+    target = str(tmp_path / "state.json")
+    brake._save(target, {"ok": True})
+    assert attempts["n"] == 3
+    assert json.loads(Path(target).read_text(encoding="utf-8")) == {"ok": True}
+
+
+def test_ahmp_scan_mentions_new_permalink_format():
+    """v0.12.4: ahmp_scan.py points to digi.ahmp.cz/pragapublica/permalink/<XID> instead of legacy query permalink."""
+    src = (CZ / "ahmp_scan.py").read_text(encoding="utf-8")
+    assert "https://digi.ahmp.cz/pragapublica/permalink/" in src
+    assert "'permalink',f'https://katalog.ahmp.cz/pragapublica/permalink?xid=" not in src
+
+

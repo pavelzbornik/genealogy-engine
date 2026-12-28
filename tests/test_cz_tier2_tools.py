@@ -165,3 +165,38 @@ def test_cintoriny_date_and_search_parsing(monkeypatch, capsys):
     rows = ci.search({"surname": "Novák"}, pages=1)
     assert len(rows) == 1
     assert "Ján Novák | * 01.01.1903 | † 10.05.1975 | 72 | Slávičie údolie (Bratislava) | grave 68:68002334" in rows[0]
+
+
+def test_arolsen_download_card_fast_fails_403_and_aborts_after_two_timeouts(tmp_path, monkeypatch):
+    """v0.13.0: arolsen card download fast-fails on 403/404/429 and aborts after 2 unresponsive pages."""
+    import io, urllib.error
+    ar = importlib.import_module("arolsen")
+    monkeypatch.setattr(ar.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(ar, "post", lambda method, data: [
+        {"image": "https://collections-server.arolsen-archives.org/1.jpg", "title": "p1", "relatedLink": "en/document/1"},
+        {"image": "https://collections-server.arolsen-archives.org/2.jpg", "title": "p2", "relatedLink": "en/document/1"},
+        {"image": "https://collections-server.arolsen-archives.org/3.jpg", "title": "p3", "relatedLink": "en/document/1"},
+    ])
+
+    # 1. Fast-fail on HTTP 403 without retrying
+    calls = {"n": 0}
+    def fake_403(req, timeout=20):
+        calls["n"] += 1
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(b""))
+    monkeypatch.setattr(ar._op, "open", fake_403)
+    with pytest.raises(SystemExit) as exc:
+        ar.download_card("12345", str(tmp_path / "card.jpg"))
+    assert "403" in str(exc.value)
+    assert calls["n"] == 1
+
+    # 2. Aborts after 2 failed pages instead of requesting page 3
+    seen_urls = []
+    def fake_timeout(req, timeout=20):
+        seen_urls.append(req.full_url)
+        raise TimeoutError("timed out")
+    monkeypatch.setattr(ar._op, "open", fake_timeout)
+    with pytest.raises(SystemExit) as exc2:
+        ar.download_card("12345", str(tmp_path / "card2.jpg"))
+    assert "not complete" in str(exc2.value).lower() or "incomplete" in str(exc2.value).lower()
+    assert not any(u.endswith("/3.jpg") for u in seen_urls)
+

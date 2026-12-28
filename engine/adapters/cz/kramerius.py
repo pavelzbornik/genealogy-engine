@@ -24,7 +24,7 @@ PRIVATE_TAG = "PRIVATE (do not fetch TEXT_OCR: HTTP 403; snippet only — the us
 
 def build_search_params(query, rows="30", public_only=False):
     """Build Solr query parameters for Kramerius v5 page search."""
-    q = query + " AND fedora.model:page"
+    q = f"({query}) AND fedora.model:page"
     if public_only:
         q += " AND dostupnost:public"
     return {
@@ -61,6 +61,9 @@ def main(argv=None):
         sys.exit(__doc__)
     query = args[0]
     rest = args[1:]
+    unknown = [a for a in rest if a not in ("--public-only", "--all", "--vse") and not a.isdigit()]
+    if unknown:
+        sys.exit(__doc__)
     rows = next((a for a in rest if a.isdigit()), "30")
     public_only = "--public-only" in rest
     params = build_search_params(query, rows=rows, public_only=public_only)

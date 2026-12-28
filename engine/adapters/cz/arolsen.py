@@ -12,6 +12,7 @@ Usage:
 """
 from __future__ import annotations
 
+import http.client
 import http.cookiejar
 import json
 import os
@@ -126,10 +127,35 @@ def search(query: str, maxn: int = 40, lang: str = "en", filters: dict | None = 
             if extra:
                 print("    " + "; ".join(extra))
     if not rows:
-        print("No matches found.", file=sys.stderr)
-    elif len(rows) > maxn:
-        print(f"... loaded {len(rows)} of {total} records, showing {maxn} (--max to show more)", file=sys.stderr)
+        print("No matches found." if not offset else "No more records past this offset.", file=sys.stderr)
+    else:
+        if len(rows) > maxn:
+            print(f"... loaded {len(rows)} of {total} records, showing {maxn} (--max to show more)", file=sys.stderr)
+        try:
+            more = int(re.sub(r"\D", "", str(total)) or 0) > offset + len(rows)
+        except ValueError:
+            more = False
+        if more:
+            print(f"... total {total} records, loaded {len(rows)} (from {offset}); next batch: --offset {offset + len(rows)}", file=sys.stderr)
     return rows
+
+
+def fetch_image(url: str):
+    """Fetch a card image as bytes, or return None if the portal times out twice within 20 s."""
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(url, headers={"Referer": WEB, "User-Agent": "Mozilla/5.0 (genealogy-engine)"})
+            with _op.open(req, timeout=20) as r:
+                if urllib.parse.urlsplit(r.geturl()).hostname != "collections-server.arolsen-archives.org":
+                    sys.exit(f"Redirected to unexpected host: {r.geturl()[:80]}")
+                if not (r.headers.get("Content-Type") or "").startswith("image/"):
+                    sys.exit(f"Server did not return an image ({r.headers.get('Content-Type')}).")
+                return r.read()
+        except (OSError, http.client.HTTPException) as e:
+            if getattr(e, "code", 0) in (403, 404, 429):
+                sys.exit(f"Arolsen refused the image (HTTP {e.code}). Do not retry; open the link in the browser.")
+            time.sleep(3 * (1 - attempt))
+    return None
 
 
 def download_card(objid: str, out: str):
@@ -139,23 +165,26 @@ def download_card(objid: str, out: str):
     if not images:
         sys.exit("No card image attached to this record.")
     base, ext = os.path.splitext(out)
+    missing = []
     for idx, img in enumerate(images, 1):
         url = (img.get("image") or "").replace("\\\\", "//").replace("\\", "/")
         if urllib.parse.urlsplit(url).hostname != "collections-server.arolsen-archives.org":
             sys.exit(f"Unexpected image host: {url[:80]}")
         dest = out if idx == 1 else f"{base}_{idx}{ext}"
         os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-        req = urllib.request.Request(url, headers={"Referer": WEB, "User-Agent": "Mozilla/5.0 (genealogy-engine)"})
-        with _op.open(req, timeout=90) as r:
-            if urllib.parse.urlsplit(r.geturl()).hostname != "collections-server.arolsen-archives.org":
-                sys.exit(f"Redirected to unexpected host: {r.geturl()[:80]}")
-            if not (r.headers.get("Content-Type") or "").startswith("image/"):
-                sys.exit(f"Server did not return an image ({r.headers.get('Content-Type')}).")
-            data = r.read()
+        data = fetch_image(url)
+        if data is None:
+            missing.append(idx)
+            print(f"... page {idx} of {len(images)} could not be downloaded (portal did not respond)", flush=True)
+            if len(missing) == 2:
+                break
+            continue
         with open(dest, "wb") as fh:
             fh.write(data)
-        print(dest, "|", img.get("title", ""), "|", WEB + img.get("relatedLink", ""))
+        print(dest, "|", img.get("title", ""), "|", WEB + img.get("relatedLink", ""), flush=True)
         time.sleep(0.5)
+    if missing:
+        sys.exit("Card download is not complete (Arolsen has frequent outages; try later or open the link in the browser).")
 
 
 if __name__ == "__main__":
@@ -175,13 +204,20 @@ if __name__ == "__main__":
     for opt in ("--max", "--offset", "--od", "--lang", "--jazyk", *FILTER_MAP):
         if opt in a:
             i = a.index(opt)
-            if i + 1 >= len(a):
-                sys.exit(f"{opt}: missing value")
+            if (
+                i + 1 >= len(a)
+                or a[i + 1].startswith("--")
+                or not a[i + 1].strip()
+                or (opt in ("--max", "--offset", "--od") and not (a[i + 1].isascii() and a[i + 1].isdigit()))
+                or (opt == "--max" and int(a[i + 1]) < 1)
+                or (opt in ("--lang", "--jazyk") and a[i + 1] not in ("en", "de"))
+            ):
+                sys.exit(f"{opt}: missing or invalid value (--max positive int, --offset int, --lang en|de, filters non-empty text).")
             val = a[i + 1]
             if opt == "--max":
-                maxn = max(1, int(val))
+                maxn = int(val)
             elif opt in ("--offset", "--od"):
-                offset = max(0, int(val))
+                offset = int(val)
             elif opt in ("--lang", "--jazyk"):
                 lang = val
             else:

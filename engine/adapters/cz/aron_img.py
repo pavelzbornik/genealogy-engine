@@ -114,6 +114,12 @@ def tiles_by_order(vol):
     return out
 
 
+def tile_level(level, explicit, crop):
+    """Level for tile-stitch fallback when whole-scan download fails. Full-page tiles at level 0 take ~4x as many
+    requests as half-res, so default to level >= 1 unless level or crop was explicitly given."""
+    return level if explicit or crop else max(level, 1)
+
+
 def fetch_image(dzi_url, level_offset=0, out="page.jpg", crop=None):
     MAGICK = magick()
     dzi = ET.fromstring(get(dzi_url))
@@ -416,6 +422,7 @@ if __name__ == "__main__":
             missing_scan(vol, tiles, n)
         print(url)
         sys.exit(0)
+    lo_explicit = len(sys.argv) > 3
     n, lo, out, crop = parse_download_args(apu, sys.argv[2:])
     if n not in tiles:
         missing_scan(vol, tiles, n)
@@ -428,8 +435,12 @@ if __name__ == "__main__":
             result = None
         if not result:
             print("The whole scan cannot be downloaded. Trying tiles (slower).", file=sys.stderr)
+    lo_tiles = tile_level(lo, lo_explicit, crop)
+    if not result and lo_tiles != lo:
+        print("Downloading tiles at half resolution (full resolution takes ~4x as many requests); "
+              "for full resolution, pass level 0 explicitly or specify a crop.", file=sys.stderr)
     try:
-        path, dims = result or fetch_image(tiles[n], lo, out, crop)
+        path, dims = result or fetch_image(tiles[n], lo_tiles, out, crop)
     except NETWORK_ERRORS + (ET.ParseError,) as e:
         archive_error(e)
     print(path, "full size", dims)
