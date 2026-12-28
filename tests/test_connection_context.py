@@ -43,6 +43,7 @@ def test_record_starts_with_exact_participants():
     page = query(c, "record", ["fern_42"], evidence=cora["key"], offset=6)
     assert [r["role"] for r in rows(page)] == ["godparent", "mother"]
     assert page["page"]["total"] == 8
+    c.close()
 
 
 def test_witness_follows_subject_families_even_if_frequent():
@@ -55,6 +56,18 @@ def test_witness_follows_subject_families_even_if_frequent():
     assert [g["ids"] for g in result["groups"]] == [["ada"], ["max"], ["other"], ["bram"]]
     assert {r["role"] for r in rows(result)} == {"godparent", "witness"}
     assert query(c, "witness", ["ada"])["status"] == "empty"
+    c.close()
+
+
+@pytest.mark.parametrize("role", ["spouse", "officiant", "witness"])
+def test_restricted_participant_removes_context_event(role):
+    c = context(family())
+    act(c, "private_act", "ada", "other", role=role, kind="marriage", address="east", org="guild")
+    c.execute("UPDATE persons SET privacy='restricted' WHERE id='other'")
+    ready(c)
+    for mode, anchor in [("house", "east"), ("place", "fern"), ("organization", "guild")]:
+        assert "private_act" not in json.dumps(query(c, mode, [anchor]))
+    c.close()
 
 
 def test_exact_context_and_roles():
@@ -67,6 +80,7 @@ def test_exact_context_and_roles():
     assert [(r["role"], r["organization_role"]) for r in org] == [("principal", "clerk"), ("witness", None)]
     assert {r["address_id"] for r in rows(query(c, "place", ["fern"]))} == {"east", None}
     assert query(c, "between", ["ada", "max"])["status"] == "empty"
+    c.close()
 
 
 def test_year_filter_and_scope():
@@ -83,6 +97,7 @@ def test_year_filter_and_scope():
     assert {r["event_id"] for r in rows(query(c, "house", ["east"], from_year=1932))} == {"after", "late"}
     with pytest.raises(ValueError):
         query(c, "house", ["east"], to_year=1900, evidence=result["groups"][0]["key"])
+    c.close()
 
 
 @pytest.mark.parametrize("show", [True, False])
@@ -98,3 +113,4 @@ def test_shared_record_and_sensitive_organization(show):
             query(c, mode, [anchor])
     output = json.dumps(query(c, "house", ["east"]))
     assert "guild" not in output and "r_entry" not in output and "ada" not in output
+    c.close()

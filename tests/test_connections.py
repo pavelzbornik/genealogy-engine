@@ -25,6 +25,7 @@ def test_ada_and_bram():
     assert query(c, "between", ["ella", "ada"])["status"] == "already_connected"
     assert c.in_transaction
     assert query(c, "between", ["iris", "other"])["status"] == "empty"
+    c.close()
 
 
 @pytest.mark.parametrize(
@@ -50,6 +51,7 @@ def test_false_connections(reason):
     else:
         c.execute("UPDATE events SET status=? WHERE id='b'", (reason,))
     assert query(ready(c), "scan", [])["groups"] == []
+    c.close()
 
 
 def test_fold_and_expand():
@@ -66,10 +68,14 @@ def test_fold_and_expand():
     assert result["page"] == {"offset": 2, "limit": 2, "total": 6, "returned": 2, "next_offset": 4}
     assert all(r["tied"] for r in result["groups"])
     assert [r["ids"] for r in result["groups"]] == [["ada", "zz"], ["bram", "max"]]
+    for pair in query(c, "scan", [], expand=["iris"])["groups"]:
+        direct = query(c, "between", pair["ids"])["groups"][0]
+        assert pair["appearances"] == direct["appearances"]
     with pytest.raises(ValueError):
         query(c, "scan", [], evidence=result["groups"][0]["key"])
     with pytest.raises(ValueError):
         query(c, "person", ["max"], expand=["unknown"])
+    c.close()
 
 
 def test_grouped_evidence():
@@ -90,6 +96,7 @@ def test_grouped_evidence():
     assert len(seen) == 200
     with pytest.raises(ValueError):
         query(c, "person", ["bram"], evidence=group["key"])
+    c.close()
 
 
 def branches_fixture():
@@ -132,6 +139,7 @@ def test_branch_includes_parts_and_marks_direct_line():
     c.execute("UPDATE persons SET privacy='restricted' WHERE id='fern1'")
     with pytest.raises(ValueError):
         query(c, "branch", ["first", "away"])
+    c.close()
 
 
 def test_one_act_cannot_create_folded_leads():
@@ -143,6 +151,7 @@ def test_one_act_cannot_create_folded_leads():
     for mode, ids in [("scan", []), ("person", ["ada"])]:
         result = query(ready(c), mode, ids)
         assert result["status"] == "empty" and result["frequent"]["total"] == 0
+    c.close()
 
 
 def test_note_keeps_date_place_and_best_citation_confidence():
@@ -153,6 +162,7 @@ def test_note_keeps_date_place_and_best_citation_confidence():
     (group,) = query(ready(c), "person", ["ada"])["groups"]
     assert group["appearances"][0]["confidence"] == "prob"
     assert "1880-06-02" in group["note"] and "Fernford" in group["note"]
+    c.close()
 
 
 @pytest.mark.parametrize(
@@ -177,3 +187,4 @@ def test_no_eligible_evidence(mode, ids):
     result = query(c, mode, ids)
     assert result["status"] == "empty" and result["page"]["total"] == 0
     assert result["groups"] == []
+    c.close()

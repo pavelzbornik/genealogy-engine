@@ -40,7 +40,8 @@ def test_mode(workspace, cmd, capsys):
     with pytest.raises(SystemExit) as exc:
         main(args + ["--help"])
     assert exc.value.code == 0
-    assert "--evidence" in capsys.readouterr().out
+    help_text = capsys.readouterr().out
+    assert "--evidence" in help_text and f"Try engine connections {mode} " in help_text
     args += ["--no-sync", "--limit", "1"]
     with closing(db.connect_db(workspace[-1], read_only=True)) as con:
         expected = query(con, mode, ids, limit=1)
@@ -97,6 +98,21 @@ def test_sync_and_empty(workspace, capsys, monkeypatch):
     assert main(args) == 0 and calls == [workspace[-1]]
 
 
+def test_sync_failure_is_distinct_and_private(workspace, capsys, monkeypatch):
+    def broken(*args, **kwargs):
+        raise ValueError("SECRET in project file")
+
+    monkeypatch.setattr("engine.__main__.sync_db", broken)
+    assert main(workspace + ["connections", "person", "ada", "--json"]) == 2
+    out, err = capsys.readouterr()
+    assert not out and "sync failed" in err and "SECRET" not in err
+
+
+def test_text_appearance_year(workspace, capsys):
+    assert main(workspace + ["connections", "witness", "iris", "--no-sync"]) == 0
+    assert "1880 · a · fern_42" in capsys.readouterr().out
+
+
 def test_report_navigation(workspace, capsys):
     def run(*cmd):
         assert main(workspace + ["report", *cmd, "--no-sync", "--json"]) == 0
@@ -117,7 +133,11 @@ def test_report_navigation(workspace, capsys):
     assert "next_queries" not in run("record", "fern_42", "--connections")[0]
 
 
-def test_backlog_and_handoff(tmp_path, capsys):
+def test_backlog_and_handoff(tmp_path, capsys, monkeypatch):
+    def no_graph(*args):
+        pytest.fail("Backlog hints need only eligible IDs")
+
+    monkeypatch.setattr("engine.core.connection_index.Index._families", no_graph)
     root, path, c = _make_workspace(tmp_path)
     c.close()
 

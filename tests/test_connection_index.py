@@ -118,6 +118,7 @@ def test_index_paths_and_evidence():
     assert len(g.rows) == 6
     row = g.describe(next(r for r in g.rows if r.participant == "iris" and r.event == "b"))
     assert (row["year"], row["precision"], row["role"], row["confidence"]) == (1883, "year", "godparent", "doc")
+    c.close()
 
 
 @pytest.mark.parametrize("reason", ["living", "private", "malformed", "restricted", "record", "missing", "volume"])
@@ -146,3 +147,4 @@ def test_filtered_before_traversal(reason):
         assert "cora" not in g.names and g.family["max"] != g.family["bram"]
     else:
         assert g.path("bram", "cora")[0]["uncited"]
+    c.close()

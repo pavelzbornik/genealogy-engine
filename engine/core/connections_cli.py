@@ -6,19 +6,19 @@ import argparse
 import shlex
 
 from . import connections
-from .connection_index import Index
+from .connection_index import Index, person_scope
 from .connection_leads import branch_trees
 
 HELP = {
-    "person": "Find leads for one person's connected family",
-    "between": "Compare two families or show an accepted path",
-    "record": "Follow participants in an act to other cited events",
-    "witness": "List families for whom this person witnessed or sponsored an event",
-    "branch": "Find leads outside a named branch and its subdivisions",
-    "house": "Trace observations at one address",
-    "place": "Trace observations at one place",
-    "organization": "Trace observations linked to one organization",
-    "scan": "Discover family pairs across the workspace",
+    "person": ("Find leads for one person's connected family", "ada"),
+    "between": ("Compare two families or show an accepted path", "ada bram"),
+    "record": ("Follow participants in an act to other cited events", "fern_42"),
+    "witness": ("List families for whom this person witnessed or sponsored an event", "iris"),
+    "branch": ("Find leads outside a named branch and its subdivisions", "first away"),
+    "house": ("Trace observations at one address", "east --from-year 1870"),
+    "place": ("Trace observations at one place", "fern"),
+    "organization": ("Trace observations linked to one organization", "guild"),
+    "scan": ("Discover family pairs across the workspace", "--limit 5"),
 }
 
 
@@ -39,8 +39,14 @@ def register(sub):
     group.error = lambda message: argparse.ArgumentParser.error(group, connections.INVALID)
     commands = group.add_subparsers(dest="mode", required=True, parser_class=_QueryParser)
     for mode, ids in connections.MODES.items():
+        description, example = HELP[mode]
         p = commands.add_parser(
-            mode, help=HELP[mode], description=HELP[mode], allow_abbrev=False, argument_default=argparse.SUPPRESS
+            mode,
+            help=description,
+            description=description,
+            allow_abbrev=False,
+            argument_default=argparse.SUPPRESS,
+            epilog=f"Try engine connections {mode} {example} --json",
         )
         for key in ids:
             p.add_argument(key, metavar=key.upper())
@@ -95,7 +101,7 @@ def render(result):
         )
         for row in group["appearances"]:
             detail = [
-                row["date_iso"],
+                connections.display_date(row),
                 row["event_id"],
                 row["record_id"],
                 row["confidence"],
@@ -129,9 +135,8 @@ def hints(con, args, result):
     if mode == "handoff":
         result["next_queries"] = [["connections", "scan", "--limit", "5", "--json"]]
         return
-    index = Index(con)
     if mode == "branches":
-        trees = branch_trees(con, index)
+        trees = branch_trees(con, Index(con))
         for line in result:
             slug = line["lineage"]
             if slug not in trees:
@@ -141,7 +146,7 @@ def hints(con, args, result):
                 if (branch["slug"], branch["founder"]) in eligible:
                     branch["next_queries"] = [["connections", "branch", slug, branch["slug"], "--json"]]
     else:
-        eligible = index.names if mode == "person" else index.records
+        eligible = person_scope(con)[0] if mode == "person" else Index(con).records
         for row in result:
             if row["id"] == args.query and args.query in eligible:
                 row["next_queries"] = [["connections", mode, args.query, "--json"]]

@@ -1689,9 +1689,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
             return 2
 
     if args.cmd == 'connections':
-        try:
-            if not args.no_sync:
+        if not args.no_sync:
+            try:
                 sync_db(root, db_path=db_path)
+            except (sqlite3.Error, ValueError, OSError, KeyError):
+                print("Workspace sync failed. Run engine sync to diagnose the workspace.", file=sys.stderr)
+                return 2
+        try:
             con = connect_db(db_path, read_only=True)
             try:
                 result = connections_cli.run(con, args)

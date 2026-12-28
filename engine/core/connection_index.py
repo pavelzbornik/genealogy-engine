@@ -30,26 +30,26 @@ def _citations(con, table, column, records):
     return result
 
 
+def person_scope(con):
+    """Return eligible names and the associated restrictions without building a graph."""
+    excluded = {
+        pid
+        for pid, living, extra in con.execute(
+            "SELECT p.id,c.is_living,p.extra_json FROM persons p LEFT JOIN person_computed c ON c.person_id=p.id"
+        )
+        if living != 0 or restricted.event_marks(extra) is None
+    }
+    mask = restricted.restricted_ids(con, also=excluded)
+    if mask:
+        excluded.update(mask.persons)
+    return {p: name or p for p, name in con.execute("SELECT id,full_name FROM persons") if p not in excluded}, mask
+
+
 class Index:
     """No unfiltered component identifiers, counts, record text or notes enter the index."""
 
     def __init__(self, con):
-        excluded = {
-            pid
-            for pid, living, extra in con.execute(
-                "SELECT p.id,c.is_living,p.extra_json FROM persons p "
-                "LEFT JOIN person_computed c ON c.person_id=p.id"
-            )
-            if living != 0 or restricted.event_marks(extra) is None
-        }
-        mask = restricted.restricted_ids(con, also=excluded)
-        if mask:
-            excluded.update(mask.persons)
-        self.names = {
-            pid: name or pid
-            for pid, name in con.execute("SELECT id,full_name FROM persons")
-            if pid not in excluded
-        }
+        self.names, mask = person_scope(con)
         self.records = {
             rid
             for (rid,) in con.execute("SELECT id FROM records WHERE private=0 AND record_private=0")

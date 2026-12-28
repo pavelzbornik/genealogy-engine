@@ -23,7 +23,9 @@ Start with a branch or scan when you have no candidate. Families follow accepted
 
 The record query follows each participant to other acts. The witness query groups appearances by the subjects' families. House, place and organization group observations by the participants' families. A visit implies neither residence nor membership. Year bounds include overlapping intervals and omit undated events with a count. An unbounded search puts undated events last.
 
-Use `--limit` (default 20, maximum 100) and the returned `next_offset` as `--offset`. Groups preview five appearances. Repeat the same query and filters with `--evidence GROUP` to page through the rest. Start again after a correction. The CLI refreshes the projection unless you pass `--no-sync`. In Python, call `engine.core.connections.query(con, "between", ["ada", "bram"], limit=5)` on a synchronized engine connection. The result matches CLI JSON. Invalid queries raise `ValueError`.
+Use `--limit` (default 20, maximum 100) and the returned `next_offset` as `--offset`. Groups preview the first five appearances by date. They may all concern one family. In JSON, `via` lists connecting people on this page and `connections` counts them across the group. Repeat the same query and filters with `--evidence GROUP` to page through the rest. Use `--expand` only for witnesses on this search's frequent list. Start again after a correction.
+
+The CLI refreshes the projection unless you pass `--no-sync`. In Python, call `engine.core.connections.query(con, "between", ["ada", "bram"], limit=5)` on a synchronized engine connection. The result matches CLI JSON. Invalid queries raise `ValueError`.
 
 Add `--connections` to `report person`, `report record`, `report branches`, `report handoff` or `report backlog` for suggested commands. In JSON, `next_queries` holds argument lists. Review each command before running it. The reports retain their own privacy rules. Connections excludes living and restricted people even when the website shows living people. Undated people can be misclassified. Keep the output private.
 

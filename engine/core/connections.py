@@ -68,13 +68,17 @@ def _overlaps(event, scope):
     )
 
 
+def display_date(event):
+    if event["date_iso"] and event["precision"] in ("exact", "month"):
+        return event["date_iso"]
+    return year_text(event["year"], event["precision"], event["year_end"], "en") or "undated"
+
+
 def _note(index, shown, steps, partial):
     lines = []
     for r in shown:
         e = index.events[r.event]
-        date = year_text(e["year"], e["precision"], e["year_end"], "en") or "undated"
-        if e["date_iso"] and e["precision"] in ("exact", "month"):
-            date = e["date_iso"]
+        date = display_date(e)
         place = index.places.get(e["place_id"])
         subject = index.names.get(r.subject)
         label = e["kind"] + (f" of {subject}" if subject and r.participant != r.subject else "")

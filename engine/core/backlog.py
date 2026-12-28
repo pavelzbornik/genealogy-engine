@@ -67,8 +67,8 @@ def build_backlog(
     items: List[Dict[str, Any]] = []
     eligible = {}
     if connections:
-        from .connection_index import Index
-        eligible = Index(con).names
+        from .connection_index import person_scope
+        eligible, _ = person_scope(con)
 
     def add(
         tier: str,
