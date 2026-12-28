@@ -763,6 +763,7 @@ const CALLS = {
     listOrganizations: (f) => lib.db.listOrganizations(f), getOrganizationPage: (f) => ['o_both', 'o_zork_only', 'o_zork_source'].map((o) => lib.db.getOrganizationPage(o, f)),
     listAddresses: (f) => lib.db.listAddresses(50, f), listPlaces: (f) => lib.db.listPlaces(f).map((p) => ({ ...p, id: 0, slug: 0, page_url: 0, url: 0 })), listRecords: (f) => lib.db.listRecords(50, 0, f),
     listVisibleRecordsForPage: (f) => lib.db.listVisibleRecordsForPage(f), searchFts: null, // the index: tests/test_restricted_search.py
+    listSheetSlugs: (f) => lib.db.listSheetSlugs(f), isHiddenPerson: null,
     listStaticSlugs: (f) => { const s = lib.db.listStaticSlugs(f); delete s.places; return s; },
   },
   familyMapData: { getFamilyMapPayload: (f) => lib.familyMapData.getFamilyMapPayload(false, f) },
@@ -783,6 +784,23 @@ const CALLS = {
     exportGedcom551: (f) => lib.views.exportGedcom551(f), listStaticFamilyIds: (f) => lib.views.listStaticFamilyIds(f), listStaticBranchPaths: (f) => lib.views.listStaticBranchPaths(f),
   },
 };
+
+test('a site that shows living people gives them no large-print sheet, and no photo with them to others', (t) => {
+  // Bea (I2) lives. d8 shows Carl alone, d9 Carl with her; only a site that hides her drops d9 altogether.
+  const file = makeDb(t, "UPDATE person_computed SET is_living = (person_id = 'I2'); DELETE FROM documents; DELETE FROM document_persons; INSERT INTO documents(id,caption,person_ids_json) VALUES ('d8','Carl','[\"I3\"]'),('d9','Carl and Bea','[\"I3\",\"I2\"]'); INSERT INTO document_persons(document_id,person_id) VALUES ('d8','I3'),('d9','I3'),('d9','I2')");
+  const slugs = JSON.stringify(lib.db.listSheetSlugs(file));
+  assert.ok(slugs.includes('anna') && slugs.includes('carl') && !slugs.includes('bea'), slugs);
+  assert.ok(JSON.stringify(listStaticSlugs(file)).includes('bea'), 'her profile stays');
+  assert.deepEqual(getPersonProfile('I3', file).documents.map((d) => [d.id, d.with_living]), [['d8', false], ['d9', true]]);
+});
+
+test('someone without computed data counts as living for the large-print sheet, also on a site that shows living people', (t) => {
+  const file = makeDb(t, "DELETE FROM person_computed WHERE person_id = 'I2'");
+  assert.equal(getPersonProfile('I2', file).person.is_living, true);                                     // so the page answers 404
+  assert.equal(getPersonProfile('I1', file).parents.find((x) => x.person.id === 'I2').person.is_living, true);
+  assert.ok(!JSON.stringify(lib.db.listSheetSlugs(file)).includes('bea'));
+  assert.equal(getPersonProfile('I3', file).person.is_living, false);
+});
 
 test('every function that reads the database for the site is listed here', () => {
   const dir = new URL('../src/lib/', import.meta.url);

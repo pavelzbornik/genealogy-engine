@@ -257,6 +257,10 @@ function fmtAge(ageText: string | null | undefined): string {
     <p class="note">{t.person.inferredWindow}: <b>{p.est_birth_min}–{p.est_birth_max}</b></p>
   )}
 
+  {!p.is_living && p.profile_url && (
+    <p class="small no-print"><a href={`${p.profile_url}sheet/`}>{t.sheet.link}</a></p>
+  )}
+
   {gapRows.length > 0 && (
     <section class="gaps" aria-labelledby="gaps-h">
       <h2 id="gaps-h">{t.gaps.heading}</h2>
