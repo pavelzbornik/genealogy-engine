@@ -68,7 +68,7 @@ def _branch_groups(con, project, people):
                 if pid not in ids:
                     ids.add(pid)
                     stack.extend(children[line, pid])
-        branches[key] = dict(key=key, label=f"{names[line]} / {name or slug}", ids=ids,
+        branches[key] = dict(key=key, label=f"{names.get(line, line)} / {name or slug}", ids=ids,
                              kind=kind, lineage=line, parent=json.dumps([line, "branch", parent]) if parent else None)
     unmatched = people.difference(*members.values())
     for dimension in (lineages, branches):
@@ -136,8 +136,11 @@ def _ontology(con, project, population):
 
 def _audit(con, root):
     rows = audit.run_audit(con, root, sections=("graph", "duplicates", "research"))["findings"]
-    for lid, outcome, coverage in con.execute(
-            "SELECT id,outcome,coverage_json FROM search_log WHERE outcome IN ('limited','not_found') ORDER BY id"):
+    from .db import _INTERNAL_LOG_KINDS
+    for lid, outcome, coverage, kind in con.execute(
+            "SELECT id,outcome,coverage_json,kind FROM search_log WHERE outcome IN ('limited','not_found') ORDER BY id"):
+        if kind in _INTERNAL_LOG_KINDS:
+            continue
         message = "The search was limited."
         if outcome == "not_found":
             try:
@@ -195,33 +198,15 @@ def _generations(people, ids):
             for gen in sorted(counts)]
 
 
-def _line_ends(con, people):
-    """Use the line-end report's graph, but get replayed question statuses from this snapshot."""
-    items = defaultdict(list)
-    for pid, item, title, status in con.execute("""
-        SELECT DISTINCT p.person_id,i.id,i.title,i.status
+def _line_ends(con):
+    items = {}
+    for row in con.execute("""
+        SELECT i.id,i.title,i.status,i.reason,i.next_step,p.person_id
         FROM research_item_persons p JOIN research_items i ON i.id=p.item_id
-        ORDER BY i.status='uzavreno',i.id
     """):
-        items[pid].append(dict(id=item, title=title, status=status))
-    line = reports._DirectLine(con)
-    ends = []
-    for pid, weakest in line.weakest().items():
-        roles = {link["role"] for link in line.up.get(pid, ())}
-        missing = [dict(role=role, unnamed=people[pid]["unnamed"].get(role), disputed=line.disputed[pid, role])
-                   for role in ("father", "mother") if role not in roles]
-        if not missing or people[pid]["is_living"]:
-            continue
-        group = "no_item"
-        if all(parent["unnamed"] for parent in missing):
-            group = "unnamed"
-        elif items[pid]:
-            group = "closed_items" if items[pid][0]["status"] == "uzavreno" else "open_item"
-        ends.append(dict(person=line.person(pid), person_ids=[pid], group=group, missing=missing,
-                         weakest_link=weakest, items=items[pid]))
-    order = list(reports._END_GROUPS)
-    return sorted(ends, key=lambda end: (order.index(end["group"]), line.number(end["person"]["id"]),
-                                         end["person"]["id"]))
+        items.setdefault(row["id"], dict(row, person_ids=[]))["person_ids"].append(row["person_id"])
+    return [dict(end, person_ids=[end["person"]["id"]])
+            for end in reports.line_ends_for_items(con, items)["ends"]]
 
 
 class Analytics:
@@ -266,7 +251,7 @@ class Analytics:
             for link in report["links"] + report["no_evidence"]:
                 weak.append(dict(link, person_ids=[link["child"]["id"], link["parent"]["id"]]))
             self._reports["weak_links"] = _Rows(weak)
-            self._reports["line_ends"] = _Rows(_line_ends(con, self._people))
+            self._reports["line_ends"] = _Rows(_line_ends(con))
 
     def members(self, scope: dict) -> set:
         try:
@@ -279,7 +264,7 @@ class Analytics:
         if by not in self._groups:
             raise ValueError("Unknown grouping")
         ids = self.members(scope)
-        return [dict(group, ids=selected) for group in self._groups[by].values()
+        return [dict(group, ids=selected, parent=group.get("parent")) for group in self._groups[by].values()
                 if (selected := group["ids"] & ids)]
 
     def summary(self, ids) -> dict:

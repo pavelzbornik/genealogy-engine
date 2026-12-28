@@ -697,10 +697,15 @@ def line_ends_report(con: sqlite3.Connection, root: str) -> Dict[str, Any]:
     An end whose missing parents are all marked as unnamed in the records is explained, so it comes last."""
     from .research import status as research_status
 
+    return line_ends_for_items(con, research_status(root)['items'])
+
+
+def line_ends_for_items(con, questions):
+    """Use the same line-end definitions for canonical and projected questions."""
     line = _DirectLine(con)
     weakest, searches = line.weakest(), _searches(con)
     items: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    for key, item in sorted(research_status(root)['items'].items()):
+    for key, item in sorted(questions.items()):
         closed = item.get('status') == 'uzavreno'
         for pid in dict.fromkeys(item.get('person_ids') or []):
             items[pid].append({'id': key, 'title': item.get('title') or key, 'status': item.get('status') or '',

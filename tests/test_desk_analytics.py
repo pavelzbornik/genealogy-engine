@@ -274,6 +274,12 @@ def test_unknown_check_is_not_clean(snapshot, tmp_path, kwargs, status):
     assert summary["ontology"]["status"] == status
     assert summary["ontology"]["hard"] is summary["flags"] is None
     assert desk.page(None, "ontology", "", 0, 10) == {"total": None, "rows": []}
+
+
+def test_missing_root_has_no_direct_line_reports(snapshot, tmp_path):
+    desk = Analytics(snapshot, str(tmp_path))
+    summary = desk.summary(None)
+    assert summary["ontology"]["status"] == "full"
     assert summary["weak_links"] is summary["line_ends"] is None
     assert desk.page(None, "weak_links", "", 0, 10) == {"total": None, "rows": []}
 
@@ -305,3 +311,9 @@ def test_many_branches(snapshot, tmp_path):
     assert size < 10000
     print(f"10k profiles: build {built-start:.4f}s, group and summarize {grouped-built:.4f}s, "
           f"filter {filtered-grouped:.6f}s, page and encode {elapsed-filtered:.6f}s, {size} bytes")
+
+
+def test_line_ends_keep_report_people_and_searches(family, tmp_path):
+    ends = Analytics(family, str(tmp_path)).page(None, "line_ends", "", 0, 10)["rows"]
+    assert all("searches" in end for end in ends)
+    assert any(end["weakest_link"]["child"]["full_name"] for end in ends if end["weakest_link"])
