@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDictionary } from '../i18n/index.ts';
-import { anyRestricted, isRestrictedId, releaseCopy, restrictedMediaIds, withFilteredCopy } from './restricted.ts';
+import { anyHidden, isRestrictedId, releaseCopy, restrictedMediaIds, showsLiving, withFilteredCopy } from './restricted.ts';
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
@@ -261,25 +261,28 @@ function openDb<T>(fn: (db: DatabaseSync) => T, dbPath: string | undefined, filt
   // A sync that ends locks the file for a moment. Without a timeout a page would fail with "database is locked".
   const db = new DatabaseSync(target, { readOnly: true, timeout: 5000 });
   try {
-    // One read transaction: the check for marks and all queries see the same state, even when a sync commits meanwhile.
+    // One read transaction: the check for hidden people and all queries see the same state, even when a sync commits meanwhile.
     db.exec('BEGIN');
     if (!filtered) return fn(db);
-    if (!anyRestricted(db)) {
+    if (!anyHidden(db)) {
       releaseCopy();
       return fn(db);
     }
-    return withFilteredCopy(target, (copy) => getDictionary(getProjectConfigFromDb(copy).locale).bigFamily.privatePerson, fn);
+    return withFilteredCopy(target, (copy) => {
+      const { privatePerson, livingPerson } = getDictionary(getProjectConfigFromDb(copy).locale).bigFamily;
+      return { private: privatePerson, living: livingPerson };
+    }, fn);
   } finally {
     db.close();
   }
 }
 
-/** Everything the site shows goes through here. A person's own restriction is applied before `fn` sees the data. */
+/** Everything the site shows goes through here. Restricted people, and living ones unless the site shows them, are gone before `fn` sees the data. */
 export function withDb<T>(fn: (db: DatabaseSync) => T, dbPath?: string): T {
   return openDb(fn, dbPath, true);
 }
 
-/** The database with restricted people in it. Only for deciding what to withhold (the guard of the books, media files). */
+/** The database with hidden people in it. Only for deciding what to withhold (the guard of the books, media files). */
 export function withUnfilteredDb<T>(fn: (db: DatabaseSync) => T, dbPath?: string): T {
   return openDb(fn, dbPath, false);
 }
@@ -426,7 +429,7 @@ function organizationsEnabledInDb(db: DatabaseSync, cfg: ProjectConfig): boolean
 }
 
 function hideLivingOnWeb(cfg: ProjectConfig): boolean {
-  return process.env.GENEALOGY_MODE === 'static' || cfg.living_policy?.show_on_web === false;
+  return process.env.GENEALOGY_MODE === 'static' || !showsLiving(cfg.living_policy);
 }
 
 const SENSITIVE_ORG_CATS = ['health', 'religion', 'union', 'party'] as const;
@@ -792,7 +795,7 @@ export function getProjectConfig(dbPath?: string): ProjectConfig {
         line_prefix: raw.url_policy?.line_prefix ?? '/rod/',
         organization_prefix: raw.url_policy?.organization_prefix,
       },
-      living_policy: raw.living_policy ?? { show_on_web: true, presumed_dead_after_years: 100 },
+      living_policy: raw.living_policy ?? { show_on_web: false, presumed_dead_after_years: 100 },
       lineages: raw.lineages ?? [],
       hypotheses: raw.hypotheses ?? [],
       historical_events: raw.historical_events ?? [],
@@ -3279,7 +3282,7 @@ function getProjectConfigFromDb(db: DatabaseSync): ProjectConfig {
       line_prefix: raw.url_policy?.line_prefix ?? '/rod/',
       organization_prefix: raw.url_policy?.organization_prefix,
     },
-      living_policy: raw.living_policy ?? { show_on_web: true, presumed_dead_after_years: 100 },
+      living_policy: raw.living_policy ?? { show_on_web: false, presumed_dead_after_years: 100 },
       lineages: raw.lineages ?? [],
       hypotheses: raw.hypotheses ?? [],
       historical_events: raw.historical_events ?? [],

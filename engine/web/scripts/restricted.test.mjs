@@ -920,3 +920,120 @@ test('a damaged schema cannot make a marked person public', (t) => {
   const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='zork'; DROP INDEX idx_persons_restricted_events; ALTER TABLE persons DROP COLUMN extra_json");
   assert.throws(() => withDb((db) => db.prepare('SELECT full_name FROM persons').all(), file), /restriction/i);
 });
+
+// `living_policy.show_on_web` off: everyone living is hidden the same way, under a label of their own.
+const setPolicy = (value) => `UPDATE _meta SET value = json_set(value, '$.living_policy', json('${JSON.stringify(value)}')) WHERE key = 'project_json';`;
+const LIVING_OFF = `UPDATE person_computed SET is_living = 0 WHERE person_id = 'I1'; ${setPolicy({ show_on_web: false })}`; // of the family only zork lives
+
+test('with living people off no table shows a living person, and their place stays under "Living person"', (t) => {
+  const file = makeDb(t, LIVING_OFF);
+  const data = dump(file);
+  for (const [table, rows] of Object.entries(data)) assert.doesNotMatch(JSON.stringify(rows).replace('Zorkville and I770', ''), /zork|1947|p7|I77|1999/i, table);
+  const hidden = data.persons.find((p) => p.full_name === 'Living person');
+  assert.deepEqual([data.persons.length, hidden.slug, hidden.surname, hidden.sex, hidden.notes], [4, null, '', 'U', '']);
+  assert.equal(data.person_computed.find((c) => c.person_id === hidden.id).primary_kekule, 2);
+  assert.deepEqual(data.relationships.map((r) => [r.from_person_id, r.to_person_id]), [[hidden.id, 'I1'], ['I3', hidden.id], ['I2', 'I1']]);
+  assert.deepEqual(JSON.parse(data.branch_drawings[0].data_json).wide.names.map((n) => n[5]), ['Living person', 'Carl 1920']);
+  for (const name of ['zork', 'zork-quill', '@I77@', hidden.id]) assert.equal(getPersonProfile(name, file), null, name);
+  assert.equal(isPrivateRecordMedia('rec_z.jpg', file), true);
+  assert.equal(getPersonProfile('carl', file).person.full_name, 'Carl Quill');
+});
+
+for (const [name, functions] of Object.entries(CALLS)) {
+  test(`${name}: no output tells anything about a living person while the setting is off`, (t) => {
+    const file = makeDb(t, LIVING_OFF);
+    for (const [fn, call] of Object.entries(functions)) if (call) assert.doesNotMatch(plain(call(file)), TELLS, `${name}.${fn}`);
+  });
+}
+
+test('only show_on_web true shows living people', (t) => {
+  for (const policy of [{ show_on_web: false }, {}, { show_on_web: null }, { show_on_web: 'true' }, { presumed_dead_after_years: 100 }]) {
+    assert.equal(getPersonProfile('zork-quill', makeDb(t, setPolicy(policy))), null, JSON.stringify(policy));
+  }
+  assert.equal(getPersonProfile('zork-quill', makeDb(t, "UPDATE _meta SET value = json_remove(value, '$.living_policy')")), null, 'no policy');
+  const file = makeDb(t, null);
+  assert.equal(getPersonProfile('zork-quill', file).person.full_name, 'Zork Quill');
+  assert.equal(withDb((db) => db.location(), file), withUnfilteredDb((db) => db.location(), file), 'no copy');
+});
+
+test('a mode changes nothing about who is hidden', (t) => {
+  const on = makeDb(t, null), off = makeDb(t, LIVING_OFF);
+  const before = process.env.GENEALOGY_MODE;
+  t.after(() => { if (before === undefined) delete process.env.GENEALOGY_MODE; else process.env.GENEALOGY_MODE = before; });
+  process.env.GENEALOGY_MODE = 'static';
+  assert.equal(getPersonProfile('zork-quill', on).person.full_name, 'Zork Quill');
+  assert.equal(getPersonProfile('zork-quill', off), null);
+});
+
+test('a site without living people reads the database itself, and turning the setting on brings them back', (t) => {
+  const none = makeDb(t, `UPDATE person_computed SET is_living = 0; ${setPolicy({ show_on_web: false })}`);
+  assert.equal(withDb((db) => db.location(), none), withUnfilteredDb((db) => db.location(), none));
+  const file = makeDb(t, LIVING_OFF);
+  assert.equal(getPersonProfile('zork-quill', file), null);
+  const db = new DatabaseSync(file);
+  db.exec(setPolicy({ show_on_web: true }));
+  db.close();
+  assert.equal(getPersonProfile('zork-quill', file).person.full_name, 'Zork Quill');
+});
+
+test('someone without computed data counts as living, as in the books', (t) => {
+  const file = makeDb(t, `${LIVING_OFF} DELETE FROM person_computed WHERE person_id = 'zork';`);
+  assert.doesNotMatch(JSON.stringify(dump(file).persons), /zork/i);
+});
+
+test('a restricted person keeps the private label whether they live or not, in every language', (t) => {
+  for (const [locale, living, hiddenLabel] of [['en', 'Living person', 'Private person'], ['cs', 'Žijící osoba', 'Soukromá osoba'], ['fr', 'Personne vivante', 'Personne privée']]) {
+    const file = makeDb(t, `UPDATE persons SET privacy = 'restricted' WHERE id = 'zork'; ${setPolicy({ show_on_web: false })}
+      UPDATE _meta SET value = json_set(value, '$.locale', '${locale}') WHERE key = 'project_json'`);
+    const data = dump(file);
+    const byPosition = Object.fromEntries(data.person_computed.map((c) => [c.primary_kekule, [data.persons.find((p) => p.id === c.person_id).full_name, c.is_living]]));
+    assert.deepEqual(byPosition, { 1: [living, 1], 2: [hiddenLabel, 0], 3: ['Bea Moss', 0], 4: ['Carl Quill', 0] });
+    const gedcom = lib.views.exportGedcom551(file);
+    assert.match(gedcom, new RegExp(`1 NAME ${living}\\n`));
+    assert.match(gedcom, new RegExp(`1 NAME ${hiddenLabel}`));
+  }
+});
+
+test('an id that holds the id of a living person does not name them', (t) => {
+  // zork-son died young and has no page name, so his id would be his address.
+  const more = `INSERT INTO persons(id, slug, full_name, sex) VALUES ('zork_quill', 'tom', 'Tom Quill', 'M'), ('zork_quill-son', NULL, 'Ned Moss', 'M'), ('zork_quill_1850', 'old-1850', 'Old Moss', 'M');
+    INSERT INTO person_computed(person_id, in_main_component, is_direct_ancestor, is_living) VALUES ('zork_quill', 1, 0, 1), ('zork_quill-son', 1, 0, 0), ('zork_quill_1850', 1, 0, 0);
+    INSERT INTO relationships(id, kind, from_person_id, to_person_id, status) VALUES ('r9', 'parent_child', 'zork_quill', 'zork_quill-son', 'accepted');`;
+  const file = makeDb(t, more + LIVING_OFF);
+  const { persons } = dump(file);
+  assert.doesNotMatch(JSON.stringify([persons, lib.views.exportGedcom551(file), lib.familyTreeGraph.buildFullFamilyGraph(file)]), /zork/i);
+  const son = persons.find((p) => p.full_name === 'Ned Moss');
+  assert.equal(getPersonProfile(son.id, file).person.full_name, 'Ned Moss');
+  assert.equal(persons.find((p) => p.full_name === 'Old Moss').slug, 'old-1850', 'a page name stays');
+});
+
+test('the living start person gives a neutral tree, no page and no first name on the buttons', (t) => {
+  const file = makeDb(t, setPolicy({ show_on_web: false }));
+  for (const [name, functions] of Object.entries(CALLS)) {
+    for (const [fn, call] of Object.entries(functions)) if (call) assert.doesNotMatch(plain(call(file)), /\bAnna\b|"I1"|1980|zork-|Zork Quill/, `${name}.${fn}`);
+  }
+  assert.match(lib.fanChart.renderFanChartSvg('web', file).svg, /Living person/);
+  assert.equal(getPersonProfile('anna', file), null);
+});
+
+test('pages stay fast in a large tree with many living people', (t) => {
+  const file = makeDb(t, LIVING_OFF);
+  const db = new DatabaseSync(file);
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 12000)
+    INSERT INTO persons(id, slug, full_name, sex, source_file) SELECT 'P' || i, 'p-' || i, 'Person ' || i, 'F', 'x' FROM n;
+    INSERT INTO person_computed(person_id, in_main_component, is_direct_ancestor, is_living) SELECT id, 1, 0, CAST(substr(id, 2) AS INTEGER) % 8 = 0 FROM persons WHERE id LIKE 'P%';
+    INSERT INTO relationships(id, kind, from_person_id, to_person_id, status) SELECT 'x' || id, 'parent_child', id, 'P' || (substr(id, 2) + 1), 'accepted' FROM persons WHERE id LIKE 'P%';
+    INSERT INTO events(id, kind, status) SELECT 'ev' || id, 'birth', 'accepted' FROM persons WHERE id LIKE 'P%';
+    INSERT INTO event_participants(event_id, person_id, role) SELECT 'ev' || id, id, 'principal' FROM persons WHERE id LIKE 'P%';
+    INSERT INTO search_log(id, text) SELECT 'log' || id, 'Read the register of a town, page ' || id || ', and found nobody of the name' FROM persons WHERE id LIKE 'P%';`);
+  db.close();
+  const first = performance.now();
+  getPersonProfile('p-501', file);
+  const made = performance.now() - first;
+  t.diagnostic(`${made.toFixed(0)} ms for the copy`);
+  assert.ok(made < 15000, `${made.toFixed(0)} ms for the copy`);
+  const start = performance.now();
+  for (let i = 0; i < 20; i++) assert.equal(getPersonProfile(`p-${601 + i * 2}`, file).person.id, `P${601 + i * 2}`);
+  const each = (performance.now() - start) / 20;
+  assert.ok(each < 60, `${each.toFixed(0)} ms for one person`);
+});

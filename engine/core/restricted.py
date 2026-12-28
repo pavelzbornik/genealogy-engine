@@ -1,4 +1,4 @@
-"""What a person's own restriction (`privacy`, `restricted_events`) takes off the website.
+"""What a person's own restriction (`privacy`, `restricted_events`) and `living_policy.show_on_web` take off the website.
 
 The site applies the same rules to every query (engine/web/src/lib/restricted.ts); the sync uses this module for the
 visitors' search index, which a view can't filter. tests/test_restricted_search.py compares the two.
@@ -176,6 +176,23 @@ def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
         if (called and any(map(called.search, [text or "", *_strings(json.loads(coverage or "[]"))]))) or _ids(person_ids) & people or _ids(record_ids) & named:
             log.add(lid)
     return Restricted(*map(frozenset, (people, events, records, blank, organizations, items, log, _quiet(con, kinds, events))))
+
+
+def living_ids(con) -> Set[str]:
+    """Everyone living while the site does not show them, else nobody. Only a clear yes in the settings shows them."""
+    row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
+    try:
+        if json.loads(row[0])["living_policy"]["show_on_web"] is True:
+            return set()
+    except (KeyError, TypeError, ValueError):
+        pass
+    return {r[0] for r in con.execute("SELECT p.id FROM persons p LEFT JOIN person_computed c ON c.person_id = p.id "
+                                      "WHERE coalesce(c.is_living, 1) <> 0")}
+
+
+def hidden_ids(con) -> Optional[Restricted]:
+    """What the site leaves out: everything about restricted people, and about living ones unless it shows them."""
+    return restricted_ids(con, also=living_ids(con))
 
 
 # Texts that people write. No rule can tell whether a name in them means this person, so the command lists them.

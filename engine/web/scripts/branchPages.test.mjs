@@ -25,7 +25,7 @@ function workspace(t, { derived = true } = {}) {
     CREATE TABLE branches(id, line_slug, slug, name, founder_ids_json, relation_type, description, extra_json);
   `);
   db.prepare('INSERT INTO _meta VALUES(?,?)').run('project_json', JSON.stringify({
-    locale: 'en', url_policy: { line_prefix: '/lineage/', ancestor_prefix: '/person/', relative_prefix: '/relative/' },
+    locale: 'en', living_policy: { show_on_web: true }, url_policy: { line_prefix: '/lineage/', ancestor_prefix: '/person/', relative_prefix: '/relative/' },
     lineages: [{ slug: 'rybnicek', name: 'The Rybníčeks' }],
   }));
   const person = db.prepare('INSERT INTO persons VALUES(?,?,?,NULL)');

@@ -1,8 +1,9 @@
-/** A person's own restriction (`privacy`, `restricted_events`) wins over every setting of the site.
+/** Who stays off the site: people with a restriction of their own (`privacy`, `restricted_events`), which wins over
+ *  every setting, and everyone living unless `living_policy.show_on_web` is true.
  *
- *  When someone is marked, `withDb` answers from a copy of the database that holds only what is left, so all queries
+ *  When someone is hidden, `withDb` answers from a copy of the database that holds only what is left, so all queries
  *  of the site are covered, also those written later. The copy is made once after each change of the data. Filtering on
- *  every query instead was far too slow for the fan and the family tree. Without a mark the database itself is read.
+ *  every query instead was far too slow for the fan and the family tree. With nobody hidden the database itself is read.
  *
  *  The person stays as a position in the tree: a neutral label under a made-up id, because real ids can hold names.
  *  Records that name them are left out like in the books (core/publication_privacy.py, core/book_model.py).
@@ -119,7 +120,8 @@ const branchSlug = (id: string) => id.normalize('NFKD').replace(/[^\x00-\x7f]/g,
 
 /** Answers about the marked people, for texts that name them by id, page name or old id. */
 interface Who {
-  label: string;
+  /** What stands for a hidden person, by any of their names. */
+  label: (name: unknown) => string;
   /** The made-up id of a hidden person, by any of their names. */
   is: (name: unknown) => string | undefined;
   /** The restricted kinds of someone who stays, by any of their names. */
@@ -142,9 +144,9 @@ function withoutPeople(value: any, who: Who): any {
   const names = [value.id, lastPart(value.href), value.slug];
   // An old tree can hold an outdated page name. The full name decides only when nothing else says who it is.
   if (value.name && !names.some(who.isOther)) names.push(value.name);
-  const hidden = names.map(who.is).find(Boolean);
-  if (hidden) {
-    return { id: hidden, name: who.label, years: '', birth: ['', ''], death: ['', ''], href: null, records: [], living: false,
+  const name = names.find(who.is);
+  if (name !== undefined) {
+    return { id: who.is(name), name: who.label(name), years: '', birth: ['', ''], death: ['', ''], href: null, records: [], living: false,
       spouses: withoutPeople(value.spouses ?? [], who), children: withoutPeople(value.children ?? [], who) };
   }
   const kept = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutPeople(v, who)]));
@@ -198,12 +200,12 @@ function withoutRoutes(raw: unknown, hidden: Set<string>, noYear: Set<string>, w
 }
 
 /** A branch drawing holds the names beside its dots as finished text: [person, group, x, y, anchor, text, …]. */
-function withoutDrawnNames(raw: unknown, hidden: Set<string>, label: string): unknown {
+function withoutDrawnNames(raw: unknown, hidden: Set<string>, labelFor: (id: string) => string): unknown {
   if (typeof raw !== 'string') return raw;
   let data: any;
   try { data = JSON.parse(raw); } catch { return '{}'; }
   for (const drawing of [data?.wide, data?.narrow, ...(data?.trees ?? []), ...(data?.clusters ?? [])]) {
-    for (const name of drawing?.names ?? []) if (hidden.has(String(name[0]))) name[5] = label;
+    for (const name of drawing?.names ?? []) if (hidden.has(String(name[0]))) name[5] = labelFor(String(name[0]));
   }
   return JSON.stringify(data);
 }
@@ -222,6 +224,25 @@ export function restrictionState(db: DatabaseSync): string {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/** Whether the site shows living people. Only a clear yes counts, as in the books and the search index. */
+export const showsLiving = (policy: { show_on_web?: unknown } | null | undefined): boolean => policy?.show_on_web === true;
+
+function livingHidden(db: DatabaseSync): boolean {
+  try {
+    return !showsLiving(JSON.parse(String(db.prepare("SELECT value FROM _meta WHERE key = 'project_json'").get()?.value)).living_policy);
+  } catch {
+    return true;
+  }
+}
+
+// `is_living` is the engine's one answer (core/db.py). Someone it says nothing about counts as living, as in the books.
+const LIVING_PEOPLE = 'SELECT p.id FROM persons p LEFT JOIN person_computed c ON c.person_id = p.id WHERE coalesce(c.is_living, 1) <> 0';
+
+/** Whether anyone is hidden: marked, or living on a site that does not show living people. */
+export function anyHidden(db: DatabaseSync): boolean {
+  return anyRestricted(db) || (livingHidden(db) && db.prepare(`${LIVING_PEOPLE} LIMIT 1`).get() !== undefined);
+}
 
 /** Whether anyone is marked. Both conditions have a partial index (core/db.py), so the usual no costs nothing. */
 export function anyRestricted(db: DatabaseSync): boolean {
@@ -278,8 +299,11 @@ function closeReplaced() {
   }
 }
 
-/** Run `fn` on a copy of the database without the restricted people. */
-export function withFilteredCopy<T>(source: string, labelOf: (db: DatabaseSync) => string, fn: (db: DatabaseSync) => T): T {
+/** What stands in the place of a hidden person. A restriction wins, so nobody learns whether that person lives. */
+export interface Labels { private: string; living: string }
+
+/** Run `fn` on a copy of the database without the hidden people. */
+export function withFilteredCopy<T>(source: string, labelOf: (db: DatabaseSync) => Labels, fn: (db: DatabaseSync) => T): T {
   running += 1;
   try {
     return fn(filteredCopy(source, labelOf));
@@ -290,7 +314,7 @@ export function withFilteredCopy<T>(source: string, labelOf: (db: DatabaseSync) 
 }
 
 /** A read-only connection to the copy, kept until the database changes. */
-function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): DatabaseSync {
+function filteredCopy(source: string, labelOf: (db: DatabaseSync) => Labels): DatabaseSync {
   const state = stateOf(source); // before copying: a change in between makes the next call copy again
   if (copy?.of === state) return copy.db;
   if (copy) replaced.push(copy);
@@ -354,8 +378,8 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => string): Da
   }
 }
 
-/** Puts temporary views that leave restricted people out over the tables, and returns which. */
-function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string): Array<{ table: string; columns: string }> {
+/** Puts temporary views that leave hidden people out over the tables, and returns which. */
+function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels): Array<{ table: string; columns: string }> {
   // table_xinfo, because table_info leaves out calculated columns.
   const columns = (table: string) => db.prepare(`SELECT name FROM pragma_table_xinfo(${quote(table)}, 'main') WHERE hidden <> 1`).all().map((r) => String(r.name));
   const personColumns = columns('persons');
@@ -368,10 +392,15 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
     if (!found) hidden.add(String(r.id));
     else for (const kind of found) kinds.push([String(r.id), kind]); // also of someone hidden: a shared event stays restricted
   }
+  const living = new Set<string>(); // hidden only because they live
+  if (livingHidden(db)) {
+    for (const { id } of db.prepare(LIVING_PEOPLE).all()) if (!hidden.has(String(id))) living.add(String(id));
+    for (const id of living) hidden.add(id);
+  }
   if (!hidden.size && !kinds.length) return [];
 
-  const labelText = labelOf();
-  const label = quote(labelText);
+  const labels = labelOf();
+  const labelFor = (id: string) => (living.has(id) ? labels.living : labels.private);
   const alias = new Map([...hidden].map((id) => [id, madeUpId(id)]));
   // An id also stands inside JSON and in the page name of a derived branch, which may end in a number ("b-…-2").
   const oneOf = (names: Iterable<string>) => [...names].sort((a, b) => b.length - a.length).map(escape).join('|');
@@ -430,10 +459,16 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
   for (const [id, kind] of kinds) kindsOf.set(id, (kindsOf.get(id) ?? new Set()).add(kind));
   // An id that holds a restricted year gets a new one everywhere. The person keeps their page.
   const newIds = new Map<string, string>();
-  const datedIds = [...noYear].filter((id) => YEAR.test(id));
-  if (datedIds.length) {
+  const telling = new Set([...noYear].filter((id) => YEAR.test(id)));
+  // So does the id of a relative that holds the whole id of a living person, for example eva_brook-son. Numbers name nobody.
+  const naming = [...living].filter((id) => id.length >= 5 && !/^\p{L}{0,2}\d+$/u.test(id));
+  if (naming.length) {
+    const embeds = new RegExp(`(?<![\\p{L}\\p{N}])(?:${oneOf(naming)})(?!\\p{Nd})`, 'u');
+    for (const { id } of db.prepare('SELECT id FROM main.persons').all()) if (!hidden.has(String(id)) && embeds.test(String(id))) telling.add(String(id));
+  }
+  if (telling.size) {
     const key = addressKey(source);
-    for (const id of datedIds) newIds.set(id, 'person-' + createHmac('sha256', key).update(id).digest('hex').slice(0, 24));
+    for (const id of telling) newIds.set(id, 'person-' + createHmac('sha256', key).update(id).digest('hex').slice(0, 24));
   }
   db.function('with_new_ids', { deterministic: true }, replacer(newIds) as (text: unknown) => string);
   const everyone = new Set<string>();
@@ -445,7 +480,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
   const namedRecords = new Set<string>();
   const idOf = (name: unknown) => known.get(String(name ?? '')) ?? known.get(String(name ?? '').replace(/^@|@$/g, ''));
   const who: Who = {
-    label: labelText,
+    label: (name) => labelFor(idOf(name)!),
     is: (name) => { const id = idOf(name); return id === undefined ? undefined : alias.get(id); },
     kinds: (name) => { const id = idOf(name); return id === undefined || hidden.has(id) ? undefined : kindsOf.get(id); },
     noYear: (name) => { const id = idOf(name); return id !== undefined && noYear.has(id) && YEAR.test(String(name)); },
@@ -478,17 +513,18 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
   })));
   db.function('without_routes', (text) => withoutRoutes(text, hidden, noYear, who) as string);
 
-  db.function('without_drawn_names', { deterministic: true }, (text) => withoutDrawnNames(text, hidden, labelText) as string);
-  db.exec(`CREATE TEMP TABLE hidden_person(id TEXT PRIMARY KEY, alias TEXT NOT NULL) WITHOUT ROWID;
-    CREATE TEMP TABLE renamed_person(id TEXT PRIMARY KEY) WITHOUT ROWID;
+  db.function('without_drawn_names', { deterministic: true }, (text) => withoutDrawnNames(text, hidden, labelFor) as string);
+  db.exec(`CREATE TEMP TABLE hidden_person(id TEXT PRIMARY KEY, alias TEXT NOT NULL, label TEXT NOT NULL, living INTEGER NOT NULL) WITHOUT ROWID;
+    CREATE TEMP TABLE renamed_person(id TEXT PRIMARY KEY, dated INTEGER NOT NULL) WITHOUT ROWID;
     CREATE TEMP TABLE hidden_kind(id TEXT, kind TEXT, PRIMARY KEY (id, kind)) WITHOUT ROWID;
     CREATE TEMP TABLE hidden_event(id TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TEMP TABLE hidden_record(id TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TEMP TABLE hidden_item(id TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TEMP TABLE hidden_organization(id TEXT PRIMARY KEY) WITHOUT ROWID;`);
-  const addPerson = db.prepare('INSERT INTO hidden_person VALUES (?, ?)');
-  for (const pair of alias) addPerson.run(...pair);
-  for (const id of newIds.keys()) db.prepare('INSERT INTO renamed_person VALUES (?)').run(id);
+  const addPerson = db.prepare('INSERT INTO hidden_person VALUES (?, ?, ?, ?)');
+  for (const [id, madeUp] of alias) addPerson.run(id, madeUp, labelFor(id), living.has(id) ? 1 : 0);
+  const addRenamed = db.prepare('INSERT INTO renamed_person VALUES (?, ?)');
+  for (const id of newIds.keys()) addRenamed.run(id, noYear.has(id) ? 1 : 0);
   const addKind = db.prepare('INSERT INTO hidden_kind VALUES (?, ?)');
   for (const pair of kinds) addKind.run(...pair);
 
@@ -563,6 +599,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
   }
 
   const isHidden = (column: string) => `t.${column} IN (SELECT id FROM hidden_person)`;
+  const label = (column: string) => `(SELECT label FROM hidden_person WHERE id = t.${column})`;
   const id = (column: string) => `coalesce((SELECT alias FROM hidden_person WHERE id = t.${column}), t.${column})`;
   const blank = (condition: string, value = 'NULL') => (column: string) => `CASE WHEN ${condition} THEN ${value} ELSE t.${column} END`;
   const noKind = (kind: string) => blank(`${isHidden('person_id')} OR (t.person_id, '${kind}') IN (SELECT id, kind FROM hidden_kind)`);
@@ -584,14 +621,14 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
   const rules: Record<string, Rule> = {
     _meta: { set: { value: (c) => `CASE WHEN t.key = 'project_json' THEN ${routes(c)} ELSE t.${c} END` } },
     // `others`: a new column of this table is blank for a marked person until someone decides otherwise.
-    persons: { set: { id, given_name: blank(ofPerson, label), full_name: blank(ofPerson, label), surname: blank(ofPerson, "''"), sex: blank(ofPerson, "'U'"),
+    persons: { set: { id, given_name: blank(ofPerson, label('id')), full_name: blank(ofPerson, label('id')), surname: blank(ofPerson, "''"), sex: blank(ofPerson, "'U'"),
       notes: (c) => `CASE WHEN ${ofPerson} OR t.id IN (SELECT id FROM quiet_person) THEN '' ELSE t.${c} END`, name_variants_json: blank(ofPerson, "'[]'"), external_ids_json: blank(ofPerson, "'{}'"), extra_json: (c) => `CASE WHEN ${ofPerson} THEN '{}' ELSE without_facts(t.${c}, t.id) END`,
-      slug: blank(`${ofPerson} OR (t.id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person) AND t.slug GLOB '*[0-9][0-9][0-9][0-9]*')`), privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
+      slug: blank(`${ofPerson} OR (t.id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person WHERE dated) AND t.slug GLOB '*[0-9][0-9][0-9][0-9]*')`), privacy: (c) => `t.${c}` }, others: blank(ofPerson) },
     person_computed: { set: { person_id: id, ...Object.fromEntries(['in_main_component', 'is_direct_ancestor', 'primary_kekule', 'all_kekules_json', 'blood_relation', 'is_blood']
       .map((c) => [c, (column: string) => `t.${column}`])),
-      // Use 0 for every private placeholder so the living policy cannot distinguish living people from deceased ones.
+      // 0 for every private placeholder, so nobody can tell living people from deceased ones.
       // Someone with a restricted death counts as living as long as their birth allows it, like anyone without a known death.
-      is_living: (c) => `CASE WHEN ${isHidden('person_id')} THEN 0 WHEN (t.person_id, 'death') IN (SELECT id, kind FROM hidden_kind) AND (coalesce(t.birth_year, t.est_birth_max, 0) > ${cutoff}
+      is_living: (c) => `CASE WHEN ${isHidden('person_id')} THEN (SELECT living FROM hidden_person WHERE id = t.person_id) WHEN (t.person_id, 'death') IN (SELECT id, kind FROM hidden_kind) AND (coalesce(t.birth_year, t.est_birth_max, 0) > ${cutoff}
         OR t.birth_precision = 'after' OR (t.birth_precision = 'range' AND (t.birth_year_end IS NULL OR t.birth_year_end > ${cutoff}))
         OR (t.birth_precision = 'approx' AND t.birth_year + 10 > ${cutoff})
         OR (coalesce(t.birth_year, t.est_birth_max) IS NULL AND ${livingRelative})) THEN 1 ELSE t.${c} END`,
@@ -601,7 +638,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
       ...Object.fromEntries(['est_birth_min', 'est_birth_max', 'est_death_min', 'est_death_max'].map((c) => [c, blank('t.person_id IN (SELECT id FROM near_person)')])),
       profile_url: blank(`${isHidden('person_id')} OR t.person_id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person)`) },
       others: blank(isHidden('person_id')) },
-    person_legacy_ids: { keep: `NOT ${isHidden('person_id')} AND NOT (t.person_id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person) AND t.legacy_id GLOB '*[0-9][0-9][0-9][0-9]*')` },
+    person_legacy_ids: { keep: `NOT ${isHidden('person_id')} AND NOT (t.person_id IN (SELECT id FROM hidden_kind UNION SELECT id FROM renamed_person WHERE dated) AND t.legacy_id GLOB '*[0-9][0-9][0-9][0-9]*')` },
     relationships: { set: { from_person_id: id, to_person_id: id, proof_json: blank(eitherEnd), notes: blank(eitherEnd) } },
     relationship_evidence: { set: { note: blank(`coalesce(t.record_id, '') IN (SELECT id FROM blank_record) OR t.relationship_id IN (SELECT r.id FROM main.relationships r WHERE r.from_person_id IN (SELECT id FROM hidden_kind) OR r.to_person_id IN (SELECT id FROM hidden_kind))`) }, keep: `t.relationship_id NOT IN (SELECT r.id FROM main.relationships r WHERE r.from_person_id IN (SELECT id FROM hidden_person)
       OR r.to_person_id IN (SELECT id FROM hidden_person)) AND coalesce(t.record_id, '') NOT IN (SELECT id FROM hidden_record)` },
@@ -616,7 +653,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
     person_records: { keep: `NOT ${isHidden('person_id')} AND t.record_id NOT IN (SELECT id FROM hidden_record)` },
     address_events: { keep: 't.event_id NOT IN (SELECT id FROM hidden_event)' },
     branches: { set: { founder_ids_json: text, extra_json: routes } },
-    derived_branches: { set: { slug: text, root_person_id: id, attach_person_id: id, name: blank(isHidden('root_person_id'), label), auto_slug: text, parent_slug: text, married_in_json: text, entry_id: id } },
+    derived_branches: { set: { slug: text, root_person_id: id, attach_person_id: id, name: blank(isHidden('root_person_id'), label('root_person_id')), auto_slug: text, parent_slug: text, married_in_json: text, entry_id: id } },
     derived_branch_members: { set: { person_id: id, parent_id: id, branch_slug: text } }, // the sync stores an estimated year for a protected person
     branch_drawings: { set: { data_json: (c) => `without_ids(without_drawn_names(t.${c}))` } },
     organizations: { keep: 't.id NOT IN (SELECT id FROM hidden_organization)' },

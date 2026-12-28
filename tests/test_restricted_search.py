@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.core.db import sync_db  # noqa: E402
-from engine.core.restricted import Restricted, restricted_ids  # noqa: E402
+from engine.core.restricted import Restricted, hidden_ids  # noqa: E402
 from engine.core.storage import CanonicalStore, append_jsonl, write_json_atomic  # noqa: E402
 
 
@@ -149,8 +149,49 @@ def test_a_new_log_line_about_a_marked_person_stays_out(ws):
     assert ws.found("logword") == ["l_b"]
 
 
+def show_living(ws, value):
+    project = ws.store.load_project()
+    project["living_policy"]["show_on_web"] = value
+    ws.store.save_project(project)
+    sync_db(str(ws.store.root), db_path=ws.db)
+
+
+def test_living_people_and_what_names_them_leave_the_index_with_the_setting(tmp_path):
+    ws = Workspace(tmp_path, True)
+    ws.save(Zork={"living_override": True})
+    before = ws.index()
+    assert ws.found("quill") == ["Bea", "Zork"] and ws.found("registerword") == ["r_bea", "r_birth", "r_wedding"]
+    show_living(ws, False)
+    assert ws.found("zork") == [] and ws.found("quill") == ["Bea"]
+    assert ws.found("registerword") == ["r_bea"] and ws.found("logword") == ["l_b"] and ws.found("questionword") == ["q_b"]
+    assert ws.found("quillworks") == [] and ws.found("mossmill") == ["org_both"]
+    hidden = ws.index()
+    sync_db(str(ws.store.root), db_path=ws.db, force=True)
+    assert ws.index() == hidden
+    show_living(ws, True)
+    assert ws.index() == before
+
+
+def test_someone_who_starts_to_count_as_living_leaves_the_index(tmp_path):
+    ws = Workspace(tmp_path, False)
+    assert ws.found("quill") == ["Bea", "Zork"]
+    ws.save(Zork={"living_override": True})
+    assert ws.found("quill") == ["Bea"]
+    ws.save()
+    assert ws.found("quill") == ["Bea", "Zork"]
+
+
+def test_only_a_clear_yes_shows_living_people(tmp_path):
+    ws = Workspace(tmp_path, True)
+    ws.save(Zork={"living_override": True})
+    for value in (None, "true", 1, False):
+        show_living(ws, value)
+        assert ws.found("quill") == ["Bea"], value
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 @pytest.mark.parametrize("mark", [
+    {"living_override": True}, {"living_override": True, "privacy": "restricted"}, {"living_override": True, "restricted_events": ["birth"]},
     {"privacy": "restricted"}, {"privacy": "Whatever"}, {"restricted_events": ["baptism"]}, {"restricted_events": ["marriage"]},
     {"privacy": "restricted", "restricted_events": ["marriage"]},
     {"restricted_events": []}, {"restricted_events": None}, {"restricted_events": ""}, {"restricted_events": {}}, {"restricted_events": 0}])
@@ -158,7 +199,7 @@ def test_the_site_hides_the_same_records_events_and_organisations(ws, mark):
     ws.save(Zork=mark)
     with closing(sqlite3.connect(ws.db)) as con:
         con.row_factory = sqlite3.Row
-        ours = restricted_ids(con) or Restricted(*[frozenset()] * len(Restricted._fields))
+        ours = hidden_ids(con) or Restricted(*[frozenset()] * len(Restricted._fields))
         every = {t: {r[0] for r in con.execute(f"SELECT id FROM {t}")} for t in ("records", "events", "organizations", "research_items", "search_log")}
     code = """const { withDb } = await import(process.argv[1]); console.log(JSON.stringify(withDb((db) => Object.fromEntries(
       ['records', 'events', 'organizations', 'research_items', 'search_log'].map((t) => [t, db.prepare(`SELECT id FROM ${t}`).all().map((r) => r.id)])), process.argv[2])));"""

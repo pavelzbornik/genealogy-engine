@@ -58,6 +58,7 @@ test('web GEDCOM exports distinct rites even with old computed dates', (t) => {
         ('I2', 'Bob', 'Example', 'Bob Example', 'M', NULL),
         ('I3', 'Carol', 'Example', 'Carol Example', 'F', 'PRIVATE'),
         ('I4', 'Dan', 'Example', 'Dan Example', 'M', 'PRIVATE');
+      INSERT INTO _meta VALUES ('project_json', '{"living_policy":{"show_on_web":true}}');
       CREATE TABLE person_computed (person_id, in_main_component, is_living, birth_date, birth_year, death_date, death_year);
       INSERT INTO person_computed VALUES
         ('I1', 1, 0, '1643-01-01', 1643, NULL, NULL),
@@ -129,7 +130,7 @@ test('web GEDCOM masks living names, birth years, sex and identifying IDs by loc
       `);
       db.prepare("INSERT INTO _meta VALUES ('project_json', ?)").run(JSON.stringify({
         locale,
-        living_policy: { gedcom_redact_living: true },
+        living_policy: { show_on_web: true, gedcom_redact_living: true },
       }));
     } finally {
       db.close();
@@ -150,7 +151,7 @@ test('web search leaves out private family record text', (t) => {
   const dbPath = path.join(dir, 'engine.sqlite');
   const db = new DatabaseSync(dbPath);
   try {
-    const project = { locale: 'en', url_policy: { ancestor_prefix: '/person/', relative_prefix: '/relative/', record_prefix: '/record/' } };
+    const project = { locale: 'en', living_policy: { show_on_web: true }, url_policy: { ancestor_prefix: '/person/', relative_prefix: '/relative/', record_prefix: '/record/' } };
     db.exec(`
       CREATE TABLE _meta (key, value);
       CREATE TABLE records (id, title, kind, date_iso, date_text, summary, volume_id);
@@ -1059,7 +1060,7 @@ test('a person profile carries the gaps in that person\'s records', (t) => {
   try {
     db.exec(engineSchemaSql());
     db.exec(`
-      INSERT INTO _meta VALUES ('project_json', '{"locale":"en","root_person_id":"C","url_policy":{"ancestor_prefix":"/a/","relative_prefix":"/r/"}}');
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"en","living_policy":{"show_on_web":true},"root_person_id":"C","url_policy":{"ancestor_prefix":"/a/","relative_prefix":"/r/"}}');
       INSERT INTO persons (id, slug, given_name, surname, full_name, sex, source_file) VALUES
         ('F', 'frank', 'Frank', 'Moor', 'Frank Moor', 'M', 'x'),
         ('A', 'ann', 'Ann', 'Moor', 'Ann Moor', 'F', 'x'),
@@ -1177,6 +1178,7 @@ test('unconnected people get neutral labels, source-scoped prob chips, and stay 
       INSERT INTO _meta VALUES ('project_json', '${JSON.stringify({
         locale: 'cs',
         root_person_id: 'I1',
+        living_policy: { show_on_web: true },
         url_policy: { ancestor_prefix: '/osoba/', relative_prefix: '/pribuzny/', record_prefix: '/zdroj/' },
         lineages: [{ slug: 'kovar', name: 'Kovářovi', forms: ['Kovář', 'Kowarz'] }],
       })}');
@@ -1726,10 +1728,7 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
   assert.equal(getOrganizationPage('living-only-co', dbPath), null);
   assert.equal(getOrganizationPage('priv-only-org', dbPath), null);
   assert.equal(listOrganizations(dbPath).some((o) => o.id === 'org_living_only' || o.id === 'org_priv_only'), false);
-  // Living person profile must not emit links to hidden living-only orgs
-  const livProf = getPersonProfile('living-member', dbPath);
-  assert.deepEqual(livProf.organizations, []);
-  assert.equal(livProf.events.find((e) => e.id === 'ev_l_co').organization_id, null);
+  assert.equal(getPersonProfile('living-member', dbPath), null);
   // P2-2 & P2-3: witness (non-own role) must NOT appear as an org member on Lindenfeld Mill,
   // and a private-record-only event on Marie must neither leak its role nor elevate her confidence to 'doc'
   const millPriv = getOrganizationPage('lindenfeld-mill', dbPath);
@@ -1743,7 +1742,7 @@ test('Phase 2 organisation pages, cross-links, non-kinship clue, search, privacy
   assert.deepEqual(mentionedProf.occupations, ['Notary clerk']);
   const mariePriv = millPriv.people.find((p) => p.id === 'I3');
   assert.ok(mariePriv);
-  assert.equal(mariePriv.confidence, 'prob');
+  assert.equal(mariePriv.confidence, 'unk'); // the only public proof, rec_mill_3, also names the living member
   assert.equal(mariePriv.roles.includes('Secret auditor'), false);
   // P2-4: same-day occupation events at two different orgs stay apart, while unlinked + org event merge and keep org fields
   const josefMerge = getPersonProfile('josef-novotny', dbPath);
@@ -1928,6 +1927,8 @@ test('listResearchLog excludes internal removal and merge entries', async () => 
   const db = new DatabaseSync(dbPath);
   try {
     db.exec(`
+      CREATE TABLE _meta (key, value);
+      INSERT INTO _meta VALUES ('project_json', '{"living_policy":{"show_on_web":true}}');
       CREATE TABLE search_log (
         id TEXT PRIMARY KEY,
         log_date TEXT NOT NULL DEFAULT '',
@@ -3138,7 +3139,7 @@ test('election candidacy structured party/list display keeps neutral candidacy v
       CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE volumes (id TEXT PRIMARY KEY, archive TEXT, portal TEXT, title TEXT, url TEXT, extra_json TEXT DEFAULT '{}');
       CREATE TABLE records (id TEXT PRIMARY KEY, volume_id TEXT, scan TEXT DEFAULT '', kind TEXT DEFAULT 'other', date_iso TEXT, date_text TEXT DEFAULT '', year INTEGER, title TEXT, summary TEXT DEFAULT '', url TEXT DEFAULT '', orig_lang TEXT DEFAULT '', orig_text TEXT DEFAULT '', translation_text TEXT DEFAULT '', boxes_json TEXT DEFAULT '[]', diffs_json TEXT DEFAULT '[]', extraction_state TEXT DEFAULT 'complete', reading_confidence TEXT DEFAULT '', reading_review TEXT DEFAULT '', reading_note TEXT DEFAULT '', cause_of_death_json TEXT DEFAULT '', private INTEGER DEFAULT 0);
-      INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","url_policy":{"record_prefix":"/zdroj/"}}');
+      INSERT INTO _meta VALUES ('project_json', '{"locale":"cs","living_policy":{"show_on_web":true},"url_policy":{"record_prefix":"/zdroj/"}}');
       INSERT INTO volumes VALUES ('v1', 'A', 'p', 'Vol', '', '{}');
       INSERT INTO records (id, volume_id, title) VALUES ('r_old', 'v1', 'Starý záznam');
     `);
