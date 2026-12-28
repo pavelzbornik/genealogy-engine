@@ -33,7 +33,7 @@ Brief: a reader finds the entry on the scan at once and reads its text under it.
 Today's rules decide which records reach a book at all, and they stay. The text adds names that the book has not printed before, so it gets its own rule. The plate leaves the text out when:
 
 - the record is a private family record;
-- the record is linked to a living or restricted person, or to someone with a restricted event;
+- the record is linked to a living or restricted person, or to someone with a restricted event. Someone who is only its officiant does not count, because officials without dates count as living;
 - the text contains the name of a living or restricted person, by the check that shared books already use.
 
 The plate then looks like today's, with the outline. The build report counts the plates without text and names the record IDs, so the author can look. The final clearance check on the whole book stays as it is.

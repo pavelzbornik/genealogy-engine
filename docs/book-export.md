@@ -63,7 +63,7 @@ A plate shows a record's scan with its title, summary and source. When the recor
 - **The entry.** Each box set with `record boxes` gets a thin outline. A box that covers 85% or more of the picture gets none, because it would only frame it.
 - **The text.** The stored translation stands under the summary. Without one, the original transcription stands there. A long text may run on to the next page.
 
-The text is left out when the record is linked to a living or restricted person or to someone with a restricted event, or when the text itself names a living or restricted person. The export result lists those records in `privacy.plates_without_text`. The check finds full names as the tree stores them, so read the plates before sharing: it can miss a nickname, an inflected name or a first name alone.
+The text is left out when the record is linked to a living or restricted person or to someone with a restricted event, or when the text itself names a living or restricted person. Someone who is in the record only as its officiant doesn't count as linked, because officials without dates count as living and are on most registers. Their full name in the text still removes it. The export result lists those records in `privacy.plates_without_text`. The check finds full names as the tree stores them, so read the plates before sharing: it can miss a nickname, an inflected name or a first name alone.
 
 ## Proof and shared renditions
 
