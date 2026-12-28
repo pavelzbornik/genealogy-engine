@@ -270,13 +270,27 @@ _TEXTS = (
 MAX_UNSURE = 200
 
 
+def _loaded(raw: Any) -> Any:
+    """A stored JSON value, or None when it is damaged: a report must not stop someone from being hidden."""
+    try:
+        return json.loads(raw or "null")
+    except ValueError:
+        return None
+
+
+def _keys(value: Any) -> Set[str]:
+    """The ids in a list, or the keys of an object. Nothing for a damaged value."""
+    return {str(v) for v in value} if isinstance(value, (list, dict)) else set()
+
+
 def _log_texts(con, after: Restricted) -> Iterable[Tuple[str, str]]:
     """The log entries that stay, with what the site shows of them. Its own entries, such as those of a merge, it never shows."""
     from .db import _INTERNAL_LOG_KINDS
     for lid, kind, coverage, *shown in con.execute(
-            "SELECT l.id, l.kind, l.coverage_json, l.text, l.scans, l.result, v.title FROM search_log l LEFT JOIN volumes v ON v.id = l.volume_id"):
+            "SELECT l.id, l.kind, l.coverage_json, l.id, l.volume_id, v.title, l.text, l.scans, l.result "
+            "FROM search_log l LEFT JOIN volumes v ON v.id = l.volume_id"):
         if lid not in after.search_log and kind not in _INTERNAL_LOG_KINDS:
-            yield f"log entry {lid}", " ".join([*filter(None, shown), *_strings(json.loads(coverage or "[]"))])
+            yield f"log entry {lid}", " ".join([*filter(None, shown), *_strings(_loaded(coverage))])
 
 
 def _side_cards(con, after: Restricted) -> Iterable[Tuple[str, str]]:
@@ -285,11 +299,13 @@ def _side_cards(con, after: Restricted) -> Iterable[Tuple[str, str]]:
     called = _called(con, set(after.persons))
     records = after.records | after.blank_records
     for pid, extra in con.execute("SELECT id, extra_json FROM persons WHERE instr(extra_json, 'side_') > 0"):
-        data = json.loads(extra or "{}")
-        for card in (c for key in ("side_notes", "side_text") for c in (data.get(key) or [] if pid not in after.persons else [])):
-            if not isinstance(card, dict) or records & set(map(str, card.get("records") or [])):
+        data = _loaded(extra)
+        if pid in after.persons or not isinstance(data, dict):
+            continue
+        for card in (c for key in ("side_notes", "side_text") if isinstance(data.get(key), list) for c in data[key]):
+            if not isinstance(card, dict) or records & _keys(card.get("records")):
                 continue
-            refers = {str(p) for p in [card.get("anchor_id"), *(card.get("linked") or []), *(card.get("matches") or {})]}
+            refers = {str(card.get("anchor_id"))} | _keys(card.get("linked")) | _keys(card.get("matches"))
             written = list(_strings(card))
             if not refers & after.persons and not (called and any(map(called.search, written))):
                 yield f"person {pid}, side card {card.get('name') or ''}".rstrip(), " ".join(written)

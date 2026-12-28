@@ -83,6 +83,26 @@ def test_log_entries_and_side_cards_that_stay_are_listed(ws):
     assert [m["in"] for m in res["mentions"]["sure"]] == ["story data/news.md"]
 
 
+@pytest.mark.parametrize("extra", [
+    {"side_notes": 7}, {"side_notes": "Quill"}, {"side_text": {"name": "Quill"}}, {"side_notes": [7, None, "Quill", {"name": 5, "text": None}]},
+    {"side_notes": [{"text": "Quill", "linked": 7, "records": "x", "matches": ["Zork"], "anchor_id": {}}]}])
+def test_damaged_side_cards_of_someone_else_do_not_stop_the_mark(ws, extra):
+    ws.save(Bea=extra)
+    assert setp(ws, dry_run=True)["dry_run"] is True
+    assert setp(ws)["privacy"] == "restricted" and person(ws)["privacy"] == "restricted"
+
+
+def test_a_log_entry_is_listed_for_its_id_and_its_volume_too(ws):
+    from engine.core.storage import append_jsonl, write_json_atomic
+    write_json_atomic(ws.store.volumes_path(), {"v": {"title": "Register", "archive": "Archive"}, "quill-register": {"title": "Papers"}})
+    month = ws.store.log_month_path("2026-02")
+    append_jsonl(month, {"id": "l_volume", "date": "2026-02-01", "text": "Read", "volume_id": "quill-register", "matches_complete": True})
+    append_jsonl(month, {"id": "quill-7", "date": "2026-02-01", "text": "Read", "matches_complete": True})
+    ws.save()
+    places = {m["in"]: m["words"] for m in setp(ws, dry_run=True)["mentions"]["unsure"]}
+    assert places["log entry l_volume"] == places["log entry quill-7"] == ["quill"]
+
+
 def test_parts_of_the_name_are_unsure(ws):
     news = Path(ws.store.data_dir) / "news.md"
     news.write_text("# News\n\n- The Quill family and little Zork moved.\n", encoding="utf-8")

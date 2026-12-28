@@ -22,7 +22,8 @@ PEOPLE = {
     "I3": ("Rosalind", "Marchbanks", "F", "rosalind-marchbanks", {}),
     "I4": ("Cuthbert", "Vale", "M", "cuthbert-vale", {
         "notes": "Cuthbert ran the mill.",
-        "side_notes": [{"name": "Heir", "text": "The clocks went to him.", "linked": ["I2"]}, {"name": "Mill", "text": "The wheel still turns."}]}),
+        "side_notes": [{"name": "Heir", "text": "The clocks went to him.", "linked": ["I2"]}, {"name": "Mill", "text": "The wheel still turns."},
+                       {"name": "Repairs", "text": "Last done by:\nBarnaby Vale"}]}),
     "I5": ("Philippa", "Marrowby", "F", "philippa-marrowby", {}),
     "I6": ("Ignatz", "Vale", "M", "ignatz-vale", {}),
     "odalys_vale": ("Odalys", "Vale", "F", None, {}),  # without dates, and with an id that names her
@@ -133,7 +134,9 @@ def populate(store, locale, show):
     append_jsonl(store.log_month_path("2026-01"), {"id": "log_2", "date": "2026-01-01", "text": "Looked for Ignatz", "person_ids": ["I6"],
                                                   "coverage": [{"collection": "Brookford estates", "pages": "1-4"}]})
     for i, more in enumerate(({"coverage": [{"collection": "Estate of Barnaby Vale", "pages": "5"}]}, {"result": "Letter of Teodora Vale"},
-                              {"scans": "3, Isolde Wexcombe"}, {"coverage": [{"collection": "Papers", "pages": "7, Odalys Vale"}]})):
+                              {"scans": "3, Isolde Wexcombe"}, {"coverage": [{"collection": "Papers", "pages": "7, Odalys Vale"}]},
+                              # Written another way than the tree has it.
+                              {"result": "LETTER OF TEODORA  VALE"}, {"scans": "3, Isolde\nWexcombe"}, {"coverage": [{"collection": "Owners:\nBARNABY\u00a0VALE"}]})):
         append_jsonl(store.log_month_path("2026-01"), {"id": f"log_named_{i}", "date": "2026-01-01", "text": "Read the estates", **more})
     for folder in ("crops", "sources"):
         (root / folder).mkdir(exist_ok=True)
