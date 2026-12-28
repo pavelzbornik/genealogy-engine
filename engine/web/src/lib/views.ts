@@ -12,6 +12,7 @@ import { derivedBranches, hasDerivedBranches } from './branchTree.ts';
 import type { ProjectConfig } from './db.ts';
 import { parseStoryMarkdown, renderInline } from './markdown.ts';
 import { getDictionary } from '../i18n/index.ts';
+import { photoRows, storedFaces } from './photoPage.ts';
 import { getRoutes } from '../i18n/routes.ts';
 import { MARRIAGE_ROLES, sqlRoleList } from './roles.ts';
 
@@ -1258,12 +1259,14 @@ export function listResearchLog(limit = 300, dbPath?: string) {
 export function listAllDocuments(dbPath?: string) {
   const mediaRoot = resolveMediaRoot();
   return withDb((db) => {
-    const rows = db.prepare('SELECT id, caption FROM documents ORDER BY id').all() as Array<Record<string, any>>;
+    const rows = photoRows(db);
+    const prefix = getRoutes(getProjectConfig(dbPath).locale).photoPrefix;
     return rows.map((d) => ({
       id: String(d.id),
       caption: String(d.caption || ''),
       img: `/img/${d.id}.jpg`,
       full: mediaFile(mediaRoot, 'sources', `${d.id}.jpg`) ? `/sources/${d.id}.jpg` : `/img/${d.id}.jpg`,
+      page: storedFaces(d.marks_json).length && mediaFile(mediaRoot, 'crops', `${d.id}.jpg`) ? `${prefix}${d.id}/` : null,
     }));
   }, dbPath);
 }

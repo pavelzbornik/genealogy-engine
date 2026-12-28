@@ -820,4 +820,23 @@ export interface Dictionary {
     one: string;
     all: string;
   };
+  photo: {
+    kind: string;
+    who: string;
+    facesLabel: string;
+    number: string;
+    numberInPhoto: string;
+    unknown: string;
+    unnamed: string;
+    relationsTo: string;
+    openPicture: string;
+    tell: string;
+    mailSubject: string;
+    mailBody: string;
+    together: string;
+    parentsOf: string;
+    parentOf: string;
+    couple: string;
+    relation: Record<'father' | 'mother' | 'parent' | 'husband' | 'wife' | 'partner' | 'son' | 'daughter' | 'child' | 'brother' | 'sister' | 'sibling', string>;
+  };
 }

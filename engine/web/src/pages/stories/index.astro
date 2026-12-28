@@ -41,7 +41,7 @@ const hasGroupedStories = storyGroups.length > 0 || other.length > 0;
       <div class="docs">
         {docs.map((d) => (
           <figure>
-            <a href={d.full} target="_blank" rel="noopener">
+            <a href={d.page ?? d.full} {...(d.page ? {} : { target: '_blank', rel: 'noopener' })}>
               <img src={d.img} alt={d.caption} loading="lazy" />
             </a>
             <figcaption>{d.caption}</figcaption>

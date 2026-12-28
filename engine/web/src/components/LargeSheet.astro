@@ -33,7 +33,7 @@ const question = w.question.replace('{name}', data.person.given_name.split(' ')[
       <div class:list={['top', { alone: !sheet.photo }]}>
         {sheet.photo && (
           <figure>
-            <img src={sheet.photo.src} alt={sheet.name} />
+            <img src={sheet.photo.src} alt={sheet.name} data-face={sheet.photo.face?.join(',')} />
             {sheet.photo.caption && <figcaption>{sheet.photo.caption}</figcaption>}
           </figure>
         )}
@@ -86,7 +86,23 @@ const question = w.question.replace('{name}', data.person.given_name.split(' ')[
         while (tooLong() && family.length > 3) { const dt = family.pop()!; dt.nextElementSibling?.remove(); dt.remove(); }
         sheet.classList.remove('measure');
       }
-      Promise.all([document.fonts.ready, ...[...document.images].map((img) => img.decode().catch(() => img.closest('figure')?.remove()))]).then(() => {
+      /** The part of a photo around the marked face, with some of the shoulders. */
+      async function cut(img: HTMLImageElement) {
+        await img.decode();
+        if (!img.dataset.face) return;
+        const [left, top, right, bottom] = img.dataset.face.split(',').map(Number);
+        const [w, h] = [img.naturalWidth, img.naturalHeight];
+        const width = Math.min(w, (right - left) * w * 2.6);
+        const height = Math.min(h, (bottom - top) * h * 2.8);
+        const x = Math.min(w - width, Math.max(0, ((left + right) / 2) * w - width / 2));
+        const y = Math.min(h - height, Math.max(0, top * h - height * 0.22));
+        const canvas = document.createElement('canvas');
+        [canvas.width, canvas.height] = [Math.round(width), Math.round(height)];
+        canvas.getContext('2d')!.drawImage(img, x, y, width, height, 0, 0, canvas.width, canvas.height);
+        img.src = canvas.toDataURL('image/jpeg', 0.92);
+        await img.decode();
+      }
+      Promise.all([document.fonts.ready, ...[...document.images].map((img) => cut(img).catch(() => img.closest('figure')?.remove()))]).then(() => {
         if (!document.images.length) document.querySelector('.top')?.classList.add('alone');
         fit();
         document.documentElement.dataset.ready = 'yes';

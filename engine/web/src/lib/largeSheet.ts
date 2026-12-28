@@ -10,7 +10,7 @@ export interface SheetEvent { date: string; text: string; extra: boolean }
 export interface LargeSheet {
   name: string;
   subtitle: string;
-  photo: { src: string; caption: string } | null;
+  photo: { src: string; caption: string; /** Where the person's face is, to print it large. */ face: number[] | null } | null;
   family: SheetRow[];
   children: string[];
   life: SheetEvent[];
@@ -113,11 +113,12 @@ export function largeSheet(data: any, t: Dictionary, isHidden: (id: string) => b
 
   const tradePlace = trade && events.find((ev) => ev.kind === 'occupation' && [ev.occupation, ev.detail].includes(trade) && ev.place_name)?.place_name;
   const work = trade ? (tradePlace ? (locale === 'en' ? `${trade} in ${tradePlace}` : `${trade} (${tradePlace})`) : trade) : '';
-  const photo = data.documents.find((d: any) => !d.with_living && d.has_img);
+  const photos = data.documents.filter((d: any) => !d.with_living && d.has_img);
+  const photo = photos.find((d: any) => d.face) ?? photos[0];
   return {
     name: p.full_name,
     subtitle: [p.years, work].filter(Boolean).join(', '),
-    photo: photo ? { src: photo.img, caption: photo.caption } : null,
+    photo: photo ? { src: photo.img, caption: photo.caption, face: photo.face ?? null } : null,
     family,
     children: data.children.filter(shown).map((c: any) => withYears({ full_name: p.surname && c.full_name.endsWith(` ${p.surname}`) ? c.full_name.slice(0, -p.surname.length - 1) : c.full_name, years: c.years })),
     life,

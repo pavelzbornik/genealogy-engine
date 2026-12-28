@@ -9,11 +9,12 @@ import { YEAR_COLUMNS, personYears, yearText } from './yearText.ts';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getDictionary } from '../i18n/index.ts';
+import { getDictionary, getRoutes } from '../i18n/index.ts';
 import { anyHidden, isRestrictedId, releaseCopy, restrictedMediaIds, showsLiving, withFilteredCopy } from './restricted.ts';
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
+import { photoFaces, photoRows, storedFaces } from './photoPage.ts';
 import { pedigreeSteps, publicStep, weakestStep, type LineEnd, type Step } from './pedigreeSteps.ts';
 import { marksOfRecord } from './scanMarks.ts';
 import { likelyYears, personSearches } from './personSearches.ts';
@@ -1558,6 +1559,12 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       }));
 
     // Family documents (dokumenty.json -> documents)
+    /** Where the photo's page starts for this person, null when it has none, and their face when it is certain. */
+    const ownFace = (json: unknown): { start: string | null; face: number[] | null } => {
+      const faces = storedFaces(json);
+      const own = faces.filter((f) => f.person_id === pid).sort((a, b) => Number(a.uncertain ?? false) - Number(b.uncertain ?? false))[0];
+      return { start: faces.length ? own?.id ?? '' : null, face: own && !own.uncertain ? own.box : null };
+    };
     const docRows = db.prepare(`
       SELECT d.id, d.caption, EXISTS (SELECT 1 FROM document_persons o LEFT JOIN person_computed oc ON oc.person_id = o.person_id
         WHERE o.document_id = d.id AND coalesce(oc.is_living, 1) <> 0) AS with_living
@@ -1573,7 +1580,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       has_img: Boolean(mediaFile(mediaRoot, 'crops', `${d.id}.jpg`)),
       img: `/img/${d.id}.jpg`,
       full: mediaFile(mediaRoot, 'sources', `${d.id}.jpg`) ? `/sources/${d.id}.jpg` : `/img/${d.id}.jpg`,
-    }));
+      ...ownFace(photoRows(db, String(d.id))[0]?.marks_json),
+    })).map(({ start, ...d }) => ({ ...d, page: start == null || !d.has_img ? null : `${getRoutes(cfg.locale).photoPrefix}${d.id}/${start && `#${start}`}` }));
 
     // Map points from the same own accepted events as the life line, so pins and line match
     const mapPointMap = new Map<string, { place_id: string; name: string; lat: number; lon: number; years: number[]; url: string }>();
@@ -1924,6 +1932,25 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       searches,
       openQuestions,
     };
+  }, dbPath);
+}
+
+/** A family photo with marked faces, or null: unknown, hidden, without a picture or without a usable face. */
+export function getPhotoPage(id: string, dbPath?: string) {
+  return withDb((db) => {
+    const cfg = getProjectConfigFromDb(db);
+    const photo = photoRows(db, id)[0];
+    const mediaRoot = resolveMediaRoot();
+    if (!photo || !storedFaces(photo.marks_json).length || !mediaFile(mediaRoot, 'crops', `${id}.jpg`)) return null;
+    const find = db.prepare(`SELECT p.id, p.slug, p.given_name, p.full_name, p.sex, pc.is_direct_ancestor, pc.is_living, ${YEAR_COLUMNS}
+      FROM persons p JOIN person_computed pc ON pc.person_id = p.id WHERE p.id = ? AND pc.is_living = 0`);
+    const seen = photoFaces(db, photo.marks_json, (pid) => {
+      const p = find.get(pid);
+      if (!p || isRestrictedId(pid)) return null;
+      return { name: String(p.full_name || p.id), short: String(p.given_name || p.full_name || p.id), sex: String(p.sex || 'U'), years: personYears(p, cfg.locale),
+        url: personUrl({ id: pid, slug: p.slug ? String(p.slug) : null, is_direct_ancestor: p.is_direct_ancestor }, cfg) ?? null };
+    });
+    return { id, caption: photo.caption, img: `/img/${id}.jpg`, full: mediaFile(mediaRoot, 'sources', `${id}.jpg`) ? `/sources/${id}.jpg` : `/img/${id}.jpg`, ...seen };
   }, dbPath);
 }
 
@@ -3326,7 +3353,9 @@ export function listStaticSlugs(dbPath?: string) {
           .filter((r) => isOrganizationVisible(db, r.id, r.sources_json, cfg, r.sensitive_category))
           .map((r) => organizationSlug(r.id, r.slug))
       : [];
-    return { ancestors, relatives, addresses, places, records, organizations };
+    const photos = photoRows(db)
+      .filter((d) => storedFaces(d.marks_json).length > 0 && mediaFile(resolveMediaRoot(), 'crops', `${d.id}.jpg`)).map((d) => d.id);
+    return { ancestors, relatives, addresses, places, records, organizations, photos };
   }, dbPath);
 }
 

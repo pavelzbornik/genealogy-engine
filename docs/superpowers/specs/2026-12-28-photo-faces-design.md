@@ -18,6 +18,16 @@ Source: [mock.html](2026-12-28-photo-faces/mock.html). Tier: low, one page in th
 
 Brief: a relative finds a face, reads the name, and can tell the family about a face nobody knows.
 
+### As built
+
+![Built, desktop](2026-12-28-photo-faces/built-desktop.png)
+
+![Built, phone](2026-12-28-photo-faces/built-phone.png)
+
+![Built, unknown, unnamed and living](2026-12-28-photo-faces/built-kinds.png)
+
+![Built, large-print sheet](2026-12-28-photo-faces/built-sheet.png)
+
 ### What differs from the mocks
 
 1. **Relation words only for close family.** The list says "father", "mother", "husband or wife", "child", "brother or sister" of the person whose profile the visitor came from. "Likely Thomas's uncle" is left out.

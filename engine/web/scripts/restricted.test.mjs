@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { getPersonProfile, getPersonUrlsByIds, getPlacePage, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 import { copyInUse } from '../src/lib/restricted.ts';
 
-const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'pedigreeSteps', 'scanMarks', 'personSearches', 'views'];
+const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'pedigreeSteps', 'scanMarks', 'personSearches', 'photoPage', 'views'];
 const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
 
 // g8 in the log only looks similar and has to stay.
@@ -761,6 +761,7 @@ const CALLS = {
     getPersonUrlsByIds: (f) => lib.db.getPersonUrlsByIds(['I1', 'I2', 'I3', 'zork'], f), getStats: (f) => lib.db.getStats(f),
     getPersonProfile: (f) => ['anna', 'bea', 'carl', 'zork-quill', 'zork'].map((s) => lib.db.getPersonProfile(s, f)),
     getAddressPage: (f) => lib.db.getAddressPage('a1', f), getPlacePage: (f) => ['p1', 'p7'].map((id) => { const page = lib.db.getPlacePage(id, f); if (page) delete page.place; return page; }),
+    getPhotoPage: null, // photoPage below, and scripts/photoPage.test.mjs
     getRecordPage: (f) => ['rec_a', 'rec_b', 'rec_c', 'rec_w', 'rec_z'].map((r) => lib.db.getRecordPage(r, f)),
     listOrganizations: (f) => lib.db.listOrganizations(f), getOrganizationPage: (f) => ['o_both', 'o_zork_only', 'o_zork_source'].map((o) => lib.db.getOrganizationPage(o, f)),
     listAddresses: (f) => lib.db.listAddresses(50, f), listPlaces: (f) => lib.db.listPlaces(f).map((p) => ({ ...p, id: 0, slug: 0, page_url: 0, url: 0 })), listRecords: (f) => lib.db.listRecords(50, 0, f),
@@ -780,6 +781,7 @@ const CALLS = {
 
 
   logCoverage: { shownLogEntries: null }, // a condition for a query, no data
+  photoPage: { photoRows: (f) => withDb((db) => lib.photoPage.photoRows(db), f), photoFaces: viaDb((db) => lib.photoPage.photoFaces(db, JSON.stringify(['zork', 'I3', 'I2'].map((id, i) => ({ id: `m${i}`, box: [i / 9, 0, 1, 1], person_id: id }))), (id) => { const p = db.prepare('SELECT * FROM persons WHERE id = ?').get(id); return p ? { name: p.full_name, short: p.given_name, years: '', url: p.slug, sex: p.sex } : null; })) },
   personSearches: { personSearches: (f) => withDb((db) => ['I1', 'I2', 'I3', 'zork'].map((id) => lib.personSearches.personSearches(db, id, { birth: null, marriage: null, death: null }, '1')), f) },
   views: {
     getMapData: (f) => { const m = lib.views.getMapData(f); return { ...m, places: 0 }; }, getFanChartNodes: (f) => lib.views.getFanChartNodes(6, f), getLineagesAndBranches: (f) => lib.views.getLineagesAndBranches(f),
