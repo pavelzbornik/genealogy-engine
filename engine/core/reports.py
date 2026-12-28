@@ -763,9 +763,11 @@ def _end_lines(end: Dict[str, Any]) -> List[str]:
         if item['next_step']:
             out.append(f"      next: {item['next_step']}")
     confirmed, possible = end['searches']['confirmed'], end['searches']['possible']
-    found = [f"{len(confirmed)}, latest {confirmed[-1]['date']} {confirmed[-1]['outcome']}".rstrip()] if confirmed else []
+    last = (confirmed or possible)[-1:]
+    latest = ''.join(f", latest {x['date']} {x['outcome']}".rstrip() for x in last)
+    found = [f'{len(confirmed)}{latest}'] if confirmed else []
     if possible:
-        found.append(f"{len(possible)}{' more' if confirmed else ''} by name only")
+        found.append(f'{len(possible)} more by name only' if confirmed else f'{len(possible)} by name only{latest}')
     out.append('    searches: ' + ('; '.join(found) or 'none'))
     return out
 

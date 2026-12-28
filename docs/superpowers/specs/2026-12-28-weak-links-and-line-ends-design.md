@@ -10,7 +10,7 @@ All people in this spec and in the tests are invented. The commands print text, 
 
 1. **Direct line.** The walk starts at the root person and follows accepted `parent_child` links upward, within the people marked `is_direct_ancestor`. Adoptive links are skipped, as in the ancestor numbering. A person is visited once, so a cycle ends the walk.
 2. **Strength of a link.** The best confidence among its evidence, in the ontology's order: `doc`, `prob`, `fam`, `mh`. A link with no evidence, or only `unk`, has the strength `none`.
-3. **Links among the living.** When child and parent are both living and the link is `fam` or `none`, the family itself is the source. The reports count such links in one line, never rank them, and treat them as sound. Without this rule the first two generations would hide every documented ancestor above them. `prob` and `mh` links among the living are still ranked.
+3. **Links among the living.** When child and parent are both living and the link is `fam` or `none`, the family itself is the source. Both reports treat such links as sound. `weak-links` counts them in one line and never ranks them. Without this rule the first two generations would hide every documented ancestor above them. `prob` and `mh` links among the living are still ranked.
 4. **Disputed parents.** Only accepted links count. A disputed parent for the same role is printed as a note beside the link or the line end. The backlog already lists the dispute itself as `conflicting_parent`.
 5. **Repeated ancestors.** A person who appears twice is one person with several numbers. They count once in every total.
 

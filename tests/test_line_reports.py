@@ -390,6 +390,14 @@ def test_line_ends_text(ends):
     assert text.endswith('0 living people on the direct line also lack a parent.')
 
 
+def test_searches_that_only_match_the_name_still_show_the_latest(workspace):
+    ws, con = workspace
+    add_log(con, 'log_1', 'p_ida', '2026-11-30')
+    add_log(con, 'log_2', 'p_ida', '2026-12-01', outcome='limited', how='name')
+    con.execute("UPDATE search_log_persons SET how='name'")
+    assert '    searches: 2 by name only, latest 2026-12-01 limited' in format_line_ends(line_ends_report(con, str(ws)))
+
+
 def test_one_unnamed_parent_does_not_explain_the_other(workspace):
     ws, con = workspace
     mark_unnamed(con, 'p_vit', 'father')
