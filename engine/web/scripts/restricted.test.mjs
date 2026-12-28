@@ -930,8 +930,11 @@ test('a lineage drawing from before the setting counted, with real years, is not
   const data = dump(file);
   assert.deepEqual(data.branch_drawings, []);
   assert.deepEqual(data.derived_branches.map((b) => [b.year_from, b.year_to]), [[null, null], [null, null]]);
-  assert.deepEqual(Object.fromEntries(data.derived_branch_members.map((m) => [m.person_id === 'I1', m.year])), { true: 1978, false: null });
+  assert.deepEqual(Object.fromEntries(data.derived_branch_members.map((m) => [m.person_id === 'I1', m.year])), { true: 1978, false: 0 });
   assert.equal(dump(makeDb(t, null)).branch_drawings.length, 1);
+  const tree = withDb((db) => lib.branchTree.branchTree(db, 'l', { name: 'L', locale: 'en', base: '/lineage/l/', focus: '' }), makeDb(t, LIVING_OFF));
+  assert.ok(tree.shown);
+  assert.deepEqual(Object.values(tree.people).filter((p) => p.name === 'Living person'), [{ name: 'Living person', tip: 'Living person' }]);
 });
 
 test('with living people off no table shows a living person, and their place stays under "Living person"', (t) => {
