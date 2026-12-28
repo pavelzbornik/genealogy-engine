@@ -100,17 +100,35 @@ def test_log_coverage_prints_what_was_read(tmp_path, capsys):
     assert len(out) == 4 and out[3].endswith("(index, browser)")
 
 
-def test_restricted_name_in_coverage_hides_the_entry(tmp_path):
+@pytest.mark.parametrize("item", [
+    lambda name: {"collection": "Estate file of " + name, "pages": "1-4"},
+    lambda name: {"collection": "Estates\n" + name, "pages": "1-4"},
+    lambda name: {"pages": "1-4\t" + name},
+    lambda name: {"control": {"query": "\n" + name, "found": True}}])
+def test_restricted_name_in_coverage_hides_the_entry(tmp_path, item):
     root, db = _seed_family(tmp_path)
     con = connect_db(db)
     name = con.execute("SELECT full_name FROM persons WHERE id='I3'").fetchone()[0]
     con.close()
     writer.append_search_log(root, {"id": "named", "text": "Estate files", "coverage": [
-        dict(ITEM, collection="Estate file of " + name, pages="1-4")]}, db)
+        dict(ITEM, **item(name))]}, db)
     writer.append_search_log(root, {"id": "other", "text": "Estate files", "coverage": [ITEM]}, db)
     sync_db(root, db)
     con = connect_db(db)
     try:
+        assert restricted_ids(con, also=["I3"]).search_log == {"named"}
+    finally:
+        con.close()
+
+
+def test_restricted_name_with_quotes_in_coverage_hides_the_entry(tmp_path):
+    root, db = _seed_family(tmp_path)
+    name = 'Anna "Nan" Carver'
+    writer.append_search_log(root, {"id": "named", "text": "Estate files", "coverage": [
+        dict(ITEM, collection="Estate file of " + name)]}, db)
+    con = connect_db(db)
+    try:
+        con.execute("UPDATE persons SET full_name=? WHERE id='I3'", (name,))
         assert restricted_ids(con, also=["I3"]).search_log == {"named"}
     finally:
         con.close()
