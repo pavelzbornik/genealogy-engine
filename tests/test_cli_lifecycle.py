@@ -83,7 +83,7 @@ OTHER = {
         'it index search|match',
         'at index search|match',
         'open-data status|search',
-        'report volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog|branches|weak-links',
+        'report volume|place|line|missing|status|conflicts|missing-parents|uncertain|handoff|backlog|branches|weak-links|line-ends',
     ),
     "Workspace setup, bulk conversion and maintenance use their own file or Git workflows": (
         'sync',
