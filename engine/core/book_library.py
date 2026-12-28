@@ -35,6 +35,7 @@ from .db import connect_db
 from .export_book import export_book
 from .organizations import SENSITIVE_ORG_CATEGORIES, sensitive_organization_policy
 from .publication_privacy import SharedEditionBlocked, is_restricted, is_withheld, restricted_events
+from .year_text import RoughYear
 
 REGISTER_VERSION = 9
 GUARD_VERSION = 1
@@ -488,9 +489,14 @@ def _canonical(value):
     raise TypeError(type(value).__name__)
 
 
+def _as_written(fields):
+    """JSON would drop the certainty of a rough year."""
+    return {name: str(value) if isinstance(value, RoughYear) else value for name, value in fields}
+
+
 def _poster_key(inputs, maker, *choice):
     """Identifies a poster by everything it is drawn from, or None."""
-    return maker and sha256(json.dumps([maker, choice, asdict(inputs)], sort_keys=True,
+    return maker and sha256(json.dumps([maker, choice, asdict(inputs, dict_factory=_as_written)], sort_keys=True,
                                        default=_canonical).encode()).hexdigest()
 
 

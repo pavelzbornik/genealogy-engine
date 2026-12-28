@@ -61,6 +61,9 @@ class RoughYear(int):
         self.text = text
         return self
 
+    def __getnewargs__(self) -> tuple:
+        return int(self), self.text  # for copying and pickling
+
     def __str__(self) -> str:
         return self.text
 

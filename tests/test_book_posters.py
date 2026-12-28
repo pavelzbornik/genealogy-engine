@@ -154,6 +154,7 @@ def test_a_damaged_poster_is_drawn_again(site):
 @pytest.mark.parametrize("sql", [
     pytest.param("UPDATE persons SET full_name='Tomas Novacek', given_name='Tomas' WHERE id='I6'", id="name"),
     pytest.param("UPDATE person_computed SET birth_year=1799 WHERE person_id='I6'", id="year"),
+    pytest.param("UPDATE person_computed SET birth_precision='approx' WHERE person_id='I6'", id="certainty of the year"),
     pytest.param("INSERT INTO persons(id, full_name, source_file) VALUES ('I900', 'Adam Mill', 'p')", id="new person"),
     pytest.param("UPDATE persons SET privacy='private' WHERE id='I32'", id="private"),
     pytest.param("UPDATE person_computed SET is_living=1 WHERE person_id='I32'", id="living"),
