@@ -4,7 +4,7 @@
 
 Genealogy Engine is a command-line toolkit for family historians working on their own or with AI agents. It shows which branches depend on an uncertain parent, flags conflicting dates and remembers which register pages you've checked. Keep the research in a local Git repository and use it to make a family website, a book or a wall chart.
 
-[Try the sample tree](#try-the-sample-tree) · [Make a book](#make-a-book) · [Archive guides](#archive-research-skills) · [Browse the charts](docs/couple-chart.md#catalogue)
+[Try the sample tree](#try-the-sample-tree) · [Dashboard preview](#private-research-dashboard-preview) · [Make a book](#make-a-book) · [Archive guides](#archive-research-skills) · [Browse the charts](docs/couple-chart.md#catalogue)
 
 <p align="center">
   <a href="docs/superpowers/specs/2026-12-25-couple-canopy/built.png">
@@ -42,6 +42,20 @@ Doubtful links, most dependent ancestors first (6)
 
 Here `mh` means the link comes from an unverified tree. Start with Ned's birth record. It could confirm both parents at once. If it names a different father, check whether Tom and his parents belong on this branch.
 
+## Private research dashboard preview
+
+What can an agent investigate next? Which questions need your help, and which are waiting on an archive reply?
+
+This preview uses a development build with 10,000 fictional people. Only 511 are direct ancestors. The dashboard starts with everyone, including witnesses and families you haven't connected to your tree.
+
+![Research overview comparing direct ancestors, other connected people and people outside the main tree. Of 244 open questions, one is ready for an agent, one needs the researcher and 242 still need assessment.](docs/research-overview.png)
+
+In this example, 49.9% of direct ancestors have both parents recorded. Select that percentage to find the rest, or open a flag count to inspect conflicting evidence. You can also compare surnames and individual branches.
+
+Open a question to review earlier searches and queue a specific instruction for the next session. Adding a task never starts an agent or sends a letter.
+
+The FamilySearch view shows linked and duplicate IDs, saved snapshots and the last recorded sync for the project. It uses local evidence, so it can't tell you whether a record has changed online since then.
+
 ## Make a book
 
 You can skip the workspace and make a private proof directly from a GEDCOM 5.5.1 file. From the checkout, run this with [uv](https://docs.astral.sh/uv/getting-started/installation/) and [WeasyPrint's system libraries](https://doc.courtbouillon.org/weasyprint/stable/first_steps.html#installation).
@@ -77,6 +91,22 @@ Already have a tree? [Import a GEDCOM, folder or ZIP](docs/workspaces.md#importi
 | Is this the same couple? | [Compare couples with the same names](docs/research-tracking.md#cases-for-couples-with-the-same-names) and keep competing explanations on file. |
 | Who was actually at the wedding? | [Record each person's role](docs/cli-records-and-events.md#events-and-participants). A witness appears on the family map. A late father named in the marriage entry stays off it for that event. |
 | What can I share with relatives? | Review [website privacy](docs/workspaces.md#hiding-living-people-on-the-website), [book editions](docs/book-export.md#proof-and-shared-renditions) and [GEDCOM exports](docs/workspaces.md#exporting-a-tree-to-gedcom). |
+
+<details>
+<summary>Guides and command references</summary>
+
+| Guide | What it covers |
+| --- | --- |
+| [Publishing a family book](docs/publishing.md) | Proofs, privacy, chapters and pictures |
+| [Charts](docs/couple-chart.md) | Posters, A4 pages and book spreads |
+| [Records, events, and canonical data CLI](docs/cli-records-and-events.md) | Editing records, events, participants, relationships, registries, and exceptions; age backfill; cross-record consistency; batch rehearsal; vital-date projection |
+| [Research tracking, logs, and cases](docs/research-tracking.md) | Session handoffs, weak parent links, line ends, outbound requests, research items and sources, visitor privacy testing, search log corrections, and homonymous-couple cases |
+| [Surname origins and distribution](docs/surnames.md) | Lineage surname commands, French INSEE coverage, offline Italian lookup, and Czech lookup via Kotík (1897) |
+| [Workspaces, merge drivers, and regional CLI](docs/workspaces.md) | Git collaboration, the family website, GEDCOM and privacy settings |
+| [Central European archives](docs/central-europe-archives.md) | Offline catalogues, residence records and military searches |
+| [Archive tools and access](docs/archive-access.md) | Regional commands, browser access, consent and sign-in |
+
+</details>
 
 ## Archive research skills
 
