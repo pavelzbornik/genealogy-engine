@@ -51,4 +51,5 @@ python -I -X utf8 -m engine mark preview photo <id> -o work/faces.html
 - Someone living from the tree appears only as a number and "Living person", without name or note. Their face stays visible while `show_on_web` is `true`. When it is not, the photo has no page.
 - Give `--deceased` only when you know that the person has died. Without it the website withholds the name.
 - A face that is unknown, or named without `--deceased`, does not hide the photo, even if that person is living. When someone on it may be living and is not in the tree, ask the user before the photo is published.
-- The website shows captions as they are, and notes on unknown faces and on people who have died. Keep living people's names out of all of them, and act on the warnings of `mark add` and `audit`.
+- The website shows captions as they are, and notes on unknown faces and on people who have died. In all of them, never write anything that identifies a living person or tells something about them, with or without a name. That includes a birth date, an address, a school or job, and a reference such as "number 2" or "the girl on the left".
+- `mark add` and `audit` warn only when a caption contains the name of a marked living person. No warning does not mean that the text is safe, so read every caption and note yourself.
