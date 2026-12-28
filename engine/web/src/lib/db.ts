@@ -16,7 +16,7 @@ import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
 import { pedigreeSteps, publicStep, weakestStep, type LineEnd, type Step } from './pedigreeSteps.ts';
 import { marksOfRecord } from './scanMarks.ts';
-import { personSearches } from './personSearches.ts';
+import { likelyYears, personSearches } from './personSearches.ts';
 import { foldSearchLetters } from './searchLetters.js';
 import {
   eventTimelineYear,
@@ -1739,13 +1739,14 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       })
       : [];
 
-    const yearsOf = (from: number | null, to = from) => (from != null && to != null ? { from, to } : null);
-    const weddings = allEvents.filter((e) => e.kind === 'marriage' && e.status === 'accepted' && e.year != null && ['groom', 'bride', 'principal'].includes(e.role)).map((e) => Number(e.year));
-    const likelyBirth = isUsefulBirthWindow(num(pRow.est_birth_min), num(pRow.est_birth_max)) ? yearsOf(num(pRow.est_birth_min), num(pRow.est_birth_max)) : null;
+    const window = isUsefulBirthWindow(num(pRow.est_birth_min), num(pRow.est_birth_max)) ? { from: Number(pRow.est_birth_min), to: Number(pRow.est_birth_max) } : null;
+    const recorded = (kind: 'birth' | 'death') => ({ year: num(pRow[`${kind}_year`]), end: num(pRow[`${kind}_year_end`]), precision: String(pRow[`${kind}_precision`] || '') });
+    const weddings = allEvents.filter((e) => e.kind === 'marriage' && e.status === 'accepted' && ['groom', 'bride', 'principal'].includes(e.role))
+      .map((e) => likelyYears({ year: e.year, end: e.year_end, precision: e.precision })).filter((y) => y != null);
     const searches = personSearches(db, pid, {
-      birth: yearsOf(num(pRow.birth_year)) ?? likelyBirth,
-      marriage: weddings.length ? yearsOf(Math.min(...weddings), Math.max(...weddings)) : null,
-      death: yearsOf(num(pRow.death_year)),
+      birth: likelyYears(recorded('birth'), window),
+      marriage: weddings.length ? { from: Math.min(...weddings.map((y) => y.from)), to: Math.max(...weddings.map((y) => y.to)) } : null,
+      death: likelyYears(recorded('death')),
     }, PUBLIC_LOG_KINDS);
 
     // Migration copies a card to each relative's side_text without its linked IDs.

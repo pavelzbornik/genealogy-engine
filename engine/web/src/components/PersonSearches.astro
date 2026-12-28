@@ -59,7 +59,7 @@ const alone = searches.groups.length === 1 && searches.groups[0].kind === 'other
     </>
   ))}
   {drawn.size > 0 && <p class="key" aria-hidden="true">{keys.filter(([k]) => drawn.has(k)).map(([k, label]) => <span><u class={k}></u>{label}</span>)}</p>}
-  {searches.total > 0 && <p class="small"><a href={`${getRoutes(cfg.locale).log}#osoba=${encodeURIComponent(fullName)}`}>{fill(searches.total === 1 ? w.one : w.all, { n: searches.total, name })}</a></p>}
+  {searches.total > 0 && <p class="small"><a href={`${getRoutes(cfg.locale).log}#${new URLSearchParams({ osoba: fullName, zapisy: searches.ids.join(',') })}`}>{fill(searches.total === 1 ? w.one : w.all, { n: searches.total, name })}</a></p>}
 </section>
 
 <style>

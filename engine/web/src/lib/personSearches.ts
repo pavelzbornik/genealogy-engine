@@ -23,9 +23,9 @@ export interface SearchLine {
   asked: string;
 }
 export interface SearchGroup { kind: SearchGroupKind; lines: SearchLine[]; axis: { from: number; to: number; ticks: number[] } | null; band: { from: number; to: number } | null }
-export interface PersonSearches { groups: SearchGroup[]; total: number }
+export interface PersonSearches { groups: SearchGroup[]; total: number; /** The entries that count, for the link to the log. */ ids: string[] }
 
-export interface LogEntry { outcome: string; coverage: Array<Record<string, unknown>> }
+export interface LogEntry { id?: string; outcome: string; coverage: Array<Record<string, unknown>>; /** Restricted events of the others it names. */ hidden?: string[] }
 export interface Years { from: number; to: number }
 interface Facts { birth: Years | null; marriage: Years | null; death: Years | null; /** Kinds the site may not speak of. */ hidden: string[] }
 
@@ -36,6 +36,14 @@ export function yearSpans(years: unknown): Years[] {
   const ranges = [...text(years).matchAll(/\b(\d{4})\s*[-–—.]+\s*(\d{4})\b/g)].map((m) => [Number(m[1]), Number(m[2])]);
   const found = ranges.length ? ranges : [...text(years).matchAll(/\b(\d{4})\b/g)].map((m) => [Number(m[1]), Number(m[1])]);
   return found.map(([a, b]) => ({ from: Math.min(a, b), to: Math.max(a, b) }));
+}
+
+/** The years a recorded date allows, or else the window worked out from the tree. "Before" and "after" have no other end. */
+export function likelyYears(date: { year: number | null; end?: number | null; precision?: string }, window: Years | null = null): Years | null {
+  const { year, end, precision } = date;
+  if (year == null || precision === 'before' || precision === 'after') return window;
+  if (precision === 'range') return end != null && end >= year ? { from: year, to: end } : window;
+  return precision === 'approx' ? { from: year - 2, to: year + 2 } : { from: year, to: year };
 }
 
 function readingOf(item: Record<string, unknown>, outcome: string): Reading {
@@ -64,27 +72,34 @@ function axisOf(lines: SearchLine[], band: Years | null): SearchGroup['axis'] {
   return { from, to, ticks };
 }
 
+/** The groups that could tell about restricted events. Without a clear purpose nobody knows what a search was about. */
+function hiddenGroups(kinds: string[]): Set<SearchGroupKind> {
+  const of: Record<string, SearchGroupKind[]> = { birth: ['birth', 'parents'], baptism: ['birth', 'parents'], marriage: ['marriage'], banns: ['marriage'], divorce: ['marriage'], death: ['death'], burial: ['death'], succession: ['death'] };
+  return new Set(kinds.flatMap((k): SearchGroupKind[] => ['other', ...(Object.hasOwn(of, k) ? of[k] : [])]));
+}
+
 export function groupSearches(entries: LogEntry[], requests: Array<{ source: string; asked: string }>, facts: Facts): PersonSearches | null {
-  const hidden = new Set(facts.hidden.flatMap((k) => (k === 'birth' || k === 'baptism' ? ['birth', 'parents'] : k === 'marriage' || k === 'banns' ? ['marriage'] : k === 'death' || k === 'burial' ? ['death'] : [])));
-  // Without a purpose nobody can tell whether a search was about what is hidden.
-  if (hidden.size) hidden.add('other');
   const lines = new Map<string, { kind: SearchGroupKind; line: SearchLine }>();
   let total = 0;
+  const ids: string[] = [];
   for (const entry of entries) {
+    const hidden = hiddenGroups([...facts.hidden, ...(entry.hidden ?? [])]);
     const purposes = entry.coverage.map((item) => {
       const given = Array.isArray(item.purpose) ? SEARCH_GROUPS.filter((g) => (item.purpose as unknown[]).includes(g)) : [];
       return given.length ? given : (['other'] as SearchGroupKind[]);
     });
-    if (hidden.size && !purposes.flat().some((g) => !hidden.has(g))) continue;
+    // A source searched for something hidden too stays out whole: its years and its name are about both.
+    const open = purposes.map((groups) => !groups.some((g) => hidden.has(g)));
+    if (hidden.size && !open.includes(true)) continue;
     total += 1;
+    if (entry.id) ids.push(entry.id);
     entry.coverage.forEach((item, i) => {
       const named = text(item.collection) || text(item.ref);
       const source = named || text(item.repository);
-      if (!source) return;
+      if (!source || !open[i]) return;
       const reading = readingOf(item, entry.outcome);
       const result = resultOf(item, reading, entry);
       for (const kind of purposes[i]) {
-        if (hidden.has(kind)) continue;
         const key = JSON.stringify([kind, source, text(item.repository), item.checked]);
         const known = lines.get(key);
         const line = known?.line ?? { source, place: named ? text(item.repository) : '', spans: [], yearsText: [], readings: [], gaps: false, result, asked: '' };
@@ -98,7 +113,7 @@ export function groupSearches(entries: LogEntry[], requests: Array<{ source: str
       }
     });
   }
-  if (!hidden.has('other')) requests.forEach((r, i) => lines.set(`request ${i}`, { kind: 'other', line: { source: r.source, place: '', spans: [], yearsText: [], readings: [], gaps: false, result: 'waiting', asked: r.asked } }));
+  if (!facts.hidden.length) requests.forEach((r, i) => lines.set(`request ${i}`, { kind: 'other', line: { source: r.source, place: '', spans: [], yearsText: [], readings: [], gaps: false, result: 'waiting', asked: r.asked } }));
   const groups = SEARCH_GROUPS.flatMap((kind): SearchGroup[] => {
     const own = [...lines.values()].filter((l) => l.kind === kind).map((l) => l.line);
     if (!own.length) return [];
@@ -108,11 +123,17 @@ export function groupSearches(entries: LogEntry[], requests: Array<{ source: str
     const axis = axisOf(own, band);
     return [{ kind, lines: own, axis, band: axis && band }];
   });
-  return groups.length ? { groups, total } : null;
+  return groups.length ? { groups, total, ids } : null;
 }
 
 const parse = (json: unknown): any => { try { return JSON.parse(String(json ?? '')); } catch { return null; } };
 const has = (db: DatabaseSync, table: string, column: string) => db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column) !== undefined;
+
+const plain = (value: unknown): string => String(value ?? '').normalize('NFC').toLocaleLowerCase().replace(/\s+/g, ' ');
+
+/** A source can be named after someone living whom the log doesn't link. */
+const livingNames = (db: DatabaseSync): string[] => db.prepare(`SELECT p.full_name FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
+  WHERE coalesce(pc.is_living, 1) <> 0`).all().map((r) => plain(r.full_name).trim()).filter((n) => n.includes(' '));
 
 /** Only searches that name the person by ID as the one searched for. One that also names someone living, or whom the site
  *  doesn't know, stays out. No text of the log leaves this function: it can name people. */
@@ -122,11 +143,17 @@ export function personSearches(db: DatabaseSync, personId: string, bands: Omit<F
   const kinds = person && restrictedKinds(person.extra_json || '{}');
   if (!person || person.is_living !== 0 || !kinds) return null;
   const living = (link: string) => `EXISTS (SELECT 1 FROM ${link} AND NOT EXISTS (SELECT 1 FROM persons q JOIN person_computed qc ON qc.person_id = q.id WHERE q.id = o.person_id AND qc.is_living = 0))`;
-  const entries = db.prepare(`SELECT outcome, coverage_json FROM search_log l WHERE ${publicKinds}
+  const others = db.prepare('SELECT DISTINCT p.extra_json FROM search_log_persons s JOIN persons p ON p.id = s.person_id WHERE s.log_id = ? AND s.person_id <> ?');
+  const rows = db.prepare(`SELECT id, outcome, coverage_json FROM search_log l WHERE ${publicKinds}
     AND EXISTS (SELECT 1 FROM search_log_persons s WHERE s.log_id = l.id AND s.person_id = ? AND s.role = 'searched' AND s.how = 'id')
-    AND NOT ${living('search_log_persons o WHERE o.log_id = l.id')} ORDER BY log_date, id`).all(personId).map((row) => {
+    AND NOT ${living('search_log_persons o WHERE o.log_id = l.id')} ORDER BY log_date, id`).all(personId);
+  const names = rows.length ? livingNames(db) : [];
+  const entries = rows.flatMap((row): LogEntry[] => {
+    if (names.length && names.some((name) => plain(row.coverage_json).includes(name))) return [];
     const coverage = parse(row.coverage_json);
-    return { outcome: String(row.outcome || ''), coverage: Array.isArray(coverage) ? coverage.filter((c) => c && typeof c === 'object') : [] };
+    const kindsOf = others.all(String(row.id), personId).map((o) => restrictedKinds(o.extra_json || '{}'));
+    if (kindsOf.includes(null)) return [];
+    return [{ id: String(row.id), outcome: String(row.outcome || ''), coverage: Array.isArray(coverage) ? coverage.filter((c) => c && typeof c === 'object') : [], hidden: kindsOf.flatMap((k) => k ?? []) }];
   });
   return groupSearches(entries, openRequests(db, personId, living), { ...bands, hidden: kinds });
 }

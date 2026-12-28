@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { getPersonProfile } from '../src/lib/db.ts';
-import { groupSearches, yearSpans } from '../src/lib/personSearches.ts';
+import { groupSearches, likelyYears, yearSpans } from '../src/lib/personSearches.ts';
 
 const facts = { birth: { from: 1867, to: 1870 }, marriage: null, death: { from: 1929, to: 1929 }, hidden: [] };
 const item = (collection, years, checked, more = {}) => ({ repository: 'Marsh Record Office', collection, years, checked, purpose: ['birth'], ...more });
@@ -16,6 +16,16 @@ test('years: ranges, else single years, else nothing', () => {
   assert.deepEqual(yearSpans('1861–1879, 1885-1880'), [{ from: 1861, to: 1879 }, { from: 1880, to: 1885 }]);
   assert.deepEqual(yearSpans('about 1868'), [{ from: 1868, to: 1868 }]);
   assert.deepEqual([yearSpans('mid 19th century'), yearSpans(undefined)], [[], []]);
+});
+
+test('a band says no more than the recorded date does', () => {
+  const window = { from: 1860, to: 1866 };
+  assert.deepEqual(likelyYears({ year: 1867, precision: 'exact' }, window), { from: 1867, to: 1867 });
+  assert.deepEqual(likelyYears({ year: 1867, end: 1870, precision: 'range' }), { from: 1867, to: 1870 });
+  assert.deepEqual(likelyYears({ year: 1867, end: null, precision: 'range' }, window), window);
+  for (const precision of ['before', 'after']) assert.deepEqual([likelyYears({ year: 1867, precision }, window), likelyYears({ year: 1867, precision })], [window, null], precision);
+  assert.deepEqual([likelyYears({ year: 1867, precision: 'approx' }, window), likelyYears({ year: 1867, precision: 'approx' })], [{ from: 1865, to: 1869 }, { from: 1865, to: 1869 }]);
+  assert.deepEqual([likelyYears({ year: null }, window), likelyYears({ year: null })], [window, null]);
 });
 
 test('each way of reading has its own bar and its own words', () => {
@@ -90,6 +100,24 @@ test('a hidden birth takes its groups, its band and the searches without a purpo
   assert.deepEqual([found.total, found.groups.map((g) => g.kind), found.groups[0].lines.map((l) => l.source)], [1, ['death'], ['D']]);
 });
 
+test('a source searched for something hidden as well stays out whole, and any restriction takes the unclear searches', () => {
+  const both = entry('not_found', item('A', '1868-1929', 'register', { purpose: ['birth', 'death'] }));
+  assert.equal(groupSearches([both], [], { ...facts, birth: null, hidden: ['birth'] }), null);
+  const mixed = { outcome: 'not_found', coverage: [...both.coverage, item('B', '1929', 'register', { purpose: ['death'] })] };
+  const found = groupSearches([both, mixed], [], { ...facts, hidden: ['birth'] });
+  assert.deepEqual([found.total, found.groups.map((g) => [g.kind, g.lines.map((l) => l.source)])], [1, [['death', ['B']]]]);
+  for (const kind of ['residence', 'something new']) {
+    assert.equal(groupSearches([entry('not_found', item('A', '1890', 'register', { purpose: undefined })), entry('not_found')], [{ source: 'E', asked: '' }], { ...facts, hidden: [kind] }), null, kind);
+  }
+  assert.equal(groupSearches([entry('not_found', item('A', '1895', 'register', { purpose: ['marriage'] }))], [], { ...facts, hidden: ['divorce'] }), null);
+});
+
+test('what is hidden about someone else in the search counts for that search', () => {
+  const search = (hidden) => ({ ...entry('not_found', item('A', '1899', 'register')), hidden });
+  assert.equal(groupSearches([search(['birth'])], [], facts), null);
+  assert.equal(groupSearches([search(['birth']), search([])], [], facts).total, 1);
+});
+
 const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
 
 function site(t, { show = false, sql = '' } = {}) {
@@ -116,6 +144,7 @@ function site(t, { show = false, sql = '' } = {}) {
   log('l3', [['jo', 'mentioned', 'id']], one('Only mentioned'));
   log('l4', [['jo', 'searched', 'id'], ['al', 'mentioned', 'id']], one('With someone living'));
   log('l5', [['jo', 'searched', 'id'], ['un', 'mentioned', 'name']], one('With someone unknown'));
+  log('l8', [['jo', 'searched', 'id']], one('Papers of Petra Moss'));
   log('l6', [['jo', 'searched', 'id']], one('A merge'), { kind: 'merge' });
   log('l7', [['al', 'searched', 'id']], one('About someone living'));
   db.prepare('INSERT INTO _meta VALUES (?,?)').run('project_json', JSON.stringify({ locale: 'en', name: 'T', root_person_id: 'jo', living_policy: { show_on_web: show } }));
@@ -128,7 +157,7 @@ for (const show of [false, true]) {
   test(`a profile shows only searches for this person, without texts of the log or a living person (show_on_web ${show})`, (t) => {
     const file = site(t, { show });
     const { searches } = getPersonProfile('josiah', file);
-    assert.equal(searches.total, 1);
+    assert.deepEqual([searches.total, searches.ids], [1, ['l1']], 'the link leads to the searches it counts');
     assert.deepEqual(searches.groups.map((g) => [g.kind, g.lines.map((l) => l.source)]), [['birth', ['Dunholt baptisms']], ['other', ['Chapel archive']]]);
     assert.deepEqual(searches.groups[0].band, { from: 1868, to: 1868 });
     assert.equal(searches.groups[1].lines[0].asked, '2026-11-15');
@@ -137,6 +166,18 @@ for (const show of [false, true]) {
     assert.equal(getPersonProfile('otto', file)?.searches ?? null, null);
   });
 }
+
+test('the profile hands on how exact the recorded dates are', (t) => {
+  const band = (sql) => getPersonProfile('josiah', site(t, { sql })).searches.groups[0].band;
+  assert.deepEqual(band("UPDATE person_computed SET birth_year = 1867, birth_year_end = 1870, birth_precision = 'range' WHERE person_id = 'jo'"), { from: 1867, to: 1870 });
+  assert.equal(band("UPDATE person_computed SET birth_year = 1867, birth_precision = 'before' WHERE person_id = 'jo'"), null);
+  assert.deepEqual(band("UPDATE person_computed SET birth_precision = 'before', est_birth_min = 1860, est_birth_max = 1866 WHERE person_id = 'jo'"), { from: 1860, to: 1866 });
+});
+
+test('a restricted birth of someone else in the search', (t) => {
+  const file = site(t, { sql: `UPDATE persons SET extra_json = '{"restricted_events":["birth"]}' WHERE id = 'wa'` });
+  assert.deepEqual(getPersonProfile('josiah', file).searches.groups.map((g) => g.kind), ['other'], 'only the request is left');
+});
 
 test('a restricted birth, a restricted person and a search that names one', (t) => {
   const birth = getPersonProfile('josiah', site(t, { sql: `UPDATE persons SET extra_json = '{"restricted_events":["baptism"]}' WHERE id = 'jo'` }));
