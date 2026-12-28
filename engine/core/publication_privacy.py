@@ -148,6 +148,8 @@ class WithheldNames:
 
     - given name and surname or maiden name in either order, also with one more word between them ("Pavel Karel Novák";
       with the surname first only after a comma, "Novák, Ing. Pavel", or "Karel Novák and Pavel Dvořák" would count),
+    - for a given name of several parts, all parts or their initials ("Jean-Claude Moss", "Jean Claude Moss", "J.-C. Moss").
+      The first part alone counts only while no published name has it with the same surname,
     - the full name and each recorded name variant,
     - the first given name within 40 characters of the birth year, unless it is part of a name in `published_names` and
       the number is said to be something else ("Josef Moss, scan 1938").
@@ -165,8 +167,10 @@ class WithheldNames:
         self._mentions: Dict[str, Counter] = {}
         self._others: Dict[str, Set[Tuple[Tuple[Forms, ...], int]]] = {}  # published names by given name, and its place
         published: Set[str] = set()
+        self._ends: Set[Tuple[str, Tuple[str, ...]]] = set()  # first word of each published name, with every ending
         for words in {_name_words(name) for name in published_names}:
             published.update(words)
+            self._ends.update((words[0], words[n:]) for n in range(1, len(words)))
             if len(words) > 1:
                 forms = tuple(_name_forms(w, czech) for w in words)
                 for form in forms[0]:
@@ -184,10 +188,17 @@ class WithheldNames:
         for first in given + single:
             for last in family + single:
                 if first != last:
-                    for g in {first, first[:1]}:
+                    # "Jean Moss" is no evidence for Jean-Claude Moss when a published Jean Moss exists.
+                    short = {first[:1]} if len(first) == 1 or (first[0], last) not in self._ends else set()
+                    for g in {first} | short:
                         whole += [g + last, last + g]
-                    self._index(first[:1] + last, pid, gap=1)
-                    self._index(last + first[:1], pid, gap=-len(last))
+                        self._index(g + last, pid, gap=len(g))
+                        self._index(last + g, pid, gap=-len(last))
+                    if len(first) > 1:
+                        letters = tuple(w[0] for w in first)
+                        for g in (letters, first[:1] + letters[1:], ("".join(letters),)):
+                            self._index(g + last, pid)
+                            self._index(last + g, pid)
         for words in set(whole):
             if len(words) > 1:
                 self._index(words, pid)

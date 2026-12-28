@@ -77,11 +77,12 @@ The answer starts with counts and shows the ten people with the most findings:
   "summary": {"findings": 41, "texts": 12, "withheld_people": 3, "only_given_name_and_birth_year": 2,
               "older_than_the_person": 310, "reviewed": 0},
   "fields": {"person notes": 33, "record summary": 8},
+  "kept": {"the record has no clear latest date": 5, "the entry does not have the name as often": 3},
   "people": [{"id": "I9", "findings": 30, "texts": 4, "same_name_as": ["I2"], "for_example": "person I4, notes"}]
 }
 ```
 
-`for_example` names an entry to edit, and `people` the withheld person. Up to 20 findings are also listed one by one under `problems`. Remove or reword the texts and export again.
+`kept` says why the date of a record did not settle its findings, so a missing date or birth year can be worth adding. `for_example` names an entry to edit, and `people` the withheld person. Up to 20 findings are also listed one by one under `problems`. Remove or reword the texts and export again.
 
 #### Reviewing the findings
 
@@ -106,6 +107,7 @@ They go to `data/gedcom-review.json` as codes without names or texts. A code cov
 The check ignores case, accents and punctuation. It finds:
 
 - the given name with the surname or maiden name, in either order, also with one word between them. With the surname first that needs a comma, as in "Novák, Ing. Pavel";
+- a given name of several parts, such as Jean-Claude or Jean Claude, with all its parts or their initials: "Jean Claude Moss", "J.-C. Moss", "Jean-C. Moss";
 - the full name and the recorded `name_variants`;
 - the first given name within 40 characters of the birth year. It skips a given name inside the full name of a published person when the number is said to be something else, as in "scan 1938" or "a tree of the year 1938", and no word or sign nearby speaks of a birth;
 - in a workspace with the `cs` locale, common Czech case endings, such as "Pavla Nováka".
@@ -114,11 +116,13 @@ A register entry from before a person's earliest possible birth cannot mean them
 
 - The record is an official entry such as a baptism, a marriage or a census. It is not a photo, a letter, an interview, an index or a source cited from an import, and its volume is not a family document or tree.
 - Its date gives a latest year. "After 1850" does not, nor does a text with words the engine does not know, or a year without the original date text.
-- The person's own birth events and the estimate from their family give an earliest year, and no event or record names them before it.
+- The person has an earliest birth year, and no event or record names them before it. Without a recorded birth the engine's estimate counts, less one year. It rests only on hard limits: a highest age of 115, and the ages at which the recorded parents and children can have been parents or born.
 - The text has no year from that birth on. A marginal note can be a century younger than the entry.
-- For a title or summary, which are written today, the entry itself has the name. Either the transcription contains it as often, or as many linked published people have it.
+- A title or summary is written today, so the entry itself must have the name. Either the transcription contains it as often, or as many linked published people have it. A title also passes when it has only words for an act and a family relation, names, places and numbers, as in "Baptism of Ann Moss, daughter of Jan Moss". One other word, as in "copied by Ann Moss", keeps the finding.
 
 The date of an event or a person does not count for notes and event details, because those are written later. A marginal note without a year, or a title that repeats the name of an old namesake but means the living person, gets through.
+
+For "Jean-Claude Moss" the check does not report "Jean Moss" when a published person has that first name and surname, unless the birth year stands nearby. If people call him Jean Moss, record that in `name_variants`. A middle name on its own ("Claude Moss") needs a variant too.
 
 It cannot find a given name on its own, a nickname that is not in `name_variants`, a description such as "his eldest grandson", a misspelling, or a name inside a picture. It does not check a published person's own name outside parentheses. Read the notes yourself before you give a file away.
 

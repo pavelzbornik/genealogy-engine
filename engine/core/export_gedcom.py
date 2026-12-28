@@ -198,24 +198,29 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     # The names of withheld people, looked for in every text below. The full profile has nothing to look for.
     withheld: Optional[WithheldNames] = None
+    czech = (proj.get("locale") or "cs").lower().startswith("cs")
     namesakes: Dict[str, List[str]] = defaultdict(list)
     if privacy != 'full':
         for p in persons:
             if not hidden(p['id']):
                 namesakes[' '.join((p.get('full_name') or '').split()).casefold()].append(p['id'])
-        withheld = _withheld_names(con, all_hidden_pids, list(namesakes),
-                                   czech=(proj.get("locale") or "cs").lower().startswith("cs"))
+        withheld = _withheld_names(con, all_hidden_pids, list(namesakes), czech=czech)
     findings: Set[Tuple[str, str, str]] = set()  # (entry and field, its text, id of the withheld person)
     older: Set[Tuple[str, str, str]] = set()     # the same, for texts from before the person's birth
+    kept: Dict[Tuple[str, str, str], str] = {}   # why the date of a record did not settle a finding
 
     def text_lines(level: int, tag: str, value: str, *sources: Tuple[Any, ...]) -> List[str]:
         """The lines of a text from the workspace. `sources` are the entries it comes from, each with its part and, for
-        a part with a date of its own, a function that tells whether it is older than a person."""
+        a part with a date of its own, a function that tells why it can still mean a person, or None."""
         named = withheld.matches(value) if withheld else {}
         if named:
             for where, part, *dated in sources:
                 for pid in withheld.find(part):
-                    (older if dated and dated[0](part, pid) else findings).add((where, str(part), pid))
+                    finding = (where, str(part), pid)
+                    doubt = dated[0](part, pid) if dated else ""
+                    (older if doubt is None else findings).add(finding)
+                    if doubt:
+                        kept[finding] = doubt
             # Two parts can name someone only together, or say more than each did: a name and, beside it, the year.
             # Each part takes its own piece of the text, so a part held by two fields but written once counts once.
             rest, used, alone = value, [], Counter()
@@ -369,12 +374,12 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
         """)
     }
-    entry_dates = EntryDates(con, records, withheld, all_hidden_pids) if withheld else None
+    entry_dates = EntryDates(con, records, withheld, all_hidden_pids, czech) if withheld else None
 
-    def by_date(rid: str, translation: bool = False) -> Tuple[Callable[[Any, str], bool], ...]:
+    def by_date(rid: str, field: str) -> Tuple[Callable[[Any, str], Optional[str]], ...]:
         if entry_dates is None:
             return ()
-        check = entry_dates.translation if translation else entry_dates.description
+        check = getattr(entry_dates, field)
         return (lambda text, pid: check(rid, text, pid),)
 
     # Ids of records and documents become xrefs and file names. One that holds a withheld name gets a neutral one.
@@ -802,7 +807,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         if rec.get('date_iso') or rec.get('date_text'):
             title += ' ' + (rec.get('date_text') or rec['date_iso'])
         party = _party_sources(rec_id, ep_rec) if show_ep_rec else ()
-        lines.extend(text_lines(1, "TITL", title, (f'record {rec_id}, title', rec.get('title'), *by_date(rec_id)),
+        lines.extend(text_lines(1, "TITL", title, (f'record {rec_id}, title', rec.get('title'), *by_date(rec_id, 'title')),
                                 (f'record {rec_id}, date text', rec['date_text']) if rec.get('date_text')
                                 else (f'record {rec_id}, date', rec.get('date_iso')), *party))
         publ = ', '.join(x for x in (rec.get('archive'), rec.get('vol_title'), rec.get('scan')) if x)
@@ -816,7 +821,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         if text_val:
             source = 'translation' if rec.get('translation_text') else 'summary'
             lines.extend(text_lines(1, 'TEXT', text_val, (f'record {rec_id}, {source}', rec.get('translation_text')
-                                                          or rec.get('summary'), *by_date(rec_id, source == 'translation')),
+                                                          or rec.get('summary'), *by_date(rec_id, source)),
                                     *party))
         if rec.get("url"):
             lines.extend(text_lines(1, "NOTE", rec["url"], (f'record {rec_id}, url', rec['url'])))
@@ -825,7 +830,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         listed = proj.get("gedcom_reviewed_texts")
         names = dict(con.execute("SELECT id, full_name FROM persons"))
         left = Findings(findings, older, {*reviewed(), *(map(str, listed) if isinstance(listed, list) else ())}, names, namesakes,
-                        withheld)
+                        withheld, kept)
         if left:
             blocked = SharedEditionBlocked(left.problems())
             blocked.review = left.report()

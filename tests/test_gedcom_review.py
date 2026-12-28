@@ -112,8 +112,8 @@ def test_in_doubt_the_finding_stays(con, values):
     assert review and [p["id"] for p in review["people"]] == ["I1"]
 
 
-@pytest.mark.parametrize("field", ["title", "summary"])
-def test_a_title_or_summary_needs_the_name_in_the_record_itself(con, field):
+def test_a_summary_needs_the_name_in_the_record_itself(con):
+    field = "summary"
     con.execute("DELETE FROM person_records WHERE person_id='D1'")
     _record(con, **{field: "Baptism, copied by Pavel Novák"})
     assert _entries(_review(con)) == [f"record rec_bapt_jan, {field}"]
@@ -128,9 +128,9 @@ def test_a_title_or_summary_needs_the_name_in_the_record_itself(con, field):
 def test_a_mention_counts_once_however_many_forms_of_the_name_fit(con):
     con.execute("UPDATE persons SET given_name='Pavel Karel', full_name='Pavel Karel Novák' WHERE id='I1'")
     con.execute("DELETE FROM person_records WHERE person_id='D1'")
-    _record(con, orig_text="Pokřtěn Pavel Karel Novák.", title="Baptism of Pavel Karel Novák")
+    _record(con, orig_text="Pokřtěn Pavel Karel Novák.", title="Entry of Pavel Karel Novák")
     assert _review(con) is None
-    _record(con, title="Baptism of Pavel Novák, copied by Pavel Novák")
+    _record(con, title="Baptism of Pavel Karel Novák, copied by Pavel K. Novák")
     assert _review(con)
 
 
@@ -150,10 +150,9 @@ def test_a_private_family_volume_dates_nothing(con):
 
 
 @pytest.mark.parametrize("sql", [
-    "UPDATE events SET precision='before' WHERE id='ev_pavel_b'",
-    "UPDATE events SET precision='unknown' WHERE id='ev_pavel_b'",
     "UPDATE person_computed SET est_birth_min=NULL WHERE person_id='I1'",                        # impossible or no window
     "INSERT INTO events(id, kind, status, year, precision, source_file) VALUES ('ev_b2', 'birth', 'disputed', 1840, 'year', 't')",
+    "INSERT INTO events(id, kind, status, year, precision, source_file) VALUES ('ev_b2', 'birth', 'disputed', 1990, 'before', 't')",
     "INSERT INTO events(id, kind, status, year, precision, source_file) VALUES ('ev_b2', 'residence', 'accepted', 1845, 'year', 't')",
 ])
 def test_without_a_firm_earliest_birth_nobody_is_ruled_out(con, sql):
@@ -172,6 +171,46 @@ def test_a_person_without_a_birth_goes_by_the_estimate(con):
     assert _review(con) is None
     _record(con, date_text="3. 5. 1902", date_iso="1902-05-03")
     assert _review(con)
+
+
+def test_a_birth_event_without_a_year_leaves_the_estimate_alone(con):
+    con.execute("UPDATE events SET year=NULL, date_iso=NULL, precision='unknown' WHERE id='ev_pavel_b'")
+    con.execute("UPDATE person_computed SET birth_year=NULL, est_birth_min=1852 WHERE person_id='I1'")
+    _record(con, title="Baptism of Pavel Novák")
+    assert _review(con) is None
+    # An age counted in whole years can be one year out.
+    con.execute("UPDATE person_computed SET est_birth_min=1851 WHERE person_id='I1'")
+    assert _review(con)
+
+
+@pytest.mark.parametrize("title,clear", [
+    ("Baptism of Pavel Novák", True),
+    ("Křest Pavla Nováka, otec Jan Novák", True),
+    ("Baptême de Pavel Novák, fils de Jan Novák et de Anna Nová", True),
+    ("Marriage: Pavel Novák x Anna Nová, Horní Lhota 1850", True),
+    ("† Pavel Novák, 3. 5. 1850", True),
+    ("Baptism, copied by Pavel Novák", False),
+    ("Baptism, by Pavel Novák", False),
+    ("Baptism (Pavel Novák)", False),
+    ("Opsal Pavel Novák", False),
+    ("Křest, foto Pavel Novák", False),
+    ("Baptism of Jan Novák for Pavel Novák", False),
+    ("Baptism of Jan Novák, 2020 Pavel Novák", False),
+    ("Pavel Novák", False),
+])
+def test_a_title_of_act_words_and_names_alone_is_about_the_act(con, title, clear):
+    con.execute("DELETE FROM person_records WHERE person_id='D1'")
+    _record(con, title=title)
+    assert (_review(con) is None) == clear
+
+
+def test_the_report_says_why_a_dated_text_was_kept(con):
+    _record(con, title="Baptism, copied by Pavel Novák", summary="Pavel Novák, Pavel Novák", date_text="1850 onwards")
+    assert _review(con)["kept"] == {"the record has no clear latest date": 2}
+    _record(con, date_text="1850")
+    assert _review(con)["kept"] == {"the entry does not have the name as often": 1}
+    con.execute("UPDATE person_computed SET est_birth_min=NULL WHERE person_id='I1'")
+    assert _review(con)["kept"] == {"the person has no earliest birth": 2}
 
 
 def test_notes_and_events_are_not_dated_by_their_person(con):
@@ -260,6 +299,15 @@ def test_a_large_tree_gets_a_short_answer_and_keeps_every_real_mention(seeded, t
     planted = {entry for entry, _ in large_tree.PLANTED}
     assert {pid for entry, pid in left if entry.startswith("record") and entry not in planted} \
         <= {f"L{n}" for n in range(0, large_tree.LIVING, 12)}
+
+
+def test_one_ancestor_does_not_stand_for_everybody_with_a_compound_name(con):
+    large_tree.add_compound(con)
+    review = _review(con)
+    # Before, this branch had 40,080 findings: each of its 40 undated people in all of its 501 texts.
+    left = {(entry, person["id"]) for person in review["people"] for case in person["cases"] for entry in case["entries"]}
+    assert set(large_tree.PLANTED_COMPOUND) <= left
+    assert {entry for entry, _ in left} == {entry for entry, _ in large_tree.PLANTED_COMPOUND} and len(left) < 25
 
 
 def test_cli_answers_in_short_and_takes_the_review(tmp_path):

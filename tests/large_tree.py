@@ -78,3 +78,50 @@ def build(con) -> None:
             con.execute("DELETE FROM person_records WHERE record_id=? AND person_id IN "
                         "(SELECT id FROM persons WHERE full_name=?)", (key, names[pid]))
     con.commit()
+
+
+# The second pattern: a French branch. Forty living people without any date share a surname and the first part of their
+# compound given names with an ancestor whom hundreds of dated records name.
+SECOND = ["Claude", "Marc", "Paul", "Luc", "Pierre", "Louis", "Michel", "Yves", "René", "Noël"]
+COMPOUND = 40
+PLANTED_COMPOUND = {
+    ("person F1, notes", "C0"): ("persons", "notes", "F1", "La maison est à {}."),
+    ("record fr_3, title", "C1"): ("records", "title", "fr_3", "Baptême, photo de {}"),
+    ("record fr_4, summary", "C2"): ("records", "summary", "fr_4", "Baptême. Copie chez J.-P. Dupontel."),
+}
+
+
+def add_compound(con) -> None:
+    def person(pid, given, living, year, estimate):
+        con.execute("INSERT INTO persons(id, given_name, surname, full_name, sex, source_file) VALUES (?,?,'Dupontel',?,'M','t')",
+                    (pid, given, f"{given} Dupontel"))
+        con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, birth_year, est_birth_min) "
+                    "VALUES (?,1,?,?,?)", (pid, living, year, estimate))
+        # As an import leaves it: a birth event, with or without a year.
+        con.execute("INSERT INTO events(id, kind, year, precision, source_file) VALUES (?,'birth',?,?,'t')",
+                    (f"evb_{pid}", year, "year" if year else "unknown"))
+        con.execute("INSERT INTO event_participants(event_id, person_id, role, source_file) VALUES (?,?,'principal','t')",
+                    (f"evb_{pid}", pid))
+
+    names = {}
+    for n in range(COMPOUND):
+        given = ("Jean-" if n % 3 else "Jean ") + SECOND[n % 10]
+        names[f"C{n}"] = f"{given} Dupontel"
+        person(f"C{n}", given, 1, None, 1849 + n)
+    for n, given in enumerate(["Jean", "Anne", "Mathurin", "Perrine"]):
+        person(f"F{n}", given, 0, 1715 + n, 1715 + n)
+    con.execute("INSERT INTO volumes(id, title, extra_json, source_file) VALUES ('v_fr', 'BMS 1740-1840', '{\"kind\": \"parish\"}', 't')")
+    for n in range(500):
+        year = 1740 + n % 100
+        # Only half of them have the ancestor linked, and few are transcribed.
+        con.execute("INSERT INTO records(id, volume_id, scan, kind, date_iso, year, date_text, title, summary, orig_text, source_file) "
+                    "VALUES (?,'v_fr',?,'baptism',?,?,?,?,?,?,'t')",
+                    (f"fr_{n}", str(n), str(year), year, str(year), "Baptême de Perrine Dupontel, fille de Jean Dupontel",
+                     "Jean Dupontel, laboureur, présente sa fille Perrine." if n % 2 else "Le parrain est Jean Dupontel.",
+                     "" if n % 10 else "Jean Dupontel pere"))
+        con.execute("INSERT INTO person_records(person_id, record_id, via, confidence) VALUES (?,?,'test','doc')",
+                    ("F0" if n % 2 else "F3", f"fr_{n}"))
+    con.execute("UPDATE persons SET notes='Fille de Jean Dupontel et de Anne.' WHERE id IN ('F2', 'F3')")
+    for (_, pid), (table, column, key, text) in PLANTED_COMPOUND.items():
+        con.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (text.format(names[pid]), key))
+    con.commit()

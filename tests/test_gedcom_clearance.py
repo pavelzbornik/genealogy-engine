@@ -331,6 +331,56 @@ def test_a_given_name_inside_a_published_name_is_that_person(con, text, found):
         assert text in export_gedcom(con, privacy="web")
 
 
+def _compound(con, published="Jean Dupontel", **columns):
+    values = {"given_name": "Jean-Claude", "surname": "Dupontel", "full_name": "Jean-Claude Dupontel", **columns}
+    for column, value in values.items():
+        con.execute(f"UPDATE persons SET {column}=? WHERE id='I1'", (value,))
+    if published:
+        con.execute("INSERT INTO persons(id, given_name, surname, full_name, source_file) VALUES ('D3', ?, 'Dupontel', ?, 't')",
+                    (published.split()[0], published))
+        con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, death_year) VALUES ('D3', 1, 0, 1800)")
+
+
+@pytest.mark.parametrize("given", ["Jean-Claude", "Jean Claude"])
+@pytest.mark.parametrize("text,found", [
+    ("Jean-Claude Dupontel", True),
+    ("Jean Claude Dupontel", True),
+    ("JEAN-CLAUDE DUPONTEL", True),
+    ("Dupontel Jean-Claude", True),
+    ("Dupontel, Dr Jean-Claude", True),
+    ("Jean-Claude Henri Dupontel", True),
+    ("J.-C. Dupontel", True),
+    ("J. C. Dupontel", True),
+    ("J.C. Dupontel", True),
+    ("JC Dupontel", True),
+    ("Jean-C. Dupontel", True),
+    ("Dupontel J.-C.", True),
+    ("Jean Dupontel, né en 1987", True),       # the birth year makes the first part enough
+    ("Jean Dupontel", False),
+    ("Dupontel Jean", False),
+    ("Jean Marc Dupontel", False),
+    ("Jean Baptiste Dupontel", False),
+    ("J. Dupontel", False),
+])
+def test_a_compound_given_name_counts_in_full_or_by_its_initials(con, given, text, found):
+    _compound(con, given_name=given, full_name=f"{given} Dupontel")
+    con.execute("UPDATE persons SET notes=? WHERE id='I2'", (text,))
+    if found:
+        assert _problems(con)[0].startswith("person I2, notes: names I1 ")
+    else:
+        assert text in export_gedcom(con, privacy="web")
+
+
+def test_the_first_part_counts_when_no_published_person_explains_it(con):
+    _compound(con, published=None)
+    con.execute("UPDATE persons SET notes='Jean Dupontel has the farm' WHERE id='I2'")
+    assert _problems(con)
+    _compound(con, published="Jean Baptiste Dupontel")
+    assert "Jean Dupontel" in export_gedcom(con, privacy="web")
+    con.execute("UPDATE persons SET name_variants_json='[\"Jean Dupontel\"]' WHERE id='I1'")
+    assert _problems(con)
+
+
 def test_a_month_in_a_date_is_not_a_given_name(con):
     con.execute("UPDATE persons SET given_name='Jan', full_name='Jan Starý', surname='Starý' WHERE id='I1'")
     con.execute("UPDATE person_computed SET birth_year=1955 WHERE person_id='I1'")
