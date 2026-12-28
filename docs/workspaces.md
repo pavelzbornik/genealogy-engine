@@ -52,9 +52,39 @@ The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts wha
 
 `export gedcom` supports three privacy profiles: `web` (the default when `living_policy.gedcom_redact_living` is true), `private`, and `full`.
 
-- `web` masks every living person using the project locale (`Žijící osoba`, `Personne vivante`, or `Living person`), replaces their xref with an opaque sequential ID, omits their sex, dates, notes, FamilySearch ID, sources, and media, and leaves out records linked to any living person. Family links (`FAMC`, `FAMS`, `FAM`) stay so deceased relatives remain connected. The website GEDCOM download follows the same masking rules.
+- `web` masks every living person using the project locale (`Žijící osoba`, `Personne vivante`, or `Living person`), replaces their xref with an opaque sequential ID, omits their sex, dates, notes, FamilySearch ID, sources, and media, and leaves out records linked to any living person. Family links (`FAMC`, `FAMS`, `FAM`) stay so deceased relatives remain connected. The website GEDCOM download follows the same masking rules. It holds names, vital events, places and FamilySearch IDs, and no notes, records or files, so the check below does not run there.
 - `private` masks living people and anyone deceased within 30 years (`Chráněná osoba`, `Personne protégée`, or `Protected person`).
 - `full` (or `--no-redact`) turns off the living and recent-death rules for the owner's archive. All three profiles respect explicit restrictions on people and events.
+
+### Texts that name a withheld person
+
+Masking a person does not change what others wrote about them. `web` and `private` therefore check every text they write: person notes, the part of a name in parentheses, event details and roles, dates that could not be read, places, addresses, organisations, volumes, and the title, date text, scan, summary, translation and link of each record. When a text names someone the profile withholds, the command writes no file, lists the entries and exits with status 2. In Python, `export_gedcom` raises `SharedEditionBlocked`, as the [shared book](book-export.md#proof-and-shared-renditions) does. A file from an earlier export stays as it is, so check or delete it.
+
+```text
+person I4, notes: names I9 (review code 3f0c8a51be27)
+record rec_12, title: names I9 (review code 90d41c7aa6e3; same name as I2)
+```
+
+The line gives the entry to edit and the ID of the withheld person. Remove or reword the text and export again.
+
+The second line may be about I2, a published person with the same name. If you have read the text and it does not mean the withheld person, add its code to `project.json`:
+
+```json
+"gedcom_reviewed_texts": ["90d41c7aa6e3"]
+```
+
+A code belongs to one text and one withheld person. After an edit to the text the export asks again.
+
+The check ignores case, accents and punctuation. It finds:
+
+- the given name with the surname or maiden name, in either order, also with one word between them;
+- the full name and the recorded `name_variants`;
+- the first given name within 40 characters of the birth year;
+- in a workspace with the `cs` locale, common Czech case endings, such as "Pavla Nováka".
+
+It cannot find a given name on its own, a nickname that is not in `name_variants`, a description such as "his eldest grandson", a misspelling, or a name inside a picture. It does not check a published person's own name outside parentheses. Read the notes yourself before you give a file away.
+
+IDs of records and documents become source IDs and file names. When one holds a withheld name, the export uses a neutral ID instead and does not stop. The `full` profile runs no check, so its notes can name people with a restriction.
 
 If anyone has a restriction, even a full GEDCOM export leaves out data. Back up the workspace's own data files to keep a complete copy. The private key for page addresses needs a separate backup.
 

@@ -47,9 +47,12 @@ def open_source(path: Any, work: Path) -> Dict[str, Any]:
     if kind == "workspace":
         from .db import connect_db, default_db_path
         from .export_gedcom import export_gedcom
+        from .publication_privacy import SharedEditionBlocked
         con = connect_db(default_db_path(str(src)), read_only=True)
         try:
             (root / "family.ged").write_text(export_gedcom(con), encoding="utf-8")
+        except SharedEditionBlocked:  # the reason leaves out the ids: this answer goes to the host's agent
+            return {"refused": ["withheld_name_in_text"], "kind": kind}
         finally:
             con.close()
         gedcom = "family.ged"
