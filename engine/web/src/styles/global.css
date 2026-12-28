@@ -319,6 +319,8 @@ mark { background: #ffea9f; padding: 0 2px; border-radius: 2px; }
   .bd-kroky li { grid-template-columns: 1fr; gap: 0; }
 }
 @media print {
+  /* With "Background graphics" off, Chrome prints a see-through fill as solid white, over the marked entry. */
+  .hl { background: none; box-shadow: none; }
   .site-header, .site-footer, .no-print, .menu-btn { display: none !important; }
   body { background: #fff; }
   main { max-width: none; padding: 0; margin: 0; }
