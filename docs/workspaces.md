@@ -73,11 +73,11 @@ The second line may be about I2, a published person with the same name. If you h
 "gedcom_reviewed_texts": ["90d41c7aa6e3"]
 ```
 
-A code belongs to one text and one withheld person. After an edit to the text the export asks again.
+A code belongs to one text and one withheld person. After an edit to the text the export asks again. It also asks again when another field written beside the text, such as the date after a title, says more about the person.
 
 The check ignores case, accents and punctuation. It finds:
 
-- the given name with the surname or maiden name, in either order, also with one word between them;
+- the given name with the surname or maiden name, in either order, also with one word between them. With the surname first that needs a comma, as in "Novák, Ing. Pavel";
 - the full name and the recorded `name_variants`;
 - the first given name within 40 characters of the birth year;
 - in a workspace with the `cs` locale, common Czech case endings, such as "Pavla Nováka".

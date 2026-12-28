@@ -8,6 +8,7 @@ import html
 import json
 import re
 import unicodedata
+from collections import Counter
 from functools import lru_cache
 from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Mapping, Sequence, Set, Tuple
 from urllib.parse import unquote_plus
@@ -139,7 +140,8 @@ class WithheldNames:
     `clearance_problems` looks for each full name in one finished page. This class checks many short texts against
     all names at once. It ignores case, accents and punctuation, and it knows a person by
 
-    - given name and surname or maiden name in either order, also with one more word between them,
+    - given name and surname or maiden name in either order, also with one more word between them ("Pavel Karel Novák";
+      with the surname first only after a comma, "Novák, Ing. Pavel", or "Karel Novák and Pavel Dvořák" would count),
     - the full name and each recorded name variant,
     - the first given name within 40 characters of the birth year.
 
@@ -150,9 +152,9 @@ class WithheldNames:
 
     def __init__(self, people: Iterable[Mapping[str, Any]], published_names: Iterable[str] = (), czech: bool = False):
         self._czech = czech
-        self._names: Dict[str, Set[Tuple[Tuple[Forms, ...], bool, str]]] = {}
+        self._names: Dict[str, Set[Tuple[Tuple[Forms, ...], int, str]]] = {}
         self._years: Dict[str, List[Tuple[Forms, str]]] = {}
-        self._found: Dict[str, FrozenSet[str]] = {}
+        self._found: Dict[str, Counter] = {}
         published = {w for name in published_names for w in _name_words(name)}
         for person in people:
             self._add(person, published)
@@ -169,7 +171,8 @@ class WithheldNames:
                 if first != last:
                     for g in {first, first[:1]}:
                         whole += [g + last, last + g]
-                    self._index(first[:1] + last, pid, gap=True)
+                    self._index(first[:1] + last, pid, gap=1)
+                    self._index(last + first[:1], pid, gap=-len(last))
         for words in set(whole):
             if len(words) > 1:
                 self._index(words, pid)
@@ -184,7 +187,8 @@ class WithheldNames:
                 if len(first[0]) > 1:
                     self._years.setdefault(str(year), []).append((_name_forms(first[0], self._czech), pid))
 
-    def _index(self, words: Tuple[str, ...], pid: str, gap: bool = False) -> None:
+    def _index(self, words: Tuple[str, ...], pid: str, gap: int = 0) -> None:
+        """`gap` is how many words stand before the extra word, negative when a comma has to follow them."""
         if all(len(w) == 1 for w in words):  # "N. N."
             return
         forms = tuple(_name_forms(w, self._czech) for w in words)
@@ -193,6 +197,11 @@ class WithheldNames:
 
     def find(self, text: Any) -> FrozenSet[str]:
         """Ids of the withheld people whose name is in the text."""
+        return frozenset(self.matches(text))
+
+    def matches(self, text: Any) -> Counter:
+        """How often the text names each withheld person, by id. More matches than its parts have means that the parts
+        say something new together."""
         text = str(text or "")
         if text not in self._found:
             readings = {text}
@@ -200,36 +209,48 @@ class WithheldNames:
                 readings.add(_plain(text))
             if "%" in text or "+" in text:
                 readings.add(unquote_plus(text))
-            self._found[text] = frozenset(pid for reading in readings for pid in self._scan(reading))
+            found: Counter = Counter()
+            for reading in readings:
+                found |= self._scan(reading)
+            self._found[text] = found
         return self._found[text]
 
-    def _scan(self, text: str) -> Set[str]:
-        words = [(m.group(), m.start(), m.end()) for m in _WORD.finditer(_fold(text))]
+    def _scan(self, text: str) -> Counter:
+        text = _fold(text)
+        words = [(m.group(), m.start(), m.end()) for m in _WORD.finditer(text)]
         forms = [_text_forms(w, self._czech) for w, _, _ in words]
 
         def at(start: int, name: Sequence[Forms]) -> bool:
             return len(forms) >= start + len(name) and all(forms[start + i] & part for i, part in enumerate(name))
 
-        found: Set[str] = set()
+        def matches(start: int, name: Tuple[Forms, ...], gap: int) -> bool:
+            if not gap:
+                return at(start, name)
+            extra = start + abs(gap)
+            return (at(start, name[:abs(gap)]) and at(extra + 1, name[abs(gap):]) and words[extra][0].isalpha()
+                    and (gap > 0 or text[words[extra - 1][2]] == ","))
+
+        found: Counter = Counter()
         for i, here in enumerate(forms):
-            for form in here:
-                for name, gap, pid in self._names.get(form, ()):
-                    if pid not in found and (at(i + 2, name[1:]) and words[i + 1][0].isalpha() if gap else at(i, name)):
-                        found.add(pid)
+            for name, gap, pid in {entry for form in here for entry in self._names.get(form, ())}:
+                if matches(i, name, gap):
+                    found[pid] += 1
             for given, pid in self._years.get(words[i][0], ()):
-                if pid not in found and self._near(words, forms, i, given):
-                    found.add(pid)
+                near = self._near(words, forms, i, given)
+                if near:
+                    found[pid] += near
         return found
 
     @staticmethod
-    def _near(words: List[Tuple[str, int, int]], forms: List[Forms], year: int, given: Forms) -> bool:
+    def _near(words: List[Tuple[str, int, int]], forms: List[Forms], year: int, given: Forms) -> int:
+        """How often the given name stands near the year."""
+        count = 0
         for step in (-1, 1):
             i = year + step
             while 0 <= i < len(words):
                 gap = words[year][1] - words[i][2] if step < 0 else words[i][1] - words[year][2]
                 if gap > _YEAR_REACH:
                     break
-                if forms[i] & given:
-                    return True
+                count += bool(forms[i] & given)
                 i += step
-        return False
+        return count

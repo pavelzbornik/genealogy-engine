@@ -223,12 +223,18 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     def text_lines(level: int, tag: str, value: str, *sources: Tuple[str, Any]) -> List[str]:
         """The lines of a text from the workspace. `sources` are the entries it comes from, each with its part."""
-        named = withheld.find(value) if withheld else ()
+        named = withheld.matches(value) if withheld else {}
         if named:
-            parts = [(where, str(part), pid) for where, part in sources for pid in withheld.find(part)]
-            findings.update(parts)
-            # A name and a year can come from two parts.
-            findings.update((sources[0][0], value, pid) for pid in named - {pid for _, _, pid in parts})
+            findings.update((where, str(part), pid) for where, part in sources for pid in withheld.find(part))
+            # Two parts can name someone only together, or say more than each did: a name and, beside it, the year.
+            used = [(where, str(part)) for where, part in sources if part and str(part) in value]
+            used = [(where, part) for where, part in used if not any(part != other and part in other for _, other in used)]
+            for pid, count in named.items():
+                if count > sum(withheld.matches(part)[pid] for _, part in used):
+                    fields = ' + '.join([used[0][0], *(
+                        where.split(', ', 1)[1] if where.split(',')[0] == used[0][0].split(',')[0] else where
+                        for where, _ in used[1:])]) if used else sources[0][0]
+                    findings.add((fields, value, pid))
         return _ged_lines(level, tag, value)
 
     # Map persons -> safe GEDCOM @I...@ xref.
@@ -608,12 +614,9 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     tag_map = {"birth": "BIRT", "baptism": "CHR", "death": "DEAT", "burial": "BURI", "residence": "RESI", "occupation": "OCCU"}
 
-    def _party_source(ev, ep):
-        rid = next((rid for rid, _ in ev_evidence.get(ev["id"], []) if election_party_by_rec.get(rid) is ep), None)
-        return f"record {rid}, election party", _party_text(ep)
-
-    def _party_text(ep):
-        return " | ".join(str(v) for v in (ep or {}).values() if isinstance(v, str))
+    def _party_sources(rid, ep):
+        return tuple((f"record {rid}, election party", text)
+                     for text in sorted({v for v in (ep or {}).values() if isinstance(v, str)}))
 
     for p in persons:
         pid = p["id"]
@@ -645,7 +648,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                             ev_ep = election_party_by_rec[rid_e]
                             break
                 detail_source = (f"event {ev['id']}, detail", ev.get("detail"))
-                party_source = _party_source(ev, ev_ep)
+                party_sources = _party_sources(next((rid for rid, _ in ev_evidence.get(ev["id"], [])
+                                                     if ev_ep and election_party_by_rec.get(rid) is ev_ep), None), ev_ep)
                 show_ev_ep = ev_ep is not None and (not is_living or not party_hidden_for_living)
                 org_id = ev.get("organization_id")
                 org = organizations.get(org_id) if org_id else None
@@ -673,7 +677,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                         reg_parts.append(org["url"])
                     reg_note = " | ".join(reg_parts)
                     org_name = (f"organization {org_id}, name", org["name"])
-                    reg_sources = ((f"organization {org_id}, identifiers", " | ".join(str(c) for c in org_ids.values())),
+                    reg_sources = (*((f"organization {org_id}, identifiers", code) for code in org_ids.values()),
                                    (f"organization {org_id}, url", org.get("url")))
                     role_val = (ev.get("organization_role") or ev.get("occupation") or "").strip()
                     role_source = (f"event {ev['id']}, role", role_val)
@@ -697,7 +701,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                         note_text = " | ".join(x for x in (role_val, ep_detail, reg_note) if x)
                         if note_text:
                             lines.extend(text_lines(2, "NOTE", note_text, role_source, *(
-                                (detail_source, party_source) if ep_detail else ()), *reg_sources))
+                                (detail_source, *party_sources) if ep_detail else ()), *reg_sources))
                         emitted_event_ids.add(ev["id"])
                     else:
                         gtag = tag_map.get(ev["kind"])
@@ -720,7 +724,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                     )
                     if ev_note:
                         lines.extend(text_lines(2, "NOTE", ev_note, detail_source,
-                                                *((party_source,) if show_ev_ep else ())))
+                                                *(party_sources if show_ev_ep else ())))
                     emitted_event_ids.add(ev["id"])
                     continue
                 gtag = tag_map.get(ev["kind"])
@@ -797,9 +801,10 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         title = format_election_party_title(base_title, ep_rec) if show_ep_rec else base_title
         if rec.get('date_iso') or rec.get('date_text'):
             title += ' ' + (rec.get('date_text') or rec['date_iso'])
-        party = (f'record {rec_id}, election party', _party_text(ep_rec) if show_ep_rec else '')
+        party = _party_sources(rec_id, ep_rec) if show_ep_rec else ()
         lines.extend(text_lines(1, "TITL", title, (f'record {rec_id}, title', rec.get('title')),
-                                (f'record {rec_id}, date text', rec.get('date_text')), party))
+                                (f'record {rec_id}, date text', rec['date_text']) if rec.get('date_text')
+                                else (f'record {rec_id}, date', rec.get('date_iso')), *party))
         publ = ', '.join(x for x in (rec.get('archive'), rec.get('vol_title'), rec.get('scan')) if x)
         if publ:
             lines.extend(text_lines(1, 'PUBL', publ, (f"volume {rec['volume_id']}, archive", rec.get('archive')),
@@ -811,7 +816,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         if text_val:
             source = 'translation' if rec.get('translation_text') else 'summary'
             lines.extend(text_lines(1, 'TEXT', text_val, (f'record {rec_id}, {source}', rec.get('translation_text')
-                                                          or rec.get('summary')), party))
+                                                          or rec.get('summary')), *party))
         if rec.get("url"):
             lines.extend(text_lines(1, "NOTE", rec["url"], (f'record {rec_id}, url', rec['url'])))
 

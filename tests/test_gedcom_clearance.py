@@ -65,6 +65,7 @@ def _codes(problems):
     "Grandson Pavel (nar. 1987) has the farm.",
     "In 1987 his grandson Pavel was born.",
     "Letters from Pavel Karel Novák.",
+    "Letter from Novák, Ing. Pavel",
     "See https://example.org/people/pavel-nov%C3%A1k",
     "Grandson <b>Pavel</b> Nov&aacute;k",
     "Mail to pavelnovak@example.org",
@@ -233,6 +234,26 @@ def test_a_reviewed_namesake_passes_until_the_text_changes(con):
     assert _codes(_problems(con)) != _codes(problems)
     _project(con, gedcom_reviewed_texts="all")
     assert _problems(con)
+
+
+@pytest.mark.parametrize("title,date_text", [
+    ("Letter from Pavel Novák the elder to his grandson Pavel", "born 1987"),
+    ("Pavel Novák, miller until 1987, to his grandson Pavel", "born 1987"),
+])
+def test_a_reviewed_title_is_asked_about_again_when_the_date_beside_it_says_more(con, title, date_text):
+    con.execute("UPDATE records SET title=?, date_iso='' WHERE id='rec_bapt_jan'", (title,))
+    _project(con, gedcom_reviewed_texts=_codes(_problems(con)))
+    assert title in export_gedcom(con, privacy="web")
+    con.execute("UPDATE records SET date_text=? WHERE id='rec_bapt_jan'", (date_text,))
+    problems = _problems(con)
+    assert len(problems) == 1 and problems[0].startswith("record rec_bapt_jan, title + date text: names I1 ")
+    _project(con, gedcom_reviewed_texts=_codes(problems))
+    assert _problems(con)  # the title on its own still needs its code
+
+
+def test_an_unreadable_record_date_is_named_as_the_field(con):
+    con.execute("UPDATE records SET date_text='', date_iso='Pavel Novák' WHERE id='rec_bapt_jan'")
+    assert [p.split(": names I1 ")[0] for p in _problems(con)] == ["record rec_bapt_jan, date"]
 
 
 def test_a_name_of_a_published_person_is_not_a_finding(con):
