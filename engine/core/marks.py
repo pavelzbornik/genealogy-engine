@@ -35,7 +35,9 @@ def readable_marks(value: Any) -> List[Dict[str, Any]]:
     """The marks of a stored list that a page or a query can use. Damaged ones are for `audit` to name."""
     return [m for m in (value if isinstance(value, list) else ())
             if isinstance(m, dict) and isinstance(m.get("id"), str) and valid_box(m.get("box"))
-            and isinstance(m.get("text"), str) and m["text"].strip()]
+            and isinstance(m.get("text"), str) and m["text"].strip()
+            and all(isinstance(m.get(k, ""), str) for k in ("person_id", "note"))
+            and type(m.get("uncertain", False)) is bool]
 
 
 def _checked(store: CanonicalStore, entry: Any) -> Dict[str, Any]:
@@ -228,7 +230,7 @@ def mark_problems(con) -> List[tuple]:
         for n, mark in enumerate(stored if isinstance(stored, list) else [stored], 1):
             mid = str(mark.get("id") or n) if isinstance(mark, dict) else str(n)
             if not readable_marks([mark]):
-                found.append(("mark_invalid", rid, mid, "it needs an ID, a box inside the scan and a text"))
+                found.append(("mark_invalid", rid, mid, "it needs an ID, a box inside the scan and a text, and its other fields must be of the right type"))
                 continue
             if mark.get("person_id") is not None and mark["person_id"] not in people:
                 found.append(("mark_person_missing", rid, mid, f"unknown person {mark['person_id']}"))
