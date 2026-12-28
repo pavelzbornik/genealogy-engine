@@ -157,3 +157,8 @@ def test_parents_rule_out_the_same_spelling_too_unless_an_exact_date_is_shared(s
     # one of the fathers may be wrong
     assert pair("1850-03-04", "1850-03-04") == [["a", "b"]]
     assert pair(("before", "1850-03-04"), ("before", "1850-03-04")) == []
+
+
+def test_a_parent_name_too_damaged_to_compare_says_nothing():
+    fathers = [("f", "…ef", "Bramwell", "M", None, None), ("g", "Josef", "Bramwell", "M", None, None)]
+    assert _pairs(_db(CHILDREN + fathers, [("f", "a"), ("g", "b")])) == [["a", "b"]]

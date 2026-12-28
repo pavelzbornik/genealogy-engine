@@ -53,6 +53,10 @@ class _Names:
         return any(_words_match(x, y) for x in _reading_words(a, "given", self.ont)
                    for y in _reading_words(b, "given", self.ont))
 
+    def readable(self, given: str) -> bool:
+        """Whether a given name has a word to compare; `…ef` has none."""
+        return any(_reading_words(given, "given", self.ont))
+
     def share_given_word(self, a: str, b: str) -> bool:
         return any(_word_match(x, y) for r in _reading_words(a, "given", self.ont)
                    for s in _reading_words(b, "given", self.ont) for x in r for y in s)
@@ -100,7 +104,7 @@ class DuplicateCheck:
         for role in ("father", "mother"):
             known = [(p, q, self.rows[p]["given"], self.rows[q]["given"])
                      for p in self.parents.get((a_id, role), ()) for q in self.parents.get((b_id, role), ())]
-            known = [k for k in known if k[2] and k[3]]
+            known = [k for k in known if self.names.readable(k[2]) and self.names.readable(k[3])]
             if known and not any(p == q or self.names.share_given_word(x, y) for p, q, x, y in known):
                 return True
         return False
