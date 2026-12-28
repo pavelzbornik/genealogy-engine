@@ -580,6 +580,23 @@ class _DirectLine:
                     stack.append(link['parent'])
         return seen - {self.root}
 
+    def weakest(self) -> Dict[str, Optional[Dict[str, Any]]]:
+        """For each person, the weakest link on the route to the root whose weakest link is strongest, or None when
+        that route is sound. Of equally weak links the one nearest the root, which has more ancestors above it."""
+        found: Dict[str, Optional[Dict[str, Any]]] = {}
+        for allowed in range(len(_LINK_STRENGTH)):
+            first: Dict[str, Optional[Dict[str, Any]]] = {self.root: None}
+            queue = [self.root]
+            for child in queue:
+                for link in self.up.get(child, ()):
+                    strength = 0 if link['sound'] else _LINK_STRENGTH[link['confidence']]
+                    if strength <= allowed and link['parent'] not in first:
+                        first[link['parent']] = first[child] or (link if strength and strength == allowed else None)
+                        queue.append(link['parent'])
+            for pid, link in first.items():
+                found.setdefault(pid, link)
+        return found
+
     def person(self, pid: str) -> Dict[str, Any]:
         return {k: self.people[pid][k] for k in ('id', 'full_name', 'kekules')}
 
@@ -648,6 +665,130 @@ def format_weak_links(report: Dict[str, Any]) -> str:
     if living:
         out += ['', _count(living, 'link between living people rests on family knowledge and is not ranked.',
                            'links between living people rest on family knowledge and are not ranked.')]
+    return '\n'.join(out)
+
+
+_END_GROUPS = {'no_item': 'No research item', 'open_item': 'Open item', 'closed_items': 'Only closed items',
+               'unnamed': 'Parent unnamed in the records'}
+_ITEM_STATUS = {'k_provereni': 'to check', 'probiha': 'in progress', 'cekame': 'waiting for a reply',
+                'uzavreno': 'closed'}
+_CLOSING_REASON = {'vyreseno': 'solved', 'vyloucena': 'ruled out', 'vycerpano': 'sources exhausted',
+                   'odlozeno': 'postponed'}
+
+
+def _searches(con: sqlite3.Connection) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
+    """Logged searches per person, oldest first: `confirmed` names them by id, `possible` only matches the name."""
+    from .db import _INTERNAL_LOG_KINDS
+
+    rows = _rows(con, "SELECT lp.person_id, l.id, l.log_date AS date, l.outcome, l.volume_id, l.kind, "
+                      "max(lp.how = 'id') AS by_id FROM search_log l JOIN search_log_persons lp ON lp.log_id=l.id "
+                      "GROUP BY lp.person_id, l.id")
+    out: Dict[str, Dict[str, List[Dict[str, Any]]]] = defaultdict(lambda: {'confirmed': [], 'possible': []})
+    for r in sorted(rows, key=lambda r: (_log_date_key(r['date']), r['id'])):
+        if r['kind'] not in _INTERNAL_LOG_KINDS:
+            out[r['person_id']]['confirmed' if r['by_id'] else 'possible'].append(
+                {k: r[k] for k in ('id', 'date', 'outcome', 'volume_id')})
+    return out
+
+
+def line_ends_report(con: sqlite3.Connection, root: str) -> Dict[str, Any]:
+    """Deceased people on the direct line without an accepted father or mother, those without a research item first.
+
+    An end whose missing parents are all marked as unnamed in the records is explained, so it comes last."""
+    from .research import status as research_status
+
+    line = _DirectLine(con)
+    weakest, searches = line.weakest(), _searches(con)
+    items: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for key, item in sorted(research_status(root)['items'].items()):
+        closed = item.get('status') == 'uzavreno'
+        for pid in dict.fromkeys(item.get('person_ids') or []):
+            items[pid].append({'id': key, 'title': item.get('title') or key, 'status': item.get('status') or '',
+                               'reason': item.get('reason') if closed else None, 'next_step': item.get('next_step')})
+    extras = dict(con.execute('SELECT id, extra_json FROM persons'))
+    ends, living = [], 0
+    for pid in weakest:
+        roles = {link['role'] for link in line.up.get(pid, ())}
+        missing = [role for role in ('father', 'mother') if role not in roles]
+        if not missing:
+            continue
+        if line.people[pid]['is_living']:
+            living += 1
+            continue
+        marks = _json(extras[pid], {}).get('unnamed_parents') or {}
+        linked = sorted(items[pid], key=lambda i: i['status'] == 'uzavreno')
+        if all(marks.get(role) for role in missing):
+            group = 'unnamed'
+        elif not linked:
+            group = 'no_item'
+        else:
+            group = 'closed_items' if linked[0]['status'] == 'uzavreno' else 'open_item'
+        link = weakest[pid]
+        ends.append({
+            'person': line.person(pid), 'group': group,
+            'missing': [{'role': role, 'unnamed': marks.get(role), 'disputed': line.disputed[(pid, role)]}
+                        for role in missing],
+            'weakest_link': link and {'relationship_id': link['relationship_id'], 'child': line.person(link['child']),
+                                      'parent': line.person(link['parent']), 'role': link['role'],
+                                      'confidence': link['confidence']},
+            'items': linked, 'searches': searches[pid]})
+    order = list(_END_GROUPS)
+    ends.sort(key=lambda e: (order.index(e['group']), line.number(e['person']['id']), e['person']['id']))
+    return {'summary': {'ends': len(ends), **{g: sum(e['group'] == g for e in ends) for g in order},
+                        'living_without_parent': living}, 'ends': ends}
+
+
+def _end_lines(end: Dict[str, Any]) -> List[str]:
+    missing = end['missing']
+    marked = [m for m in missing if m['unnamed']]
+    text = f"  {_with_number(end['person'])}: {' and '.join(m['role'] for m in missing)} missing"
+    if marked:
+        records = list(dict.fromkeys(m['unnamed'].get('record_id') or '?' for m in marked))
+        who = 'both ' if len(marked) == 2 else f"{marked[0]['role']} " if len(missing) == 2 else ''
+        text += f", {who}marked as unnamed ({'record' if len(records) == 1 else 'records'} {', '.join(records)})"
+    out = [text]
+    out += [f"    disputed {m['role']}: {d['full_name']} ({d['id']})" for m in missing for d in m['disputed']]
+    link = end['weakest_link']
+    if link:
+        confidence = 'no evidence' if link['confidence'] == 'none' else link['confidence']
+        out.append(f"    weakest link to the root: {confidence}, {link['child']['full_name']} -> {link['role']} "
+                   f"{link['parent']['full_name']}")
+    else:
+        out.append('    weakest link to the root: none, all documented')
+    for item in end['items']:
+        state = _ITEM_STATUS.get(item['status'], item['status'] or 'no status')
+        if item['reason']:
+            state += ', ' + _CLOSING_REASON.get(item['reason'], item['reason'])
+        out.append(f"    item {item['id']} ({state}): {item['title']}")
+        if item['next_step']:
+            out.append(f"      next: {item['next_step']}")
+    confirmed, possible = end['searches']['confirmed'], end['searches']['possible']
+    found = [f"{len(confirmed)}, latest {confirmed[-1]['date']} {confirmed[-1]['outcome']}".rstrip()] if confirmed else []
+    if possible:
+        found.append(f"{len(possible)}{' more' if confirmed else ''} by name only")
+    out.append('    searches: ' + ('; '.join(found) or 'none'))
+    return out
+
+
+def format_line_ends(report: Dict[str, Any]) -> str:
+    summary = report['summary']
+    if summary['ends']:
+        out = [f"Line ends: {summary['ends']} ({summary['no_item']} without a research item, {summary['open_item']} open, "
+               f"{summary['closed_items']} closed, {summary['unnamed']} unnamed in the records)"]
+    else:
+        out = ['No deceased person on the direct line lacks a parent.']
+    for group, title in _END_GROUPS.items():
+        ends = [end for end in report['ends'] if end['group'] == group]
+        if ends:
+            out += ['', title]
+            for end in ends:
+                out += _end_lines(end)
+    living = _count(summary['living_without_parent'], 'living person on the direct line also lacks a parent.',
+                    'living people on the direct line also lack a parent.')
+    if summary['ends']:
+        out += ['', living]
+    elif summary['living_without_parent']:
+        out[0] += ' ' + living
     return '\n'.join(out)
 
 

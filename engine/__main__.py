@@ -1444,7 +1444,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
     for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents',
-                 'uncertain', 'handoff', 'backlog', 'branches', 'weak-links'):
+                 'uncertain', 'handoff', 'backlog', 'branches', 'weak-links',
+                 'line-ends'):
         p = report_sub.add_parser(name)
         p.add_argument('--json', action='store_true')
         p.add_argument('--no-sync', action='store_true')
@@ -1644,6 +1645,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         result = reports.weak_links_report(con, limit=limit)
                         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
                               else reports.format_weak_links(result))
+                        return 0
+                    if args.report_cmd == 'line-ends':
+                        result = reports.line_ends_report(con, root)
+                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
+                              else reports.format_line_ends(result))
                         return 0
                     if args.report_cmd == 'backlog':
                         result = backlog_mod.build_backlog(con, root, today=args.today)
