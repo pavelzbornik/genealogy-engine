@@ -2648,6 +2648,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if not args.no_sync:
             sync_db(root, db_path=db_path)
         con = connect_db(db_path, read_only=True)
+        project = Path(root) / "project.json"
+        if args.no_sync and project.is_file():
+            row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
+            if row and json.loads(row[0]) != json.loads(project.read_text(encoding="utf-8-sig")):
+                con.close()
+                print("project.json has changed since the last sync, so --no-sync would ignore its book and privacy settings. "
+                      "Nothing was exported. Run the command without --no-sync.", file=sys.stderr)
+                return 2
         try:
             res = export_book(
                 con,

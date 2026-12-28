@@ -75,7 +75,7 @@ def _withheld_on(db, record, people):
 
 
 def _restricted_records(db, people):
-    """Records that name a restricted person. A book leaves them out, though it may print a living person's."""
+    """Records that name a restricted person. A book leaves them out. `living_record_rules` decides about living people."""
     return {rid for rid, pid in db.execute("SELECT record_id, person_id FROM person_records")
             if pid in people and people[pid][1]}
 
