@@ -164,6 +164,17 @@ try {
     console.log(`OK ${route} (${res.status}, ${html.length} bytes, ${ms} ms)`);
   }
 
+  const bookPage = await (await fetch(`${base}${r.book}`)).text();
+  for (const [file, type] of [[/[a-f0-9]{32}\/p\d+\.pdf/, 'application/pdf'], [/[a-f0-9]{32}\/p\d+-list\.pdf/, 'application/pdf'], [/[a-f0-9]{32}\/p\d+\.jpg/, 'image/jpeg']]) {
+    const poster = file.exec(bookPage)?.[0];
+    if (!poster) continue; // a set of books from before the posters
+    const res = await fetch(`${base}/books/${poster}`);
+    assert.equal(res.status, 200, `/books/${poster} returned ${res.status}`);
+    assert.equal(res.headers.get('content-type'), type);
+    assert.ok((await res.arrayBuffer()).byteLength > 1000, 'Expected a real poster file');
+    console.log(`OK /books/${poster}`);
+  }
+
   for (const route of ['/books/', '/books/none.pdf', '/books/none/none.pdf']) {
     const res = await fetch(`${base}${route}`);
     await res.arrayBuffer();

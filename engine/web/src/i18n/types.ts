@@ -579,6 +579,22 @@ export interface Dictionary {
     sample: string;
     pages: string;
     unit: string;
+    poster: {
+      title: string;
+      lead: string;
+      size: string;
+      first: string;
+      years: string;
+      full: string;
+      living: string;
+      without: string;
+      with: string;
+      share: string;
+      private: string;
+      download: string;
+      list: string;
+      alt: string;
+    };
   };
   book: {
     title: string;

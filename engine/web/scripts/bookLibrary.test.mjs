@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { catalog, asset } from '../src/lib/bookLibrary.ts';
+import { catalog, library, asset } from '../src/lib/bookLibrary.ts';
 
 const SCHEMA = `CREATE TABLE _meta(key,value); INSERT INTO _meta VALUES('project_json','{"living_policy":{"show_on_web":true}}');
   CREATE TABLE persons(id,privacy,extra_json,notes); CREATE TABLE person_computed(person_id,is_living);
@@ -32,6 +32,65 @@ test('SSR exposes only current listed books and previews, never working files', 
   assert.equal(asset(id+'/0.html',path).status,404);
   assert.equal(asset(id+'/../catalog.json',path).status,404);
   db.close();
+});
+
+test('posters come with the books, under the same guard and with names of their own', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'book-posters-'));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const path = join(root, 'test.sqlite');
+  const db = new DatabaseSync(path);
+  t.after(() => db.close());
+  db.exec(SCHEMA + `INSERT INTO persons VALUES('L1','default','{}',''); INSERT INTO person_computed VALUES('L1',1);`);
+  const id = 'a'.repeat(32), old = 'b'.repeat(32), dir = join(root,'books',id);
+  mkdirSync(dir,{recursive:true});
+  const poster = (n, size, edition) => ({slug:'kovar', size, edition, bytes:3, file:`p${n}.pdf`, image:`p${n}.jpg`, list:`p${n}-list.pdf`});
+  const posters = [poster(0,'a3','general'), poster(5,'a2','personal')];
+  for (const name of ['0.pdf', ...posters.flatMap(p => [p.file, p.image, p.list]), 'p0.html', 'p9.pdf']) writeFileSync(join(dir,name), name);
+  const guard = {version:1,living_policy:{show_on_web:true},people:[],living:['L1'],restricted_events:{},living_events:{},records:[],images:[]};
+  const write = extra => writeFileSync(join(root,'books','catalog.json'), JSON.stringify({id,
+    volumes:[{slug:'kovar',edition:'general',file:'0.pdf',images:[]}], posters, guard,
+    previous:{[old]:{0:['kovar','general'],p7:['kovar','a2-personal'],p8:['kovar','a0-personal']}}, ...extra}));
+  write();
+  assert.deepEqual(library(path,root).posters.map(p => [p.slug,p.size,p.edition,p.file,p.image,p.list]), [
+    ['kovar','a3','general',id+'/p0.pdf',id+'/p0.jpg',id+'/p0-list.pdf'],
+    ['kovar','a2','personal',id+'/p5.pdf',id+'/p5.jpg',id+'/p5-list.pdf']]);
+  const get = key => asset(key,path,root);
+  for (const [key, type, name] of [
+    ['/p0.pdf','application/pdf','kovar-poster-a3-general.pdf'], ['/p0-list.pdf','application/pdf','kovar-people-a3-general.pdf'],
+    ['/p0.jpg','image/jpeg',null], ['/p5.pdf','application/pdf','kovar-poster-a2-personal.pdf']]) {
+    const res = get(id+key);
+    assert.equal(await res.text(), key.slice(1));
+    assert.equal(res.headers.get('Content-Type'), type);
+    assert.equal(res.headers.get('Content-Disposition'), name && `attachment; filename="${name}"`);
+    assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
+  }
+  for (const key of ['/p0.html','/p9.pdf','/p0-1.jpg','/p0-list.jpg','/0-list.pdf','/0.jpg','/p1.pdf']) {
+    assert.equal(get(id+key).status, 404, key);
+  }
+  // A link from an earlier set finds the same poster, never another size or edition.
+  for (const [key, name] of [['/p7.pdf','p5.pdf'],['/p7-list.pdf','p5-list.pdf'],['/p7.jpg','p5.jpg'],['/0.pdf','0.pdf']]) {
+    assert.equal(await get(old+key).text(), name, key);
+  }
+  for (const key of ['/p8.pdf','/p0.pdf','/7.pdf']) assert.equal(get(old+key).status, 404, key);
+  // Sets from before the posters, or without the rule for living people, show the books alone.
+  for (const extra of [{posters:undefined}, {guard:{...guard,living_events:undefined}}]) {
+    write(extra);
+    assert.equal(library(path,root).volumes.length, 1);
+    assert.deepEqual(library(path,root).posters, []);
+    assert.equal(get(id+'/p0.pdf').status, 404);
+    assert.equal(get(id+'/0.pdf').status, 200);
+  }
+  write();
+  db.exec(`UPDATE persons SET extra_json='{"restricted_events":["birth"]}' WHERE id='L1'`);
+  assert.deepEqual(library(path,root), {volumes:[],posters:[]}, 'a living person got a private event');
+  assert.equal(get(id+'/p5.pdf').status, 404);
+  write({guard:{...guard,living_events:{L1:['birth']}}});
+  assert.equal(library(path,root).posters.length, 2);
+  t.mock.method(console, 'error', () => {});
+  for (const bad of [7, null, [], {L1:'birth'}]) {
+    write({guard:{...guard,living_events:bad}});
+    assert.deepEqual(library(path,root).volumes, []);
+  }
 });
 
 test('an older set stays up after ordinary edits and hides when something it shows becomes private', t => {

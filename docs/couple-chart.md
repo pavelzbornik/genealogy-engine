@@ -289,6 +289,8 @@ The paper decides how much a name says. All sheets are landscape, and larger one
 
 `--name-living` also names living people and prints a sentence about it on the sheet. Protected people stay unnamed. The option cannot be combined with `--shared`. The engine [judges a person without a birth year by their family and records](workspaces.md#living-person-policy-living_policy), and counts one without any such evidence as not living, so check the list before you give a sheet away.
 
+The family website offers `a3` to `a0` ready to download, see [website downloads](book-export.md#website-downloads).
+
 A private draft keeps a withheld person as an unnamed dot, or as "living person" or "protected person" in the direct line's list. A shared chart leaves out living and restricted people and all their descendants, in the drawing and in every count, and says so. In both, a person whose dates are protected stands at an estimated year worked out without their own date.
 
 When a lineage cannot be drawn, the report has the sentence in `unsupported` and a stable code in `reason`:

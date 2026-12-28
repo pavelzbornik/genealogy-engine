@@ -223,17 +223,19 @@ The book and the website helper `glossaryFor(project)` share Czech, French and E
 
 The SSR book page offers one volume for the whole family and one for each configured lineage. The family link opens that lineage directly. Both editions omit living people from the registers and exclude private record scans. A workspace that explicitly enables `living_policy.show_on_web` also gets the personal edition. The personal edition changes the narrative perspective and highlights the direct line. It does not grant access to restricted material.
 
+Under the book of a lineage the page offers its [branch tree](couple-chart.md#branch-tree) as a wall poster in A3, A2, A1 and A0, with an A4 list of who is who. General posters leave out living people and their descendants. With `living_policy.show_on_web` on, a switch also offers posters that name living people. A size on which the names do not fit is not offered, and a lineage that cannot be drawn has no poster. The publisher prints a line for each poster that it leaves out because it would show a withheld name.
+
 After syncing the workspace, run this from the engine checkout with the workspace directory as the argument.
 
 ```sh
 uv run --script engine/web/scripts/publish-books.py /path/to/workspace --jobs 2
 ```
 
-The command uses the synchronized database. It produces PDFs and JPEG previews in the workspace work directory under `books/`. Run it again after sync or schedule it on a timer. It skips unchanged input. Use `--force` after replacing scans, changing fonts or updating the renderer. Keep the whole directory outside the web root and version control. Review stories and images before enabling downloads for an audience. Anyone with site access can save a copy.
+The command uses the synchronized database. It produces the books and posters as PDFs with JPEG previews in the workspace work directory under `books/`. Run it again after sync or schedule it on a timer. It skips unchanged input. Use `--force` after replacing scans, changing fonts or updating the renderer. Keep the whole directory outside the web root and version control. Review stories and images before enabling downloads for an audience. Anyone with site access can save a copy.
 
 Each job prints both editions of one volume, because they share most of their pages. `--jobs 2` needs about 2 GB of memory for books of 200 pages.
 
-When something changed, the publisher works every volume out again from the current data, up to its finished HTML. It prints the volumes whose HTML or pictures differ and takes the others over from the set online. It takes nothing over, and prints every volume, when:
+When something changed, the publisher works every volume out again from the current data, up to its finished HTML. It prints the volumes whose HTML or pictures differ and takes the others over from the set online. Posters are compared by what they are drawn from. It takes nothing over, and prints every volume, when:
 
 - a person or record that the previous build knew was removed, merged away, or got another living state, privacy mark or restricted event;
 - `living_policy` changed in any way;
@@ -255,28 +257,29 @@ After a sync the previous set stays online until the next one is ready, so a dow
 - a record becomes private, or a printed scan or map is removed;
 - a living or restricted person is added to a printed scan, or a restricted one to a cited record;
 - a living person becomes restricted or is removed from the tree, even one the books do not name;
+- a living person gets another restricted event, because a poster can print a birth year. A set from before the posters has no list of these events, so it is not checked for them and shows no posters;
 - `living_policy` changes, which includes switching the personal edition off or tightening any `living_policy.sensitive_organizations` category to `"hide"` (relaxing a category from missing or `"hide"` to `"show"` keeps existing PDFs online because books omit living people);
 - the guard is missing, damaged or from another engine version.
 
 Run one publication per workspace at a time. The guard sees these markers only. A detail deleted from a story, note or record text stays in the old PDF until the next successful build. To withdraw the library at once, remove `books/catalog.json` and disable any timer. Already downloaded PDFs remain with their readers.
 
-Links from the last 20 sets lead to the same volume of the current set. They never open an old file.
+Links from the last 20 sets lead to the same volume or poster of the current set. They never open an old file.
 
 ## Netlify deployments
 
 Before deploying an invite-only site, check each item on the draft. Get the owner's approval before uploading a draft or publishing it.
 
-- [ ] Open every listed PDF with an invite and check the previews.
+- [ ] Open every listed PDF and poster with an invite and check the previews.
 - [ ] Compare the old addresses with the generated `_redirects` file. Try a former person address in each language and a download and preview from an earlier set. Check the family and edition. Check that no address identifies a living or restricted person.
 - [ ] Run the refusal test without an invite or saved cookies. The homepage, person pages, old addresses, PDFs and previews must all return the invite login with HTTP 401. Check that no page or file gets through.
 - [ ] Confirm the owner approved this deployment.
 
 The static build sends former IDs and page names in `legacy_ids` straight to the person's current page. These former addresses work with both the ancestor and relative prefixes in English, Czech and French. The current page name works only under its current prefix. The build skips ambiguous addresses, missing pages, living people and people with restrictions.
 
-The invite-only deploy adds old book links when it copies the downloads. It matches the family and edition in the local library catalog and the last 20 production sets. Keep `netlify-book-links.json` in the workspace work directory when moving deployments to another machine. The file records volume numbers, families and editions. Check older hand-written links separately if neither source records their set.
+The invite-only deploy adds old book links when it copies the downloads. It matches the family and edition, and for a poster the size, in the local library catalog and the last 20 production sets. Keep `netlify-book-links.json` in the workspace work directory when moving deployments to another machine. The file records volume and poster numbers, families, editions and sizes. Check older hand-written links separately if neither source records their set.
 
 Run `python -I -X utf8 vendor/engine/cli.py deploy netlify` from the workspace. Add `--draft` to check a preview. Both commands rebuild every volume when `site.auth_mode` is `netlify-invites`, even if the previous books are current. Install Node.js, npm, uv and the WeasyPrint system libraries first. Allow space in the workspace work directory for the database, media, books and static site.
 
-The command creates a fresh database and uses it for the PDFs and the website. It copies only catalog PDFs and previews into the download directory. It checks the draft homepage and every download and preview for the invite login response before publication. A failed build leaves the current site in place. The command removes its temporary files when it exits. The SSR catalog and its refresh schedule stay independent.
+The command creates a fresh database and uses it for the PDFs and the website. It copies only the PDFs and previews in the catalog, posters included, into the download directory. It checks the draft homepage and every download and preview for the invite login response before publication. A failed build leaves the current site in place. The command removes its temporary files when it exits. The SSR catalog and its refresh schedule stay independent.
 
 Netlify serves a snapshot until the next deployment. An older deployment URL keeps its original books and invite list. A manual `npm run build:static` produces the print view. Open sites use that build and refuse a bundle containing a books directory.
