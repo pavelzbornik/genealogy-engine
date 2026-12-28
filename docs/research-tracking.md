@@ -1,6 +1,6 @@
 # Research tracking, search logs, and disambiguation cases
 
-This guide covers session handoffs, weak parent links, outbound requests, research items and sources, visitor privacy testing, the coverage worklist, search log corrections, and homonymous-couple cases.
+This guide covers session handoffs, weak parent links, line ends, outbound requests, research items and sources, visitor privacy testing, the coverage worklist, search log corrections, and homonymous-couple cases.
 
 ## Handoff, requests, and highlights
 
@@ -34,6 +34,23 @@ It walks up from the root person and lists each accepted father or mother link w
 The text shows 20 links per list, or as many as `--limit` says. `--json` gives all of them without `--limit`, and the totals always cover everything. Like the other working reports, this one can name living people, so don't publish its output.
 
 `report backlog` has each doubtful link as a P1 item of kind `weak_parent_link`. The links without evidence are one P2 item with their count.
+
+## Line ends
+
+`report line-ends` says where each line stops and whether anyone is working on it. It takes `--json`.
+
+```bash
+genealogy-engine report line-ends
+```
+
+It lists each deceased person on the direct line without an accepted father or mother. An adoptive or disputed parent does not fill the place. Each entry shows:
+
+- which parent is missing, and whether `person unnamed-parent` marks them as never named, with the record;
+- the weakest link between this person and the root person. When it is doubtful, check that link before you search for the parents;
+- every research item linked to the person, with its status, closing reason and next step;
+- the number of logged searches and the latest one. Searches that match only the name are counted apart, and `--json` lists them all.
+
+Ends without a research item come first, then those with an open item, then those with only closed items. Ends where the records never name the missing parents come last, because they need no item. The report cannot tell whether an item or a search was about the parents, so read them before you start. Living people with a missing parent are only counted.
 
 ## Research items and sources
 
