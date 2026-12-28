@@ -224,6 +224,8 @@ def test_active_and_accepted_findings_have_separate_rule_pages(family, tmp_path)
 
 
 def test_research_audit_checks_incomplete_searches_and_confirmed_people(family, tmp_path):
+    family.execute("INSERT INTO search_log(id,kind,outcome,source_file) VALUES ('internal','merge','limited','')")
+    family.execute("INSERT INTO search_log_persons VALUES ('internal','p2','principal','id','')")
     family.execute("INSERT INTO research_items(id,title,source_file) VALUES ('q','','')")
     family.execute("INSERT INTO research_item_persons VALUES ('q','p2','')")
     coverage = dict(repository="Town", access="script", checked="index", results=5)

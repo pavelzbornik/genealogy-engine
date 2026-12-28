@@ -143,3 +143,101 @@ def test_refresh_failure_retains_queue_and_snapshot(family, monkeypatch):
     after = app({"op": "home"})
     assert after["as_of"] == before["as_of"] and after["stale"]
     assert after["summary"] == before["summary"] and after["revision"] == before["revision"]
+
+
+def test_inspections_follow_selected_people(family):
+    app = Desk(family, default_db_path(family))
+    scope = {"connection": "direct"}
+    assert app({"op": "people", "scope": scope})["page"]["total"] == 1
+    assert app({"op": "quality", "scope": scope})["selection"] == {"connection": "Direct ancestors"}
+    assert app({"op": "fs", "scope": scope})["page"]["total"] == app({"op": "home"})["fs"]["eligible"]
+    assert app({"op": "questions", "filters": {"unassigned": "yes"}})["page"]["rows"][0]["id"] == "u"
+    assert app({"op": "question", "value": "q"})["task"] is None
+    for payload in [{"op": "home", "sort": "bad"}, {"op": "quality", "kind": "bad"},
+                    {"op": "add", "item_id": "u", "instruction": "No assessment", "revision": 0}]:
+        with pytest.raises(ValueError):
+            app(payload)
+
+
+def test_cli_transport_and_serve_lifecycle(family, tmp_path, monkeypatch, capsys):
+    import secrets
+    from http.server import ThreadingHTTPServer
+    from engine.core.desk import command
+
+    db = default_db_path(family)
+    with pytest.raises(ValueError, match="project.json"):
+        command(str(tmp_path / "missing"), db, "state", {}, 0)
+    monkeypatch.setenv("GENEALOGY_ENGINE_DB", db)
+    with pytest.raises(ValueError, match="Unset"):
+        command(family, db, "state", {}, 0)
+    monkeypatch.delenv("GENEALOGY_ENGINE_DB")
+    with pytest.raises(ValueError, match="object"):
+        change(family, db, "state", [])
+    with pytest.raises(ValueError, match="linked"):
+        assess(family, source="other")
+    command(family, db, "state", {}, 0)
+    assert json.loads(capsys.readouterr().out)["revision"] == 0
+    assess(family)
+    command(family, db, "withdraw", {"actor": "Test", "item_id": "q", "reason": "Recheck"}, 0)
+    assert "history" not in json.loads(capsys.readouterr().out)
+    monkeypatch.delenv("GENEALOGY_DESK_KEY", raising=False)
+    with pytest.raises(ValueError, match="1Password"):
+        command(family, db, "serve", {}, 0)
+    monkeypatch.setenv("GENEALOGY_DESK_KEY", secrets.token_hex(24))
+    with pytest.raises(ValueError, match="port"):
+        command(family, db, "serve", {}, -1)
+
+    def stop(httpd):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", stop)
+    monkeypatch.setenv("GENEALOGY_DESK_KEY", secrets.token_hex(24))
+    command(family, db, "serve", {}, 0)
+    assert capsys.readouterr().out.startswith("http://127.0.0.1:")
+
+
+def test_portal_ownership_and_missing_sources(family, monkeypatch):
+    from engine.core import desk
+    from engine.adapters.common import access, sources
+    db = default_db_path(family)
+    folder = Path(CanonicalStore(family).research_dir())
+    source = next(s for s in sources.SOURCES.values() if sources.access_policy(s)[0] == "scripts_allowed"
+                  and not s.ban_message)
+    url = "https://" + source.hosts[0] + "/index"
+    write_json_atomic(folder / "sources.json", {"index": {"id": "index", "name": "Index", "url": url}})
+    write_json_atomic(folder / "items.json", {"q": {"id": "q", "source_ids": ["index"], "title": "Baptism?"}})
+    assess(family, source="index")
+    monkeypatch.setattr(access, "status", lambda _: [dict(policy="scripts_allowed", stopped=None, queue=[])])
+    app = Desk(family, db)
+    task = app({"op": "add", "revision": 1, "item_id": "q", "instruction": "Read image 6"})["tasks"][0]
+    checks = desk._checks(app.research, [task, dict(task, status="claimed"),
+                                         dict(task, status="claimed", item_id="gone")])
+    assert not checks["q"]["eligible"] and "gone" not in checks
+    assert desk._portal(task, {"sources": [{"id": "index"}]}) == "index"
+    assert not desk._portal(task, {"sources": []})
+    monkeypatch.setattr(access, "status", lambda _: [dict(policy="scripts_allowed", stopped=None, queue=[{}])])
+    assert app({"op": "refresh"})["questions"]["unknown"] == 1
+    assert change(family, db, "claim", {"session": "agent"})["claimed"] is None
+
+
+def test_researcher_releases_interrupted_work(family):
+    db = default_db_path(family)
+    assess(family)
+    app = Desk(family, db)
+    app({"op": "add", "revision": 1, "item_id": "q", "instruction": "Read image 6"})
+    claim = change(family, db, "claim", {"session": "agent"})["claimed"]
+    out = app({"op": "release", "revision": 3, "item_id": "q", "claim_id": claim["claim_id"],
+               "reason": "Checked the log"})
+    assert out["tasks"][0]["status"] == "queued"
+
+
+def test_private_instructions_do_not_reach_exports(family, tmp_path):
+    assess(family)
+    app = Desk(family, default_db_path(family))
+    app({"op": "add", "revision": 1, "item_id": "q", "instruction": "veiledtask"})
+    app.close()
+    for kind, name in (("gedcom", "tree.ged"), ("book", "book.html")):
+        target = tmp_path / name
+        subprocess.run([sys.executable, "-I", str(ROOT / "cli.py"), "--root", family,
+                        "export", kind, "-o", str(target)], check=True)
+        assert target.stat().st_size and b"veiledtask" not in target.read_bytes()
