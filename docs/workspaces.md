@@ -35,7 +35,7 @@ The old module and command names (`slusne.py stav`, `fary.py zapis` ...) keep wo
 
 ## Importing a tree from another program
 
-`import gedcom PATH` reads a GEDCOM 5.5 or 5.5.1 file, a folder holding one, or a ZIP of one. It replaces the workspace's people, relationships and events, so run it in a new workspace (`init`) unless that is what you want. Nothing is fetched from the network.
+`import gedcom PATH` reads a GEDCOM 5.5 or 5.5.1 file, a folder holding one, or a ZIP of one. It replaces the workspace's people, relationships and events, so run it in a new workspace (`init`) unless that is what you want, or add `--merge`. Nothing is fetched from the network.
 
 - Each `0 @S1@ SOUR` becomes a volume with `portal: "gedcom"` and `kind: "external_tree"`. It names a source the other researcher used, and proves nothing by itself.
 - Each distinct source and `PAGE` becomes a record with `extraction_state: "cited"`: cited by the other researcher, not read in this workspace. Events cite it with the confidence `QUAY` gives (3 `doc`, 2 `prob`, 1 `fam`, otherwise `mh`). A citation on a person rather than an event links the person through `legacy_record_links`. Reading the entry and running `record apply` makes the record `complete`.
@@ -43,10 +43,19 @@ The old module and command names (`slusne.py stav`, `fary.py zapis` ...) keep wo
 - Shared notes (`1 NOTE @N1@`) are resolved into the person's notes.
 - Photos are never copied in on their own. Name each one with `--approve-media` (its path inside the folder or ZIP). Approved photos are copied unchanged to `documents/` and stay off the website until you set `"private": false` on their `documents.json` entry. Links to files that are missing, outside the folder, remote or not JPEG, PNG or WebP are reported, never opened. A plain `.ged` opens nothing next to it: pass the folder or ZIP to include photos.
 - People, events and families under a privacy `RESN` contribute no citations or photos.
-- Importing again replaces only what an earlier import wrote (ids starting `ged_`).
+- Of sources, records and documents, importing again without `--merge` replaces only what an earlier import wrote (ids starting `ged_`).
 - Importing a masked GEDCOM export (one whose individuals carry a living or protected placeholder label) is refused on an existing populated workspace, whether replacing or merging, so real names and events are never overwritten or duplicated.
 
-The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts what was read, mapped, skipped and flagged for sources, citations, notes, media and other tags, and lists every tag the importer does not keep. The publishing command reads the same report.
+`--merge` adds the file's people, relationships and events and leaves everything already in the workspace as it is.
+
+- It refuses the import, and names the IDs, when a person or relationship ID in the file is already in use. A person's slug or legacy ID counts too, and so does an ID that existing relationships, events or record links use for a missing person. A new workspace already holds its root person, usually `I1`, so import the first file without `--merge`.
+- Volume, record and document IDs come from the file name. To merge a second file with the same name, rename it first.
+- `project.json` stays as it is, root person and lineages included, so `--merge` refuses `--root-person`. Only a project without a root person gets one from the file.
+- An existing place is used when its name or one of its aliases is exactly the file's place text. Any other text gets a new place, such as `pl_millbrook-2`. Join duplicates afterwards with `registry merge places <keep_id> <drop_id>`.
+
+A refused import writes nothing. If any import fails partway, with or without `--merge`, the engine puts the workspace's files back.
+
+The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts what was read, mapped, skipped and flagged for sources, citations, notes, media and other tags, and lists every tag the importer does not keep. The publishing command reads the same report. After `--merge`, the saved file also holds the reports of the earlier imports under `earlier`, newest first.
 
 ## Exporting a tree to GEDCOM
 

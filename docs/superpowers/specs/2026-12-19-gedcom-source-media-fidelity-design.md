@@ -297,7 +297,7 @@ Native workspaces never call the importer, so `record apply`, family volumes, th
 | Imported volume | import | `registry show volumes` | `registry upsert volumes` (including `extra.public` under option A) | `registry remove volumes`, or re-import | removal refuses while records use it (existing rule) |
 | Cited record | import | `record show` | `record update`; `record apply` after reading it makes it `complete` | `record remove`, or re-import | existing commands |
 | Approved document | `approved_media` / `extra_media` at import | `registry show documents` | `registry upsert documents` (caption) | re-import without it, or `registry remove documents` | `registry remove` leaves the copied file; re-import removes both |
-| Import report | import or `account` | `data/gedcom-import.json` | no: it records one run | re-import overwrites it | |
+| Import report | import or `account` | `data/gedcom-import.json` | no: it records one run | re-import overwrites it | `--merge` keeps the earlier reports under `earlier` |
 | Temporary package folder | `open_package` | n/a | n/a | the caller deletes it | the reader keeps no copy |
 
 There is no separate approve or withdraw command. A publishing workspace is rebuilt from its input, so the approval list is the control.
