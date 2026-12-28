@@ -1051,7 +1051,7 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .plate-tag {{ font-family: var(--sans); font-size: 7.5pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }}
   .plate-sum {{ font-size: 8.5pt; margin: 2px 0; }}
   .plate-text {{ font-size: 9.5pt; margin: 1.2mm 0; white-space: pre-line; orphans: 3; widows: 3; }}
-  .plate-text b {{ display: block; font-family: var(--sans); font-size: 7.2pt; color: var(--ink-soft); }}
+  .plate-text b {{ display: block; break-after: avoid; font-family: var(--sans); font-size: 7.2pt; color: var(--ink-soft); }}
   .plate-meta {{ font-family: var(--sans); font-size: 7.2pt; color: var(--ink-soft); }}
 
   /* Act III: Biographical Register, Questions, Sources, Index */

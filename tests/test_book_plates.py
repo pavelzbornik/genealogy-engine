@@ -103,6 +103,17 @@ def test_long_text_may_run_on_to_the_next_page(tmp_path):
     assert 'class="plate-fig plate-long"' in html and 'class="gallery-start plate-long"' in html
     page = build_book_html(model, theme_name="heirloom", profile="print")
     assert re.search(r"\.plate-long \{ break-inside: auto; \}", page)
+    assert re.search(r"\.plate-text b \{[^}]*break-after: avoid", page)
+
+
+@pytest.mark.parametrize("size,profile,dim", [
+    ((2800, 290), "print", "2050x820>"), ((3000, 2120), "print", "1200x820>"), ((2800, 290), "mobile", "760x540>")])
+def test_a_wide_strip_is_prepared_sharp_enough_for_print(tmp_path, monkeypatch, size, profile, dim):
+    root, con = workspace(tmp_path, size=size, translation_text="Josef")
+    asked = []
+    monkeypatch.setattr("engine.core.export_book._prepare_image_uri", lambda path, thumbs, max_dim, quality: asked.append(max_dim) or "x")
+    draw(plate(root, con)[1], profile)
+    assert asked == [dim]
 
 
 @pytest.mark.parametrize("edition", ["general", "personal"])
