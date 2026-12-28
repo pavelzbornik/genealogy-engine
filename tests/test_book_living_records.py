@@ -146,7 +146,7 @@ def test_the_cover_never_shows_such_a_scan(ws):
     ("residence", ("resident", "residence"), "reduced"), ("residence", ("principal", "residence"), "left_out"),
     ("military", ("principal", "military"), "left_out"), ("property", ("spouse", "property"), "left_out"),
     ("page_text", ("principal", "occupation"), "left_out"), ("other", ("mentioned", "other"), "reduced"),
-    ("birth", ("",), "left_out"), ("other", ("something new",), "left_out"), ("migration", ("child", "migration"), "left_out"),
+    ("birth", ("",), "left_out"), ("death", ("",), "left_out"), ("gravestone", ("something new", "burial"), "left_out"), ("other", ("something new",), "left_out"), ("migration", ("child", "migration"), "left_out"),
     ("birth", ("officiant", "birth"), None), ("marriage", ("officiant",), None),
 ])
 def test_the_subject_follows_from_role_and_kind(ws, kind, link, expected):
@@ -268,6 +268,8 @@ def test_the_owner_can_keep_a_record(ws, value):
     assert kept.summary == SUMMARY
     assert kept.url == ""  # the living person's own entry is on the same page
     assert {"id": "r2", "treatment": "kept", "reason": "owner_choice", "people": [LIVING]} in model.living_records
+    result = export_book(ws[1], ws[0], out_path=str(ws[0] / "b.html"), rendition="shared", scope="lineage", target="kovar")
+    assert result["privacy"]["clearance"] == "passed"  # rec_new has the same summary as r2, which may be printed
 
 
 @pytest.mark.parametrize("value", ["web", "private", "personal"])
@@ -403,3 +405,29 @@ def test_a_witness_without_computed_facts_is_not_named_either(ws, tmp_path, rend
     assert "N1" in {p["id"] for p in model.withheld_people}
     assert next(s for s in model.sources if s.record_id == "rec_new").title == ""
     assert "Zvonek" not in build_book_html(model)
+
+
+def test_a_story_quote_or_a_short_summary_hides_no_leak():
+    def check(html, summary, prose=""):
+        return record_problems(html, (), (), [{"id": "r", "left_out": False, "url": "", "title": "", "summary": summary}], prose)
+
+    assert not check(f"<p>{SUMMARY}</p>", SUMMARY, prose=SUMMARY)
+    assert check(f"<p>{SUMMARY}</p><td>{SUMMARY}</td>", SUMMARY, prose=SUMMARY)
+    assert check("<div>Born 9 March 1968</div>", "Born 9 March 1968")
+    assert not check("<p>She was born 9 March 1968 at the mill</p>", "Born 9 March 1968")
+    assert not check("<td>Death</td>", "Death")
+    assert not check("<b>Jan van Moss</b>", "Jan van Moss", prose="Jan van Moss")  # a published name
+
+
+def test_a_pull_quote_repeats_the_story_and_is_no_leak(ws, tmp_path, monkeypatch):
+    add(ws, "death", (LIVING, "witness", "death"), (FATHER, "principal", "death"))
+    ws[1].execute("UPDATE stories SET body = body || ? WHERE path='data/pribeh.md'", (f"\n\n## Mill\n\n{SUMMARY}\n",))
+
+    def quoted(*args, **kw):
+        model = build_book_model(*args, **kw)
+        for chapter in model.chapters:
+            for story in chapter.stories:
+                story.pull_quote = SUMMARY
+        return model
+    monkeypatch.setattr(book, "build_book_model", quoted)
+    assert export_book(ws[1], ws[0], out_path=str(tmp_path / "b.html"), rendition="shared")["privacy"]["clearance"] == "passed"

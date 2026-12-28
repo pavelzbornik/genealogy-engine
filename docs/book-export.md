@@ -34,9 +34,9 @@ The person's role and the kind of record decide which case it is.
 | Census, residence | household head, principal | resident, child, spouse |
 | Every other kind | principal, resident, household head, spouse, child | father, mother |
 
-A godparent, witness, midwife, heir or person entered as `mentioned` is only mentioned in every kind. If a person has several roles in a record, any role that makes them the subject decides. When the part is unclear, the person counts as the subject. That is the case for an unknown role, for a link made by hand (`person link-record`, except to a record of a death), and for a census that is cited for a person's birth without saying who they are in the household. A parent link that cites a record counts for its child as for the child in the table and for the parent as for a father or mother.
+A godparent, witness, midwife, heir or person entered as `mentioned` is only mentioned in every kind. If a person has several roles in a record, any role that makes them the subject decides. When the part is unclear, the person counts as the subject. That is the case for an unknown role, for a link made by hand (`person link-record`, except to a record of a death), and for a census that is cited for a person's birth without saying who they are in the household. A parent or couple link that cites a record, without an event of the person, says less. On a birth its child is the subject, and on a marriage the couple. The parents on a birth or marriage, the child on a census and everyone on a record of a death are only mentioned. In all other cases the part is unclear, because the same link fits a child's own marriage and the marriage of the parents.
 
-The officiant never changes what is printed. Officials without dates count as living, and a register entry should not lose its scan because of the priest. A doctor or registrar entered as a witness does count.
+The rule ignores the officiant. Officials without dates count as living, and a register entry should not lose its scan because of the priest. An undated official's name is still a living person's name, so a summary or title that has it in full stays blank. A doctor or registrar entered as a witness does count.
 
 Details of a reduced record:
 

@@ -114,6 +114,8 @@ def _event_part(record_kind: str, role: str, event_kind: str) -> Tuple[int, str]
     """(how much the link says, the person's part in the record) for a participant of an event that cites the record."""
     if role in _NAMED_ROLES:
         return 0, _MENTIONED
+    if role not in _ACTING_ROLES | {"child", "spouse", "resident"}:
+        return 0, _UNKNOWN
     own_event = event_kind == record_kind or not any(record_kind in f for f in _FAMILIES) or any(
         record_kind in f and event_kind in f for f in _FAMILIES)
     if record_kind in _DEATH_ACTS:
@@ -127,10 +129,8 @@ def _event_part(record_kind: str, role: str, event_kind: str) -> Tuple[int, str]
                    _MENTIONED if record_kind in _BIRTH_ACTS | _HOUSEHOLDS else _UNKNOWN)
     if role == "resident":
         return 0, _MENTIONED if record_kind in _HOUSEHOLDS else _SUBJECT
-    if role in _ACTING_ROLES:
-        # The trade of a father at a baptism is an event of his own, but the entry is not about him.
-        return (0, _SUBJECT) if own_event else (1, _UNKNOWN)
-    return 0, _UNKNOWN
+    # The trade of a father at a baptism is an event of his own, but the entry is not about him.
+    return (0, _SUBJECT) if own_event else (1, _UNKNOWN)
 
 
 def _relative_part(record_kind: str, end: str) -> str:
@@ -230,9 +230,9 @@ def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[
                     records: Iterable[Mapping[str, Any]], prose: str = "") -> List[str]:
     """Traces of records about, or mentioning, living people in a shared book; an empty list means none.
 
-    `records` are mappings with `id`, `left_out`, `url`, `summary`, `title` (empty when a printable record has the same)
+    `records` are mappings with `id`, `left_out`, `url`, `summary` and `title` (empty when a printable record has the same)
     and `dates` (the forms the exact date is printed in). `images` are the source files of the printed pictures and `printed_ids` the records the book lists.
-    `prose` is the text of the printed stories, which the author wrote and has to judge. This cannot tell what an
+    `prose` is the text of the printed stories, which the author wrote and has to judge, and the published names. This cannot tell what an
     image shows, or recognise a copy of a scan under another name.
     """
     def norm(value: Any) -> str:
@@ -244,11 +244,13 @@ def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[
     words = text.split(" ")
     runs = {" ".join(words[i:i + n]) for n in (1, 2, 3) for i in range(len(words) - n + 1)}
 
+    nodes = {norm(html.unescape(node)) for node in re.findall(r">([^<>]+)<", markup)}
+
     def printed(phrase: str) -> bool:
-        """Whether the phrase is in the text. A tree can hold many thousands of records, so the words inside the phrase,
+        """Whether the phrase is in the text more often than the stories have it. A tree can hold many thousands of records, so the words inside the phrase,
         which punctuation cannot touch, are looked up before the whole text is searched."""
         inner = phrase.split(" ")[1:-1][:3]
-        return (not inner or " ".join(inner) in runs) and phrase in text
+        return (not inner or " ".join(inner) in runs) and text.count(phrase) > told.count(phrase)
 
     problems: List[str] = []
     for record in records:
@@ -258,13 +260,14 @@ def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[
             problems.append(f"{rid}: scan of a record that involves a living person")
         if record.get("url") and record["url"] in links:
             problems.append(f"{rid}: link to a page that names a living person")
-        if len(summary) >= 40 and summary not in told and printed(summary):
+        # A short summary can be part of any sentence, so it counts when it stands alone.
+        if printed(summary) if len(summary) >= 40 else (summary.count(" ") > 1 and summary in nodes and summary not in told):
             problems.append(f"{rid}: summary of a record that involves a living person")
         if record.get("left_out"):
             dates = [norm(d) for d in record.get("dates") or () if d]
             if rid in printed_ids:
                 problems.append(f"{rid}: record about a living person is listed")
-            elif title and title not in told and printed(title) and any(
+            elif title and printed(title) and any(
                     d in text[max(0, m.start() - 200):m.end() + 200] for m in re.finditer(re.escape(title), text) for d in dates):
                 problems.append(f"{rid}: title and date of a record about a living person")
     return problems

@@ -1284,10 +1284,12 @@ def build_book_model(
         if rid not in [x[0] for x in records_by_person[r["person_id"]]]:
             records_by_person[r["person_id"]].append((rid, r["role"] or ""))
 
-    printable_titles = {record["title"] for record in records_by_id.values()}
-    for record in guarded_records:
-        if record["title"] in printable_titles:
-            record["title"] = ""
+    # Two records can have the same text, and the one that may be printed is no leak.
+    for key in ("title", "summary"):
+        printable = {record[key] for record in records_by_id.values()}
+        for record in guarded_records:
+            if record[key] in printable:
+                record[key] = ""
 
     research_by_person: Dict[str, List[str]] = defaultdict(list)
     for r in con.execute("SELECT item_id, person_id FROM research_item_persons"):
