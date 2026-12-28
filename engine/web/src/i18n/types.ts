@@ -87,7 +87,6 @@ export interface Dictionary {
     fromRelativesResearchHeading: string;
     noteAtPrefix: string;
     pedigreeHeading: string;
-    pedigreeLegend: string;
     documentsHeading: string;
     recordsEmpty: string;
     transcriptToggle: string;
@@ -736,5 +735,40 @@ export interface Dictionary {
     giveBack: string;
     sendTo: string;
     livingNote: string;
+  };
+  steps: {
+    doc: string;
+    known: string;
+    prob: string;
+    probShort: string;
+    fam: string;
+    mh: string;
+    mhShort: string;
+    none: string;
+    behind: string;
+    count: string;
+    allCertain: string;
+    weakest: string;
+    parents: string;
+    father: string;
+    mother: string;
+    behindCount: string;
+    behindCountBeyond: string;
+    parentsOf: string;
+    stops: string;
+    stopsShort: string;
+    noFather: string;
+    noMother: string;
+    unnamed: string;
+    unnamedFather: string;
+    unnamedMother: string;
+    waiting: string;
+    in_progress: string;
+    exhausted: string;
+    not_found: string;
+    not_found_years: string;
+    searched: string;
+    to_check: string;
+    no_search: string;
   };
 }

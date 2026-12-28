@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { getPersonProfile, getPersonUrlsByIds, getPlacePage, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 import { copyInUse } from '../src/lib/restricted.ts';
 
-const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'views'];
+const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'pedigreeSteps', 'views'];
 const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
 
 // g8 in the log only looks similar and has to stay.
@@ -36,6 +36,7 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
     INSERT INTO person_legacy_ids(legacy_id,person_id) VALUES ('@I77@','zork'),('quill','zork'),('@I1@','I1');
     INSERT INTO relationships(id,kind,from_person_id,to_person_id,status,proof_json,notes) VALUES ('r1','parent_child','zork','I1','accepted','{"t":"Zork"}','Zork'),('r2','parent_child','I3','zork','accepted','{}',''),('r3','parent_child','I2','I1','accepted','{}','kept');
     INSERT INTO relationship_evidence(relationship_id,record_id,note) VALUES ('r1','rec_a','Zork'),('r3','rec_b','kept');
+    INSERT INTO parent_steps VALUES ('I1','zork','prob'),('I1','I2','doc'),('zork','I3','doc'); INSERT INTO line_ends VALUES ('zork','mother','not_found','1947'),('I2','father,mother','not_found','1838–1846'),('I3','father,mother','no_search','');
     INSERT INTO events(id,kind,status,year,place_id,detail,conflict_note,extra_json) VALUES ('birth_z','birth','accepted',1947,'p7','Zork','','{}'),('wed','marriage','accepted',1975,'p1','Zork and Bea','x','{"zork":1}'),
       ('birth_a','birth','accepted',1980,'p1','kept','','{}'),('birth_c','birth','accepted',1920,'p1','kept','','{}');
     INSERT INTO event_participants(event_id,person_id,role,recorded_json) VALUES ('birth_z','zork','principal','{}'),('birth_z','I3','father','{"son":"Zork"}'),('wed','zork','groom','{}'),('wed','I2','bride','{"husband":"Zork"}'),('birth_a','I1','principal','{}'),('birth_a','zork','father','{}'),('birth_c','I3','principal','{}');
@@ -750,6 +751,7 @@ test('one connection sees one state, also when a sync marks someone meanwhile', 
 // Everything that feeds a page or data file. A new exported function with a database must be added here.
 const viaDb = (fn) => (file) => withDb(fn, file);
 const CALLS = {
+  pedigreeSteps: { pedigreeSteps: (f) => withDb((db) => lib.pedigreeSteps.pedigreeSteps(db, 'I1'), f) },
   branchTree: { derivedBranches: viaDb((db, m) => lib.branchTree.derivedBranches(db)), branchTree: viaDb((db) => lib.branchTree.branchTree(db, 'l', { name: 'L', locale: 'en', base: '/lineage/l/', focus: '' })), hasDerivedBranches: viaDb((db) => lib.branchTree.hasDerivedBranches(db)) },
   db: {
     privateRecordIds: null, hiddenRecordMediaIds: null, isPrivateRecordMedia: null, withDb: null, withUnfilteredDb: null, // no output for visitors
@@ -801,6 +803,22 @@ test('someone without computed data counts as living for the large-print sheet, 
   assert.ok(!JSON.stringify(lib.db.listSheetSlugs(file)).includes('bea'));
   assert.equal(getPersonProfile('I3', file).person.is_living, false);
 });
+
+for (const [who, label, change] of [
+  ['restricted', 'Private person', "UPDATE persons SET privacy='restricted' WHERE id='zork'"],
+  ['living, with the setting off', 'Living person', "UPDATE person_computed SET is_living = (person_id = 'zork'); UPDATE _meta SET value = replace(value, '\"show_on_web\":true', '\"show_on_web\":false') WHERE key = 'project_json'"]]) {
+  test(`the pedigree claims nothing about a parent who is ${who}`, (t) => {
+    const file = makeDb(t, `${change}; UPDATE person_computed SET all_kekules_json = json_array(primary_kekule)`);
+    const { pedigree, pedigreeSummary } = getPersonProfile('I1', file);
+    // zork's own link is only probable, his line stops and he has a logged search: none of it may show.
+    assert.deepEqual([pedigree[2].full_name, pedigree[2].years, pedigree[2].step, pedigree[2].end], [label, '', 'hidden-weak', null]);
+    assert.equal(pedigree[2].url || null, null);
+    assert.deepEqual([pedigree[3].full_name, pedigree[3].step], ['Bea Moss', 'doc']);
+    assert.deepEqual([pedigree[4].full_name, pedigree[4].step, pedigree[4].uncertain], ['Carl Quill', 'hidden', true]);
+    assert.equal(pedigreeSummary.weakest, null);
+    assert.doesNotMatch(plain({ pedigree, pedigreeSummary }), /zork|1947|I77|prob/i);
+  });
+}
 
 test('every function that reads the database for the site is listed here', () => {
   const dir = new URL('../src/lib/', import.meta.url);

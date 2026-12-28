@@ -794,13 +794,15 @@ def _years_read(coverage: Any) -> str:
     return '' if len(merged) > 2 else ', '.join(str(a) if a == b else f'{a}\u2013{b}' for a, b in merged)
 
 
-def line_end_reasons(con: sqlite3.Connection, root: str) -> Dict[str, Dict[str, Any]]:
+def line_end_reasons(con: sqlite3.Connection, root: str, quiet_logs: Any = (), quiet_items: Any = ()
+                     ) -> Dict[str, Dict[str, Any]]:
     """For each person `line_ends_report` lists: the missing parents and why the line stops, as a code that a page or a
     chart words for its readers. No title, note or log text is in it, because those can name people.
 
     `code` is `unnamed`, `waiting`, `in_progress`, `exhausted`, `not_found` (with the `years` of the latest search),
     `searched`, `to_check` or `no_search`, and None when nothing certain can be said or it must not be shown. Nobody
-    knows whether an item or a search was about the parents. Restricted people are left out."""
+    knows whether an item or a search was about the parents. Restricted people are left out. The searches and items in
+    `quiet_logs` and `quiet_items` give no reason, and nobody is said to have none because of them."""
     import datetime
 
     from .couple_chart import _hidden_events, _unnamed_visible
@@ -814,7 +816,9 @@ def line_end_reasons(con: sqlite3.Connection, root: str) -> Dict[str, Dict[str, 
                          'JOIN person_computed pc ON pc.person_id=p.id WHERE p.id=?', (pid,))[0]
         if is_restricted(row):
             continue
-        items, searches = end['items'], end['searches']
+        items = [i for i in end['items'] if i['id'] not in quiet_items]
+        searches = {how: [x for x in found if x['id'] not in quiet_logs] for how, found in end['searches'].items()}
+        silent = any(len(searches[how]) < len(found) for how, found in end['searches'].items())
         states = {i['status'] for i in items}
         latest = searches['confirmed'][-1] if searches['confirmed'] else None
         code, years = None, ''
@@ -835,7 +839,7 @@ def line_end_reasons(con: sqlite3.Connection, root: str) -> Dict[str, Dict[str, 
             code = 'searched'
         elif 'k_provereni' in states:
             code = 'to_check'
-        elif not searches['possible']:
+        elif not searches['possible'] and not silent:
             code = 'no_search'
         out[pid] = {'missing': missing, 'code': code, 'years': years}
     return out

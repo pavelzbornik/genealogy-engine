@@ -20,6 +20,12 @@ The built poster, with the same people. One step rests on another tree here, to 
 
 ![Person page, phone](2026-12-28-link-strength/mock-web-phone.png)
 
+The built page, with the same family:
+
+![Built page, desktop](2026-12-28-link-strength/built-web-desktop.png)
+
+![Built page, phone](2026-12-28-link-strength/built-web-phone.png)
+
 Sources: [mock-poster.html](2026-12-28-link-strength/mock-poster.html), [mock-web.html](2026-12-28-link-strength/mock-web.html). Tier: low, because it extends two existing charts and keeps their colours and type.
 
 Brief: a relative should see at a glance which step is weak and what depends on it. Line pattern and words carry the meaning, and colour only repeats it.
@@ -74,6 +80,7 @@ People outside the root person's direct line have no line-end report. A poster t
 - **Placeholders.** Restricted and living people come from the site's own mechanism, including the "Living person" label that is being built now. A placeholder has no link, end mark or reason. The line to it is grey and makes no claim. Uncertainty still carries through to the people behind it.
 - **Shared posters** have no end marks and no reasons anywhere, because a reason at one end and none at another would point to a hidden parent. No line leads to a blank slot with nobody behind it. A route through a restricted person does not count when the chart decides who stands behind an uncertain step, because a solid card would hint at that route.
 - **Unnamed parents** follow the fan chart's rule: shown for births at least 100 years ago, or with `--public`. Otherwise the end has a mark without a reason.
+- **Hidden searches.** The site gives no reason that rests on a search or research item it hides, and does not say "No search recorded" because of one.
 - **Restricted birth.** The reason is left out, because the years of a search would give the birth year away.
 
 ## How it is built

@@ -23,7 +23,7 @@ from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 from .marks import readable_marks
 
-SCHEMA_VERSION = "1.3.39"
+SCHEMA_VERSION = "1.3.40"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -522,6 +522,21 @@ CREATE TABLE IF NOT EXISTS person_records (
 );
 CREATE INDEX IF NOT EXISTS idx_pr_rec ON person_records(record_id);
 
+-- The direct line for the site's pedigree, from core/reports.py. `step` is how well a parent link is known (doc, known,
+-- prob, fam, mh, none). `line_ends` says which parents are missing and, as a code, why the line stops ('' for no reason).
+CREATE TABLE IF NOT EXISTS parent_steps (
+    child_id TEXT NOT NULL,
+    parent_id TEXT NOT NULL,
+    step TEXT NOT NULL DEFAULT 'none',
+    PRIMARY KEY (child_id, parent_id)
+);
+CREATE TABLE IF NOT EXISTS line_ends (
+    person_id TEXT PRIMARY KEY,
+    missing TEXT NOT NULL DEFAULT '',
+    code TEXT NOT NULL DEFAULT '',
+    years TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS address_events (
     address_id TEXT NOT NULL,
     event_id TEXT NOT NULL,
@@ -869,6 +884,26 @@ def _sync_logs(con, root):
         if rows_to_copy:
             con.executemany("INSERT INTO visitor_fts VALUES (?,?,?,?,?,?)", rows_to_copy)
     return removed | {values[0] for values in written}
+
+
+def _store_line(con, root):
+    """Refresh `parent_steps` and `line_ends`. Searches and research items that visitors must not see give no reason."""
+    from .reports import chart_steps, line_end_reasons
+    from .restricted import hidden_ids
+
+    con.execute("DELETE FROM parent_steps")
+    con.execute("DELETE FROM line_ends")
+    row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+    start = json.loads(row[0]).get("root_person_id") if row else None
+    if not start or not con.execute("SELECT 1 FROM person_computed WHERE person_id=? AND is_direct_ancestor=1", (start,)).fetchone():
+        return
+    con.executemany("INSERT INTO parent_steps(child_id, parent_id, step) VALUES (?,?,?)",
+                    [(child, parent, step) for (child, parent), step in chart_steps(con, start)["links"].items()])
+    hidden = hidden_ids(con)
+    quiet = (set(hidden.search_log), set(hidden.research_items)) if hidden else (set(), set())
+    con.executemany("INSERT INTO line_ends(person_id, missing, code, years) VALUES (?,?,?,?)",
+                    [(pid, ",".join(end["missing"]), end["code"] or "", end["years"])
+                     for pid, end in line_end_reasons(con, root, *quiet).items()])
 
 
 def _hide_restricted_logs(con):
@@ -2254,6 +2289,7 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
                 if persons_changed or logs_changed:
                     _refresh_log_persons(con, changed_logs, old_names)
                 _hide_restricted_logs(con)
+                _store_line(con, root)
                 if (needs_derived or privacy_changed) and not _SKIP_FINDINGS.get():
                     # Rebuilding person_computed clears the inferred search windows, and a full
                     # rebuild also clears the findings, so run the reasoner to restore both. It runs

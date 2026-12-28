@@ -7,7 +7,7 @@ import Base from '../layouts/Base.astro';
 import SideNote from './SideNote.astro';
 import LifeLine from './LifeLine.astro';
 import ParentProof from './ParentProof.astro';
-import MobileTree from './MobileTree.astro';
+import Pedigree from './Pedigree.astro';
 import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
@@ -46,13 +46,6 @@ const supersededEvents = data.events.filter((e: any) => e.status === 'superseded
 const linkedEvents = (data.linkedEvents ?? []).filter((e: any) => e.status !== 'superseded');
 
 // 4-generation pedigree grid placement: [slot, col (1..4), rowStart, rowSpan]
-const pedSlots: Array<[number, number, number, number]> = [
-  [1, 1, 1, 8],
-  [2, 2, 1, 4], [3, 2, 5, 4],
-  [4, 3, 1, 2], [5, 3, 3, 2], [6, 3, 5, 2], [7, 3, 7, 2],
-  [8, 4, 1, 1], [9, 4, 2, 1], [10, 4, 3, 1], [11, 4, 4, 1],
-  [12, 4, 5, 1], [13, 4, 6, 1], [14, 4, 7, 1], [15, 4, 8, 1],
-];
 const hasPedigree = Object.keys(data.pedigree ?? {}).length > 1;
 const personToken = String(p.slug || p.id || '');
 const personFan = hasPedigree && p.is_direct_ancestor && personToken
@@ -552,27 +545,7 @@ function fmtAge(ageText: string | null | undefined): string {
   {hasPedigree && (
     <section>
       <h2>{t.person.pedigreeHeading}</h2>
-      <div class="only-desktop">
-        <p class="small muted">{t.person.pedigreeLegend}</p>
-        <div class="pedigree">
-          {pedSlots.map(([slot, col, rowStart, rowSpan]) => {
-            const nd = data.pedigree[slot];
-            const style = `grid-column:${col};grid-row:${rowStart} / span ${rowSpan}`;
-            if (!nd) {
-              return <div class="box st-unk" style={style}><span class="muted">?</span></div>;
-            }
-            const cls = `box st-${nd.status}`;
-            return slot === 1 ? (
-              <div class={cls} style={style}><b>{nd.full_name}</b><span class="yrs">{nd.years}</span></div>
-            ) : (
-              <a class={cls} style={style} href={nd.url}><b>{nd.full_name}</b><span class="yrs">{nd.years}</span></a>
-            );
-          })}
-        </div>
-      </div>
-      <div class="only-mobile">
-        <MobileTree pedigree={data.pedigree} />
-      </div>
+      <Pedigree pedigree={data.pedigree} summary={data.pedigreeSummary} />
       {personFan && personFan.rootLabel && (
         <div class="card" style="margin-top:1rem;padding:0.9rem 1rem">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.5rem">
