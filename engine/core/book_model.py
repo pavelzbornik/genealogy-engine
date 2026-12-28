@@ -15,11 +15,12 @@ import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, Collection, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
 from . import branches
-from .publication_privacy import is_restricted, is_withheld, restricted_events
+from .publication_privacy import (WithheldNames, is_restricted, is_withheld, living_record_rules, officiant_links,
+                                  restricted_events)
 from .book_coverage import Coverage, coverage, snapshot_husbands, snapshot_people
 from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
@@ -631,6 +632,10 @@ class BookModel:
     # For the shared rendition's clearance check: who must leave no trace, and names published people carry.
     withheld_people: List[Dict[str, str]] = field(default_factory=list)
     published_names: Set[str] = field(default_factory=set)
+    living_records: List[Dict[str, Any]] = field(default_factory=list)  # what this book did with records of living people
+    # For the clearance check: every record of the tree that must not be printed in full, and the links no page may have.
+    guarded_records: List[Dict[str, Any]] = field(default_factory=list)
+    withheld_urls: Set[str] = field(default_factory=set)
     registered_children: Dict[str, List[str]] = field(default_factory=dict)
     reading: Reading = field(default_factory=Reading)
 
@@ -692,6 +697,12 @@ RECORD_ROUTE = re.compile(r"/(?:zdroj|record|acte)/([^/\s)]+)/?")
 def linked_ids(paragraph: str, route: re.Pattern) -> List[str]:
     return [match[1] for url in re.findall(r"\]\(([^)]+)\)", paragraph)
             if (match := route.fullmatch(url.strip()))]
+
+
+def _maps_without(raw: Optional[str], records: Collection[str]) -> str:
+    """A place's maps without those that are the scan of one of these records."""
+    maps = json.loads(raw or "[]") or []
+    return json.dumps([m for m in maps if m.get("img") not in records]) if records else raw or "[]"
 
 
 def cited_records(paragraph: str) -> List[str]:
@@ -984,14 +995,14 @@ def build_book_model(
         SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex, p.living_override, p.privacy,
                p.extra_json,
                pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
-               pc.is_living, pc.derived_status,
+               coalesce(pc.is_living, 1) AS is_living, pc.derived_status,
                bp.country AS birth_country, bp.admin_code AS birth_admin,
                pc.birth_place_id, pc.death_place_id, pc.birth_year, pc.birth_date, bp.name AS birth_place,
                pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end,
                pc.death_year, pc.death_date, dp.name AS death_place,
                pc.est_birth_min, pc.est_birth_max
         FROM persons p
-        JOIN person_computed pc ON p.id = pc.person_id
+        LEFT JOIN person_computed pc ON p.id = pc.person_id
         LEFT JOIN places bp ON pc.birth_place_id = bp.id
         LEFT JOIN places dp ON pc.death_place_id = dp.id
     """):
@@ -1164,7 +1175,15 @@ def build_book_model(
             origin["story"] = paths[origin["story"]]
         origins[line["slug"]] = origin
     origins.update(book_cfg.get("origins", {}))
-    places = {row["id"]: row for row in con.execute("SELECT id,name,lat,lon,maps_json FROM places")}
+    record_rules = living_record_rules(con)
+    kept_records: Dict[str, Tuple[str, Tuple[str, ...]]] = {}  # printed by the owner's choice: treatment without it, people
+    for rid, options in book_cfg.get("records", {}).items():
+        rule = record_rules.get(rid)
+        if rule and options.get("publication") in ("both", edition) and not (shared and rule.treatment == "left_out"):
+            del record_rules[rid]
+            kept_records[rid] = (rule.treatment, rule.living)
+    places = {row["id"]: dict(row, maps_json=_maps_without(row["maps_json"], record_rules))
+              for row in con.execute("SELECT id,name,lat,lon,maps_json FROM places")}
     seen_maps: Set[str] = set()
     opening_geo = Geography()
     custom_repls = [
@@ -1183,6 +1202,29 @@ def build_book_model(
             raise ValueError(f"{rid}: invalid publication")
         if publication not in ("both", edition):
             omitted_records.add(rid)
+    guarded_records = []
+    urls_of_the_living: Set[str] = set()
+    for r in con.execute("SELECT id, title, url, summary, date_iso FROM records"):
+        if rule := record_rules.get(r["id"]):
+            url, left_out = (r["url"] or "").strip(), rule.treatment == "left_out"
+            exact = len(r["date_iso"] or "") == 10
+            guarded_records.append({"id": r["id"], "left_out": left_out, "url": url, "title": r["title"], "summary": r["summary"],
+                                    "dates": (r["date_iso"], _fmt_date(r["date_iso"], None, locale)) if exact else ()})
+            if url:
+                urls_of_the_living.add(url)
+    # A record the owner kept keeps its link too, unless a living person's own entry is on that page.
+    for r in con.execute("SELECT id, url FROM records"):
+        if r["id"] in kept_records and not any(g["left_out"] and g["url"] == (r["url"] or "").strip() for g in guarded_records):
+            urls_of_the_living.discard((r["url"] or "").strip())
+    for record in guarded_records:
+        if record["url"] not in urls_of_the_living:
+            record["url"] = ""
+    reduced_people = {pid for rule in record_rules.values() if rule.treatment == "reduced" for pid in rule.living}
+    names_of_the_living = WithheldNames(
+        [persons[pid] for pid in sorted(reduced_people & persons.keys()) if str(persons[pid]["full_name"] or "").strip() not in deceased_names],
+        deceased_names, czech=locale == "cs")
+    ruled_people: Dict[str, Set[str]] = defaultdict(set)  # the dead people through whom a ruled record would be printed
+    dropped_links: Set[str] = set()
     records_by_id: Dict[str, Dict[str, Any]] = {}
     records_by_person: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
     for r in con.execute("""
@@ -1202,33 +1244,53 @@ def build_book_model(
         rid = r["id"]
         if rid in omitted_records:
             continue
+        rule = record_rules.get(rid)
+        if rule or rid in kept_records:
+            ruled_people[rid].add(r["person_id"])
+        if rule and rule.treatment == "left_out":
+            continue
         if rid not in records_by_id:
             crop_path = None
-            for ext in (".jpg", ".jpeg", ".png", ".webp"):
+            for ext in () if rule else (".jpg", ".jpeg", ".png", ".webp"):
                 found = find_media(root_str, "crops", f"{rid}{ext}")
                 if found:
                     crop_path = found
                     break
-            url = r["url"] or ""
+            url = (r["url"] or "").strip()
+            if url in urls_of_the_living:
+                url = ""
+                if not rule:
+                    dropped_links.add(rid)
             title = r["title"] or rid
             if title == rid or re.fullmatch(r"[\w-]+(?:_[\w-]+)+", title):
                 title = title.replace("_", " ").strip()
                 title = title[:1].upper() + title[1:]
             dated = re.match(r"^(\d{4})(?:-|$)", r["date_iso"] or "")
+            # Without a dead subject, the date can be the birthday of someone living who is not in the tree.
+            undated = rule and not rule.dated
+            if rule and (names_of_the_living.find(title) or undated and re.search(r"\d", title)):
+                title = ""
             records_by_id[rid] = {
                 "id": rid,
                 "title": safe_text(title),
                 "url": url if url.startswith("http") else "",
-                "vol_title": unquote(r["vol_title"] or ""),
-                "vol_archive": unquote(r["vol_archive"] or ""),
-                "year": int(dated[1]) if dated else r["year"],
-                "date_iso": r["date_iso"] or "",
+                "vol_title": "" if undated else unquote(r["vol_title"] or ""),
+                "vol_archive": "" if undated else unquote(r["vol_archive"] or ""),
+                "year": None if undated else int(dated[1]) if dated else r["year"],
+                "date_iso": "" if undated else r["date_iso"] or "",
                 "kind": r["kind"] or "other",
-                "summary": safe_text(r["summary"] or ""),
+                "summary": "" if rule else safe_text(r["summary"] or ""),
                 "crop_path": crop_path,
             }
         if rid not in [x[0] for x in records_by_person[r["person_id"]]]:
             records_by_person[r["person_id"]].append((rid, r["role"] or ""))
+
+    # Two records can have the same text, and the one that may be printed is no leak.
+    for key in ("title", "summary"):
+        printable = {record[key] for record in records_by_id.values()}
+        for record in guarded_records:
+            if record[key] in printable:
+                record[key] = ""
 
     research_by_person: Dict[str, List[str]] = defaultdict(list)
     for r in con.execute("SELECT item_id, person_id FROM research_item_persons"):
@@ -2317,6 +2379,17 @@ def build_book_model(
         (records_by_id[rid] for rid in scoped_rec_ids if rid in records_by_id),
         key=lambda r: (r["year"] or 9999, r["date_iso"] or "", r["title"], r["id"]),
     )
+    def in_this_book(rid: str) -> bool:
+        return rid in scoped_rec_ids or not ruled_people[rid].isdisjoint(non_living_in_scope)
+
+    living_records = [
+        {"id": rid, "treatment": rule.treatment, "reason": "subject" if rule.treatment == "left_out" else "mentioned",
+         "people": list(rule.living)} for rid, rule in record_rules.items() if ruled_people.get(rid) and in_this_book(rid)]
+    living_records += [{"id": rid, "treatment": "kept", "reason": "owner_choice", "overrides": kept_records[rid][0], "people": list(people)}
+                       for rid, (_, people) in kept_records.items() if ruled_people.get(rid) and in_this_book(rid)]
+    living_records += [{"id": rid, "treatment": "link_dropped", "reason": "same_page", "people": []}
+                       for rid in dropped_links - kept_records.keys() if rid in scoped_rec_ids]
+    living_records.sort(key=lambda r: r["id"])
     sources: List[SourceEntry] = []
     source_no_by_record: Dict[str, int] = {}
     for idx, r in enumerate(sorted_recs, 1):
@@ -2526,6 +2599,9 @@ def build_book_model(
         source_no_by_record=source_no_by_record,
         person_anchor_by_slug=person_anchor_by_slug,
         registered_children=registered_children,
+        living_records=living_records,
+        guarded_records=guarded_records,
+        withheld_urls=urls_of_the_living,
         person_index=person_index,
         place_index=place_index,
         privacy_warnings=privacy_warnings,
@@ -2541,7 +2617,8 @@ def build_book_model(
     )
     named = {anchor[2:]: persons[anchor[2:]] for _, _, anchor in person_index}
     # The source catalogue can include a record with another, withheld participant.
-    # Check every participant before illustrating a new page with its actual scan.
+    # Check every participant before illustrating a new page with its actual scan. An official is no obstacle.
+    officiants = officiant_links(con)
     participants = defaultdict(set)
     subjects = defaultdict(set)
     for rid, pid, role in con.execute("SELECT record_id, person_id, role FROM person_records"):
@@ -2550,7 +2627,8 @@ def build_book_model(
             subjects[rid].add(pid)
     crops = {r["id"]: (r["crop_path"], participants[r["id"]], subjects[r["id"]]) for r in sorted_recs
              if r["crop_path"] and all(pid in persons and not persons[pid]["withheld"]
-                                       and not persons[pid]["restricted_kinds"] for pid in participants[r["id"]])}
+                                       and not persons[pid]["restricted_kinds"] or (r["id"], pid) in officiants
+                                       for pid in participants[r["id"]])}
     topics = [(pid, public_topics[q]) for pid in named for q in research_by_person[pid] if q in public_topics]
     model.reading = select_reading(model, named, book_cfg, safe_text, _fmt_date, crops, topics)
     return model

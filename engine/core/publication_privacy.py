@@ -91,6 +91,210 @@ def clearance_problems(markup: str, withheld: Iterable[Mapping[str, Any]], publi
     return problems
 
 
+# --- records that involve living people ---------------------------------------------------------------------------
+
+_BIRTH_ACTS = frozenset({"birth", "baptism", "legitimation"})
+_COUPLE_ACTS = frozenset({"marriage", "banns", "divorce"})
+_DEATH_ACTS = frozenset({"death", "burial", "succession", "gravestone"})  # they are about someone who is dead
+_HOUSEHOLDS = frozenset({"census", "residence"})
+# Kinds of events that are one act. A divorce is written on a marriage act later, so it is an act of its own.
+_ONE_ACT = (_BIRTH_ACTS, frozenset({"marriage", "banns"}), frozenset({"divorce"}), _DEATH_ACTS, _HOUSEHOLDS)
+_NAMED_ROLES = frozenset({"father", "mother", "godparent", "witness", "midwife", "heir", "mentioned"})
+_ACTING_ROLES = frozenset({"principal", "groom", "bride", "household_head", "deceased"})
+_SUBJECT, _MENTIONED, _UNKNOWN = "subject", "mentioned", "unknown"
+
+
+class RecordRule(NamedTuple):
+    """What a book does with a record that involves living people."""
+    treatment: str  # "left_out": it is about a living person. "reduced": it only mentions living people.
+    dated: bool  # the event is a dead person's, so its date and volume may stay
+    living: Tuple[str, ...]
+
+
+def _own_event(record_kind: str, event_kind: str) -> bool:
+    """Whether the event is what the record was written for, and not a marginal note or a fact beside it."""
+    act = next((kinds for kinds in _ONE_ACT if record_kind in kinds), None)
+    return act is None or event_kind in act
+
+
+def _event_part(record_kind: str, role: str, event_kind: str, clear: bool) -> Tuple[int, str]:
+    """(how much the link says, the person's part in the record) for a participant of an event that cites the record.
+    `clear` means that the record's own event has its subjects, so nobody else can be one."""
+    if role in _NAMED_ROLES:
+        return 0, _MENTIONED
+    if role not in _ACTING_ROLES | {"child", "spouse", "resident"}:
+        return 0, _UNKNOWN
+    own_event = _own_event(record_kind, event_kind)
+    if record_kind in _DEATH_ACTS:
+        # Whoever is alive is not the person who died, unless the tree says so.
+        return 0, _SUBJECT if own_event and role in _ACTING_ROLES else _MENTIONED
+    if not own_event:
+        # A marriage in the margin of a birth act, or the trade of a father at a baptism.
+        return (0, _MENTIONED) if clear else (1, _UNKNOWN)
+    if role == "child":
+        return 0, (_SUBJECT if record_kind in _BIRTH_ACTS else
+                   _MENTIONED if record_kind in _HOUSEHOLDS | _COUPLE_ACTS else _UNKNOWN)
+    if role == "spouse":
+        return 0, (_SUBJECT if record_kind in _COUPLE_ACTS else
+                   _MENTIONED if record_kind in _BIRTH_ACTS | _HOUSEHOLDS else _UNKNOWN)
+    if role == "resident":
+        return 0, _MENTIONED if record_kind in _HOUSEHOLDS else _SUBJECT
+    return 0, _SUBJECT
+
+
+def _relative_part(record_kind: str, end: str) -> str:
+    """The part of a person whose parent or couple link cites the record."""
+    if record_kind in _DEATH_ACTS:
+        return _MENTIONED
+    if end == "child":
+        return _SUBJECT if record_kind in _BIRTH_ACTS else _MENTIONED if record_kind in _HOUSEHOLDS else _UNKNOWN
+    if end == "parent":
+        return _MENTIONED if record_kind in _BIRTH_ACTS | {"marriage", "banns"} else _UNKNOWN
+    return _SUBJECT if record_kind in _COUPLE_ACTS else _MENTIONED if record_kind in _BIRTH_ACTS else _UNKNOWN
+
+
+def _part(record_kind: str, links: Iterable[Tuple[str, str, str]], clear: bool) -> str:
+    """One answer from all links of a person: any link that makes them the subject wins, then the clearest link."""
+    ranked = []
+    for via, role, event_kind in links:
+        if via == "event":
+            ranked.append(_event_part(record_kind, role, event_kind or record_kind, clear))
+        elif via == "relationship":
+            ranked.append((2, _relative_part(record_kind, role)))
+        else:  # linked by hand: the stored role is always "mentioned", so it says nothing
+            ranked.append((3, _MENTIONED if record_kind in _DEATH_ACTS else _UNKNOWN))
+    parts = {part for _, part in ranked}
+    if _SUBJECT in parts:
+        return _SUBJECT
+    best = {part for rank, part in ranked if rank == min(ranked)[0]}
+    return _UNKNOWN if _UNKNOWN in best else _MENTIONED
+
+
+def officiant_links(con: Any) -> Set[Tuple[str, str]]:
+    """(record id, person id) of everyone who is in a record only as the officiant. An official without dates counts
+    as living, so they never decide what a book prints of a record."""
+    roles: Dict[Tuple[str, str], Set[str]] = {}
+    for rid, pid, via, role in con.execute(
+            "SELECT record_id, person_id, via, role FROM person_records WHERE (record_id, person_id) IN "
+            "(SELECT record_id, person_id FROM person_records WHERE role = 'officiant')"):
+        if via != "legacy":
+            roles.setdefault((rid, pid), set()).add(role)
+    return {key for key, found in roles.items() if found == {"officiant"}}
+
+
+def living_record_rules(con: Any) -> Dict[str, RecordRule]:
+    """{record id: rule} for every public record that involves a living person other than as its officiant.
+
+    A record about a living person stays out of a book. One that only mentions living people is reduced to a plain
+    source. A person whose part is unclear counts as the subject. docs/book-export.md lists the roles by kind.
+    """
+    involved = ("SELECT pr.record_id FROM person_records pr JOIN persons p ON p.id = pr.person_id "
+                "LEFT JOIN person_computed c ON c.person_id = p.id WHERE coalesce(c.is_living, 1)")
+    kinds = {rid: str(kind or "other").lower() for rid, kind in con.execute(
+        f"SELECT id, kind FROM records WHERE private = 0 AND id IN ({involved})")}
+    if not kinds:
+        return {}
+    officiants = officiant_links(con)
+    living = {pid for (pid,) in con.execute(
+        "SELECT p.id FROM persons p LEFT JOIN person_computed c ON c.person_id = p.id WHERE coalesce(c.is_living, 1)")}
+    links: Dict[str, Dict[str, Set[Tuple[str, str, str]]]] = {}
+    known: Set[Tuple[str, str, str]] = set()
+
+    def link(rid: str, pid: str, via: str, role: str, event_kind: str = "") -> None:
+        if rid in kinds and (rid, pid) not in officiants and role != "officiant":
+            links.setdefault(rid, {}).setdefault(pid, set()).add((via, role, event_kind))
+
+    main: Dict[str, Set[str]] = {}  # the subjects of each act's own accepted event
+    for rid, pid, role, kind, status in con.execute(
+            f"SELECT ee.record_id, ep.person_id, ep.role, e.kind, e.status FROM event_evidence ee JOIN events e ON e.id = ee.event_id "
+            f"JOIN event_participants ep ON ep.event_id = e.id WHERE ee.record_id IN ({involved})"):
+        known.add((rid, pid, "event"))
+        kind = str(kind or "").lower()
+        link(rid, pid, "event", role or "", kind)
+        if rid in kinds and status == "accepted" and _own_event(kinds[rid], kind) \
+                and _event_part(kinds[rid], role or "", kind, False)[1] == _SUBJECT:
+            main.setdefault(rid, set()).add(pid)
+    # `person_records` stores the parent's role for both ends of a parent link, so the ends come from the link itself.
+    for rid, kind, first, second in con.execute(
+            f"SELECT re.record_id, r.kind, r.from_person_id, r.to_person_id FROM relationship_evidence re "
+            f"JOIN relationships r ON r.id = re.relationship_id WHERE re.record_id IN ({involved})"):
+        ends = ("parent", "child") if kind == "parent_child" else ("partner", "partner")
+        for pid, end in zip((first, second), ends):
+            known.add((rid, pid, "relationship"))
+            link(rid, pid, "relationship", end)
+    for rid, pid, via, role in con.execute(
+            f"SELECT record_id, person_id, via, role FROM person_records WHERE record_id IN ({involved})"):
+        if (rid, pid, via) not in known:
+            link(rid, pid, via, role or "")
+
+    rules = {}
+    for rid, people in links.items():
+        kind = kinds[rid]
+        # A household can have several heads or principals, so there an unclear part stays unclear.
+        needed = 1 if kind in _BIRTH_ACTS else 2 if kind in _COUPLE_ACTS else None
+        clear = needed is not None and len(main.get(rid, ())) >= needed
+        parts = {pid: _part(kind, found, clear) for pid, found in people.items()}
+        shown = tuple(sorted(pid for pid in parts if pid in living))
+        if not shown:
+            continue
+        about = any(parts[pid] != _MENTIONED for pid in shown)
+        dated = any(part == _SUBJECT or kind == "census" for pid, part in parts.items() if pid not in living)
+        rules[rid] = RecordRule("left_out" if about else "reduced", dated and not about, shown)
+    return rules
+
+
+# The elements in which a book prints the text of a story.
+_STORY_TEXT = re.compile(r'<(p|div|h4) class="(?:story-lead|prose-p|pull-quote|story-h4)">.*?</\1>', re.S)
+
+
+def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[str],
+                    records: Iterable[Mapping[str, Any]], names: Iterable[str] = ()) -> List[str]:
+    """Traces of records about, or mentioning, living people in a shared book; an empty list means none.
+
+    `records` are mappings with `id`, `left_out`, `url`, `summary`, `title` (summary and title empty when a printable
+    record has the same) and `dates`, the forms the exact date is printed in. `images` are the source files of the
+    printed pictures, `printed_ids` the records the book lists and `names` the published names, which a short summary
+    can consist of. The text of stories is not searched for summaries and titles: the author wrote it and has to judge
+    it. This cannot tell what an image shows, or recognise a copy of a scan under another name.
+    """
+    def norm(value: Any) -> str:
+        return " ".join(str(value or "").split()).casefold()
+
+    generated = _STORY_TEXT.sub(" ", markup)
+    text, published = norm(_plain(generated)), {norm(name) for name in names}
+    links = {html.unescape(href).strip() for href in re.findall(r'href="([^"]*)"', markup)}
+    scans = {re.split(r"[\\/]", str(path))[-1].rsplit(".", 1)[0] for path in images}
+    words = text.split(" ")
+    runs = {" ".join(words[i:i + n]) for n in (1, 2, 3) for i in range(len(words) - n + 1)}
+    nodes = {norm(html.unescape(node)) for node in re.findall(r">([^<>]+)<", generated)}
+
+    def printed(phrase: str) -> bool:
+        """Whether the phrase is in the text. A tree can hold many thousands of records, so the words inside the phrase,
+        which punctuation cannot touch, are looked up before the whole text is searched."""
+        inner = phrase.split(" ")[1:-1][:3]
+        return (not inner or " ".join(inner) in runs) and phrase in text
+
+    problems: List[str] = []
+    for record in records:
+        rid = str(record["id"])
+        summary, title = norm(record.get("summary")), norm(record.get("title"))
+        if rid in scans:
+            problems.append(f"{rid}: scan of a record that involves a living person")
+        if record.get("url") and record["url"] in links:
+            problems.append(f"{rid}: link to a page that names a living person")
+        # A short summary can be part of any sentence, so it counts when it stands alone.
+        if printed(summary) if len(summary) >= 40 else (summary.count(" ") > 1 and summary in nodes and summary not in published):
+            problems.append(f"{rid}: summary of a record that involves a living person")
+        if record.get("left_out"):
+            dates = [norm(d) for d in record.get("dates") or () if d]
+            if rid in printed_ids:
+                problems.append(f"{rid}: record about a living person is listed")
+            elif title and printed(title) and any(
+                    d in text[max(0, m.start() - 200):m.end() + 200] for m in re.finditer(re.escape(title), text) for d in dates):
+                problems.append(f"{rid}: title and date of a record about a living person")
+    return problems
+
+
 _LETTERS = str.maketrans({"đ": "d", "ð": "d", "ł": "l", "ø": "o", "æ": "ae", "œ": "oe", "ı": "i", "þ": "th"})
 _WORD = re.compile(r"[^\W\d_]+|\d+")
 _CZECH_ENDINGS = ("ovi", "eho", "emu", "iho", "imu", "ymi", "imi", "ych", "em", "im", "ym", "ou", "uv",

@@ -20,6 +20,40 @@ Both editions filter living people from the register and check story text agains
 
 A person whose canonical record has a `privacy` value other than `default` is withheld the same way, whether or not the living rule counts them as living. The GEDCOM importer sets `privacy: restricted` for an individual `RESN privacy` or `RESN confidential`. The book prints no name, dates, estimated birth window, place or occupation for them. Charts and continuation headings label them "Protected person" or "private". A source record linked to a restricted person stays out even when it also names permitted relatives. Branch descriptions that name a withheld person are dropped. A lineage anchored on a restricted person is left out, unless a published ancestor carries the lineage's exact name. Its branches go with it, and so do its stories, whether front matter, a branch or the file path ties them to it. The front matter says such people were omitted. The export result gives their number as `restricted` and adds a line to `privacy_warnings`.
 
+### Records that involve living people
+
+A record that is about a living person stays out of every book, in both editions and both renditions, whatever `living_policy.show_on_web` says. Its title, date, volume, link, scan and summary are left out, and so is its year in the span on the cover. The source numbers close up. A record that only mentions living people stays in the source register with its title, date and volume. Its scan, its summary and the link to the archive page are left out, because all three can show the person's name.
+
+The person's role and the kind of record decide which case it is.
+
+| Kind of record | About the person | Only mentions the person |
+| --- | --- | --- |
+| Birth, baptism, legitimation | principal, child | father, mother, spouse |
+| Marriage, banns, divorce | groom, bride, spouse, principal | father, mother, child |
+| Death, burial, succession, gravestone | principal of the death, burial or succession | everyone else, also an heir or a grandchild whose birth cites the record |
+| Census, residence | household head, principal | resident, child, spouse |
+| Every other kind | principal, resident, household head, spouse, child | father, mother |
+
+A godparent, witness, midwife, heir or person entered as `mentioned` is only mentioned in every kind. If a person has several roles in a record, any role that makes them the subject decides. When the part is unclear, the person counts as the subject. That is the case for an unknown role, for a link made by hand (`person link-record`, except to a record of a death), and for a census that is cited for a person's birth without saying who they are in the household. An act can carry more than its own event, such as a marriage or divorce written in the margin of a birth act. When the act's own accepted event is clear, the people of its other events are only mentioned: a birth or baptism with its child, a marriage with both partners, and any record of a death. So the birth act of a dead man stays as a source although the margin names his living widow. The strict side holds when the act's own event is missing, disputed or incomplete, and for a second marriage noted on a marriage act, which looks like the act itself.
+
+A parent or couple link that cites a record, without an event of the person, says less. On a birth its child is the subject, and on a marriage the couple. The parents on a birth or marriage, the child on a census and everyone on a record of a death are only mentioned. In all other cases the part is unclear, because the same link fits a child's own marriage and the marriage of the parents.
+
+The rule ignores the officiant. Officials without dates count as living, and a register entry should not lose its scan because of the priest. An undated official's name is still a living person's name, so a summary or title that has it in full stays blank. A doctor or registrar entered as a witness does count.
+
+Details of a reduced record:
+
+- The date and volume stay only when the record is about a dead person in the tree. Otherwise the date could be the birthday of someone living who is not in the tree, so the date, the volume and a title with a number in it are left out.
+- A title that names the living person is left blank.
+- Another record with exactly the same link loses that link too, and a story prints the link's label without the address. A place map that is the scan of such a record is not drawn.
+
+`privacy.living_records` in the export result lists what happened to the records of that book, by ID: `left_out`, `reduced`, `link_dropped` (the same page) or `kept` (your choice), with the reason and the IDs of the living people. It is for the owner. Don't pass it on with the book.
+
+To print such a record all the same, set `book.records.<record ID>.publication` to `both`, `general` or `personal`. This restores the scan, summary, date and link in the editions named. A shared rendition still leaves out a record that is about a living person. It accepts your choice for a record that only mentions one. The books on the website are proof renditions, so there your explicit choice also restores a record about a living person, with its scan and link, for everyone who can open the site. `privacy.living_records` marks such a record with `"overrides": "left_out"`, and the publisher prints a line that names it. `web` and `private` keep a record out as before, and a record linked to a restricted person stays out whatever you choose.
+
+No check can judge what a scan shows, a copy of a scan under another name, a link to the same page with a different address, a first name or nickname in a title, or what a story says. A living person who is not linked to the record, or not in the tree, is unknown to the exporter. Read the stories and look at the pictures before you share a book.
+
+### Restricted events
+
 The importer cannot store a restriction on a single event or family. It leaves such events out, records their kind on each person concerned as `restricted_events` (for example `["birth"]`, with no date, place or text), and reports each one under `privacy_warnings`, naming the GEDCOM id and tag only. The book treats a restricted kind as unknown for that person, so no estimated year or era stands in for it. `RESN locked` guards against editing, not publication, so it is reported and imported without a restriction. Lineages seeded at import skip restricted ancestors, because a lineage takes its name from its anchor's surname.
 
 ## Proof and shared renditions
@@ -28,9 +62,9 @@ The importer cannot store a restriction on a single event or family. It leaves s
 
 `--rendition shared` is the file for other readers. Withheld people leave an empty slot that looks like an unknown one, with no label, count or note. The ancestors of a restricted person are left out too, because a known grandparent above an empty slot shows that it hides someone. The ancestors of a living person stay. A lineage whose anchor is not published is left out with its stories. Surname statistics in a shared file count only the people it prints.
 
-Before writing a shared file, the exporter checks the generated HTML. It refuses when a withheld person's name (one no published person shares), anchor or a proof-only label appears. A refused export writes no HTML or PDF, prints the reasons by GEDCOM id and exits with status 2. In Python it raises `SharedEditionBlocked`. The check covers what the engine generates. It cannot tell whether free text, a scan or an image is safe, so the result lists those under `needs_owner_review`.
+Before writing a shared file, the exporter checks the generated HTML. It refuses when a withheld person's name (one no published person shares), anchor or a proof-only label appears. It also refuses when a record that is about a living person is listed or appears with its title and exact date, or when the scan, the summary or the link of any record that involves a living person appears. Quotes in stories are not refused. A refused export writes no HTML or PDF, prints the reasons by GEDCOM id and exits with status 2. In Python it raises `SharedEditionBlocked`. The check covers what the engine generates. It cannot tell whether free text, a scan or an image is safe, so the result lists those under `needs_owner_review`.
 
-The export result carries a `privacy` block (`version`, `rendition`, `restricted`, `left_out_ancestors`, `clearance`, `needs_owner_review`). `engine/core/publication_privacy.py` holds the same rules for other renderers: `is_restricted`, `is_withheld`, `restricted_events` and `clearance_problems`. `WithheldNames` in the same module looks for names in many short texts and serves the GEDCOM export.
+The export result carries a `privacy` block (`version`, `rendition`, `restricted`, `left_out_ancestors`, `restricted_events`, `living_records`, `clearance`, `needs_owner_review`). `engine/core/publication_privacy.py` holds the same rules for other renderers: `is_restricted`, `is_withheld`, `restricted_events`, `living_record_rules`, `officiant_links`, `clearance_problems` and `record_problems`. `WithheldNames` in the same module looks for names in many short texts and serves the GEDCOM export.
 
 ## Shared story metadata
 
@@ -63,7 +97,7 @@ In the existing lineage entry, set `main_story` to the history ID. An optional `
 
 Use `branch_history` with a `branch` ID, or `side_story` with a `parent_story` ID in the same lineage. A side story inherits the parent branch. Set `story_key` to the website link suffix, such as `millers/river`. Other supported types are `biography`, `research_note` and `historical_context`. Lower order numbers come first within a group, after the origin and main history.
 
-Publication controls book inclusion only. Use `both` (default), `general`, `personal`, or `web` or `private` to omit from both editions. Apply the same rule to a record with `book.records.<record ID>.publication` in project settings. Website access is managed separately.
+Publication controls book inclusion only. Use `both` (default), `general`, `personal`, or `web` or `private` to omit from both editions. Apply the same rule to a record with `book.records.<record ID>.publication` in project settings. A record left out this way also leaves the span of years on the cover, and later source numbers move up. For a record that involves a living person, see [the rules above](#records-that-involve-living-people). `export book` reads these settings from the synchronized database. It syncs first, and with `--no-sync` it refuses when `project.json` has changed since the last sync. Website access is managed separately.
 
 ### Maintaining a workspace
 

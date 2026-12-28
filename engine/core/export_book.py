@@ -18,7 +18,7 @@ import sqlite3
 import subprocess
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems
+from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems, record_problems
 from . import book_branches
 from .book_coverage import coverage_text
 from .book_reader import reader_pages
@@ -129,7 +129,7 @@ def _render_md_inline(text: str, model: BookModel, print_prose=False) -> str:
                 tokens.append(f'<a class="story-ref" href="#side-{_esc(story[1])}">{_emphasis(label)}</a>')
             else:
                 tokens.append(_emphasis(label))
-        elif url.startswith("http://") or url.startswith("https://"):
+        elif url.startswith(("http://", "https://")) and url not in model.withheld_urls:
             tokens.append(f'<a class="ext-ref" href="{_esc(url)}" target="_blank">{_emphasis(label)}</a>')
         else:
             tokens.append(_emphasis(label))
@@ -1643,6 +1643,8 @@ def export_book(
                   t["restricted_descendants"].split("{")[0].strip(), t["living_descendants"].split("{")[0].strip(),
                   f'>{_esc(t["living_privacy"])}<']
         problems = clearance_problems(html_doc, model.withheld_people, model.published_names, labels)
+        printed = {s.record_id for s in model.sources} | {p.record_id for c in model.chapters for p in c.archival_plates}
+        problems += record_problems(html_doc, used_images, printed, model.guarded_records, model.published_names)
         if problems:
             raise SharedEditionBlocked(problems)
     os.makedirs(os.path.dirname(html_abs) or ".", exist_ok=True)
@@ -1679,6 +1681,7 @@ def export_book(
             "restricted": model.restricted_count,
             "left_out_ancestors": model.left_out_ancestors,
             "restricted_events": model.restricted_event_count,
+            "living_records": model.living_records,
             "clearance": "passed" if model.rendition == "shared" else "not_checked",
             "needs_owner_review": ["stories", "images"],
         },
