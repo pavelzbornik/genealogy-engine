@@ -1,5 +1,6 @@
 /** "What we checked": the searches made for a person, as lines of sources with the years they covered. */
 import type { DatabaseSync } from 'node:sqlite';
+import { shownLogEntries } from './logCoverage.ts';
 import { restrictedKinds } from './restricted.ts';
 
 export const SEARCH_GROUPS = ['birth', 'marriage', 'death', 'parents', 'other'] as const;
@@ -38,12 +39,16 @@ export function yearSpans(years: unknown): Years[] {
   return found.map(([a, b]) => ({ from: Math.min(a, b), to: Math.max(a, b) }));
 }
 
+/** How far off an approximate year may be, as in core/reasoner.py. */
+const ABOUT = 10;
+
 /** The years a recorded date allows, or else the window worked out from the tree. "Before" and "after" have no other end. */
 export function likelyYears(date: { year: number | null; end?: number | null; precision?: string }, window: Years | null = null): Years | null {
   const { year, end, precision } = date;
   if (year == null || precision === 'before' || precision === 'after') return window;
   if (precision === 'range') return end != null && end >= year ? { from: year, to: end } : window;
-  return precision === 'approx' ? { from: year - 2, to: year + 2 } : { from: year, to: year };
+  if (precision === 'approx') return window ?? { from: year - ABOUT, to: year + ABOUT };
+  return { from: year, to: year };
 }
 
 function readingOf(item: Record<string, unknown>, outcome: string): Reading {
@@ -131,6 +136,9 @@ const has = (db: DatabaseSync, table: string, column: string) => db.prepare('SEL
 
 const plain = (value: unknown): string => String(value ?? '').normalize('NFC').toLocaleLowerCase().replace(/\s+/g, ' ');
 
+/** Every text in a stored value, read after decoding, because JSON writes quotes and line breaks differently. */
+const texts = (value: unknown): string[] => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(texts) : []);
+
 /** A source can be named after someone living whom the log doesn't link. */
 const livingNames = (db: DatabaseSync): string[] => db.prepare(`SELECT p.full_name FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
   WHERE coalesce(pc.is_living, 1) <> 0`).all().map((r) => plain(r.full_name).trim()).filter((n) => n.includes(' '));
@@ -144,13 +152,14 @@ export function personSearches(db: DatabaseSync, personId: string, bands: Omit<F
   if (!person || person.is_living !== 0 || !kinds) return null;
   const living = (link: string) => `EXISTS (SELECT 1 FROM ${link} AND NOT EXISTS (SELECT 1 FROM persons q JOIN person_computed qc ON qc.person_id = q.id WHERE q.id = o.person_id AND qc.is_living = 0))`;
   const others = db.prepare('SELECT DISTINCT p.extra_json FROM search_log_persons s JOIN persons p ON p.id = s.person_id WHERE s.log_id = ? AND s.person_id <> ?');
-  const rows = db.prepare(`SELECT id, outcome, coverage_json FROM search_log l WHERE ${publicKinds}
+  const rows = db.prepare(`SELECT id, outcome, coverage_json FROM search_log l WHERE ${shownLogEntries(db, publicKinds)}
     AND EXISTS (SELECT 1 FROM search_log_persons s WHERE s.log_id = l.id AND s.person_id = ? AND s.role = 'searched' AND s.how = 'id')
     AND NOT ${living('search_log_persons o WHERE o.log_id = l.id')} ORDER BY log_date, id`).all(personId);
   const names = rows.length ? livingNames(db) : [];
   const entries = rows.flatMap((row): LogEntry[] => {
-    if (names.length && names.some((name) => plain(row.coverage_json).includes(name))) return [];
     const coverage = parse(row.coverage_json);
+    const written = texts(coverage).map(plain);
+    if (names.some((name) => written.some((w) => w.includes(name)))) return [];
     const kindsOf = others.all(String(row.id), personId).map((o) => restrictedKinds(o.extra_json || '{}'));
     if (kindsOf.includes(null)) return [];
     return [{ id: String(row.id), outcome: String(row.outcome || ''), coverage: Array.isArray(coverage) ? coverage.filter((c) => c && typeof c === 'object') : [], hidden: kindsOf.flatMap((k) => k ?? []) }];

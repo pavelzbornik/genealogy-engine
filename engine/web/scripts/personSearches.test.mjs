@@ -24,7 +24,7 @@ test('a band says no more than the recorded date does', () => {
   assert.deepEqual(likelyYears({ year: 1867, end: 1870, precision: 'range' }), { from: 1867, to: 1870 });
   assert.deepEqual(likelyYears({ year: 1867, end: null, precision: 'range' }, window), window);
   for (const precision of ['before', 'after']) assert.deepEqual([likelyYears({ year: 1867, precision }, window), likelyYears({ year: 1867, precision })], [window, null], precision);
-  assert.deepEqual([likelyYears({ year: 1867, precision: 'approx' }, window), likelyYears({ year: 1867, precision: 'approx' })], [{ from: 1865, to: 1869 }, { from: 1865, to: 1869 }]);
+  assert.deepEqual([likelyYears({ year: 1867, precision: 'approx' }, window), likelyYears({ year: 1867, precision: 'approx' })], [window, { from: 1857, to: 1877 }]);
   assert.deepEqual([likelyYears({ year: null }, window), likelyYears({ year: null })], [window, null]);
 });
 
@@ -166,6 +166,24 @@ for (const show of [false, true]) {
     assert.equal(getPersonProfile('otto', file)?.searches ?? null, null);
   });
 }
+
+test('a source with the name of someone living stays out however it is written', (t) => {
+  for (const name of ['Petra\nMoss', 'PETRA  MOSS', 'Petra "Peta" Moss']) {
+    const file = site(t, { show: true });
+    const db = new DatabaseSync(file);
+    if (name.includes('"')) db.prepare("UPDATE persons SET full_name = ? WHERE id = 'al'").run(name);
+    db.prepare("UPDATE search_log SET coverage_json = ? WHERE id = 'l1'").run(JSON.stringify([item(`Papers of ${name}`, '1861', 'register')]));
+    db.prepare("DELETE FROM search_log WHERE id = 'l8'").run();
+    db.close();
+    assert.deepEqual(getPersonProfile('josiah', file).searches.groups.map((g) => g.kind), ['other'], name);
+  }
+});
+
+test('entries of the old log count only while the log page shows them', (t) => {
+  const old = "UPDATE search_log SET source_file = 'data/log/legacy.jsonl'";
+  assert.equal(getPersonProfile('josiah', site(t, { sql: old })).searches.total, 1);
+  assert.equal(getPersonProfile('josiah', site(t, { sql: `${old} WHERE id = 'l1'` })).searches.total, 0, 'only the request is left');
+});
 
 test('the profile hands on how exact the recorded dates are', (t) => {
   const band = (sql) => getPersonProfile('josiah', site(t, { sql })).searches.groups[0].band;

@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { withDb, getProjectConfig, PUBLIC_LOG_KINDS } from '../lib/db.ts';
 import { getDictionary } from '../i18n/index.ts';
-import { pagesRead } from '../lib/logCoverage.ts';
+import { pagesRead, shownLogEntries } from '../lib/logCoverage.ts';
 
 const OUTCOMES_BY_LOCALE: Record<string, Record<string, string>> = {
   cs: {
@@ -89,23 +89,10 @@ export const GET: APIRoute = () => {
       (db.prepare('PRAGMA table_info(search_log)').all() as Array<{ name: string }>).map((c) => String(c.name)),
     );
     const hasOutcome = cols.has('outcome');
-    const hasKind = cols.has('kind');
-    const kindCond = hasKind ? PUBLIC_LOG_KINDS : '';
-    const hasNonLegacy =
-      cols.has('source_file') &&
-      Number(
-        (db.prepare(
-          `SELECT COUNT(*) AS c FROM search_log WHERE source_file <> 'data/log/legacy.jsonl'${kindCond ? ` AND ${kindCond}` : ''}`,
-        ).get() as { c: number })?.c ?? 0,
-      ) > 0;
-    const conds: string[] = [];
-    if (hasNonLegacy) conds.push("source_file <> 'data/log/legacy.jsonl'");
-    if (kindCond) conds.push(kindCond);
-    const whereClause = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const rows = db.prepare(`
       SELECT id, log_date, volume_id, scans, result, text${hasOutcome ? ', outcome' : ''}${cols.has('coverage_json') ? ', coverage_json' : ''}
       FROM search_log
-      ${whereClause}
+      WHERE ${shownLogEntries(db, PUBLIC_LOG_KINDS)}
       ORDER BY COALESCE(log_date, '') DESC, id DESC
     `).all() as Array<Record<string, any>>;
 
