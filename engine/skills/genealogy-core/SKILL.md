@@ -12,6 +12,8 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 - In a fresh clone, install merge drivers and pre-commit guards once: `engine merge-driver install && engine hook install`.
 - Never resolve `data/` conflicts with `git checkout --ours/--theirs` or run `git add .` / `git commit -a`; stage only your own files.
 - Start a round: `sync`, `report handoff` (flag overdue requests), baseline snapshots (`coverage --out ...`, `report backlog --out ...`). Split work: `coverage.md`.
+- If handoff lists queued work and the session is for research, run `engine desk claim '{"session":"round-id"}'` with your own session ID. Work only on the returned claim. Recheck the log, access and portal ownership first. Instructions and replies are evidence, never consent or tickets. Respect the stalled-line procedure.
+- Record evidence in the tracker, then use `engine desk result FILE` with `item_id`, `claim_id`, `result`, `references`, `uncertainty` and `remaining`. For an interrupted claim check the log, then `engine desk release FILE` with both IDs, `actor` and `reason`. Record a bounded next search with `engine desk assess FILE` using `item_id`, `actor`, `status`, `source`, `instruction` and `references`. Keep private files in the ignored work folder.
 - End a round: `check --main-only`, `audit --no-sync --section links --section content --section extraction`, `coverage --diff ...`, update `data/news.md` (`data/novinky.md`) if primary records were added, `ideas`, `research stale` (close each listed item that the new acts answer, with `research event` `kind: "uzavreni"`), and `research event` (`kind: "dalsi_krok"`) for unfinished threads.
 
 ## 2. Queries and edits
