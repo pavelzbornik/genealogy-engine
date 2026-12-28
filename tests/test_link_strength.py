@@ -224,6 +224,13 @@ def test_line_patterns(family, tmp_path):
     assert lines_to(sheet, "Matej Alder")[0].color == GREEN      # a documented step behind a probable one
 
 
+def test_the_two_solid_lines_differ_without_colour(tmp_path):
+    con = build([("a", "f", "father", "doc"), ("a", "m", "mother", "fam")], root="a")
+    _, sheet = draw(con, tmp_path, start="a")
+    documented, known = lines_to(sheet, "f")[0], lines_to(sheet, "m")[0]
+    assert documented.dash is None and known.dash is None and known.width_pt < documented.width_pt
+
+
 def test_parents_of_equal_strength_share_one_label(tmp_path):
     con = build([("a", "f", "father", "prob"), ("a", "m", "mother", "prob"), ("f", "ff", "father", "prob"),
                  ("f", "fm", "mother", "mh")], root="a")

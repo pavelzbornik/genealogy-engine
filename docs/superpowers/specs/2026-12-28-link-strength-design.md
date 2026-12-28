@@ -20,6 +20,12 @@ The built poster, with the same people. One step rests on another tree here, to 
 
 ![Person page, phone](2026-12-28-link-strength/mock-web-phone.png)
 
+The built page, with the same family:
+
+![Built page, desktop](2026-12-28-link-strength/built-web-desktop.png)
+
+![Built page, phone](2026-12-28-link-strength/built-web-phone.png)
+
 Sources: [mock-poster.html](2026-12-28-link-strength/mock-poster.html), [mock-web.html](2026-12-28-link-strength/mock-web.html). Tier: low, because it extends two existing charts and keeps their colours and type.
 
 Brief: a relative should see at a glance which step is weak and what depends on it. Line pattern and words carry the meaning, and colour only repeats it.
@@ -41,8 +47,8 @@ Brief: a relative should see at a glance which step is weak and what depends on 
 | `fam` | dotted | family memory |
 | `mh` | dotted | from another tree ("other tree" on the poster's line) |
 | none, or only `unk` | dotted | no source |
-| `fam` or none between two living people | solid grey | none |
-| `fam` between the root person, their parents and their grandparents | solid grey | none |
+| `fam` or none between two living people | thin solid grey | none |
+| `fam` between the root person, their parents and their grandparents | thin solid grey | none |
 
 - The last row was added on 2026-12-28, after the approval. In two real trees nearly every ancestor stood behind such a link, so dashing it would have hidden the steps that are really weak. The user chose to count it as known. A link there with no source at all stays uncertain unless both people are living.
 - When father and mother have the same strength, one label stands on their shared line. Otherwise each branch has its own line and label.
@@ -71,9 +77,10 @@ People outside the root person's direct line have no line-end report. A poster t
 ## Privacy
 
 - **Hidden parent.** A person with a hidden parent has an accepted parent, so they are not a line end. The site shows its neutral placeholder there, and no end mark or reason.
-- **Placeholders.** Restricted and living people come from the site's own mechanism, including the "Living person" label that is being built now. A placeholder has no link, end mark or reason. The line to it is grey and makes no claim. Uncertainty still carries through to the people behind it.
+- **Placeholders.** Restricted and living people come from the site's own mechanism, including the "Living person" label that is being built now. A placeholder has no link, end mark or reason, is never dashed and is not counted. The line to it is grey and makes no claim. Uncertainty still carries through to the people behind it.
 - **Shared posters** have no end marks and no reasons anywhere, because a reason at one end and none at another would point to a hidden parent. No line leads to a blank slot with nobody behind it. A route through a restricted person does not count when the chart decides who stands behind an uncertain step, because a solid card would hint at that route.
 - **Unnamed parents** follow the fan chart's rule: shown for births at least 100 years ago, or with `--public`. Otherwise the end has a mark without a reason.
+- **Hidden searches and unpublished items.** The site gives no reason that rests on a search it hides or on a research item that is hidden or has no approved public title. It does not say "No search recorded" because of a hidden search either. The poster is private, so it uses all items.
 - **Restricted birth.** The reason is left out, because the years of a search would give the birth year away.
 
 ## How it is built

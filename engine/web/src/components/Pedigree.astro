@@ -1,0 +1,137 @@
+---
+// Four generations with how well each step between them is known, and why a line stops.
+// The strengths come from the sync; see lib/pedigreeSteps.ts. Pattern and words carry the meaning, colour repeats it.
+import { getProjectConfig } from '../lib/db.ts';
+import { WORDED, type Step } from '../lib/pedigreeSteps.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const { pedigree = {}, summary = null } = Astro.props;
+const t = getDictionary(getProjectConfig().locale);
+const w = t.steps;
+const fill = (text: string, values: Record<string, unknown>) => text.replace(/\{(\w+)\}/g, (_, k) => String(values[k] ?? ''));
+
+const slots = Object.keys(pedigree).map(Number).filter((s) => s >= 1 && s <= 15).sort((a, b) => a - b);
+const generation = (slot: number) => Math.floor(Math.log2(slot));
+const parentsOf = (slot: number) => [2 * slot, 2 * slot + 1].filter((s) => pedigree[s]);
+const stepWord = (step: Step) => (WORDED.has(step) || step === 'doc' || step === 'known' ? w[step as 'doc'] : '');
+// On a line there is room for about ten letters; the legend has the long form.
+const lineWord = (step: Step) => (step === 'mh' ? w.mhShort : step === 'prob' ? w.probShort : w[step as 'fam']);
+// On a phone the word stands beside a name, so it is short; screen readers and the legend get the long form.
+const phoneWord = (step: Step) => (step === 'doc' ? w.docShort : stepWord(step));
+const chipClass = (step: Step) => (step === 'known' ? 'st-src' : step === 'none' ? 'st-strom' : `st-${step}`);
+
+const reason = (end: any): string => {
+  if (!end?.code) return '';
+  if (end.code === 'unnamed') return end.missing.length === 2 ? w.unnamed : end.missing[0] === 'father' ? w.unnamedFather : w.unnamedMother;
+  return fill(end.code === 'not_found' && end.years ? w.not_found_years : (w as any)[end.code] ?? '', end);
+};
+const endTitle = (end: any): string => (end.missing.length === 2 ? w.stops : end.missing[0] === 'father' ? w.noFather : w.noMother);
+const spoken = (nd: any): string => [stepWord(nd.step), nd.uncertain ? w.behind : ''].filter(Boolean).join(', ');
+
+// Desktop: cards in columns 1, 3, 5 and 7, connectors in the gaps between them.
+const place = (slot: number, column: number) => {
+  const g = generation(slot);
+  const span = 8 >> g;
+  return `grid-column:${column};grid-row:${(slot - (1 << g)) * span + 1} / span ${span}`;
+};
+// Fewer generations need lower rows: each card of the last one still gets 64 px.
+const depth = Math.max(0, ...slots.map(generation));
+const joints = slots.filter((s) => s < 8 && (parentsOf(s).length > 0 || pedigree[s].end)).map((slot) => {
+  const parents = parentsOf(slot).map((s) => ({ slot: s, y: s % 2 ? 75 : 25, step: pedigree[s].step as Step }));
+  const equal = new Set(parents.map((p) => p.step)).size === 1;
+  const worded = parents.filter((p) => WORDED.has(p.step));
+  return { slot, parents, equal, end: pedigree[slot].end,
+    words: equal && worded.length ? [{ step: worded[0].step, y: parents.length === 2 ? 50 : (50 + worded[0].y) / 2 }] : worded.map((p) => ({ step: p.step, y: (50 + p.y) / 2 })) };
+});
+const used = new Set<Step>(slots.filter((s) => s > 1).map((s) => pedigree[s].step));
+const legend = (['doc', 'known', 'prob', 'fam', 'mh', 'none'] as const).filter((s) => used.has(s));
+const levels: Array<[string, number[]]> = [[t.person.parentsLevel, [1]], [t.person.grandparentsLevel, [2, 3]], [t.person.greatGrandparentsLevel, [4, 5, 6, 7]]];
+const shownLevels = levels.map(([label, children]) => [label, children.filter((s) => pedigree[s] && (parentsOf(s).length || pedigree[s].end))] as const).filter(([, c]) => c.length);
+---
+{summary && (
+  <p class="steps-summary">
+    {summary.uncertain === 0 ? fill(w.allCertain, summary) : fill(w.count, { n: summary.uncertain, all: summary.ancestors })}
+    {summary.weakest && <>
+      {' '}{w.weakest} <b>{summary.weakest.name}, {w[summary.weakest.who as 'parents']} ({stepWord(summary.weakest.step)})</b>.
+      {' '}{fill(summary.weakest.beyond ? w.behindCountBeyond : w.behindCount, { n: summary.weakest.behind, m: summary.weakest.beyond })}
+    </>}
+  </p>
+)}
+<p class="steps-key">
+  {legend.map((s) => <span class="only-wide"><svg width="34" height="8" aria-hidden="true"><path class={`step step-${s}`} d="M0 4H34" /></svg>{w[s]}</span>)}
+  {slots.some((s) => pedigree[s].uncertain) && <span><i class="steps-box" aria-hidden="true"></i>{w.behind}</span>}
+</p>
+
+{/* A person in the last column whose own line stops has no room beside the card, so the reason stands inside. */}
+<div class="only-desktop">
+  <div class="steps-grid" style={`--row:${64 / (8 >> depth)}px`}>
+    {slots.map((slot) => {
+      const nd = pedigree[slot];
+      const Tag = slot === 1 || !nd.url ? 'div' : 'a';
+      return (
+        <Tag class:list={['steps-card', { uncertain: nd.uncertain }]} style={place(slot, 2 * generation(slot) + 1)} href={Tag === 'a' ? nd.url : undefined}>
+          <b>{nd.full_name}</b>{nd.years && <span>{nd.years}</span>}
+          {slot > 1 && spoken(nd) && <span class="sr-only">, {spoken(nd)}</span>}
+          {slot > 7 && nd.end && <span class="steps-why"><strong>{endTitle(nd.end)}</strong> {reason(nd.end)}</span>}
+        </Tag>
+      );
+    })}
+    {joints.map((j) => (
+      <div class="steps-joint" style={place(j.slot, 2 * generation(j.slot) + 2)} aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+          {j.parents.length > 0 && !j.equal && <path class="step step-hidden" d="M0 50H50" />}
+          {j.parents.map((p) => <path class={`step step-${p.step}`} d={`${j.equal ? 'M0 50H50' : 'M50 50'}V${p.y}H100`} />)}
+          {j.end && j.end.missing.length === 2 && <path class="step step-end" d="M0 50H34" />}
+          {j.end && j.end.missing.length === 1 && <path class="step step-end" d={`M50 50V${j.end.missing[0] === 'mother' ? 75 : 25}H66`} />}
+        </svg>
+        {j.end && j.end.missing.length === 2 && <i class="steps-stop"></i>}
+        {j.words.map((x) => <span class={`chip ${chipClass(x.step)}`} style={`top:${x.y}%`}>{lineWord(x.step)}</span>)}
+      </div>
+    ))}
+    {slots.filter((s) => s < 8 && pedigree[s].end).map((slot) => {
+      const { end } = pedigree[slot];
+      // One missing parent leaves its own place empty, two leave the whole span beside the child.
+      const at = end.missing.length === 2 ? place(slot, 2 * generation(slot) + 3) : place(2 * slot + (end.missing[0] === 'mother' ? 1 : 0), 2 * generation(slot) + 3);
+      return <p class:list={['steps-end', { one: end.missing.length === 1 }]} style={at}><span class="sr-only">{pedigree[slot].full_name}: </span><b>{endTitle(end)}</b>{reason(end)}</p>;
+    })}
+  </div>
+</div>
+
+<div class="only-mobile">
+  {shownLevels.map(([label, children]) => (
+    <section class="steps-level">
+      <h3>{label}</h3>
+      {children.map((child) => {
+        const nd = pedigree[child];
+        const parents = parentsOf(child);
+        const equal = new Set(parents.map((s) => pedigree[s].step)).size === 1;
+        return (
+          <div class="steps-pair">
+            <h4>
+              <span>{fill(w.parentsOf, { name: nd.full_name })}</span>
+              {parents.length === 0 ? <span class="chip">{w.stopsShort}</span>
+                : equal && stepWord(pedigree[parents[0]].step) && <span class={`chip ${chipClass(pedigree[parents[0]].step)}`}>{phoneWord(pedigree[parents[0]].step)}</span>}
+            </h4>
+            {parents.length > 0 && (
+              <div class="steps-two">
+                {parents.map((s) => {
+                  const p = pedigree[s];
+                  const Tag = p.url ? 'a' : 'div';
+                  return (
+                    <Tag class:list={['steps-card', { uncertain: p.uncertain }]} href={p.url}>
+                      <b>{p.full_name}</b>{p.years && <span>{p.years}</span>}
+                      {!equal && stepWord(p.step) && <span class={`chip ${chipClass(p.step)}`}>{phoneWord(p.step)}</span>}
+                      {p.uncertain && <span class="sr-only">, {w.behind}</span>}
+                      {s > 7 && p.end && <span class="steps-why"><strong>{endTitle(p.end)}</strong> {reason(p.end)}</span>}
+                    </Tag>
+                  );
+                })}
+              </div>
+            )}
+            {nd.end && (parents.length > 0 || reason(nd.end)) && <p class="steps-end">{parents.length > 0 && <b>{endTitle(nd.end)}</b>}{reason(nd.end)}</p>}
+          </div>
+        );
+      })}
+    </section>
+  ))}
+</div>

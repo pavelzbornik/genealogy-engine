@@ -167,15 +167,42 @@ th { font-weight: 600; color: #5a4632; background: #f6f0e6; }
 .oldmap img { width: 100%; border: 1px solid var(--line); border-radius: var(--radius); display: block; }
 .oldmap figcaption { margin-top: 0.35rem; }
 
-/* Pedigree */
-.pedigree { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); grid-template-rows: repeat(8, minmax(46px, auto)); gap: 4px 10px; overflow-x: auto; margin: 0.6rem 0 1.2rem; }
-.pedigree .box { border-radius: 8px; padding: 0.35rem 0.55rem; font-size: 0.84rem; line-height: 1.25; border: 1px solid var(--line); background: var(--paper); align-self: center; text-decoration: none; color: var(--ink); display: block; }
-.pedigree a.box:hover { border-color: var(--accent); }
-.pedigree .box.st-doc { box-shadow: inset 0 -3px 0 var(--doc); }
-.pedigree .box.st-fam { box-shadow: inset 0 -3px 0 #3e6488; }
-.pedigree .box.st-prob, .pedigree .box.st-mh { box-shadow: inset 0 -3px 0 #e0b84a; }
-.pedigree .box.st-unk { box-shadow: inset 0 -3px 0 var(--unk); opacity: 0.7; }
-.pedigree .yrs { display: block; font-size: 0.76rem; color: var(--muted); }
+/* Pedigree: how well each step is known (components/Pedigree.astro) */
+.steps-summary { max-width: 46rem; margin: 0.2rem 0 0.8rem; }
+.steps-key { display: flex; flex-wrap: wrap; gap: 0.4rem 1.3rem; font-size: 0.92rem; color: var(--muted); margin: 0.6rem 0 1.2rem; }
+.steps-key span { display: flex; align-items: center; gap: 0.5rem; }
+.steps-box { width: 26px; height: 16px; border: 1.5px dashed #a0660c; border-radius: 4px; background: var(--bg); }
+.steps-grid { display: grid; grid-template-columns: minmax(0, 1fr) 5.6rem minmax(0, 1fr) 5.6rem minmax(0, 1fr) 5.6rem minmax(0, 1fr); grid-template-rows: repeat(8, minmax(var(--row, 64px), 1fr)); margin: 0.6rem 0 1.4rem; }
+.steps-card { align-self: center; display: block; margin: 3px 0; background: var(--paper); border: 1.5px solid #cdbfa9; border-radius: 8px; padding: 0.4rem 0.7rem; font-size: 0.92rem; line-height: 1.3; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.steps-card b, .steps-card > span:not(.sr-only):not(.chip) { display: block; }
+.steps-card > span:not(.chip) { color: var(--muted); font-size: 0.86rem; }
+.steps-card.uncertain { background: var(--bg); border-style: dashed; border-color: #a0660c; }
+.steps-card.uncertain b { font-style: italic; font-weight: 600; }
+.steps-why strong { display: block; font-weight: 600; color: var(--ink); }
+a.steps-card:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+a.steps-card:hover { border-color: var(--accent); color: var(--ink); }
+.steps-joint { position: relative; }
+.steps-joint svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.step { fill: none; stroke: #8a8278; stroke-width: 3; vector-effect: non-scaling-stroke; }
+.step-doc { stroke: var(--doc); }
+.step-known { stroke-width: 1.5; }
+.step-prob { stroke: #a0660c; stroke-dasharray: 8 5; }
+.step-fam { stroke: #3e6488; stroke-dasharray: 3 4; }
+.step-mh { stroke: #7a5410; stroke-dasharray: 3 8; }
+.step-none { stroke: #5e574e; stroke-dasharray: 3 13; }
+.steps-joint .chip { position: absolute; left: 50%; transform: translate(-50%, -50%); font-size: 0.78rem; font-weight: 600; line-height: 1.2; padding: 0.1rem 0.5rem; max-width: 5.6rem; border-radius: 10px; text-align: center; justify-content: center; }
+.steps-stop { position: absolute; left: 34%; top: calc(50% - 9px); height: 18px; border-left: 3px solid #8a8278; }
+.steps-end { align-self: center; margin: 0; font-size: 0.88rem; line-height: 1.35; color: var(--muted); }
+.steps-grid .steps-end { margin-left: -2.6rem; }
+.steps-grid .steps-end.one { margin-left: -1.6rem; }
+.steps-end b { display: block; color: var(--ink); }
+.steps-level h3 { font-size: 1.25rem; margin: 1.4rem 0 0.7rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--line); }
+.steps-pair { margin: 0 0 1.1rem; }
+.steps-pair h4 { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; font: 600 1rem/1.3 var(--sans); margin: 0 0 0.4rem; }
+.steps-pair h4 .chip { flex: none; }
+.steps-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.steps-two .steps-card { align-self: stretch; margin: 0; }
+.steps-two + .steps-end { margin-top: 0.5rem; }
 
 /* Coverage bars */
 .cov-list { display: grid; gap: 0.55rem; margin: 0.8rem 0 1rem; }
@@ -281,13 +308,6 @@ details.proof svg text { font-family: var(--sans); }
 .godparents a:hover .gp-pill { fill: var(--cream); }
 
 .only-mobile { display: none; }
-.mtree section { margin-bottom: 0.8rem; }
-.mtree h3 { margin: 0.6rem 0 0.4rem; font-size: 1rem; color: var(--muted); }
-.mtree-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.mbox { display: block; background: var(--paper); border: 1px solid var(--line); border-left: 5px solid #d8cfc2; border-radius: 8px; padding: 0.4rem 0.55rem; color: var(--ink); text-decoration: none; font-size: 0.9rem; line-height: 1.25; }
-.mbox strong { display: block; font-weight: 600; }
-.mbox span { display: block; color: var(--muted); font-size: 0.8rem; }
-.mbox.empty { background: #f1ede6; color: var(--unk); border-style: dashed; text-align: center; }
 
 /* Search form */
 .search-form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0 1.5rem; }
@@ -297,6 +317,7 @@ details.proof svg text { font-family: var(--sans); }
 mark { background: #ffea9f; padding: 0 2px; border-radius: 2px; }
 
 @media (max-width: 760px) {
+  .steps-key .only-wide { display: none; }
   .menu-btn { display: inline-block; }
   .site-header nav { display: none; width: 100%; flex-direction: column; gap: 0; }
   body.nav-open .site-header nav { display: flex; }

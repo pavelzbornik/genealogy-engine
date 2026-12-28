@@ -297,7 +297,8 @@ class _Pedigree:
     def step_line(self, step: str, points: List[Tuple[float, float]]) -> None:
         color, dash, _, _ = _STEPS[step]
         width = self.step_pt * PT_MM
-        self.plate.lines.append(Line(points, color, self.step_pt, dash=dash and (dash[0] * width, dash[1] * width)))
+        # Thinner than a documented step, so that the two solid lines differ without colour.
+        self.plate.lines.append(Line(points, color, self.step_pt * (0.5 if step == "known" else 1), dash=dash and (dash[0] * width, dash[1] * width)))
 
     def chip(self, step: str, x: float, y: float) -> None:
         """The step's word on its line, centred on (x, y)."""

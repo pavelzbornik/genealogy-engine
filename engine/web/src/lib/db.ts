@@ -14,6 +14,7 @@ import { anyHidden, isRestrictedId, releaseCopy, restrictedMediaIds, showsLiving
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
+import { pedigreeSteps, publicStep, weakestStep, type LineEnd, type Step } from './pedigreeSteps.ts';
 import { foldSearchLetters } from './searchLetters.js';
 import {
   eventTimelineYear,
@@ -1602,7 +1603,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     const primaryKekule = pRow.primary_kekule != null ? Number(pRow.primary_kekule) : null;
     let ancestryPath: Array<{ k: number; full_name: string; years: string; url: string; current: boolean }> = [];
     let lineage: { slug: string; name: string; color: string; url: string } | null = null;
-    let pedigree: Record<number, { k: number; full_name: string; years: string; status: string; url: string }> = {};
+    let pedigree: Record<number, { k: number; full_name: string; years: string; url: string; step: Step; uncertain: boolean; end: LineEnd | null }> = {};
+    let pedigreeSummary: { ancestors: number; uncertain: number; weakest: { name: string; who: string; step: Step; behind: number; beyond: number } | null } | null = null;
 
     if (primaryKekule != null) {
       // Path from k=1 up to primaryKekule
@@ -1670,17 +1672,39 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
           };
         });
 
+      const steps = pedigreeSteps(db, pid);
+      const drawn = new Set<string>();
       for (const { slot, k } of pedSlotKs) {
         const r = byK.get(k);
         if (r) {
+          const child = byK.get(Math.floor(k / 2));
+          drawn.add(String(r.id));
           pedigree[slot] = {
             k,
             full_name: String(r.full_name),
             years: personYears(r, cfg.locale),
-            status: String(r.derived_status || 'unk'),
             url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
+            step: publicStep((slot > 1 && steps.up.get(String(child?.id))?.find((s) => s.parent === String(r.id))?.step) || 'hidden'),
+            uncertain: steps.uncertain.has(String(r.id)) && !isRestrictedId(r.id),
+            end: steps.ends.get(String(r.id)) ?? null,
           };
         }
+      }
+      if (steps.ancestors.size > 0) {
+        const roles = db.prepare("SELECT role FROM relationships WHERE kind = 'parent_child' AND status = 'accepted' AND from_person_id = ? AND to_person_id = ?");
+        const weak = weakestStep(steps, pid, (child, parent) => {
+          const role = roles.all(parent, child).map((x) => String(x.role)).find((x) => x === 'father' || x === 'mother');
+          return (role as 'father' | 'mother') ?? null;
+        });
+        const name = weak && db.prepare('SELECT full_name FROM persons WHERE id = ?').get(weak.child)?.full_name;
+        // Hidden people are not counted: a number that moves with them would tell how sure their link is.
+        const shown = (ids: Iterable<string>) => [...ids].filter((id) => !isRestrictedId(id));
+        pedigreeSummary = {
+          ancestors: shown(steps.ancestors).length,
+          uncertain: shown(steps.uncertain).length,
+          weakest: weak && name ? { name: String(name), who: weak.roles.length === 1 ? weak.roles[0] : 'parents', step: weak.step,
+            behind: shown(weak.behind).length, beyond: shown(weak.behind).filter((id) => !drawn.has(id)).length } : null,
+        };
       }
 
       let lk = primaryKekule;
@@ -1863,6 +1887,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       ancestryPath,
       lineage,
       pedigree,
+      pedigreeSummary,
       mapPoints,
       documents,
       weddings,

@@ -106,6 +106,10 @@ It lists each deceased person on the direct line without an accepted father or m
 
 Ends without a research item come first, then those with an open item, then those with only closed items. Ends where the records never name the missing parents come last, because they need no item. The report cannot tell whether an item or a search was about the parents, so read them before you start. Living people with a missing parent are only counted.
 
+The profile page shows both to visitors. Under "Ancestors", the line between a child and a parent is solid, dashed or dotted by the evidence of that link, and people behind an uncertain step have a dashed card. A line that stops gives a short reason, for example "Last search 1838–1846: not found". [How well each step is known](couple-chart.md#how-well-each-step-is-known) explains the patterns and reasons, which the pedigree poster shares. The next `sync` updates the page.
+
+The page never shows titles, next steps or log texts. A research item gives a reason only when it is published with a public title. A reason that rests on a search the site hides is left out, and so are those of people with a restricted birth. A step to a hidden person is a plain grey line.
+
 ## Research items and sources
 
 Save `{"id":"Q1","title":"Find the mill register","extra":{"sources":[{"id":"S1"}]}}` in `work/item.json`. These commands create the archive and question, then preview a correction:

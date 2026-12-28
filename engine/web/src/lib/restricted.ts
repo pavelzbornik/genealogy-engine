@@ -735,6 +735,9 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     records: { set: { id: (c) => `t.${c}`, private: (c) => `t.${c}`, volume_id: (c) => `t.${c}`, kind: (c) => `t.${c}`, title: blank(blankRecord, "''"), summary: blank(blankRecord, "''"), extra_json: blank(blankRecord, "'{}'"),
       source_file: (c) => `t.${c}`, record_private: (c) => `t.${c}` }, others: blank(blankRecord), keep: 't.id NOT IN (SELECT id FROM hidden_record)' },
     person_records: { keep: `NOT ${isHidden('person_id')} AND t.record_id NOT IN (SELECT id FROM hidden_record)` },
+    // A step to a hidden person claims nothing. Whether it is a weak one still counts for the people behind it.
+    parent_steps: { set: { child_id: id, parent_id: id, step: (c) => `CASE WHEN NOT (${isHidden('child_id')} OR ${isHidden('parent_id')}) THEN t.${c} WHEN t.${c} IN ('doc', 'known') THEN 'hidden' ELSE 'hidden-weak' END` } },
+    line_ends: { set: { person_id: (c) => `t.${c}`, missing: (c) => `t.${c}` }, others: noKind('birth'), keep: `NOT ${isHidden('person_id')}` },
     address_events: { keep: 't.event_id NOT IN (SELECT id FROM hidden_event) AND t.address_id NOT IN (SELECT id FROM hidden_address)' },
     addresses: { keep: 't.id NOT IN (SELECT id FROM hidden_address)' },
     places: { keep: 't.id NOT IN (SELECT id FROM hidden_place)' },
