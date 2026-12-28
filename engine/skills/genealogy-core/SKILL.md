@@ -23,12 +23,12 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 
 ## 3. Extraction
 - Confidence (namesakes, age windows: `identity.md`): `doc` (read on a scan) > `prob` (strong inference) > `fam` (family testimony) > `mh` (unverified online tree).
-- Extract every named participant (principal, parents, spouses, godparents, witnesses, midwife, officiant, mentioned), occupation and age, house/hamlet `address_id` (register via `registry upsert addresses`), marginal notes (with `date_mismatch_note`), and approximate `prob` births for new people with a stated age. Store unknown witnesses/non-kin outside the main component; strangers' pages: `page-text.md`.
-- Hard-to-read scans (~20%+ gaps): never guess from a full-page thumbnail. Check `magick identify`, crop 3–4 line strips (`-colorspace Gray -contrast-stretch 2%x30% -resize 125%`) and 200–300% word crops, compare letters by the same hand, and flag unresolved readings with `record reading <id> --confidence uncertain|illegible --review needs_review|council --note "..."`.
-- Uncertain readings (`engine report uncertain`): before asking the user, re-read on a stronger vision model at 200–400%, contradictions first; clear uncertainty only with a second witness.
+- Extract every named participant (principal, parents, spouses, godparents, witnesses, midwife, officiant, mentioned), occupation and age, house/hamlet `address_id` (`registry upsert addresses`), marginal notes (with `date_mismatch_note`), and approximate `prob` births for new people with a stated age. Store unknown witnesses/non-kin outside the main component; strangers' pages: `page-text.md`.
+- Hard-to-read scans (~20%+ gaps): never guess from a full-page thumbnail. Check `magick identify`, crop 3–4 line strips (`-colorspace Gray -contrast-stretch 2%x30% -resize 125%`) and 200–300% word crops, compare letters by the same hand, and flag unresolved ones with `record reading <id> --confidence uncertain|illegible --review needs_review|council --note "..."`.
+- Uncertain readings (`engine report uncertain`): before asking the user, re-read on a stronger model at 200–400%, contradictions first; clear uncertainty only with a second witness.
 - Fill each participant's `recorded` (as written) and age; old events: `backfill-ages`, then `set-age`. README: cross-record consistency.
 - Death records: capture `cause_of_death` (`status`: `stated|illegible|blank|no_column`, `original`, `translation`, `confidence`, `note`); never guess modern diagnoses.
-- Publish scans with `record media`. Set `boxes` on multi-entry pages.
+- Publish scans: `record media`; `boxes` on multi-entry pages; line readings: `scan-marks.md`.
 - Log misses (`log add --person <ID>:searched --outcome limited|not_found` with `coverage`). Censuses: add `census` (`log add --help`). Stalled line: `stalled-lines.md`.
 - Deaths after 1970, death notices, graves: `graves-and-notices.md`.
 - Family sources (`portal: "family"`): record interviews, certificates, and gravestone photos in a family volume; their text and media stay hidden on the web and in GEDCOM unless `"extra": {"public": true}` is set with user consent.
