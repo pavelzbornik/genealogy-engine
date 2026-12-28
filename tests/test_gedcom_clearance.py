@@ -37,6 +37,8 @@ def seeded(tmp_path_factory):
 @pytest.fixture
 def con(seeded, tmp_path):
     con = connect_db(shutil.copy(seeded, tmp_path / "engine.sqlite"), read_only=False)
+    # The date of a letter does not date its title, so tests/test_gedcom_review.py alone deals with dates.
+    con.execute("UPDATE records SET kind='correspondence'")
     yield con
     con.close()
 
@@ -294,6 +296,165 @@ def test_placeholders_are_not_names(con):
     assert "Žijící osoba, N. N." in export_gedcom(con, privacy="web")
 
 
+@pytest.mark.parametrize("text,found", [
+    ("Podle rodokmenu z roku 1987 byl otcem Pavel Dvořák", False),
+    ("Dvořák Pavel byl svědkem, opis 1987", False),
+    ("Pohřeb Pavla Dvořáka, sn. 1987", False),
+    ("Pohřeb: Rozálie a Pavel Dvořák, sn. 1987", False),
+    # A married or changed name may be unknown to the tree, so a year that can be a birth year still counts.
+    ("Pavel Dvořák *1987", True),
+    ("Pavel Dvořák (1987)", True),
+    ("Pavel Dvořák, narozen v Lhotě 1987", True),
+    ("Pavel Dvořák, 12. května 1987", True),
+    ("Pavel Dvořák, b. 1987", True),
+    ("Křest Pavla Dvořáka, sn. 1987", True),
+    ("Pavel Dvořák, birth register 1987", True),
+    ("Pavel Dvořák, scan *1987", True),
+    ("Pavel Dvořák, né, registre 1987", True),
+    ("nar. scan 1987 Pavel Dvořák", True),
+    ("*   Pavel Dvořák, scan 1987", True),
+    ("Pavel Dvořák, scan 1987 (  * )", True),
+    ("Scan 1987: Pavel Dvořák * v Lhotě", True),
+    ("Pavel Dvořák, né en 1987", True),
+    ("Pavel Dvořák přišel na svět 1987", True),
+    ("Podle opisu matriky, nar. 1987, Pavel Dvořák", True),
+    ("Podle rodokmenu z roku 1987 byl otcem Pavel", True),
+    ("Podle rodokmenu z roku 1987 byl otcem Pavel Neznal", True),  # no such person in the tree
+    ("V roce 1987 byl otcem Pavel Dvořák a bratrem Pavel", True),
+])
+def test_a_given_name_inside_a_published_name_is_that_person(con, text, found):
+    con.execute("INSERT INTO persons(id, given_name, surname, full_name, source_file) "
+                "VALUES ('D2', 'Pavel', 'Dvořák', 'Pavel Dvořák', 't')")
+    con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, death_year) VALUES ('D2', 1, 0, 1930)")
+    con.execute("UPDATE persons SET notes=? WHERE id='I2'", (text,))
+    if found:
+        assert _problems(con)
+    else:
+        assert text in export_gedcom(con, privacy="web")
+
+
+def _compound(con, published="Jean Dupontel", **columns):
+    values = {"given_name": "Jean-Claude", "surname": "Dupontel", "full_name": "Jean-Claude Dupontel", **columns}
+    for column, value in values.items():
+        con.execute(f"UPDATE persons SET {column}=? WHERE id='I1'", (value,))
+    if published:
+        con.execute("INSERT INTO persons(id, given_name, surname, full_name, source_file) VALUES ('D3', ?, 'Dupontel', ?, 't')",
+                    (published.split()[0], published))
+        con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, death_year) VALUES ('D3', 1, 0, 1800)")
+
+
+@pytest.mark.parametrize("given", ["Jean-Claude", "Jean Claude"])
+@pytest.mark.parametrize("text,found", [
+    ("Jean-Claude Dupontel", True),
+    ("Jean Claude Dupontel", True),
+    ("JEAN-CLAUDE DUPONTEL", True),
+    ("Dupontel Jean-Claude", True),
+    ("Dupontel, Dr Jean-Claude", True),
+    ("Jean-Claude Henri Dupontel", True),
+    ("J.-C. Dupontel", True),
+    ("J. C. Dupontel", True),
+    ("J.C. Dupontel", True),
+    ("JC Dupontel", False),                    # initials have dots or spaces between them
+    ("Jean-C. Dupontel", True),
+    ("Dupontel J.-C.", True),
+    ("Jean Dupontel, né en 1987", True),       # the birth year makes the first part enough
+    ("Jean Dupontel", False),
+    ("Dupontel Jean", False),
+    ("Jean Marc Dupontel", False),
+    ("Jean Baptiste Dupontel", False),
+    ("J. Dupontel", False),
+])
+def test_a_compound_given_name_counts_in_full_or_by_its_initials(con, given, text, found):
+    _compound(con, given_name=given, full_name=f"{given} Dupontel")
+    con.execute("UPDATE persons SET notes=? WHERE id='I2'", (text,))
+    if found:
+        assert _problems(con)[0].startswith("person I2, notes: names I1 ")
+    else:
+        assert text in export_gedcom(con, privacy="web")
+
+
+def test_the_first_part_counts_when_no_published_person_explains_it(con):
+    _compound(con, published=None)
+    con.execute("UPDATE persons SET notes='Jean Dupontel has the farm' WHERE id='I2'")
+    assert _problems(con)
+    _compound(con, published="Jean Baptiste Dupontel")
+    assert "Jean Dupontel" in export_gedcom(con, privacy="web")
+    con.execute("UPDATE persons SET name_variants_json='[\"Jean Dupontel\"]' WHERE id='I1'")
+    assert _problems(con)
+
+
+def _finds(text, given, surname, sex="", published=(), czech=False, **more):
+    person = {"id": "P", "given_name": given, "surname": surname, "full_name": f"{given} {surname}", "sex": sex, **more}
+    others = ["Jean Petit", "Pierre Roux", "Jean-Claude Roux", "Karel Dvořák", "Marie Tichá", *published]
+    return bool(WithheldNames([person], others, czech=czech).find(text))
+
+
+@pytest.mark.parametrize("given,surname,sex,text,found", [
+    ("Jana", "Nováková", "F", "Dcera Jana Nováka", False),
+    ("Jana", "Nováková", "F", "Dcera Jana Nováková", True),
+    ("Jana", "Nováková", "F", "u Jany Novákové s Janou Novákovou", True),
+    ("Jana", "Nováková", "F", "Karel a Jana Novákovi", True),
+    ("Jana", "Novák", "F", "Dcera Jana Nováka", False),        # recorded without the ending
+    ("Jana", "Novák", "F", "Jana Nováková", True),
+    ("Jana", "Novák", "F", "Jana Novák", True),
+    ("Jana", "Dlouhá", "F", "syn Jana Dlouhého", False),
+    ("Jana", "Dlouhá", "F", "s Janem Dlouhým", False),
+    ("Jana", "Dlouhá", "F", "dcera Jany Dlouhé", True),
+    ("Jan", "Dlouhý", "M", "Jana Dlouhá", False),
+    ("Jan", "Dlouhý", "M", "syn Jana Dlouhého", True),
+    ("Jan", "Dlouhý", "M", "s Janem Dlouhým", True),
+    ("Jan", "Novák", "M", "Jana Nováková", False),
+    ("Jan", "Novák", "M", "dcera Jana Nováka", True),
+    ("Jan", "Svoboda", "M", "Jana Svobodová", False),
+    ("Jan", "Svoboda", "M", "s Janem Svobodou, u Jana Svobody", True),
+    ("Josefa", "Nováková", "F", "syn Josefa Nováka", False),
+    ("Josefa", "Nováková", "F", "dcera Josefy Novákové", True),
+    ("Františka", "Nováková", "F", "syn Františka Nováka", False),
+    ("Václava", "Nováková", "F", "syn Václava Nováka", False),
+    ("Antonína", "Marková", "F", "syn Antonína Marka", False),
+    ("Antonín", "Marek", "M", "syn Antonína Marka", True),
+    ("Alois", "Novák", "M", "syn Aloise Nováka", True),
+    ("Alois", "Novák", "M", "Aloisie Nováková", False),
+    ("Jana", "Nováková", "", "syn Jana Nováka", False),        # the ending tells without a recorded sex
+])
+def test_a_czech_surname_agrees_with_the_person(given, surname, sex, text, found):
+    assert _finds(text, given, surname, sex, czech=True) == found
+
+
+@pytest.mark.parametrize("given,surname,text,found", [
+    # Initials
+    ("Christian Émile", "Dupont", "Françoise Dupont ce vingt sixième octobre", False),
+    ("Christian Émile", "Dupont", "FRANÇOISE DUPONT CE VINGT SIXIÈME OCTOBRE", False),
+    ("Christian Émile", "Dupont", "Dupont c. é. vingt", False),
+    ("Christian Émile", "Dupont", "vu C. É. Dupont", True),
+    ("Christian Émile", "Dupont", "vu C.-É. Dupont, Dupont C.É.", True),
+    # Parts of two people
+    ("Jean-Jacques", "Petit", "veuve de Jacques Petit, avec Jean-Claude Roux", False),
+    ("Jean-Jacques", "Petit", "veuve de Jacques Petit", False),
+    ("Jean-Jacques", "Petit", "Petit, Jean Roux", False),
+    ("Jean-Jacques", "Petit", "veuve de Jean-Jacques Petit, avec Jean-Claude Roux", True),
+    ("Jean-Jacques", "Petit", "Petit Jean-Jacques, avec Jean-Claude Roux", True),
+    # A comma between two people
+    ("Claude René", "Petit", "Témoins : Jean Petit, Claude et Jean-Aymé Durand", False),
+    ("Claude", "Petit", "Témoins : Jean Petit, Claude et Jean-Aymé Durand", False),
+    ("Claude", "Petit", "Témoins : Claude, Jean Petit", False),
+    ("Claude", "Petit", "Témoins : Petit, Claude et Durand, Jean-Aymé", True),
+    ("Claude", "Petit", "Témoins : Jean Roux, Petit Claude", True),
+    ("Claude", "Petit", "Témoins : Jean Petit, Claude Petit", True),
+    # Longer names of others
+    ("Louis", "Dupont", "Pierre Louis Dupont", False),
+    ("Louis", "Dupont", "Pierre-Louis Dupont", False),
+    ("Louis", "Dupont", "Zéphyrin-Louis Dupont", False),
+    ("Louis", "Dupont", "avec Louis Dupont", True),
+    ("Louis", "Dupont", "Baptême Louis Dupont", True),
+    ("Louis", "Dupont", "Pierre, Louis Dupont", True),
+    ("Louis", "Dupont", "Pierre Roux. Louis Dupont", True),
+    ("Pierre Louis", "Dupont", "Pierre Louis Dupont", True),
+])
+def test_a_name_ends_where_the_next_person_begins(given, surname, text, found):
+    assert _finds(text, given, surname) == found
+
+
 def test_a_month_in_a_date_is_not_a_given_name(con):
     con.execute("UPDATE persons SET given_name='Jan', full_name='Jan Starý', surname='Starý' WHERE id='I1'")
     con.execute("UPDATE person_computed SET birth_year=1955 WHERE person_id='I1'")
@@ -330,7 +491,7 @@ def test_cli_refuses_with_status_2_and_writes_no_file(tmp_path):
     report = json.loads(run.stdout)
     assert run.returncode == 2 and not out.exists()
     assert report["clearance"] == "blocked" and report["problems"][0].startswith("person I2, notes: names I1 ")
-    assert "gedcom_reviewed_texts" in report["next"]
+    assert "--findings" in report["next"]
     # Without --out the GEDCOM goes to stdout, so the report must not end up in the redirected file.
     run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
     assert run.returncode == 2 and run.stdout == "" and json.loads(run.stderr)["clearance"] == "blocked"
@@ -341,11 +502,17 @@ def test_the_connector_refuses_such_a_workspace(tmp_path, monkeypatch):
     from engine.core.publication_selection import open_source
     from test_publication import _workspace
 
-    def blocked(con):
+    def blocked(con, **kwargs):
         raise SharedEditionBlocked(["person I2, notes: names I1"])
     monkeypatch.setattr(module, "export_gedcom", blocked)
     source = open_source(_workspace(tmp_path), tmp_path / "work")
     assert source == {"refused": ["withheld_name_in_text"], "kind": "workspace"}
+
+
+def test_a_text_full_of_one_name_keeps_little_around_it():
+    finder = WithheldNames([{"id": "P", "given_name": "Ann", "surname": "Moss", "full_name": "Ann Moss"}])
+    around = finder.around("Ann Moss. " * 2000, "P")
+    assert len(around) == 2000 and sum(len(before) + len(after) for before, after, _ in around) < 1_000_000
 
 
 def test_a_large_tree_is_checked_fast():

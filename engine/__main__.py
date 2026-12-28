@@ -829,7 +829,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ged.add_argument("--house-in-place", action="store_true")
     p_ged.add_argument("--bundle", choices=("zip", "dir"))
     p_ged.add_argument("--full-res", action="store_true")
-    p_ged.add_argument("--overwrite", action="store_true")
+    p_ged.add_argument("--overwrite", action="store_true", help="Replace an existing bundle or --findings file")
+    p_ged.add_argument("--findings", metavar="FILE", help="When texts name withheld people, write all of them to this private file")
+    p_ged.add_argument("--mark-reviewed", metavar="FILE", help="Store the reviewed marks of a --findings file, without exporting")
     p_pkg = exp_sub.add_parser("engine-package", help="Extract privacy-verified standalone genealogy-engine repository")
     p_pkg.add_argument("target_dir", help="Destination directory for standalone repository")
     p_pkg.add_argument("--overwrite", action="store_true")
@@ -2554,7 +2556,17 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "export" and args.exp_cmd == "gedcom":
         from .core.export_gedcom import export_gedcom_bundle
+        from .core.gedcom_review import mark_reviewed, reviewed_codes, short_answer, write_findings
         from .core.publication_privacy import SharedEditionBlocked
+        if args.mark_reviewed:
+            try:
+                count = mark_reviewed(root, args.mark_reviewed)
+            except (OSError, ValueError) as exc:
+                parser.error(str(exc))
+            print(f"Marked {count} findings as reviewed. Nothing was exported.")
+            return 0
+        if args.findings and os.path.exists(args.findings) and not args.overwrite:
+            parser.error(f"{args.findings} exists and may hold your marks. Choose another file or add --overwrite.")
         if args.no_redact and args.profile and args.profile != 'full':
             parser.error('--no-redact conflicts with the selected profile')
         if args.bundle and not args.out:
@@ -2564,7 +2576,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
         try:
             options = dict(only_main_component=not args.all_persons,
                            privacy='full' if args.no_redact else args.profile,
-                           root_person_id=args.ged_root, house_in_place=args.house_in_place)
+                           root_person_id=args.ged_root, house_in_place=args.house_in_place,
+                           reviewed=lambda: reviewed_codes(root))
             if args.bundle:
                 export_gedcom_bundle(con, args.out, root, bundle_mode=args.bundle,
                                      full_res=args.full_res, overwrite=args.overwrite, **options)
@@ -2572,11 +2585,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 return 0
             ged_text = export_gedcom(con, **options)
         except SharedEditionBlocked as exc:
+            if args.findings:
+                os.makedirs(os.path.dirname(os.path.abspath(args.findings)), exist_ok=True)
+                write_findings(args.findings, exc.review)
+                where = f"All of them are in {args.findings}."
+            else:
+                where = "Add --findings FILE to get all of them in a private file."
+            answer = {"clearance": "blocked", **short_answer(exc.review)}
+            if len(exc.problems) <= 20:
+                answer["problems"] = exc.problems
+            answer["next"] = (f"Nothing was exported. {where} Edit the entries. Where a text means somebody else, set reviewed "
+                              "to true in that file and run export gedcom --mark-reviewed FILE.")
             # Without --out the GEDCOM goes to stdout, which is often redirected into the file.
-            print(json.dumps({"clearance": "blocked", "problems": exc.problems, "next":
-                              "Nothing was exported. Edit these entries, or, when a text means someone else, add its "
-                              "review code to the list gedcom_reviewed_texts in project.json."},
-                             ensure_ascii=False, indent=2), file=sys.stdout if args.out else sys.stderr)
+            print(json.dumps(answer, ensure_ascii=False, indent=2), file=sys.stdout if args.out else sys.stderr)
             return 2
         finally:
             con.close()

@@ -15,7 +15,6 @@ Implements:
 from __future__ import annotations
 
 import datetime
-import hashlib
 import json
 import re
 import os
@@ -24,8 +23,9 @@ import sqlite3
 import zipfile
 from pathlib import Path
 from collections import Counter, defaultdict
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple
 
+from .gedcom_review import Findings, NamesakeTexts
 from .layout import find_media
 from .publication_privacy import SharedEditionBlocked, WithheldNames
 
@@ -94,7 +94,7 @@ def _ged_lines(level: int, tag: str, value: str) -> List[str]:
 def _withheld_names(con: sqlite3.Connection, hidden: Set[str], published: List[str], czech: bool) -> WithheldNames:
     people = []
     for row in con.execute("""
-        SELECT p.id, p.given_name, p.surname, p.maiden_surname, p.full_name, p.name_variants_json, pc.birth_year
+        SELECT p.id, p.sex, p.given_name, p.surname, p.maiden_surname, p.full_name, p.name_variants_json, pc.birth_year
         FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
     """):
         if row["id"] not in hidden or (row["full_name"] or "").strip().casefold() in ALL_MASKED_NAMES:
@@ -107,30 +107,16 @@ def _withheld_names(con: sqlite3.Connection, hidden: Set[str], published: List[s
     return WithheldNames(people, published, czech=czech)
 
 
-def _problems(con: sqlite3.Connection, findings: Set[Tuple[str, str, str]], reviewed: Set[str],
-              namesakes: Dict[str, List[str]]) -> List[str]:
-    """The findings nobody has reviewed. Each names entries and ids, never the text or the withheld name."""
-    problems = []
-    for where, text, pid in sorted(findings):
-        # The code belongs to this text and person, so an edited text or another person needs a new review.
-        code = hashlib.sha256("\0".join((where, text, pid)).encode("utf-8")).hexdigest()[:12]
-        if code in reviewed:
-            continue
-        name = con.execute("SELECT full_name FROM persons WHERE id = ?", (pid,)).fetchone()[0] or ""
-        same = namesakes.get(" ".join(name.split()).casefold()) if name else None
-        hint = f"; same name as {', '.join(same)}" if same else ""
-        problems.append(f"{where}: names {pid} (review code {code}{hint})")
-    return problems
-
-
 def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, redact_living: Optional[bool] = None,
                   privacy: Optional[str] = None, root_person_id: Optional[str] = None,
                   house_in_place: bool = False, today_year: Optional[int] = None,
                   _media_root: Optional[str] = None, _media: Optional[Dict[str, str]] = None,
-                  _full_res: bool = False) -> str:
+                  _full_res: bool = False, reviewed: Callable[[], Collection[str]] = tuple) -> str:
     """Export canonical SQLite tree to UTF-8 GEDCOM 5.5.1 text.
 
-    Raises `SharedEditionBlocked` when a text for the `web` or `private` profile names a person it withholds.
+    Raises `SharedEditionBlocked` when a text for the `web` or `private` profile names a person it withholds. The
+    exception's `review` has the findings grouped by person. `reviewed` gives the codes a person has
+    cleared (`gedcom_review.reviewed_codes`), besides those in project.json. It is called only when there are findings.
     """
     proj_row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
     proj = json.loads(proj_row[0]) if proj_row else {}
@@ -212,30 +198,43 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     # The names of withheld people, looked for in every text below. The full profile has nothing to look for.
     withheld: Optional[WithheldNames] = None
+    czech = (proj.get("locale") or "cs").lower().startswith("cs")
     namesakes: Dict[str, List[str]] = defaultdict(list)
     if privacy != 'full':
         for p in persons:
             if not hidden(p['id']):
                 namesakes[' '.join((p.get('full_name') or '').split()).casefold()].append(p['id'])
-        withheld = _withheld_names(con, all_hidden_pids, list(namesakes),
-                                   czech=(proj.get("locale") or "cs").lower().startswith("cs"))
+        withheld = _withheld_names(con, all_hidden_pids, list(namesakes), czech=czech)
     findings: Set[Tuple[str, str, str]] = set()  # (entry and field, its text, id of the withheld person)
+    settled: Dict[Tuple[str, str, str], str] = {}  # the same, for texts that cannot mean the person, with the reason
+    kept: Dict[Tuple[str, str, str], str] = {}   # why a finding about a record is not settled
 
-    def text_lines(level: int, tag: str, value: str, *sources: Tuple[str, Any]) -> List[str]:
-        """The lines of a text from the workspace. `sources` are the entries it comes from, each with its part."""
+    def text_lines(level: int, tag: str, value: str, *sources: Tuple[Any, ...]) -> List[str]:
+        """The lines of a text from the workspace. `sources` are the entries it comes from, each with its part and, for
+        a part of a record or note, a method of `NamesakeTexts` that tells whether it can mean a person."""
         named = withheld.matches(value) if withheld else {}
-        if named:
-            findings.update((where, str(part), pid) for where, part in sources for pid in withheld.find(part))
+        # Side by side, two parts can also hide a name: a title that ends in "Jan" before the text "Pavel Novák".
+        if named or withheld and any(withheld.find(part) for _, part, *_ in sources):
+            for where, part, *dated in sources:
+                for pid in withheld.find(part):
+                    finding = (where, str(part), pid)
+                    reason, doubt = dated[0](part, pid) if dated else (None, "")
+                    if reason:
+                        settled[finding] = reason
+                        continue
+                    findings.add(finding)
+                    if doubt:
+                        kept[finding] = doubt
             # Two parts can name someone only together, or say more than each did: a name and, beside it, the year.
             # Each part takes its own piece of the text, so a part held by two fields but written once counts once.
             rest, used, alone = value, [], Counter()
-            for where, part in sorted(sources, key=lambda s: -len(str(s[1] or ''))):
+            for where, part, *_ in sorted(sources, key=lambda s: -len(str(s[1] or ''))):
                 if part and str(part) in rest:
                     rest = rest.replace(str(part), '\0', 1)
                     used.append(where)
                     alone.update(withheld.matches(part))
             if any(count > alone[pid] for pid, count in named.items()):
-                fields = ' + '.join(dict.fromkeys(where for where, _ in sources if where in used)) or sources[0][0]
+                fields = ' + '.join(dict.fromkeys(where for where, *_ in sources if where in used)) or sources[0][0]
                 findings.update((fields, value, pid) for pid, count in named.items() if count > alone[pid])
         return _ged_lines(level, tag, value)
 
@@ -379,6 +378,14 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             FROM records r LEFT JOIN volumes v ON v.id = r.volume_id
         """)
     }
+    namesake_texts = NamesakeTexts(con, records, withheld, all_hidden_pids, czech) if withheld else None
+
+    def meant(field: str, entry: str) -> Tuple[Callable[[Any, str], Tuple[Optional[str], str]], ...]:
+        if namesake_texts is None:
+            return ()
+        check = getattr(namesake_texts, field)
+        return (lambda text, pid: check(entry, text, pid),)
+
     # Ids of records and documents become xrefs and file names. One that holds a withheld name gets a neutral one.
     neutral_ids: Dict[str, str] = {}
     media_ids = set(records) | {r[0] for r in con.execute("SELECT id FROM documents")} if withheld else set()
@@ -738,7 +745,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
             notes = None if restricted and pid in restricted.quiet_persons else p.get('notes')
             if notes:
-                lines.extend(text_lines(1, 'NOTE', notes, (f'person {pid}, notes', notes)))
+                lines.extend(text_lines(1, 'NOTE', notes, (f'person {pid}, notes', notes, *meant('notes', pid))))
             if '(' in original_name:
                 # The name itself is published anyway. Only what was added to it can name someone else.
                 added = ' '.join(re.findall(r'\(.*', original_name, flags=re.S))
@@ -804,7 +811,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         if rec.get('date_iso') or rec.get('date_text'):
             title += ' ' + (rec.get('date_text') or rec['date_iso'])
         party = _party_sources(rec_id, ep_rec) if show_ep_rec else ()
-        lines.extend(text_lines(1, "TITL", title, (f'record {rec_id}, title', rec.get('title')),
+        lines.extend(text_lines(1, "TITL", title, (f'record {rec_id}, title', rec.get('title'), *meant('title', rec_id)),
                                 (f'record {rec_id}, date text', rec['date_text']) if rec.get('date_text')
                                 else (f'record {rec_id}, date', rec.get('date_iso')), *party))
         publ = ', '.join(x for x in (rec.get('archive'), rec.get('vol_title'), rec.get('scan')) if x)
@@ -818,15 +825,20 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         if text_val:
             source = 'translation' if rec.get('translation_text') else 'summary'
             lines.extend(text_lines(1, 'TEXT', text_val, (f'record {rec_id}, {source}', rec.get('translation_text')
-                                                          or rec.get('summary')), *party))
+                                                          or rec.get('summary'), *meant(source, rec_id)),
+                                    *party))
         if rec.get("url"):
             lines.extend(text_lines(1, "NOTE", rec["url"], (f'record {rec_id}, url', rec['url'])))
 
     if findings:
-        reviewed = proj.get("gedcom_reviewed_texts")
-        problems = _problems(con, findings, set(map(str, reviewed)) if isinstance(reviewed, list) else set(), namesakes)
-        if problems:
-            raise SharedEditionBlocked(problems)
+        listed = proj.get("gedcom_reviewed_texts")
+        names = dict(con.execute("SELECT id, full_name FROM persons"))
+        left = Findings(findings, settled, {*reviewed(), *(map(str, listed) if isinstance(listed, list) else ())}, names, namesakes,
+                        withheld, kept)
+        if left:
+            blocked = SharedEditionBlocked(left.problems())
+            blocked.review = left.report()
+            raise blocked
 
     lines.append("0 TRLR")
     return "\n".join(lines) + "\n"

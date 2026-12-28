@@ -10,7 +10,7 @@ import re
 import unicodedata
 from collections import Counter
 from functools import lru_cache
-from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Mapping, Sequence, Set, Tuple
+from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote_plus
 
 PRIVACY_API_VERSION = 1
@@ -95,15 +95,28 @@ _LETTERS = str.maketrans({"đ": "d", "ð": "d", "ł": "l", "ø": "o", "æ": "ae"
 _WORD = re.compile(r"[^\W\d_]+|\d+")
 _CZECH_ENDINGS = ("ovi", "eho", "emu", "iho", "imu", "ymi", "imi", "ych", "em", "im", "ym", "ou", "uv",
                   "a", "e", "i", "o", "u", "y")
+# "scan 1938", "a tree of the year 1938": what a four-digit number belongs to when it is no birth year, and the words
+# that can stand between the two.
+_NUMBERED = frozenset("""sn snimek snimku scan image img obr fol folio str strana page pag inv sign cislo no nr cp opis opisu
+    kopie copy extract vypis vypisu rodokmen rodokmenu tree index census scitani matrika matriky register registre""".split())
+_BIRTH = re.compile(r"nar|roz$|rozen|rodi|rod$|born|birth|bapt|krt|krest|pokrt|naiss|naqu|geb|nat[aou]?$|b$|n$|nee?$|ne[es]$")
+_FILLERS = frozenset("z ze roku r v of from the year c cislo no nr de du l an annee".split())
+_CONTEXT = 200  # characters kept on each side of a name
+_LINKS = frozenset("a i et and und e y avec with mit con s se".split())  # they lead to another person
 _YEAR_REACH = 40  # characters between a given name and a birth year that belong together
 
 Forms = FrozenSet[str]
 
 
+def _plain_letters(text: Any) -> str:
+    """The text without accents and invisible characters, in its own case."""
+    parts = unicodedata.normalize("NFKD", str(text or ""))
+    return "".join(c for c in parts if unicodedata.category(c) not in ("Mn", "Cf"))
+
+
 def _fold(text: Any) -> str:
     """Lower case without accents. Other scripts stay, unlike in `calendars.fold_ascii`."""
-    plain = unicodedata.normalize("NFKD", str(text or ""))
-    return "".join(c for c in plain if unicodedata.category(c) not in ("Mn", "Cf")).casefold().translate(_LETTERS)
+    return _plain_letters(text).casefold().translate(_LETTERS)
 
 
 def _name_words(text: Any) -> Tuple[str, ...]:
@@ -122,10 +135,62 @@ def _text_forms(word: str, czech: bool) -> Forms:
     return frozenset({word} | {_without_fleeting_e(w) for w in cut | {word}} if czech else {word})
 
 
+@lru_cache(maxsize=200_000)
+def _word_forms(word: str, capital: bool, czech: bool) -> Forms:
+    """What a word in a text can match: a case of a name, "=" and the word itself, or "^" and a capital initial."""
+    return _text_forms(word, czech) | {"=" + word} | ({"^" + word} if capital else set())
+
+
 @lru_cache(maxsize=100_000)
 def _name_forms(word: str, czech: bool) -> Forms:
     stem = word[:-1] if czech and len(word) > 2 and word[-1] in "aeiouy" else word
     return frozenset({word, _without_fleeting_e(stem)} if czech else {word})
+
+
+@lru_cache(maxsize=100_000)
+def _surname_forms(word: str, sex: str, czech: bool) -> Forms:
+    """As `_name_forms`, but a Czech surname has other endings for a woman ("Novákové", "Dlouhé") than for a man
+    ("Nováka", "Dlouhého"). A form after "=" has to stand in the text exactly. "Novákovi" can be both."""
+    if not czech or len(word) < 3:
+        return _name_forms(word, czech)
+    stem = word[:-1]
+    if sex == "F" or sex != "M" and word.endswith("ova"):
+        if word.endswith("ova"):
+            exact = {stem + end for end in ("a", "e", "ou", "i")}
+        else:
+            bare = {stem if word[-1] in "aeiouy" else word, _without_fleeting_e(word)}
+            exact = {word} | {b + "ov" + end for b in bare for end in ("a", "e", "ou", "i")}
+            if word[-1] in "ay":
+                exact |= {stem + end for end in ("a", "e", "ou")}
+    elif word.endswith("y"):
+        exact = {stem + end for end in ("y", "eho", "emu", "ym", "em", "ych", "ymi")}
+    else:
+        return _name_forms(word, czech)
+    return frozenset("=" + form for form in exact)
+
+
+class _Name(NamedTuple):
+    """One way to write a person's name. `surname_first` is None when the words are written as one."""
+    parts: Tuple[Forms, ...]
+    pid: str
+    first: int = 1  # words before the space or comma between given name and surname
+    gap: bool = False  # one more word stands there
+    surname_first: Optional[bool] = None
+
+
+class _Place(NamedTuple):
+    """Where a text names a person: the folded text on both sides, and whether it is a name or only the given name
+    beside the birth year."""
+    before: str
+    after: str
+    by_name: bool
+
+
+class _Word(NamedTuple):
+    folded: str
+    start: int
+    end: int
+    capital: bool
 
 
 def _alternatives(value: Any) -> List[Tuple[str, ...]]:
@@ -140,60 +205,100 @@ class WithheldNames:
     `clearance_problems` looks for each full name in one finished page. This class checks many short texts against
     all names at once. It ignores case, accents and punctuation, and it knows a person by
 
-    - given name and surname or maiden name in either order, also with one more word between them ("Pavel Karel Novák";
-      with the surname first only after a comma, "Novák, Ing. Pavel", or "Karel Novák and Pavel Dvořák" would count),
+    - given name and surname or maiden name in either order, also with one more word between them ("Pavel Karel Novák",
+      or "Novák, Ing. Pavel" with a comma after the surname). A given name directly in front ("Jan Pavel Novák") makes it
+      somebody else, and so does a comma or another surname between two people ("Jan Novák, Pavel and ..."),
+    - for a given name of several parts, all parts or their initials in capitals ("Jean-Claude Moss", "Jean Claude Moss", "J.-C. Moss").
+      The first part alone counts only while no published name has it with the same surname,
     - the full name and each recorded name variant,
-    - the first given name within 40 characters of the birth year.
+    - the first given name within 40 characters of the birth year, unless it is part of a name in `published_names` and
+      the number is said to be something else ("Josef Moss, scan 1938").
 
-    `czech=True` also accepts common Czech case endings ("Pavla Nováka"). A name of one word counts unless a name in
+    `czech=True` also accepts common Czech case endings ("Pavla Nováka"), for a surname those of the person's `sex`. A name of one word counts unless a name in
     `published_names` contains that word, as in `clearance_problems`. It can't find a given name on its own, a
     nickname that is not recorded, or a description such as "his eldest grandson".
     """
 
     def __init__(self, people: Iterable[Mapping[str, Any]], published_names: Iterable[str] = (), czech: bool = False):
         self._czech = czech
-        self._names: Dict[str, Set[Tuple[Tuple[Forms, ...], int, str]]] = {}
+        self._names: Dict[str, Set[_Name]] = {}
+        self._given: Set[str] = set()    # forms of the given names and surnames in the tree
+        self._family: Set[str] = set()
         self._years: Dict[str, List[Tuple[Forms, str]]] = {}
         self._found: Dict[str, Counter] = {}
-        published = {w for name in published_names for w in _name_words(name)}
+        self._mentions: Dict[str, Dict[str, List[_Place]]] = {}
+        self._others: Dict[str, Set[Tuple[Tuple[Forms, ...], int]]] = {}  # published names by given name, and its place
+        published: Set[str] = set()
+        self._ends: Set[Tuple[str, Tuple[str, ...]]] = set()  # first word of each published name, with every ending
+        for words in {_name_words(name) for name in published_names}:
+            published.update(words)
+            self._ends.update((words[0], words[n:]) for n in range(1, len(words)))
+            if len(words) > 1:
+                forms = tuple(_name_forms(w, czech) for w in words)
+                self._given |= forms[0]
+                self._family |= forms[-1]
+                for form in forms[0]:
+                    self._others.setdefault(form, set()).update(((forms, 0), ((forms[-1], forms[0]), 1)))
         for person in people:
             self._add(person, published)
 
     def _add(self, person: Mapping[str, Any], published: Set[str]) -> None:
         pid = str(person["id"])
         variants = [v.get("name") if isinstance(v, Mapping) else v for v in person.get("name_variants") or ()]
-        whole = [w for v in (person.get("full_name"), *variants) for w in _alternatives(v)]
+        whole = {w for v in (person.get("full_name"), *variants) for w in _alternatives(v)}
         single = [w for v in variants for w in _alternatives(v) if len(w) == 1]
         given = _alternatives(person.get("given_name"))
         family = _alternatives(person.get("surname")) + _alternatives(person.get("maiden_surname"))
+        sex = str(person.get("sex") or "")
+
+        def as_given(words: Tuple[str, ...]) -> Tuple[Forms, ...]:
+            return tuple(_name_forms(w, self._czech) for w in words)
+
+        def as_surname(words: Tuple[str, ...]) -> Tuple[Forms, ...]:
+            return tuple(_surname_forms(w, sex, self._czech) for w in words)
+
+        def index(first: Tuple[Forms, ...], last: Tuple[Forms, ...], gap: bool = False) -> None:
+            self._index(_Name(first + last, pid, len(first), gap, False))
+            self._index(_Name(last + first, pid, len(last), gap, True))
+
+        for words in given:
+            for form in as_given(words[:1]):
+                self._given |= form
+        for words in family:
+            self._family |= _name_forms(words[-1], self._czech)
         for first in given + single:
             for last in family + single:
-                if first != last:
-                    for g in {first, first[:1]}:
-                        whole += [g + last, last + g]
-                    self._index(first[:1] + last, pid, gap=1)
-                    self._index(last + first[:1], pid, gap=-len(last))
-        for words in set(whole):
-            if len(words) > 1:
-                self._index(words, pid)
-                joined = "".join(words)
-                if len(joined) >= 8:  # an address or a file name; a shorter one is too often another word
-                    self._index((joined,), pid)
-            elif len(words[0]) > 2 and words[0] not in published and not (given and family):
-                self._index(words, pid)
+                if first == last:
+                    continue
+                # "Jean Moss" is no evidence for Jean-Claude Moss when a published Jean Moss exists.
+                short = {first[:1]} if len(first) == 1 or (first[0], last) not in self._ends else set()
+                for g in {first} | short:
+                    index(as_given(g), as_surname(last))
+                    index(as_given(g), as_surname(last), gap=True)
+                    for joined in ("".join(g + last), "".join(last + g)):
+                        if len(joined) >= 8:  # an address or a file name; a shorter one is too often another word
+                            self._index(_Name((frozenset({joined}),), pid))
+                if len(first) > 1:
+                    initials = tuple(frozenset({"^" + w[0]}) for w in first)
+                    index(initials, as_surname(last))
+                    index(as_given(first[:1]) + initials[1:], as_surname(last))
+        given_words = {w for words in given for w in words}
+        for words in whole:
+            if len(words) == 1:
+                if len(words[0]) > 2 and words[0] not in published and not (given and family):
+                    self._index(_Name(as_given(words), pid))
+            elif any(len(w) > 1 for w in words):  # not "N. N."
+                last = as_given(words[-1:]) if words[-1] in given_words else as_surname(words[-1:])
+                self._index(_Name(as_given(words[:-1]) + last, pid, len(words) - 1, False, False))
         year = person.get("birth_year")
         if year:
             for first in given + single:
                 if len(first[0]) > 1:
                     self._years.setdefault(str(year), []).append((_name_forms(first[0], self._czech), pid))
 
-    def _index(self, words: Tuple[str, ...], pid: str, gap: int = 0) -> None:
-        """`gap` is how many words stand before the extra word, negative when a comma has to follow them."""
-        if all(len(w) == 1 for w in words):  # "N. N."
-            return
-        forms = tuple(_name_forms(w, self._czech) for w in words)
-        for form in forms[0]:
-            self._names.setdefault(form, set()).add((forms, gap, pid))
+    def _index(self, name: _Name) -> None:
+        for form in name.parts[0]:
+            self._names.setdefault(form, set()).add(name)
 
     def find(self, text: Any) -> FrozenSet[str]:
         """Ids of the withheld people whose name is in the text."""
@@ -210,47 +315,112 @@ class WithheldNames:
             if "%" in text or "+" in text:
                 readings.add(unquote_plus(text))
             found: Counter = Counter()
+            mentions: Dict[str, List[_Place]] = {}
             for reading in readings:
-                found |= self._scan(reading)
-            self._found[text] = found
+                in_reading, named = self._scan(reading)
+                found |= in_reading
+                mentions.update((pid, places) for pid, places in named.items() if len(places) > len(mentions.get(pid, ())))
+            self._found[text], self._mentions[text] = found, mentions
         return self._found[text]
 
-    def _scan(self, text: str) -> Counter:
-        text = _fold(text)
-        words = [(m.group(), m.start(), m.end()) for m in _WORD.finditer(text)]
-        forms = [_text_forms(w, self._czech) for w, _, _ in words]
+    def around(self, text: Any, pid: str) -> List[_Place]:
+        """The separate places in the text that name the person."""
+        self.matches(text)
+        return self._mentions[str(text or "")].get(pid, [])
+
+    def mentions(self, text: Any, pid: str) -> int:
+        """How many separate places name the person. `matches` counts one place once per fitting form of the name."""
+        return len(self.around(text, pid))
+
+    def _scan(self, text: str) -> Tuple[Counter, Dict[str, List[_Place]]]:
+        text = _plain_letters(text)
+        words = [_Word(m.group().casefold().translate(_LETTERS), m.start(), m.end(), m.group()[0].isupper())
+                 for m in _WORD.finditer(text)]
+        forms = [_word_forms(w.folded, w.capital, self._czech) for w in words]
 
         def at(start: int, name: Sequence[Forms]) -> bool:
             return len(forms) >= start + len(name) and all(forms[start + i] & part for i, part in enumerate(name))
 
-        def matches(start: int, name: Tuple[Forms, ...], gap: int) -> bool:
-            if not gap:
-                return at(start, name)
-            extra = start + abs(gap)
-            return (at(start, name[:abs(gap)]) and at(extra + 1, name[abs(gap):]) and words[extra][0].isalpha()
-                    and (gap > 0 or text[words[extra - 1][2]] == ","))
-
         found: Counter = Counter()
+        mentions: Dict[str, List[_Place]] = {}
+        spans: Dict[str, List[Tuple[int, int]]] = {}  # by person: end and start of each match, in words
+        beside_year: Dict[str, Set[int]] = {}
         for i, here in enumerate(forms):
-            for name, gap, pid in {entry for form in here for entry in self._names.get(form, ())}:
-                if matches(i, name, gap):
-                    found[pid] += 1
-            for given, pid in self._years.get(words[i][0], ()):
-                near = self._near(words, forms, i, given)
+            for name in {entry for form in here for entry in self._names.get(form, ())}:
+                if (at(i, name.parts[:name.first]) and at(i + name.first + name.gap, name.parts[name.first:])
+                        and self._one_person(text, words, forms, i, name)):
+                    found[name.pid] += 1
+                    spans.setdefault(name.pid, []).append((i + len(name.parts) + name.gap, i))
+            for given, pid in self._years.get(words[i].folded, ()):
+                near = self._near(text, words, forms, i, given, at)
                 if near:
-                    found[pid] += near
-        return found
+                    found[pid] += len(near)
+                    beside_year.setdefault(pid, set()).update(near)
+        for pid in found:
+            places, free = [], 0
+            for end, start in sorted(spans.get(pid, ())):
+                if start >= free:
+                    places.append((start, end, True))
+                    free = end
+            places += [(i, i + 1, False) for i in sorted(beside_year.get(pid, ())) if not any(a <= i < b for a, b, _ in places)]
+            mentions[pid] = [_Place(_fold(text[max(0, words[a].start - _CONTEXT):words[a].start]),
+                                    _fold(text[words[b - 1].end:words[b - 1].end + _CONTEXT]), by_name) for a, b, by_name in places]
+        return found, mentions
 
-    @staticmethod
-    def _near(words: List[Tuple[str, int, int]], forms: List[Forms], year: int, given: Forms) -> int:
-        """How often the given name stands near the year."""
-        count = 0
+    def _one_person(self, text: str, words: List[_Word], forms: List[Forms], start: int, name: _Name) -> bool:
+        """The words of the match belong to one person, by what stands between, before and after them."""
+        if name.surname_first is None:
+            return True
+        middle, end = start + name.first, start + len(name.parts) + name.gap
+
+        def between(i: int) -> str:  # what stands in front of word i
+            return text[words[i - 1].end:words[i].start]
+
+        def touches(i: int) -> bool:
+            return 0 < i < len(words) and not between(i).strip(" \t\n\r\xa0-")
+
+        if name.gap and (not words[middle].folded.isalpha() or words[middle].folded in _LINKS):
+            return False
+        if name.surname_first:
+            if name.gap and "," not in between(middle):
+                return False
+            # "Petit, Jean Roux" and "Petit, Jean-Marc": the given name goes on as somebody else's.
+            if touches(end) and ("-" in between(end) or words[end].capital and forms[end] & self._family):
+                return False
+        elif name.gap and any("," in between(i) for i in range(start + 1, end)):
+            return False
+        if touches(start):
+            if "-" in between(start) and not name.surname_first:
+                return False
+            if words[start - 1].capital and forms[start - 1] & self._given:
+                return False
+        return True
+
+    def _near(self, text: str, words: List[_Word], forms: List[Forms], year: int, given: Forms, at) -> List[int]:
+        """Where the given name stands near the year."""
+        places = []
         for step in (-1, 1):
             i = year + step
             while 0 <= i < len(words):
                 gap = words[year][1] - words[i][2] if step < 0 else words[i][1] - words[year][2]
                 if gap > _YEAR_REACH:
                     break
-                count += bool(forms[i] & given)
+                if forms[i] & given and not self._somebody_else(text, words, forms, i, year, at):
+                    places.append(i)
                 i += step
-        return count
+        return places
+
+    def _somebody_else(self, text: str, words: List[_Word], forms: List[Forms], i: int, year: int, at) -> bool:
+        """The given name at `i` is part of a published person's name, and the number is said to be no birth year. A
+        married or changed name can be unknown to the tree, so any other wording leaves the question open."""
+        if not any(i >= place and at(i - place, name) for form in forms[i] for name, place in self._others.get(form, ())):
+            return False
+        # From three words before the first of the two to three words after the last, nothing may speak of a birth.
+        low, high = max(0, min(i, year) - 3), min(len(words), max(i, year) + 4)
+        span = text[words[low - 1].end if low else 0:words[high].start if high < len(words) else len(text)]
+        if "*" in span or any(_BIRTH.match(word.folded) for word in words[low:high]):
+            return False
+        before = year - 1
+        while before >= 0 and words[before][0] in _FILLERS - _NUMBERED:
+            before -= 1
+        return before >= 0 and words[before][0] in _NUMBERED
