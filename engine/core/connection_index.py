@@ -179,5 +179,7 @@ class Index:
             participant_id=row.participant,
             participant_name=self.names[row.participant],
             role=row.role,
+            residence=row.role in ("resident", "household_head")
+            or (row.role == "principal" and event["kind"] in ("residence", "census")),
             confidence=self.confidence[row.event][row.record],
         )

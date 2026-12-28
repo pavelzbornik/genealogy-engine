@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import heapq
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 
-from .connection_index import Index
+from .connection_index import GUESTS, Index
 from .connection_leads import Leads, UNAVAILABLE
+from .reasoner import ABOUT_MARGIN, latest_year
 from .year_text import year_text
 
 MODES = {
@@ -56,6 +57,15 @@ def _validate(mode, ids, options):
         not isinstance(options["evidence"], str) or not options["evidence"] or options.get("frequent_only")
     ):
         raise ValueError(INVALID)
+
+
+def _overlaps(event, scope):
+    year, precision = event["year"], event["precision"]
+    end = latest_year(year, precision, event["year_end"])
+    start = year - ABOUT_MARGIN if precision == "approx" else year
+    return (end is None or end >= scope.get("from_year", 1)) and (
+        precision == "before" or start <= scope.get("to_year", 9999)
+    )
 
 
 def _note(index, shown, steps, partial):
@@ -116,6 +126,10 @@ class Report:
         follow = [["report", "record", r, "--json"] for r in sorted({row.record for row in shown})]
         if kind == "family":
             follow.append(["connections", "between", *ids, "--json"])
+        elif kind == "participant":
+            follow.append(["connections", "person", ids[0], "--json"])
+            if GUESTS.intersection(info["anchor_roles"]):
+                follow.append(["connections", "witness", ids[0], "--json"])
         self.groups.append(
             dict(
                 kind=kind,
@@ -128,6 +142,62 @@ class Report:
                 **info,
             )
         )
+
+    def observations(self):
+        index = self.index
+        (anchor,) = self.ids
+        field, available = {
+            "record": (None, index.records),
+            "witness": (None, index.names),
+            "place": ("place_id", index.places),
+            "house": ("address_id", index.addresses),
+            "organization": ("organization_id", index.organizations),
+        }[self.mode]
+        if anchor not in available:
+            raise ValueError(UNAVAILABLE)
+        roles = defaultdict(set)
+        if self.mode == "record":
+            for r in index.rows:
+                if r.record == anchor:
+                    roles[r.participant].add(r.role)
+        grouped = defaultdict(list)
+        missing = set()
+        bounded = "from_year" in self.scope or "to_year" in self.scope
+        for r in index.rows:
+            if self.mode == "record":
+                if r.participant in roles:
+                    grouped[r.participant].append(r)
+            elif self.mode == "witness":
+                if r.participant == anchor and r.role in GUESTS and r.subject:
+                    grouped[index.family[r.subject]].append(r)
+            else:
+                event = index.events[r.event]
+                if event[field] != anchor:
+                    continue
+                if bounded:
+                    if event["year"] is None:
+                        missing.add(r.event)
+                        continue
+                    if not _overlaps(event, self.scope):
+                        continue
+                grouped[index.family[r.participant]].append(r)
+        if missing:
+            self.warnings.append(f"undated_events={len(missing)}")
+        self.total = len(grouped)
+        if self.evidence:
+            page = [p for p in grouped if self.key([p]) == self.evidence]
+        else:
+
+            def first(pid):
+                return min(index.order(r)[:3] for r in grouped[pid]), pid
+
+            page = sorted(grouped, key=first)[self.offset : self.end]
+        for pid in page:
+            if self.mode == "record":
+                info = {"anchor_roles": sorted(roles[pid]), "family_id": index.family[pid]}
+                self.add("participant", [pid], grouped[pid], info)
+            else:
+                self.add("observations", [pid], grouped[pid], {})
 
     def discovery(self, con, options):
         leads = Leads(con, self.index, self.mode, self.ids, self.scope.get("expand", []))
@@ -199,7 +269,10 @@ def query(con, mode, ids, **options):
         con.execute("BEGIN")
     try:
         report = Report(Index(con), mode, ids, options)
-        report.discovery(con, options)
+        if mode in DISCOVERY or mode == "between":
+            report.discovery(con, options)
+        else:
+            report.observations()
         return report.result(options)
     finally:
         if own:
