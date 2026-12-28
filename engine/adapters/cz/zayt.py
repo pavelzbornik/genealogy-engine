@@ -10,7 +10,7 @@ Usage (from the project root):
   zayt.py info <book>
         -> title, places covered, scan count, zayt.org URL, National Archives permalink
   zayt.py scan|snimek <book> <scan> <reduction> <output.jpg>
-        -> reduction 0 = full resolution (reading, crops), 1 = half (orientation), 2 = quarter
+        -> reduction 0 = full resolution (reading, crops), 1 = half (orientation), 2 = quarter, 3 = eighth
   zayt.py overview|prehled <book> <from>-<to> <output.jpg> [x0,y0,x1,y1]
         -> montage of the same crop across up to 20 consecutive scans at half resolution;
            default crop targets the familiant name column on the left page
@@ -193,6 +193,7 @@ def download_scan(base, red, out, crop, magick_bin):
     level, w, h, start = zoomify_level(W, H, T, red)
     nx = math.ceil(w / T)
     x0, y0, x1, y1 = (round(a * b) for a, b in zip(crop, (w, h, w, h)))
+    x1, y1 = max(x1, x0 + 1), max(y1, y0 + 1)   # guard against 0-width/height crop geometry on very thin crops
     cols, rows = range(x0 // T, (x1 - 1) // T + 1), range(y0 // T, (y1 - 1) // T + 1)
     tmp_dir = tempfile.mkdtemp(dir=os.path.dirname(os.path.abspath(out)))
     try:

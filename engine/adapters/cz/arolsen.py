@@ -141,7 +141,7 @@ def search(query: str, maxn: int = 40, lang: str = "en", filters: dict | None = 
 
 
 def fetch_image(url: str):
-    """Fetch a card image as bytes, or return None if the portal times out twice within 20 s."""
+    """Fetch a card image as bytes (20 s socket timeout per attempt, up to 2 attempts with a 3 s pause), or None."""
     for attempt in range(2):
         try:
             req = urllib.request.Request(url, headers={"Referer": WEB, "User-Agent": "Mozilla/5.0 (genealogy-engine)"})

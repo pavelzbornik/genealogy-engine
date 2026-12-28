@@ -35,16 +35,16 @@ def test_book_slug_accepts_slug_and_url_and_rejects_other_hosts():
 def test_parse_book_html_extracts_metadata_and_scans():
     zayt = _import_zayt()
     sample = (
-        '{title:"O 1840-1890 (i)",place:"Nový Bydžov",'
-        'alternate_places:["Nový Bydžov","Chlumec"],'
+        '{title:"O 1840-1890 (i)",place:"Křivý Dvůr",'
+        'alternate_places:["Křivý Dvůr","Malá Studánka"],'
         'vademecum_permalink:"https://vademecum.nacr.cz/vademecum/permalink?xid=abc",'
         'pages:[{page_number:1,url:"https://files.zayt.org/hbma/2902/001/"},'
         '{page_number:2,url:"https://files.zayt.org/hbma/2902/002"}]}'
     )
     info = zayt.parse_book_html(sample)
     assert info["title"] == "O 1840-1890 (i)"
-    assert info["place"] == "Nový Bydžov"
-    assert info["places"] == ["Nový Bydžov", "Chlumec"]
+    assert info["place"] == "Křivý Dvůr"
+    assert info["places"] == ["Křivý Dvůr", "Malá Studánka"]
     assert info["link"] == "https://vademecum.nacr.cz/vademecum/permalink?xid=abc"
     assert info["scans"] == {
         1: "https://files.zayt.org/hbma/2902/001",
@@ -58,22 +58,22 @@ def test_search_retries_without_diacritics_when_empty(monkeypatch, capsys):
 
     def fake_query(term, collection):
         calls.append((term, collection))
-        if term == "Nový Bydžov":
+        if term == "Křivý Dvůr":
             return {"count": 0, "books": []}
         return {
             "count": 1,
             "books": [{
                 "full_slug": "familiants/kn-12",
-                "title": "Familianti Novy Bydzov",
-                "place": "Novy Bydzov",
+                "title": "Familianti Krivy Dvur",
+                "place": "Krivy Dvur",
                 "num_pages": 40,
                 "vademecum_permalink": "https://vademecum.nacr.cz/p/12",
             }],
         }
 
     monkeypatch.setattr(zayt, "query_api", fake_query)
-    zayt.search("Nový Bydžov", ["familianti"])
-    assert calls == [("Nový Bydžov", "familianti"), ("Novy Bydzov", "familianti")]
+    zayt.search("Křivý Dvůr", ["familianti"])
+    assert calls == [("Křivý Dvůr", "familianti"), ("Krivy Dvur", "familianti")]
     out = capsys.readouterr().out
     assert "familiants/kn-12" in out
     assert "40 scans" in out

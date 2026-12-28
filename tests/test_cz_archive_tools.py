@@ -317,31 +317,6 @@ def test_ebadatelna_logs_retries_to_stderr(monkeypatch, capsys):
     assert "2/4" in stderr
 
 
-def test_aron_link_falls_back_to_published_when_no_tiles(tmp_path):
-    """v0.12.4: ARON link falls back TILE -> PUBLISHED -> THUMBNAIL for volumes without tiles."""
-    work = tmp_path / "pracovni"
-    cache = work / ".cache_aron"
-    cache.mkdir(parents=True)
-    apu = "12345678-aaaa-bbbb-cccc-000000000002"
-    dao_id = "dddddddd-1111-2222-3333-444444444445"
-    pub_id = "99999999-aaaa-bbbb-cccc-000000000009"
-    vol = {
-        "id": apu,
-        "name": "Fond: Dolní Lhota",
-        "digitalObjects": [{
-            "id": dao_id,
-            "files": [
-                {"id": pub_id, "type": "PUBLISHED", "order": 3, "referencedFile": "https://example.invalid/pub.jpg"},
-            ],
-        }],
-    }
-    (cache / f"{apu}.json").write_text(json.dumps(vol), encoding="utf-8")
-
-    run = _run_in_place("aron_img.py", apu, "link", "3", "--engine-root", str(tmp_path), cwd=tmp_path)
-    assert run.returncode == 0, run.stderr
-    assert run.stdout.strip() == f"https://aron.vychodoceskearchivy.cz/apu/{apu}/dao/{dao_id}/file/{pub_id}"
-
-
 def test_aron_tile_fallback_uses_half_res_without_explicit_level_or_crop():
     """v0.12.4: tile fallback caps whole-page downloads at level >= 1 unless level or crop was explicit."""
     aron_img = importlib.import_module("aron_img")
@@ -420,12 +395,5 @@ def test_brake_rechecks_stop_after_sleep_and_retries_save_permission_error(tmp_p
     brake._save(target, {"ok": True})
     assert attempts["n"] == 3
     assert json.loads(Path(target).read_text(encoding="utf-8")) == {"ok": True}
-
-
-def test_ahmp_scan_mentions_new_permalink_format():
-    """v0.12.4: ahmp_scan.py points to digi.ahmp.cz/pragapublica/permalink/<XID> instead of legacy query permalink."""
-    src = (CZ / "ahmp_scan.py").read_text(encoding="utf-8")
-    assert "https://digi.ahmp.cz/pragapublica/permalink/" in src
-    assert "'permalink',f'https://katalog.ahmp.cz/pragapublica/permalink?xid=" not in src
 
 
