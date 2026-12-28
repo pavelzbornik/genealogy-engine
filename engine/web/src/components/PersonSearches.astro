@@ -23,16 +23,17 @@ const how = (g: SearchGroup, l: SearchLine, r: Reading) => {
 };
 const detail = (g: SearchGroup, l: SearchLine) => {
   if (l.result === 'waiting') return l.asked ? fill(w.asked, { date: formatIsoDate(l.asked, t.locale) }) : '';
-  const span = [...new Set(l.spans.map(years)), ...l.yearsText].join(', ');
+  const span = [...new Set([...l.spans].sort((a, b) => a.from - b.from || a.to - b.to).map(years)), ...l.yearsText].join(', ');
   return [span, ...l.readings.map((r) => how(g, l, r))].filter(Boolean).join(' · ');
 };
+const sentence = (g: SearchGroup, l: SearchLine) => `${[l.source, l.place].filter(Boolean).join(', ')}: ${[w[l.result], detail(g, l).replaceAll(' · ', ', ')].filter(Boolean).join('. ')}.`;
 const keys: Array<[Reading, string]> = [['read', w.keyRead], ['partly', w.keyPartly], ['index', w.keyIndex], ['notes', w.keyNotes]];
 const drawn = new Set(searches.groups.flatMap((g) => g.lines.flatMap((l) => l.spans.map((s) => s.reading))));
 const alone = searches.groups.length === 1 && searches.groups[0].kind === 'other';
 ---
 <section class="checked" aria-labelledby="checked-h">
   <h2 id="checked-h">{w.heading}</h2>
-  {drawn.has('read') && <p class="muted">{w.lead}</p>}
+  {drawn.has('read') && <p class="muted" aria-hidden="true">{w.lead}</p>}
   {searches.groups.map((g) => (
     <>
       {!alone && <h3 id={`checked-${g.kind}`}>{w[g.kind]}</h3>}
@@ -43,21 +44,22 @@ const alone = searches.groups.length === 1 && searches.groups[0].kind === 'other
       <ul role="list">
         {g.lines.map((l) => (
           <li class="row">
-            <div><b>{l.source}</b>{l.place && <span class="sub">{l.place}</span>}</div>
+            <span class="sr-only">{sentence(g, l)}</span>
+            <div aria-hidden="true"><b>{l.source}</b>{l.place && <span class="sub">{l.place}</span>}</div>
             {l.spans.length > 0 && g.axis && (
               <div class="bar" aria-hidden="true">
                 {l.spans.map((s) => <u class={s.reading} style={at(g, s.from, s.to + 1)}></u>)}
                 {g.band && <span class="band" style={at(g, g.band.from, g.band.to + 1)}></span>}
               </div>
             )}
-            <div class="res"><b>{w[l.result]}</b><span class="sub">{detail(g, l)}</span></div>
+            <div class="res" aria-hidden="true"><b>{w[l.result]}</b><span class="sub">{detail(g, l)}</span></div>
           </li>
         ))}
       </ul>
     </>
   ))}
   {drawn.size > 0 && <p class="key" aria-hidden="true">{keys.filter(([k]) => drawn.has(k)).map(([k, label]) => <span><u class={k}></u>{label}</span>)}</p>}
-  <p class="small"><a href={`${getRoutes(cfg.locale).log}#osoba=${encodeURIComponent(fullName)}`}>{fill(searches.total === 1 ? w.one : w.all, { n: searches.total, name })}</a></p>
+  {searches.total > 0 && <p class="small"><a href={`${getRoutes(cfg.locale).log}#osoba=${encodeURIComponent(fullName)}`}>{fill(searches.total === 1 ? w.one : w.all, { n: searches.total, name })}</a></p>}
 </section>
 
 <style>
@@ -65,7 +67,7 @@ const alone = searches.groups.length === 1 && searches.groups[0].kind === 'other
   p { margin: 0.2rem 0 0.6rem; }
   ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
   .row { display: grid; grid-template-columns: 15rem minmax(0, 1fr) 15rem; gap: 0.45rem 1.2rem; align-items: center; }
-  li { padding: 0.7rem 0; border-bottom: 1px solid var(--line); break-inside: avoid; overflow-wrap: anywhere; }
+  li { position: relative; padding: 0.7rem 0; border-bottom: 1px solid var(--line); break-inside: avoid; overflow-wrap: anywhere; }
   li b, .sub { display: block; }
   .sub { color: var(--muted); font-size: 0.88rem; }
   .res { grid-column: 3; }
@@ -84,7 +86,7 @@ const alone = searches.groups.length === 1 && searches.groups[0].kind === 'other
   .key { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin: 0.8rem 0; color: var(--muted); font-size: 0.9rem; }
   .key span { display: flex; align-items: center; gap: 0.45rem; }
   .key u { width: 26px; height: 14px; }
-  @media (max-width: 760px) {
+  @media (max-width: 900px) {
     .row { grid-template-columns: minmax(0, 1fr); }
     .res, .scale { grid-column: 1; }
     .band { top: -4px; bottom: -4px; }

@@ -45,7 +45,21 @@ test('searches of the same source share a line, and different ways of reading it
     entry('limited', item('Dunholt', '1871-1872', 'register')), entry('not_found', item('Dunholt', '1861-1880', 'index')),
   ], [], facts);
   assert.deepEqual(groups[0].lines.map((l) => [l.readings, l.spans.map((s) => `${s.from}-${s.to} ${s.reading}`), l.result]), [
-    [['read', 'partly'], ['1861-1865 read', '1866-1870 read', '1871-1872 partly'], 'seeLog'], [['index'], ['1861-1880 index'], 'notInIndex']]);
+    [['read', 'partly'], ['1871-1872 partly', '1861-1865 read', '1866-1870 read'], 'seeLog'], [['index'], ['1861-1880 index'], 'notInIndex']]);
+});
+
+test('years read in full are drawn over the same years read in part', () => {
+  const { groups } = groupSearches([entry('not_found', item('A', '1861-1865', 'register')), entry('limited', item('A', '1861-1879', 'register'))], [], facts);
+  assert.deepEqual(groups[0].lines[0].spans.map((s) => s.reading), ['partly', 'read']);
+});
+
+test('a year label at the end of the axis would stick out, so it is left out', () => {
+  const { from, to, ticks } = groupSearches([entry('not_found', item('A', '1852-1877', 'register'))], [], facts).groups[0].axis;
+  assert.deepEqual([from, to, ticks], [1850, 1880, [1855, 1860, 1865, 1870, 1875]]);
+});
+
+test('an open request alone makes a section without any search', () => {
+  assert.equal(groupSearches([], [{ source: 'Chapel archive', asked: '' }], facts).total, 0);
 });
 
 test('an entry with several sources says which had it only when none did', () => {

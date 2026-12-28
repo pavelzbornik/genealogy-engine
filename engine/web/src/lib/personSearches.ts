@@ -59,7 +59,8 @@ function axisOf(lines: SearchLine[], band: Years | null): SearchGroup['axis'] {
   const to = Math.max(...all.map((s) => s.to)) + 3;    // a year ends where the next begins
   const step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((s) => (to - from) / s <= 6) ?? 1000;
   const ticks: number[] = [];
-  for (let y = Math.ceil(from / step) * step; y <= to; y += step) ticks.push(y);
+  const edge = (to - from) * 0.04;    // a label there would stick out on a phone
+  for (let y = Math.ceil((from + edge) / step) * step; y <= to - edge; y += step) ticks.push(y);
   return { from, to, ticks };
 }
 
@@ -101,7 +102,8 @@ export function groupSearches(entries: LogEntry[], requests: Array<{ source: str
   const groups = SEARCH_GROUPS.flatMap((kind): SearchGroup[] => {
     const own = [...lines.values()].filter((l) => l.kind === kind).map((l) => l.line);
     if (!own.length) return [];
-    for (const l of own) l.spans.sort((a, b) => a.from - b.from || a.to - b.to);
+    // Drawn in this order, so what was read in full lies on top.
+    for (const l of own) l.spans.sort((a, b) => Number(a.reading === 'read') - Number(b.reading === 'read') || a.from - b.from || a.to - b.to);
     const band = kind === 'other' ? null : kind === 'parents' ? facts.birth : facts[kind];
     const axis = axisOf(own, band);
     return [{ kind, lines: own, axis, band: axis && band }];
