@@ -63,7 +63,7 @@ def test_fold_and_expand():
     assert query(c, "scan", [], frequent_only=True)["frequent"]["rows"][0]["families"] == 4
     assert query(c, "between", ["bram", "max"])["groups"][0]["via"] == ["iris"]
     result = query(c, "scan", [], expand=["iris"], limit=2, offset=2)
-    assert result["page"] == dict(offset=2, limit=2, total=6, returned=2, next_offset=4)
+    assert result["page"] == {"offset": 2, "limit": 2, "total": 6, "returned": 2, "next_offset": 4}
     assert all(r["tied"] for r in result["groups"])
     assert [r["ids"] for r in result["groups"]] == [["ada", "zz"], ["bram", "max"]]
     with pytest.raises(ValueError):

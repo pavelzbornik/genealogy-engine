@@ -8,7 +8,7 @@ import json
 from collections import Counter, defaultdict
 
 from .connection_index import GUESTS, Index
-from .connection_leads import Leads, UNAVAILABLE
+from .connection_leads import UNAVAILABLE, Leads
 from .reasoner import ABOUT_MARGIN, latest_year
 from .year_text import year_text
 
@@ -242,23 +242,23 @@ class Report:
             returned = len(self.groups[0]["appearances"])
         if options.get("frequent_only"):
             returned = len(self.frequent["rows"])
-        page = dict(
-            total=self.total,
-            limit=self.limit,
-            offset=self.offset,
-            returned=returned,
-            next_offset=self.end if self.end < self.total else None,
-        )
-        return dict(
-            schema_version=1,
-            mode=self.mode,
-            status=self.status or ("ok" if self.total else "empty"),
-            scope=self.scope,
-            groups=self.groups,
-            frequent=self.frequent,
-            page=page,
-            warnings=self.warnings,
-        )
+        page = {
+            "total": self.total,
+            "limit": self.limit,
+            "offset": self.offset,
+            "returned": returned,
+            "next_offset": self.end if self.end < self.total else None,
+        }
+        return {
+            "schema_version": 1,
+            "mode": self.mode,
+            "status": self.status or ("ok" if self.total else "empty"),
+            "scope": self.scope,
+            "groups": self.groups,
+            "frequent": self.frequent,
+            "page": page,
+            "warnings": self.warnings,
+        }
 
 
 def query(con, mode, ids, **options):

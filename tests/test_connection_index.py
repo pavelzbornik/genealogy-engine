@@ -84,15 +84,15 @@ def family(path=":memory:"):
     )
     people(
         c,
-        dict(
-            ada="Ada Fern",
-            ella="Ella Fern",
-            bram="Bram Pool",
-            cora="Cora Pool",
-            iris="Iris Lark",
-            other="Iris Lark",
-            max="Max Doe",
-        ),
+        {
+            "ada": "Ada Fern",
+            "ella": "Ella Fern",
+            "bram": "Bram Pool",
+            "cora": "Cora Pool",
+            "iris": "Iris Lark",
+            "other": "Iris Lark",
+            "max": "Max Doe",
+        },
     )
     act(c, "a", "ada", "cora", "iris", rid="fern_42")
     act(c, "b", "bram", "iris", place="brook", rid="brook_17", year=1883)
