@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Optional
 
 from .import_gedcom import parse_gedcom
+from .marks import photo_people
 from .publication_input import IMAGE_SUFFIXES, check_assignment, resolve_manifest, validate_manifest
 
 MAX_INPUT_BYTES = 50 * 1024 * 1024
@@ -602,11 +603,11 @@ def _approved_photos(ws: Path, con: Any, manifest: Optional[Dict[str, Any]] = No
         files = sorted((ws / "documents").glob(f"{doc_id}.*"))
         if not files:
             continue
-        if set(doc.get("person_ids") or []) & withheld:
+        if set(photo_people(doc)) & withheld:
             hidden += 1
             continue
         photo: Dict[str, Any] = {"path": str(files[0]), "caption": doc.get("caption") or "",
-                                 "person_ids": list(doc.get("person_ids") or [])}
+                                 "person_ids": photo_people(doc)}
         size = _image_size(str(files[0]))
         if size:
             photo["width_px"], photo["height_px"] = size

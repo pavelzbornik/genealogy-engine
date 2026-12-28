@@ -596,29 +596,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_boxes.add_argument("entry", nargs="?", help="JSON file or object with boxes and optional note")
     p_boxes.add_argument("--clear", action="store_true", help="Clear highlights, crop note and status")
 
-    p_mark = sub.add_parser("mark", help="Readings placed on a record's scan, line by line")
+    p_mark = sub.add_parser("mark", help="Readings placed on a record's scan, or faces on a family photo")
     mark_sub = p_mark.add_subparsers(dest="mark_cmd", required=True)
     mark_help = {"list": "List the marks in reading order as JSON", "add": "Add a mark, or several from a file",
                  "edit": "Change or move one mark", "remove": "Remove one mark",
-                 "preview": "Write a local page with the numbered boxes on the scan"}
+                 "preview": "Write a local page with the numbered boxes on the picture"}
     for action, text in mark_help.items():
         p = mark_sub.add_parser(action, help=text)
         p.add_argument("kind", choices=marks.KINDS)
-        p.add_argument("id", help="Canonical record ID")
+        p.add_argument("id", help="Record ID, or the photo's ID in documents.json")
         if action in ("edit", "remove"):
             p.add_argument("mark_id", help="Mark ID such as m1")
         if action in ("add", "edit"):
             clears = ", or none to clear it" if action == "edit" else ""
-            p.add_argument("--box", help="left,top,right,bottom as fractions 0..1 of the scan")
-            p.add_argument("--text", help="The reading, as written")
-            p.add_argument("--person", dest="person_id", help="Person ID that the words mean" + clears)
+            p.add_argument("--box", help="left,top,right,bottom as fractions 0..1 of the picture")
+            p.add_argument("--text", help="Record: the reading, as written")
+            p.add_argument("--person", dest="person_id", help="ID of the person that the words mean or the face shows" + clears)
+            p.add_argument("--name", help="Photo: someone who is not in the tree")
+            p.add_argument("--deceased", action="store_true", default=None, help="Photo: the one named has died, so the website may show the name")
+            p.add_argument("--unknown", action="store_true", default=None, help="Photo: nobody knows yet who it is")
             p.add_argument("--note", help="Short explanation for visitors" + clears)
             p.add_argument("--uncertain", action="store_true", default=None, help="The reading or the person is not certain")
             if action == "edit":
                 p.add_argument("--certain", dest="uncertain", action="store_false", help="Take the uncertainty back")
+                p.add_argument("--not-deceased", dest="deceased", action="store_false", help="Photo: take --deceased back")
             else:
                 p.add_argument("--file", dest="entry", help='JSON list of marks, or an object {"marks": [...]}')
-            p.add_argument("--after", metavar="MARK", help="Place it after this mark; first puts it before all")
+            p.add_argument("--after", metavar="MARK", help="Record: place it after this mark; first puts it before all")
         if action == "remove":
             p.add_argument("--reason", help="Reason for removal in the research log")
         if action == "preview":
@@ -1931,7 +1935,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.mark_cmd == "remove":
                 res = marks.remove_mark(root, args.kind, args.id, args.mark_id, args.reason, args.dry_run, db_path)
             else:
-                fields = {k: getattr(args, k) for k in marks.FIELDS if getattr(args, k) is not None}
+                fields = {k: getattr(args, k) for k in marks.ANY_FIELD if getattr(args, k) is not None}
                 if "box" in fields:
                     fields["box"] = marks.parse_box(fields["box"])
                 if args.mark_cmd == "edit":

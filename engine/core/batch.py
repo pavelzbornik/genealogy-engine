@@ -51,8 +51,8 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "record apply": (("bundle",), ("allow_homonym", "relocate_events")),
     "record media": (("src", "record_id"), ("crop", "contrast")),
     "record boxes": (("record_id",), ("boxes", "note", "entry", "clear", "reason")),
-    "mark add": (("kind", "id"), ("box", "text", "person_id", "note", "uncertain", "entry", "after")),
-    "mark edit": (("kind", "id", "mark_id"), ("box", "text", "person_id", "note", "uncertain", "after")),
+    "mark add": (("kind", "id"), marks.ANY_FIELD + ("entry", "after")),
+    "mark edit": (("kind", "id", "mark_id"), marks.ANY_FIELD + ("after",)),
     "mark remove": (("kind", "id", "mark_id"), ("reason",)),
     "person name-variant": (("person_id", "name"), ("record_id", "remove")),
     "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug")),
@@ -347,7 +347,7 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         warnings = marks.scan_warnings(root, step["record_id"])
         return dict(saved, warnings=warnings) if warnings else saved
     if op.startswith("mark "):
-        fields = {k: step[k] for k in marks.FIELDS if k in step}
+        fields = {k: step[k] for k in marks.ANY_FIELD if k in step}
         if op == "mark add":
             if "entry" in step and fields:
                 raise ValueError("Give one mark, or entry with a list of marks")
