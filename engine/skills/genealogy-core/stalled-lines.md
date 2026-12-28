@@ -10,7 +10,7 @@ A line stalls when the obvious searches for a parent, a baptism or a marriage ca
 
 ## 2. Read what is already attached
 
-- Read the FamilySearch sources attached to the person, the spouse, the parents and the children before you scan a range of years. `coverage --step 2` lists the people whose attached sources nobody has read.
+- Read the FamilySearch sources attached to the person, the spouse, the parents and the children before you scan a range of years. `coverage --step 2` lists the people still to read, as far as the FamilySearch snapshots show. When it says step 2 is unknown, nothing has been tracked, so look at the person's sources yourself.
 - Run `report person <ID>` and `log coverage --person <ID>` to see which records are cited and which searches were logged.
 - An attached source is a pointer. Open the image before you cite it as `doc`, and check that it concerns this person.
 

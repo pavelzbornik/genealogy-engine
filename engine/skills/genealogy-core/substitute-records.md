@@ -23,7 +23,8 @@ Many registers were kept twice or copied later for a court, a bishop, a town hal
 | Marriage | Marriage contract | That families agreed terms on that date, often with parents and property | That the marriage took place, or its date |
 | Marriage | Children's baptisms that call the parents married | That the parish treated the couple as married by then | The date or place of the marriage |
 | Death | Burial entry | The burial date, and that the person had died by then | The exact death date, unless it states one |
-| Death | Estate, probate or guardianship file | That the person had died by the date of the file, and who the heirs or minor children were | That the listed heirs were all the children. Some had died, moved away or been paid out |
+| Death | Estate or probate file | That the person had died by the date of a paper in it that calls them dead, and who the heirs were | A death by the date of every paper in the file. A will was written before the death. The heirs may not be all the children |
+| Death | Guardianship file | Who the minor children and the guardian were on that date | That a parent was dead, unless a dated paper says so. Guardians were also appointed for children of living parents |
 | Death | Remarriage of the spouse as a widow or widower | That the earlier spouse was held to be dead by then | The date or place of death |
 | Death | Gravestone or death notice | What the family had written | An exact birth date. See `graves-and-notices.md` |
 | Kinship | Land, tax or court book that passes a house to an heir | That the property passed between these people on that date, with the kinship it states | Kinship that you infer only from the shared surname |
