@@ -19,6 +19,16 @@ interface Volume {
   direct: boolean;
 }
 
+interface Poster {
+  slug: string;
+  edition: 'general' | 'personal';
+  size: 'a3' | 'a2' | 'a1' | 'a0';
+  file: string;
+  image: string;
+  list: string;
+  bytes: number;
+}
+
 interface Guard {
   version: number;
   living_policy: unknown;
@@ -27,18 +37,19 @@ interface Guard {
   restricted_events: Record<string, string[]>;
   records: string[];
   images: {path: string; record: string | null; withheld: string[]}[];
+  living_events?: Record<string, string[]>;
   old_ids?: Record<string, string[]>;
   unclear_ids?: string[];
 }
 
 const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
+const lists = (value: unknown) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  && Object.values(value).every(strings);
 
 function wellFormed(guard: any): guard is Guard {
   return guard?.version === 1 && [guard.people, guard.living, guard.records].every(strings)
-    && guard.restricted_events !== null && typeof guard.restricted_events === 'object'
-    && !Array.isArray(guard.restricted_events) && Object.values(guard.restricted_events).every(strings)
-    && ((!('old_ids' in guard) && !('unclear_ids' in guard)) || (guard.old_ids && typeof guard.old_ids === 'object'
-      && !Array.isArray(guard.old_ids) && Object.values(guard.old_ids).every(strings) && strings(guard.unclear_ids)))
+    && lists(guard.restricted_events) && (!('living_events' in guard) || lists(guard.living_events))
+    && ((!('old_ids' in guard) && !('unclear_ids' in guard)) || (lists(guard.old_ids) && strings(guard.unclear_ids)))
     && Array.isArray(guard.images) && guard.images.every((image: any) => typeof image?.path === 'string'
       && strings(image.withheld) && (image.record === null || typeof image.record === 'string'));
 }
@@ -162,19 +173,24 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
   for (const { owner, id } of [...movedLiving.map(owner => ({ owner, id: now(owner) })),
     ...restored.filter(({ owner }) => living.has(owner))]) {
     const row = id === null ? undefined : person.get(id);
-    if (!row || row.restricted || (id !== owner && newKinds(row.extra_json, []))) return false;
+    if (!row || row.restricted) return false;
+    if ((id !== owner || guard.living_events) && newKinds(row.extra_json, guard.living_events?.[owner] ?? [])) return false;
   }
   const followed = new Set([...movedPeople, ...movedLiving]);
   const people = guard.people.filter(id => !followed.has(id));
   if (any(`SELECT 1 FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value
     LEFT JOIN person_computed c ON c.person_id = p.id WHERE ${WITHHELD}`, people)) return false;
-  for (const p of db.prepare(`SELECT p.id, p.extra_json FROM json_each(?) g JOIN persons p ON p.id = g.value
-    WHERE p.extra_json LIKE '%restricted_events%'`).all(JSON.stringify(people))) {
-    if (newKinds(p.extra_json, guard.restricted_events[String(p.id)] ?? [])) return false;
+  // A poster prints the birth year of a living person. A set from before the posters prints none.
+  const unmoved = guard.living.filter(id => !followed.has(id));
+  for (const [ids, known] of [[people, guard.restricted_events], [guard.living_events ? unmoved : [], guard.living_events ?? {}]] as const) {
+    for (const p of db.prepare(`SELECT p.id, p.extra_json FROM json_each(?) g JOIN persons p ON p.id = g.value
+      WHERE p.extra_json LIKE '%restricted_events%'`).all(JSON.stringify(ids))) {
+      if (newKinds(p.extra_json, known[String(p.id)] ?? [])) return false;
+    }
   }
   // A restricted person's records and lineage are left out, a living person's are not.
   if (any(`SELECT 1 FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value WHERE p.id IS NULL OR ${RESTRICTED}`,
-    guard.living.filter(id => !followed.has(id)))) return false;
+    unmoved)) return false;
   if (any('SELECT 1 FROM json_each(?) g JOIN records r ON r.id = g.value WHERE r.private', guard.records)) return false;
   if (any(`SELECT 1 FROM json_each(?) g JOIN person_records pr ON pr.record_id = g.value
     JOIN persons p ON p.id = pr.person_id WHERE ${RESTRICTED}`, guard.records)) return false;
@@ -213,32 +229,46 @@ function listed(data: any): Volume[] {
   }));
 }
 
-/** The current set. It stays listed after a sync until the next set is ready, unless its guard forbids it. */
-export function catalog(dbPath = resolveDbPath(), root = resolveMediaRoot()): Volume[] {
-  const data = load(dbPath, root);
-  return data ? listed(data) : [];
+/** Posters may name living people, so they need a guard that watches the events of the living. */
+function posters(data: any): Poster[] {
+  if (!data.guard.living_events) return [];
+  return (data.posters ?? []).map((p: Poster) => ({
+    ...p, file: data.id + '/' + p.file, image: data.id + '/' + p.image, list: data.id + '/' + p.list,
+  }));
 }
+
+/** The current set. It stays listed after a sync until the next set is ready, unless its guard forbids it. */
+export function library(dbPath = resolveDbPath(), root = resolveMediaRoot()): {volumes: Volume[]; posters: Poster[]} {
+  const data = load(dbPath, root);
+  return data ? { volumes: listed(data), posters: posters(data) } : { volumes: [], posters: [] };
+}
+
+export const catalog = (dbPath?: string, root?: string) => library(dbPath, root).volumes;
 
 export function asset(key: string, dbPath = resolveDbPath(), root = resolveMediaRoot()) {
   const missing = () => new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
-  const parts = /^([a-f0-9]{32})\/(\d+)(\.pdf|-\d+\.jpg)$/.exec(key);
+  const parts = /^([a-f0-9]{32})\/(p?\d+)(\.pdf|\.jpg|-list\.pdf|-\d+\.jpg)$/.exec(key);
   const data = parts && load(dbPath, root);
   if (!data) return missing();
   const [, generation, number, suffix] = parts;
   if (generation !== data.id) {
-    // A link from an earlier set leads to the same volume of the current one.
+    // A link from an earlier set leads to the same volume or poster of the current one.
     const [slug, edition] = data.previous?.[generation]?.[number] ?? [];
-    const index = data.volumes.findIndex((v: Volume) => v.slug === slug && v.edition === edition);
-    if (index < 0) return missing();
-    key = `${data.id}/${index}${suffix}`;
+    const same = number.startsWith('p') ? posters(data).find(p => p.slug === slug && `${p.size}-${p.edition}` === edition)
+      : listed(data).find(v => v.slug === slug && v.edition === edition);
+    if (!same) return missing();
+    key = same.file.replace(/\.pdf$/, suffix);
   }
   const volume = listed(data).find(v => v.file === key || v.images.includes(key));
-  if (!volume) return missing();
+  const poster = posters(data).find(p => [p.file, p.image, p.list].includes(key));
+  const found = volume ?? poster;
+  if (!found) return missing();
   const headers = new Headers({'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'});
-  if (key === volume.file) {
-    const slug = (volume.slug || 'family').replace(/[^a-z0-9_-]/gi, '_');
+  if (key.endsWith('.pdf')) {
+    const slug = (found.slug || 'family').replace(/[^a-z0-9_-]/gi, '_');
+    const what = poster ? `${key === poster.list ? 'people' : 'poster'}-${poster.size}-` : '';
     headers.set('Content-Type', 'application/pdf');
-    headers.set('Content-Disposition', `attachment; filename="${slug}-${volume.edition}.pdf"`);
+    headers.set('Content-Disposition', `attachment; filename="${slug}-${what}${found.edition}.pdf"`);
   } else {
     headers.set('Content-Type', 'image/jpeg');
   }

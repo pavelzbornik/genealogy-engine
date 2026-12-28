@@ -418,3 +418,31 @@ def test_damaged_unclear_ids_hide_the_books(ws, bad):
     assert not ws.shown()
     del ws.guard["unclear_ids"]
     assert not ws.shown()
+
+
+def test_a_living_person_who_gets_a_private_event_hides_the_books(ws):
+    """A poster for the family prints the birth years of living people."""
+    ws.save(M={"restricted_events": ["burial"]})
+    ws.build()
+    assert ws.guard["living_events"] == {"M": ["burial"]}
+    ws.save(L={"notes": "longer"})
+    assert ws.shown()
+    ws.save(L={"restricted_events": ["birth"]})
+    assert not ws.shown()
+    ws.save(L={"restricted_events": []}, M={"restricted_events": ["burial", "birth"]})
+    assert not ws.shown()
+
+
+def test_a_set_from_before_posters_keeps_its_rule_for_living_people(ws):
+    ws.build()
+    del ws.guard["living_events"]
+    assert ws.shown()
+    ws.save(L={"restricted_events": ["birth"]})
+    assert ws.shown()
+
+
+@pytest.mark.parametrize("broken", [7, None, [], {"L": "birth"}])
+def test_a_damaged_list_of_living_events_hides_the_books(ws, broken):
+    ws.build()
+    ws.guard["living_events"] = broken
+    assert not ws.shown()

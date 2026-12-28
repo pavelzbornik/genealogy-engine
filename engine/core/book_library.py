@@ -6,9 +6,12 @@ what the set may show. The site hides the set as soon as the current database no
 A build prints only the books that changed. Every book is worked out again from the current data, up to its finished
 HTML. When the set online has a book with the same HTML and pictures, printed by the same engine and renderer, its PDF
 is taken over. No book is taken over when anything about what may be shown has changed since: see `_same_permissions`.
+Each lineage also gets posters of its tree. They are taken over by the same rules, but as a whole: any change to the
+people and links that the trees are drawn from draws all of them again.
 """
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing, contextmanager
+from dataclasses import asdict
 from functools import cached_property, lru_cache
 import gc
 from hashlib import sha256
@@ -26,15 +29,19 @@ import tempfile
 from urllib.parse import unquote
 import uuid
 
+from .branch_chart import render_branch_tree
+from .branches import load_inputs
 from .db import connect_db
 from .export_book import export_book
 from .organizations import SENSITIVE_ORG_CATEGORIES, sensitive_organization_policy
-from .publication_privacy import is_restricted, is_withheld, restricted_events
+from .publication_privacy import SharedEditionBlocked, is_restricted, is_withheld, restricted_events
 
-REGISTER_VERSION = 8
+REGISTER_VERSION = 9
 GUARD_VERSION = 1
 PICTURES = ".book_thumbs"  # the scaled pictures of one build
 KEEP_LINKS = 20  # earlier sets whose links still lead to the same volume of the current one
+POSTER_SIZES = ("a3", "a2", "a1", "a0")
+POSTER_FILES = {"file": ".pdf", "image": ".jpg", "list": "-list.pdf"}
 
 
 def revision(db):
@@ -143,6 +150,8 @@ def build_guard(db, root, images):
             "people": sorted(pid for pid, (withheld, _, _) in people.items() if not withheld),
             "living": sorted(pid for pid, (withheld, restricted, _) in people.items() if withheld and not restricted),
             "restricted_events": {pid: kinds for pid, (withheld, _, kinds) in people.items() if kinds and not withheld},
+            "living_events": {pid: kinds for pid, (withheld, restricted, kinds) in people.items()
+                              if kinds and withheld and not restricted},
             "records": sorted(records - _restricted_records(db, people)), "images": listed}
 
 
@@ -150,12 +159,16 @@ def _strings(value):
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
+def _lists(value):
+    return isinstance(value, dict) and all(_strings(items) for items in value.values())
+
+
 def _well_formed(guard):
     return (all(_strings(guard.get(key)) for key in ("people", "living", "records"))
-            and isinstance(guard.get("restricted_events"), dict)
-            and all(_strings(kinds) for kinds in guard["restricted_events"].values())
+            and _lists(guard.get("restricted_events"))
+            and ("living_events" not in guard or _lists(guard["living_events"]))
             and ("old_ids" not in guard and "unclear_ids" not in guard
-                 or isinstance(guard.get("old_ids"), dict) and all(_strings(ids) for ids in guard["old_ids"].values())
+                 or _lists(guard.get("old_ids"))
                  and _strings(guard.get("unclear_ids")))
             and isinstance(guard.get("images"), list)
             and all(isinstance(image, dict) and isinstance(image.get("path"), str) and _strings(image.get("withheld"))
@@ -231,7 +244,9 @@ def _broken_rule(db, root, guard):
         for now in (_current_id(pid, people, old_ids, unclear), *restored(pid)):
             if now is None or people[now][1]:
                 return "a living person became private, or was removed"
-            if now != pid and people[now][2]:
+            # A poster prints the birth year of a living person. A set from before the posters prints none.
+            if (now != pid or "living_events" in guard) and (
+                    set(people[now][2]) - set(guard.get("living_events", {}).get(pid, []))):
                 return "an event in it became private"
     known = {rid: private for rid, private in db.execute("SELECT id, private FROM records")}
     restricted = _restricted_records(db, people)
@@ -345,19 +360,24 @@ def _book_key(markup, maker):
 
 
 def _reusable(output, old, maker, db):
-    """{key: (PDF, its volume, its checksum)} of the set online, or {} when none of its books may be taken over."""
+    """What may be taken over from the set online, two empty dicts when nothing may:
+    books {key: (PDF, its volume, its checksum)} and posters {key: (folder, poster, {its file: checksum})}."""
     if not _generation(old.get("id")) or not maker:
-        return {}
+        return {}, {}
     folder = output / old["id"]
     try:
         kept = json.loads((folder / "reuse.json").read_text(encoding="utf-8"))
         if kept["maker"] != maker or not _same_permissions(kept["permissions"], db):
-            return {}
-        return {book["key"]: (str(folder / volume["file"]), volume, book["sha256"])
-                for book, volume in zip(kept["books"], old["volumes"], strict=True)
-                if book["key"] and _strings(volume["images"]) and all("-" in name for name in volume["images"])}
+            return {}, {}
+        books = {book["key"]: (str(folder / volume["file"]), volume, book["sha256"])
+                 for book, volume in zip(kept["books"], old["volumes"], strict=True)
+                 if book["key"] and _strings(volume["images"]) and all("-" in name for name in volume["images"])}
+        posters = {made["key"]: (str(folder), poster, made["sha256"])
+                   for made, poster in zip(kept["posters"], old["posters"], strict=True)
+                   if made["key"] and all(re.fullmatch(r"p\d+(-list)?\.(pdf|jpg)", poster[name]) for name in POSTER_FILES)}
+        return books, posters
     except (OSError, ValueError, KeyError, TypeError):
-        return {}
+        return {}, {}
 
 
 def _link(source, target):
@@ -461,6 +481,74 @@ def _render_group(work):
         gc.collect()
 
 
+def _canonical(value):
+    if isinstance(value, (set, frozenset)):
+        return sorted(value)
+    raise TypeError(type(value).__name__)
+
+
+def _poster_key(inputs, maker, *choice):
+    """Identifies a poster by everything it is drawn from, or None."""
+    return maker and sha256(json.dumps([maker, choice, asdict(inputs)], sort_keys=True,
+                                       default=_canonical).encode()).hexdigest()
+
+
+def _poster_preview(pdf, image):
+    """The sheet as it is after trimming, wide enough for the page."""
+    import pymupdf
+    with pymupdf.open(pdf) as doc:
+        page = doc[0]
+        zoom = 1300 / page.trimbox.width
+        page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=page.trimbox).save(image, jpg_quality=85)
+
+
+def _take_poster(kept, paths):
+    """Links the files of a poster of the set online. False when they are not what they were."""
+    folder, poster, checksums = kept
+    try:
+        for name, path in paths.items():
+            if sha256(Path(folder, poster[name]).read_bytes()).hexdigest() != checksums[name]:
+                raise OSError
+            _link(Path(folder, poster[name]), path)
+    except (OSError, KeyError):
+        for path in paths.values():
+            path.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def _render_posters(work):
+    """The posters of one lineage in one edition, one for each size on which its tree can be drawn."""
+    snapshot, files, slug, edition, first, sizes, reusable, maker = work
+    general, posters = edition == "general", []
+    with closing(connect_db(str(snapshot), read_only=True)) as db:
+        inputs = load_inputs(db)
+        locale = db.execute("SELECT json_extract(value, '$.locale') FROM _meta WHERE key='project_json'").fetchone()[0]
+        for number, size in enumerate(sizes, first):
+            paths = {name: files / f"p{number}{suffix}" for name, suffix in POSTER_FILES.items()}
+            key = _poster_key(inputs, maker, locale, slug, size, edition)
+            if key not in reusable or not _take_poster(reusable[key], paths):
+                try:
+                    report = render_branch_tree(db, str(paths["file"]), slug, size, "shared" if general else "private",
+                                                None, locale, {}, inputs=inputs, name_living=not general,
+                                                list_path=str(paths["list"]))
+                except SharedEditionBlocked:
+                    # The problem names whom it is about, so only the poster is told.
+                    print(f"Left out the general {size} poster of {slug}: it would show someone withheld.", file=sys.stderr)
+                    continue
+                finally:
+                    for name in ("file", "list"):
+                        paths[name].with_suffix(".html").unlink(missing_ok=True)
+                if report.get("reason"):
+                    continue
+                _poster_preview(paths["file"], paths["image"])
+            posters.append({"slug": slug, "edition": edition, "size": size, "bytes": paths["file"].stat().st_size,
+                            **{name: path.name for name, path in paths.items()},
+                            "print": {"key": key, "sha256": {name: sha256(path.read_bytes()).hexdigest()
+                                                             for name, path in paths.items()}}})
+    return posters
+
+
 def _keep_maps(pictures, maps, used):
     """Public maps are downloaded once. Those that no book of the new set uses go."""
     maps.mkdir(mode=0o700, exist_ok=True)
@@ -494,6 +582,12 @@ def _generation(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{32}", value) is not None
 
 
+def links(data):
+    """{number in a set's file names: what it is}, so that a link to an earlier set finds the same thing today."""
+    return {**{str(i): [v["slug"], v["edition"]] for i, v in enumerate(data["volumes"])},
+            **{Path(p["file"]).stem: [p["slug"], f"{p['size']}-{p['edition']}"] for p in data.get("posters", [])}}
+
+
 def _switch(root, db_path, stage, data):
     """Put a finished set online: files first, the catalog last. `stage` is a folder inside `books`."""
     output = db_path.parent / "books"
@@ -504,7 +598,7 @@ def _switch(root, db_path, stage, data):
     old = _read_catalog(output)
     previous = dict(old["previous"]) if isinstance(old.get("previous"), dict) else {}
     if _generation(old.get("id")) and isinstance(old.get("volumes"), list):
-        previous[old["id"]] = {str(i): [v["slug"], v["edition"]] for i, v in enumerate(old["volumes"])}
+        previous[old["id"]] = links(old)
     data["previous"] = dict(list(previous.items())[-KEEP_LINKS:])
     pending = stage / "catalog.json"
     pending.write_text(json.dumps(data), encoding="utf-8", newline="\n")
@@ -544,16 +638,21 @@ def publish(root, db_path, jobs=2, force=False):
         with closing(connect_db(str(snapshot), read_only=True)) as db:
             permissions = _permissions(db, uuid.uuid4().hex)
             maker = _maker()
-            reusable = {} if force else _reusable(output, old, maker, db)
+            reusable, kept_posters = ({}, {}) if force else _reusable(output, old, maker, db)
         tasks = [[(root, snapshot, files / f"{i * len(editions) + j}.pdf", slug, edition)
                   for j, edition in enumerate(editions)] for i, slug in enumerate(targets)]
         # The family book, by far the longest, comes first, so that it doesn't run on alone at the end.
         work = [(group, reusable, maker) for group in tasks]
+        sheets = [(slug, edition) for slug in targets[1:] for edition in editions]
+        posting = [(snapshot, files, slug, edition, i * len(POSTER_SIZES), POSTER_SIZES, kept_posters, maker)
+                   for i, (slug, edition) in enumerate(sheets)]
         if jobs == 1:
-            groups = list(map(_render_group, work))
+            groups, posted = list(map(_render_group, work)), list(map(_render_posters, posting))
         else:
             with ProcessPoolExecutor(max_workers=jobs) as pool:
-                groups = list(pool.map(_render_group, work))
+                books, drawn = pool.map(_render_group, work), pool.map(_render_posters, posting)
+                groups, posted = list(books), list(drawn)
+        posters = [poster for group in posted for poster in group]
         volumes = [volume for group in groups for volume in group]
         _keep_maps(pictures, maps, {name for volume in volumes for name in volume.pop("maps", ())})
         shutil.rmtree(pictures, ignore_errors=True)
@@ -562,9 +661,10 @@ def publish(root, db_path, jobs=2, force=False):
         memory.touch(mode=0o600)
         memory.write_text(json.dumps({
             "maker": maker, "permissions": permissions, "books": [volume.pop("print", {"key": None}) for volume in volumes],
+            "posters": [poster.pop("print") for poster in posters],
         }), encoding="utf-8", newline="\n")
         with closing(connect_db(str(snapshot), read_only=True)) as db:
             guard = build_guard(db, root, images)
         _switch(root, db_path, stage, {"id": generation, "revision": version, "register_version": REGISTER_VERSION,
-                                       "guard": guard, "volumes": volumes})
+                                       "guard": guard, "volumes": volumes, "posters": posters})
         return True

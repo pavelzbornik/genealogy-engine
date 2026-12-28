@@ -505,6 +505,58 @@ def test_bundle_copies_only_complete_catalog_assets(tmp_path):
     assert sorted(p.name for p in (page.parent / "books" / generation).iterdir()) == ["0-1.jpg", "0.pdf"]
 
 
+def test_bundle_copies_the_posters_that_the_catalog_lists(tmp_path):
+    generation = "a" * 32
+    library = tmp_path / "books"
+    files = library / generation
+    files.mkdir(parents=True)
+    page = tmp_path / "dist-static/book/index.html"
+    page.parent.mkdir(parents=True)
+    line = {"lineages": [{"slug": "mills"}]}
+    volumes = [dict(slug=slug, edition="general", file=f"{i}.pdf", images=[f"{i}-1.jpg"]) for i, slug in enumerate((None, "mills"))]
+    poster = dict(slug="mills", edition="general", size="a3", file="p0.pdf", image="p0.jpg", list="p0-list.pdf")
+    books = ["0.pdf", "0-1.jpg", "1.pdf", "1-1.jpg"]
+    names = [*books, "p0.pdf", "p0.jpg", "p0-list.pdf"]
+    for name in [*names, "p1.pdf", "p0.html"]:
+        (files / name).write_bytes(b"file")
+    page.write_text(" ".join(f"{generation}/{name}" for name in names))
+
+    def bundle(*posters, project=line):
+        (library / "catalog.json").write_text(json.dumps(dict(id=generation, volumes=volumes, posters=posters)))
+        shutil.rmtree(tmp_path / "dist-static/books", ignore_errors=True)
+        paths = deploy._bundle_books(tmp_path, project)
+        assert {f"books/{generation}/{p.name}" for p in (tmp_path / "dist-static/books" / generation).iterdir()} == set(paths)
+        return sorted(Path(p).name for p in paths)
+
+    assert bundle(poster) == sorted(names)
+    assert bundle() == sorted(books)
+    for change in ({"edition": "personal"}, {"slug": "other"}, {"slug": None}, {"size": "a9"}):
+        with pytest.raises(deploy.DeployError, match="poster"):
+            bundle({**poster, **change})
+    with pytest.raises(deploy.DeployError, match="poster"):
+        bundle(poster, poster)
+    for change in ({"list": "p0.html"}, {"image": "../p0.jpg"}, {"file": "p1.pdf"}):
+        with pytest.raises(deploy.DeployError, match="Invalid book asset"):
+            bundle({**poster, **change})
+    (files / "p0-list.pdf").write_bytes(b"")
+    with pytest.raises(deploy.DeployError, match="Missing book asset"):
+        bundle(poster)
+
+
+def test_poster_links_follow_the_poster_across_deploys(tmp_path):
+    old, new = "a" * 32, "b" * 32
+    (tmp_path / "books").mkdir()
+    (tmp_path / "dist-static").mkdir()
+    poster = dict(slug="mills", edition="personal", size="a2", file="p5.pdf", image="p5.jpg", list="p5-list.pdf")
+    (tmp_path / "books/catalog.json").write_text(json.dumps(dict(id=new, volumes=[], posters=[poster])))
+    history = tmp_path / "links.json"
+    history.write_text(json.dumps([[old, {"p1": ["mills", "a2-personal"], "p2": ["mills", "a2-general"]}]]))
+    links = deploy._book_redirects(tmp_path, tmp_path / "work", history)
+    assert (tmp_path / "dist-static/_redirects").read_text().splitlines() == [
+        f"/books/{old}/p1{suffix} /books/{new}/p5{suffix} 302" for suffix in (".pdf", ".jpg", "-list.pdf")]
+    assert links[-1] == [new, {"p5": ["mills", "a2-personal"]}]
+
+
 def test_revoke_during_draft_check_stops_publication(tmp_path):
     ws, web = _gated(tmp_path)
     publish, discard = _Publish(), _Discard()

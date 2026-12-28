@@ -35,6 +35,7 @@ def workspace(tmp_path, monkeypatch):
                 "sources": [str(root / "crops" / name) for name in ("rec_1750_bapt.jpg", "survey.1840.jpg")]}
 
     monkeypatch.setattr(library, "_render", render)
+    monkeypatch.setattr(library, "_render_posters", lambda work: [])
     return root, db
 
 
@@ -152,7 +153,9 @@ def test_an_unknown_guard_fails_closed(workspace):
         assert library.guard_problem(con, root, None)
         good = library.build_guard(con, root, [])
         assert library.guard_problem(con, root, good) is None
-        for guard in ({}, "x", {"version": 0}, {**good, "version": True}, {"version": 99}, *({k: v for k, v in good.items() if k != key} for key in good),
+        for guard in ({}, "x", {"version": 0}, {**good, "version": True}, {"version": 99}, 
+                      # Sets from before the posters have no `living_events`.
+                      *({k: v for k, v in good.items() if k != key} for key in good if key != "living_events"),
                       {**good, "people": 7}, {**good, "people": ""}, {**good, "images": ""}, {**good, "restricted_events": 7}):
             assert library.guard_problem(con, root, guard)
 
