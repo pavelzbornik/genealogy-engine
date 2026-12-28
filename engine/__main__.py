@@ -24,6 +24,7 @@ from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict,
                          edit_side_note, set_person_living, set_person_name, set_person_note, set_person_privacy, set_person_sex,
                          set_unnamed_parent, show_record, unlink_person_record, update_record,
                          upsert_registry)
+from .core import marks
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
 from .core.mailto import build_links, parse_addresses, parse_draft
@@ -594,6 +595,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_boxes.add_argument("id")
     p_boxes.add_argument("entry", nargs="?", help="JSON file or object with boxes and optional note")
     p_boxes.add_argument("--clear", action="store_true", help="Clear highlights, crop note and status")
+
+    p_mark = sub.add_parser("mark", help="Readings placed on a record's scan, line by line")
+    mark_sub = p_mark.add_subparsers(dest="mark_cmd", required=True)
+    mark_help = {"list": "List the marks in reading order as JSON", "add": "Add a mark, or several from a file",
+                 "edit": "Change or move one mark", "remove": "Remove one mark",
+                 "preview": "Write a local page with the numbered boxes on the scan"}
+    for action, text in mark_help.items():
+        p = mark_sub.add_parser(action, help=text)
+        p.add_argument("kind", choices=marks.KINDS)
+        p.add_argument("id", help="Canonical record ID")
+        if action in ("edit", "remove"):
+            p.add_argument("mark_id", help="Mark ID such as m1")
+        if action in ("add", "edit"):
+            clears = ", or none to clear it" if action == "edit" else ""
+            p.add_argument("--box", help="left,top,right,bottom as fractions 0..1 of the scan")
+            p.add_argument("--text", help="The reading, as written")
+            p.add_argument("--person", dest="person_id", help="Person ID that the words mean" + clears)
+            p.add_argument("--note", help="Short explanation for visitors" + clears)
+            p.add_argument("--uncertain", action="store_true", default=None, help="The reading or the person is not certain")
+            if action == "edit":
+                p.add_argument("--certain", dest="uncertain", action="store_false", help="Take the uncertainty back")
+            else:
+                p.add_argument("--file", dest="entry", help='JSON list of marks, or an object {"marks": [...]}')
+            p.add_argument("--after", metavar="MARK", help="Place it after this mark; first puts it before all")
+        if action == "remove":
+            p.add_argument("--reason", help="Reason for removal in the research log")
+        if action == "preview":
+            p.add_argument("-o", "--out", required=True, help="HTML file to write, such as work/marks.html")
+        elif action != "list":
+            p.add_argument("--dry-run", action="store_true", help="Check and show the result without writing")
 
     p_media = rec_sub.add_parser("media", help="Save full scan (sources/) and web preview (crops/) for a record")
     p_media.add_argument("src", nargs="?", help="Downloaded source scan (omit to inspect or remove media)")
@@ -1882,6 +1913,36 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 raise ValueError("For removal give only the record ID and --remove")
             else:
                 res = save_record_media(root, args.src, args.id, crop=args.crop, contrast=args.contrast)
+                warnings = marks.scan_warnings(root, args.id)
+                if warnings:
+                    res = dict(res, warnings=warnings)
+        except (ValueError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "mark":
+        try:
+            if args.mark_cmd == "list":
+                res = marks.list_marks(root, args.kind, args.id)
+            elif args.mark_cmd == "preview":
+                res = marks.preview_marks(root, args.kind, args.id, args.out)
+            elif args.mark_cmd == "remove":
+                res = marks.remove_mark(root, args.kind, args.id, args.mark_id, args.reason, args.dry_run, db_path)
+            else:
+                fields = {k: getattr(args, k) for k in marks.FIELDS if getattr(args, k) is not None}
+                if "box" in fields:
+                    fields["box"] = marks.parse_box(fields["box"])
+                if args.mark_cmd == "edit":
+                    fields.update({k: None for k in ("person_id", "note") if fields.get(k) == "none"})
+                    res = marks.edit_mark(root, args.kind, args.id, args.mark_id, fields, args.after, args.dry_run, db_path)
+                else:
+                    if args.entry is not None and fields:
+                        raise ValueError("Give one mark, or --file with a list of marks")
+                    entries = _json_arg(args.entry) if args.entry is not None else [fields]
+                    entries = entries.get("marks") if isinstance(entries, dict) else entries
+                    res = marks.add_marks(root, args.kind, args.id, entries, args.after, args.dry_run, db_path)
         except (ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
