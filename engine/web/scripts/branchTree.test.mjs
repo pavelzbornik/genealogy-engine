@@ -171,3 +171,8 @@ test('texts exist in three languages with their own plurals', () => {
   assert.match(drawingSvg(of('cs').wide, of('cs')), /asi 1830/);
   assert.match(drawingSvg(of('fr').wide, of('fr')), /vers 1830/);
 });
+
+test('a name wider in the reader’s font than measured is not cut at the edge of the drawing', () => {
+  const v = branchTree(fixture(), 'rybnicek', opts);
+  assert.match(drawingSvg({ ...drawing, names: [['P3', 'pavel', 0, 40, 'start', 'Pavel 1830']] }, v), /^<svg [^>]*overflow="visible"/);
+});

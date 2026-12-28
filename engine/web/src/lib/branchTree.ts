@@ -192,7 +192,8 @@ const REST = '#B9AB97';
 const UP = -Math.PI / 2;
 const SPAN = (112 * Math.PI) / 180;      // same opening as branch_layout.SPAN
 
-/** One drawing as SVG text. Neighbours of one group share a <g>, which keeps the thousand dots of a large family small. */
+/** One drawing as SVG text. Neighbours of one group share a <g>, which keeps the thousand dots of a large family small.
+ *  It may overflow: names are placed by the width of one font, and a reader’s font can be a few pixels wider. */
 export function drawingSvg(d: Drawing, view: Pick<BranchTreeView, 'people' | 'colors' | 'top' | 'head'>, { titles = true, natural = false } = {}): string {
   const [x, y, w, h] = d.box;
   const [cx, cy] = d.center;
@@ -227,6 +228,6 @@ export function drawingSvg(d: Drawing, view: Pick<BranchTreeView, 'people' | 'co
     });
   const top = d.dots.find((o) => o[0] === view.top && o[4] === 'line');
   const label = top ? `<text class="you" x="${top[1]}" y="${(top[2] - 13).toFixed(1)}" text-anchor="middle">${esc(view.head)}</text>` : '';
-  return `<svg viewBox="${x} ${y} ${w} ${h}" ${natural ? `width="${w}" height="${h}"` : 'width="100%"'} aria-hidden="true">${rings}`
+  return `<svg viewBox="${x} ${y} ${w} ${h}" ${natural ? `width="${w}" height="${h}"` : 'width="100%"'} overflow="visible" aria-hidden="true">${rings}`
     + `<g class="br" fill="none" stroke-linecap="round">${curves}</g><g class="dt">${dots}</g>${names && `<g class="nm">${names}</g>`}${label}</svg>`;
 }
