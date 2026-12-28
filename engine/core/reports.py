@@ -513,6 +513,144 @@ def missing_parents_report(con: sqlite3.Connection) -> List[Dict[str, Any]]:
     return sorted(result, key=lambda p: (not p['named_near_cue'], not p['in_main_component'], p['parent_count'], _fold(p['full_name']), p['id']))
 
 
+_LINK_STRENGTH = {'doc': 0, 'prob': 1, 'fam': 2, 'mh': 3, 'none': 4}
+_ADOPTIVE_ROLES = ('adoptive_father', 'adoptive_mother')
+
+
+class _DirectLine:
+    """The root person's ancestors and the accepted links between them, walked upward from the root.
+
+    `links` holds one entry per child and parent with the best confidence of its evidence (`none` without any).
+    A link is `sound` when it is documented, or when child and parent are both living and only the family can vouch
+    for it (`fam` or no evidence, `living_family`). `disputed` maps (child, role) to the disputed parents."""
+
+    def __init__(self, con: sqlite3.Connection):
+        row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
+        self.root = (_json(row[0], {}) if row else {}).get('root_person_id')
+        self.people = {p['id']: dict(p, kekules=_json(p['kekules'], [])) for p in _rows(
+            con, "SELECT p.id, p.full_name, pc.all_kekules_json AS kekules, pc.is_living FROM persons p "
+                 "JOIN person_computed pc ON pc.person_id=p.id WHERE pc.is_direct_ancestor=1")}
+        if self.root not in self.people:
+            raise ValueError('project.json needs a root_person_id that names a person in the tree')
+        evidence: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for ev in _rows(con, 'SELECT relationship_id, record_id, confidence FROM relationship_evidence ORDER BY rowid'):
+            evidence[ev['relationship_id']].append(ev)
+        self.disputed: Dict[tuple, List[Dict[str, Any]]] = defaultdict(list)
+        best: Dict[tuple, Dict[str, Any]] = {}
+        for r in _rows(con, "SELECT r.id, r.from_person_id AS parent, r.to_person_id AS child, r.role, r.status, "
+                            "p.full_name FROM relationships r JOIN persons p ON p.id=r.from_person_id "
+                            "WHERE r.kind='parent_child' AND r.status IN ('accepted', 'disputed') ORDER BY r.id"):
+            child, parent = r['child'], r['parent']
+            if child not in self.people or r['role'] in _ADOPTIVE_ROLES:
+                continue
+            if r['status'] == 'disputed':
+                self.disputed[(child, r['role'])].append(
+                    {'id': parent, 'full_name': r['full_name'], 'relationship_id': r['id']})
+                continue
+            if parent not in self.people:
+                continue
+            found = evidence[r['id']]
+            confidence = min((ev['confidence'] if ev['confidence'] in _LINK_STRENGTH else 'none' for ev in found),
+                             key=_LINK_STRENGTH.get, default='none')
+            old = best.get((child, parent))
+            if old and _LINK_STRENGTH[old['confidence']] <= _LINK_STRENGTH[confidence]:
+                continue
+            family = (confidence in ('fam', 'none') and bool(self.people[child]['is_living'])
+                      and bool(self.people[parent]['is_living']))
+            best[(child, parent)] = {
+                'relationship_id': r['id'], 'child': child, 'parent': parent, 'role': r['role'],
+                'confidence': confidence, 'living_family': family, 'sound': confidence == 'doc' or family,
+                'record_ids': list(dict.fromkeys(ev['record_id'] for ev in found if ev['record_id']))}
+        self.up: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for link in best.values():
+            self.up[link['child']].append(link)
+        reached = self.above(self.root) | {self.root}
+        self.links = [link for link in best.values() if link['child'] in reached]
+
+    def number(self, pid: str) -> float:
+        return min(self.people[pid]['kekules'], default=float('inf'))
+
+    def above(self, pid: str, sound_only: bool = False) -> set:
+        """`pid` and everyone above, without the root person."""
+        seen, stack = {pid}, [pid]
+        while stack:
+            for link in self.up.get(stack.pop(), ()):
+                if link['parent'] not in seen and (link['sound'] or not sound_only):
+                    seen.add(link['parent'])
+                    stack.append(link['parent'])
+        return seen - {self.root}
+
+    def person(self, pid: str) -> Dict[str, Any]:
+        return {k: self.people[pid][k] for k in ('id', 'full_name', 'kekules')}
+
+
+def weak_links_report(con: sqlite3.Connection, limit: Optional[int] = None) -> Dict[str, Any]:
+    """Doubtful child-to-parent links on the direct line, those with the most ancestors depending on them first.
+
+    An ancestor depends on a link when it lies above the link and no route of sound links reaches it. Links without
+    evidence are listed apart. `limit` cuts both lists; the summary always covers everything."""
+    if limit is not None and limit < 0:
+        raise ValueError('--limit must be 0 or more')
+    line = _DirectLine(con)
+    documented = line.above(line.root, sound_only=True)
+    ranked, no_evidence = [], []
+    for link in line.links:
+        if link['sound']:
+            continue
+        (no_evidence if link['confidence'] == 'none' else ranked).append({
+            'relationship_id': link['relationship_id'],
+            'child': line.person(link['child']), 'parent': line.person(link['parent']), 'role': link['role'],
+            'confidence': link['confidence'], 'ancestors_behind': len(line.above(link['parent']) - documented),
+            'record_ids': link['record_ids'],
+            'disputed': [d for d in line.disputed[(link['child'], link['role'])] if d['id'] != link['parent']]})
+    for links in (ranked, no_evidence):
+        links.sort(key=lambda x: (-x['ancestors_behind'], line.number(x['child']['id']),
+                                  line.number(x['parent']['id']), x['relationship_id']))
+    return {
+        'summary': {'ancestors': len(line.above(line.root)), 'documented_only': len(documented),
+                    'weak': len(ranked), 'no_evidence': len(no_evidence),
+                    'living_family_knowledge': sum(link['living_family'] for link in line.links)},
+        'links': ranked[:limit], 'no_evidence': no_evidence[:limit]}
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f'{n} {one if n == 1 else many}'
+
+
+def _with_number(person: Dict[str, Any]) -> str:
+    return f"{person['full_name']} ({', '.join([f'K{k}' for k in person['kekules']] + [person['id']])})"
+
+
+def link_text(link: Dict[str, Any]) -> str:
+    return f"{_with_number(link['child'])} -> {link['role']} {_with_number(link['parent'])}"
+
+
+def format_weak_links(report: Dict[str, Any]) -> str:
+    summary = report['summary']
+    out = [f"Ancestors reached through documented links only: {summary['documented_only']} of {summary['ancestors']}"]
+    counts = [_count(x['ancestors_behind'], 'ancestor', 'ancestors') for x in report['links'] + report['no_evidence']]
+    width = max(map(len, counts), default=0)
+    for key, total, title in (('links', summary['weak'], 'Doubtful links, most dependent ancestors first'),
+                              ('no_evidence', summary['no_evidence'], 'Links with no evidence')):
+        if not total:
+            continue
+        out += ['', f'{title} ({total})']
+        for x in report[key]:
+            confidence = '' if x['confidence'] == 'none' else x['confidence']
+            start = f"  {_count(x['ancestors_behind'], 'ancestor', 'ancestors'):<{width}}  {confidence:<4}  "
+            out.append(start + link_text(x))
+            out += [' ' * len(start) + f"disputed {x['role']}: {d['full_name']} ({d['id']})" for d in x['disputed']]
+        if total > len(report[key]):
+            out.append(f'  ... and {total - len(report[key])} more')
+    if not summary['weak'] and not summary['no_evidence']:
+        out[0] += '. No doubtful parent links on the direct line.'
+    living = summary['living_family_knowledge']
+    if living:
+        out += ['', _count(living, 'link between living people rests on family knowledge and is not ranked.',
+                           'links between living people rest on family knowledge and are not ranked.')]
+    return '\n'.join(out)
+
+
 _UNCERTAIN_TEXT_RE = re.compile(
     r'(nečitel|necitel|nejist|sporn|špatně čitel|těžko čitel|illegible|uncertain)',
     re.IGNORECASE,

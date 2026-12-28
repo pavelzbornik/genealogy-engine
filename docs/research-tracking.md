@@ -1,6 +1,6 @@
 # Research tracking, search logs, and disambiguation cases
 
-This guide covers session handoffs, outbound requests, research items and sources, visitor privacy testing, the coverage worklist, search log corrections, and homonymous-couple cases.
+This guide covers session handoffs, weak parent links, outbound requests, research items and sources, visitor privacy testing, the coverage worklist, search log corrections, and homonymous-couple cases.
 
 ## Handoff, requests, and highlights
 
@@ -15,6 +15,25 @@ python -I -X utf8 -m engine --root ./my-family-tree research mailto work/request
 # Suggest highlights (fun facts) from the direct line, to check in the records and write up for the website
 python -I -X utf8 -m engine --root ./my-family-tree ideas
 ```
+
+## Weak parent links
+
+One wrong parent sends all research above it into another family. A person's evidence status does not show this, because it is the best evidence of any of their events and links. `report weak-links` looks at the links themselves:
+
+```bash
+genealogy-engine report weak-links
+genealogy-engine report weak-links --json --limit 5
+```
+
+It walks up from the root person and lists each accepted father or mother link whose best evidence is `prob`, `fam` or `mh`. The link with the most ancestors depending on it comes first, so check that one before you search above it. An ancestor depends on a link when it lies above the link and no other fully documented route reaches it. An ancestor behind two doubtful routes counts under both. The first line of the report says how many ancestors are reached through documented links only.
+
+- Links with no evidence are listed apart. They often need a citation more than research.
+- A link between two living people that rests on family knowledge (`fam`) or has no evidence counts as sound. The report gives only the number of such links.
+- Adoptive links are not on the line. A disputed parent is a note under the accepted link.
+
+The text shows 20 links per list, or as many as `--limit` says. `--json` gives all of them without `--limit`, and the totals always cover everything. Like the other working reports, this one can name living people, so don't publish its output.
+
+`report backlog` has each doubtful link as a P1 item of kind `weak_parent_link`. The links without evidence are one P2 item with their count.
 
 ## Research items and sources
 
