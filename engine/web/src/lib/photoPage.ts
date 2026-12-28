@@ -20,7 +20,7 @@ export function storedFaces(json: unknown): StoredFace[] {
   try { stored = JSON.parse(String(json || '[]')); } catch { return []; }
   if (!Array.isArray(stored)) return [];
   const known = ['id', 'box', 'person_id', 'name', 'deceased', 'unknown', 'note', 'uncertain'];
-  const usable = stored.filter((m): m is StoredFace => Boolean(m) && typeof m === 'object' && !Array.isArray(m) && Object.keys(m).every((k) => known.includes(k)) && typeof m.id === 'string' && /^m[1-9]\d*$/.test(m.id)
+  const usable = stored.filter((m): m is StoredFace => Boolean(m) && typeof m === 'object' && !Array.isArray(m) && Object.keys(m).every((k) => known.includes(k)) && typeof m.id === 'string' && /^m[1-9]\d{0,8}$/.test(m.id)
     && Array.isArray(m.box) && m.box.length === 4 && m.box.every((v: unknown) => typeof v === 'number') && 0 <= m.box[0] && m.box[0] < m.box[2] && m.box[2] <= 1 && 0 <= m.box[1] && m.box[1] < m.box[3] && m.box[3] <= 1
     && ['person_id', 'name', 'note'].every((k) => m[k] == null || (typeof m[k] === 'string' && m[k].trim())) && ['deceased', 'unknown', 'uncertain'].every((k) => m[k] === undefined || typeof m[k] === 'boolean')
     && [m.person_id, m.name, m.unknown].filter(Boolean).length === 1 && (m.name || !m.deceased));

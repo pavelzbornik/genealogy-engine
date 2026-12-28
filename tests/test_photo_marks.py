@@ -146,7 +146,7 @@ def test_merge_moves_faces_and_removing_the_photo_removes_them(ws):
         assert con.execute("SELECT count(*) FROM documents").fetchone() == (0,)
 
 
-@pytest.mark.parametrize("damage", [{"id": "__proto__"}, {"id": "m0"}, {"box": "x"}, {"person_id": 5, "unknown": None}, {"name": "Two"}])
+@pytest.mark.parametrize("damage", [{"id": "__proto__"}, {"id": "m0"}, {"id": "m1" + "0" * 5000}, {"box": "x"}, {"person_id": 5, "unknown": None}, {"name": "Two"}])
 def test_audit_names_a_damaged_face(ws, damage):
     marks.add_marks(ws, "photo", "d1", [{"box": BOX, "unknown": True}])
     path = CanonicalStore(ws).documents_path()

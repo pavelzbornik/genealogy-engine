@@ -140,7 +140,7 @@ def _no_order(kind: str, after: Optional[str]) -> None:
 
 def _number(mark: Dict[str, Any]) -> int:
     mid = str(mark.get("id") or "")
-    return int(mid[1:]) if re.fullmatch("m[1-9][0-9]*", mid) else 0
+    return int(mid[1:]) if re.fullmatch("m[1-9][0-9]{0,8}", mid) else 0
 
 
 def _write(path, rows):
