@@ -1,7 +1,9 @@
 """A year with its certainty in words, the same in Python and on the website."""
 from __future__ import annotations
 
+import copy
 import json
+import pickle
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,6 +89,12 @@ def test_ranges_count_as_two_years_in_either_form():
     assert count_years("1920/1930") == count_years("1920/30") == 2 and count_years("≈1850–<1902") == 2
     assert narrow_years("1895/1905–1950") == ["1895/1905–", "1950"]
     assert sign_legend(["Smith < Jones", "≈1850"], "en") == "≈ about"
+
+
+@pytest.mark.parametrize("again", [copy.copy, copy.deepcopy, lambda year: pickle.loads(pickle.dumps(year))])
+def test_a_rough_year_can_be_copied_and_sent_to_another_process(again):
+    year = again(written_year(1850, "approx", None, "en"))
+    assert year == 1850 and str(year) == year_text(1850, "approx", None, "en") != "1850"
 
 
 def _sheet(text, up=2, down=2, left_out=0):
