@@ -107,16 +107,16 @@ The check ignores case, accents and punctuation. It finds:
 
 - the given name with the surname or maiden name, in either order, also with one word between them. With the surname first that needs a comma, as in "Novák, Ing. Pavel";
 - the full name and the recorded `name_variants`;
-- the first given name within 40 characters of the birth year. It skips a given name inside the full name of a published person, unless the words between can state a birth;
+- the first given name within 40 characters of the birth year. It skips a given name inside the full name of a published person when the number is said to be something else, as in "scan 1938" or "a tree of the year 1938";
 - in a workspace with the `cs` locale, common Czech case endings, such as "Pavla Nováka".
 
 A register entry from before a person's earliest possible birth cannot mean them, so the export does not ask about it. `older_than_the_person` counts these cases. This needs all of the following:
 
 - The record is an official entry such as a baptism, a marriage or a census. It is not a photo, a letter, an interview, an index or a source cited from an import, and its volume is not a family document or tree.
-- Its date gives a latest year. "After 1850" does not, nor does a year without the original date text.
+- Its date gives a latest year. "After 1850" does not, nor does a text with words the engine does not know, or a year without the original date text.
 - The person's own birth events and the estimate from their family give an earliest year, and no event or record names them before it.
-- The text has no year from the person's lifetime. A marginal note can be a century younger than the entry.
-- For a title or summary, which are written today, the entry itself has the name. Either the transcription contains it as often, or a linked person who is published has it.
+- The text has no year from that birth on. A marginal note can be a century younger than the entry.
+- For a title or summary, which are written today, the entry itself has the name. Either the transcription contains it as often, or as many linked published people have it.
 
 The date of an event or a person does not count for notes and event details, because those are written later. A marginal note without a year, or a title that repeats the name of an old namesake but means the living person, gets through.
 

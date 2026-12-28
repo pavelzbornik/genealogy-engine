@@ -13,8 +13,6 @@ from functools import lru_cache
 from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Mapping, Sequence, Set, Tuple
 from urllib.parse import unquote_plus
 
-from .calendars import MONTH_NAMES
-
 PRIVACY_API_VERSION = 1
 
 
@@ -97,7 +95,11 @@ _LETTERS = str.maketrans({"đ": "d", "ð": "d", "ł": "l", "ø": "o", "æ": "ae"
 _WORD = re.compile(r"[^\W\d_]+|\d+")
 _CZECH_ENDINGS = ("ovi", "eho", "emu", "iho", "imu", "ymi", "imi", "ych", "em", "im", "ym", "ou", "uv",
                   "a", "e", "i", "o", "u", "y")
-_BIRTH_WORDS = ("nar", "born", "birth", "naiss", "nee", "geb")
+# "scan 1938", "a tree of the year 1938": what a four-digit number belongs to when it is no birth year, and the words
+# that can stand between the two.
+_NUMBERED = frozenset("""sn snimek snimku scan image img obr fol folio str strana page pag inv sign cislo no nr cp opis opisu
+    kopie copy extract vypis vypisu rodokmen rodokmenu tree index census scitani matrika matriky register registre""".split())
+_FILLERS = frozenset("z ze roku r v of from the year c cislo no nr de du l an annee".split())
 _YEAR_REACH = 40  # characters between a given name and a birth year that belong together
 
 Forms = FrozenSet[str]
@@ -147,7 +149,7 @@ class WithheldNames:
       with the surname first only after a comma, "Novák, Ing. Pavel", or "Karel Novák and Pavel Dvořák" would count),
     - the full name and each recorded name variant,
     - the first given name within 40 characters of the birth year, unless it is part of a name in `published_names` and
-      the words between say nothing of a birth ("1938 was the father Josef Moss").
+      the number is said to be something else ("Josef Moss, scan 1938").
 
     `czech=True` also accepts common Czech case endings ("Pavla Nováka"). A name of one word counts unless a name in
     `published_names` contains that word, as in `clearance_problems`. It can't find a given name on its own, a
@@ -159,7 +161,7 @@ class WithheldNames:
         self._names: Dict[str, Set[Tuple[Tuple[Forms, ...], int, str]]] = {}
         self._years: Dict[str, List[Tuple[Forms, str]]] = {}
         self._found: Dict[str, Counter] = {}
-        self._by_name: Dict[str, Set[str]] = {}
+        self._mentions: Dict[str, Counter] = {}
         self._others: Dict[str, Set[Tuple[Tuple[Forms, ...], int]]] = {}  # published names by given name, and its place
         published: Set[str] = set()
         for words in {_name_words(name) for name in published_names}:
@@ -222,17 +224,21 @@ class WithheldNames:
             if "%" in text or "+" in text:
                 readings.add(unquote_plus(text))
             found: Counter = Counter()
-            by_name: Set[str] = set()
+            mentions: Counter = Counter()
             for reading in readings:
-                found |= self._scan(reading, by_name)
-            self._found[text], self._by_name[text] = found, by_name
+                in_reading, named = self._scan(reading)
+                found |= in_reading
+                mentions |= named
+            self._found[text], self._mentions[text] = found, mentions
         return self._found[text]
 
-    def only_by_year(self, text: Any, pid: str) -> bool:
-        """The text has no name of the person, only the given name beside the birth year."""
-        return bool(self.matches(text)[pid]) and pid not in self._by_name[str(text or "")]
+    def mentions(self, text: Any) -> Counter:
+        """How many separate places in the text name each person. `matches` counts one place once per fitting form of the
+        name, and a given name beside the birth year too."""
+        self.matches(text)
+        return self._mentions[str(text or "")]
 
-    def _scan(self, text: str, by_name: Set[str]) -> Counter:
+    def _scan(self, text: str) -> Tuple[Counter, Counter]:
         text = _fold(text)
         words = [(m.group(), m.start(), m.end()) for m in _WORD.finditer(text)]
         forms = [_text_forms(w, self._czech) for w, _, _ in words]
@@ -248,18 +254,26 @@ class WithheldNames:
                     and (gap > 0 or text[words[extra - 1][2]] == ","))
 
         found: Counter = Counter()
+        mentions: Counter = Counter()
+        spans: Dict[str, List[Tuple[int, int]]] = {}  # by person: end and start of each match, in words
         for i, here in enumerate(forms):
             for name, gap, pid in {entry for form in here for entry in self._names.get(form, ())}:
                 if matches(i, name, gap):
                     found[pid] += 1
-                    by_name.add(pid)
+                    spans.setdefault(pid, []).append((i + len(name) + bool(gap), i))
             for given, pid in self._years.get(words[i][0], ()):
-                near = self._near(text, words, forms, i, given, at)
+                near = self._near(words, forms, i, given, at)
                 if near:
                     found[pid] += near
-        return found
+        for pid, places in spans.items():
+            free = 0
+            for end, start in sorted(places):
+                if start >= free:
+                    mentions[pid] += 1
+                    free = end
+        return found, mentions
 
-    def _near(self, text: str, words: List[Tuple[str, int, int]], forms: List[Forms], year: int, given: Forms, at) -> int:
+    def _near(self, words: List[Tuple[str, int, int]], forms: List[Forms], year: int, given: Forms, at) -> int:
         """How often the given name stands near the year."""
         count = 0
         for step in (-1, 1):
@@ -268,19 +282,17 @@ class WithheldNames:
                 gap = words[year][1] - words[i][2] if step < 0 else words[i][1] - words[year][2]
                 if gap > _YEAR_REACH:
                     break
-                if forms[i] & given and not self._somebody_else(text, words, forms, i, year, at):
+                if forms[i] & given and not self._somebody_else(words, forms, i, year, at):
                     count += 1
                 i += step
         return count
 
-    def _somebody_else(self, text: str, words: List[Tuple[str, int, int]], forms: List[Forms], i: int, year: int, at) -> bool:
-        """The given name at `i` belongs to a published person's name, and the year is not given as a birth."""
-        ends = [(i - place, i - place + len(name)) for form in forms[i] for name, place in self._others.get(form, ())
-                if i >= place and at(i - place, name)]
-        if not ends:
+    def _somebody_else(self, words: List[Tuple[str, int, int]], forms: List[Forms], i: int, year: int, at) -> bool:
+        """The given name at `i` is part of a published person's name, and the number is said to be no birth year. A
+        married or changed name can be unknown to the tree, so any other wording leaves the question open."""
+        if not any(i >= place and at(i - place, name) for form in forms[i] for name, place in self._others.get(form, ())):
             return False
-        first, last = min(start for start, _ in ends), max(end for _, end in ends)
-        low, high = (last, year) if year > i else (year + 1, first)
-        between = {w for w, _, _ in words[low:high] if w.isalpha()}
-        gap = text[words[low - 1][2]:words[high][1]]
-        return bool(between - MONTH_NAMES.keys()) and "*" not in gap and not any(w.startswith(_BIRTH_WORDS) for w in between)
+        before = year - 1
+        while before >= 0 and words[before][0] in _FILLERS - _NUMBERED:
+            before -= 1
+        return before >= 0 and words[before][0] in _NUMBERED

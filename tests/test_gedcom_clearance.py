@@ -305,6 +305,10 @@ def test_placeholders_are_not_names(con):
     ("Pavel Dvořák (1987)", True),
     ("Pavel Dvořák, narozen v Lhotě 1987", True),
     ("Pavel Dvořák, 12. května 1987", True),
+    ("Pavel Dvořák, b. 1987", True),
+    ("Pavel Dvořák, né en 1987", True),
+    ("Pavel Dvořák přišel na svět 1987", True),
+    ("Podle opisu matriky, nar. 1987, Pavel Dvořák", True),
     ("Podle rodokmenu z roku 1987 byl otcem Pavel", True),
     ("Podle rodokmenu z roku 1987 byl otcem Pavel Neznal", True),  # no such person in the tree
     ("V roce 1987 byl otcem Pavel Dvořák a bratrem Pavel", True),

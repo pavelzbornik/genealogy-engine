@@ -79,11 +79,18 @@ def test_an_old_register_entry_cannot_mean_someone_born_later(con, values):
     {"title": "Baptism of Pavel Novák", "date_text": "1850-1990"},
     {"title": "Baptism of Pavel Novák", "date_text": "register 1850-1990"},
     {"title": "Baptism of Pavel Novák", "date_text": "after 1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1850 onwards"},
+    {"title": "Baptism of Pavel Novák", "date_text": "about 1850 onwards"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1850-"},
+    {"title": "Baptism of Pavel Novák", "date_text": "od 1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1850 позже"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1850?"},
     {"title": "Baptism of Pavel Novák", "date_text": "", "date_iso": "1850"},
     {"title": "Baptism of Pavel Novák", "date_text": "", "date_iso": ""},
     {"title": "Baptism of Pavel Novák", "date_text": "3. 5. 1987", "date_iso": "1987-05-03"},
     # A later year in the text: a marginal note, or a remark of today.
     {"translation_text": "Baptised: Jan. In the margin: 1999 extract for Pavel Novák."},
+    {"translation_text": "Baptised: Jan. Pavel Novák will photograph the book in 2099."},
     {"title": "Baptism, photographed in 2020 by Pavel Novák"},
     {"summary": "Baptism of Pavel Novák, read in 2020"},
     # The date of these is not the date of what is written.
@@ -94,6 +101,7 @@ def test_an_old_register_entry_cannot_mean_someone_born_later(con, values):
     {"scan": "copy of Pavel Novák"},
     # The second mention is one too many for the one namesake in the record.
     {"summary": "Baptism of Pavel Novák, copied by Pavel Novák"},
+    {"summary": "Pavel Novák, Pavel Novák"},
 ])
 def test_in_doubt_the_finding_stays(con, values):
     _record(con, **values)
@@ -112,6 +120,24 @@ def test_a_title_or_summary_needs_the_name_in_the_record_itself(con, field):
     assert _review(con) is None
     _record(con, orig_text="pokřtěn Jan; 1999 výpis pro: Pavel Novák")
     assert _review(con)
+
+
+def test_a_mention_counts_once_however_many_forms_of_the_name_fit(con):
+    con.execute("UPDATE persons SET given_name='Pavel Karel', full_name='Pavel Karel Novák' WHERE id='I1'")
+    con.execute("DELETE FROM person_records WHERE person_id='D1'")
+    _record(con, orig_text="Pokřtěn Pavel Karel Novák.", title="Baptism of Pavel Karel Novák")
+    assert _review(con) is None
+    _record(con, title="Baptism of Pavel Novák, copied by Pavel Novák")
+    assert _review(con)
+
+
+def test_a_damaged_store_stops_only_an_export_that_needs_it(con, tmp_path):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "gedcom-review.json").write_text("{", encoding="utf-8")
+    _same_note(con, "I2")
+    assert "elder" in export_gedcom(con, privacy="full", reviewed=lambda: reviewed_codes(tmp_path))
+    with pytest.raises(ValueError, match="gedcom-review.json"):
+        export_gedcom(con, privacy="web", reviewed=lambda: reviewed_codes(tmp_path))
 
 
 def test_a_private_family_volume_dates_nothing(con):
@@ -180,14 +206,14 @@ def test_one_decision_covers_the_texts_it_showed_and_no_later_one(con, tmp_path)
     path.write_text(json.dumps(report), encoding="utf-8")
     assert mark_reviewed(tmp_path, path) == 2
     codes = reviewed_codes(tmp_path)
-    assert _review(con, reviewed=codes) is None
+    assert _review(con, reviewed=lambda: codes) is None
     stored = (tmp_path / "data" / "gedcom-review.json").read_text(encoding="utf-8")
     assert "Pavel" not in stored and "I1" not in stored
 
     # An edit, the same words about another person, and a new text are each asked about.
     con.execute("UPDATE persons SET notes='Son of Pavel Novák the elder. Pavel Novák has the farm.' WHERE id='I2'")
     _same_note(con, "D1")
-    review = _review(con, reviewed=codes)
+    review = _review(con, reviewed=lambda: codes)
     assert _entries(review) == ["person D1, notes", "person I2, notes"] and review["summary"]["reviewed"] == 1
 
 
@@ -200,7 +226,7 @@ def test_a_single_text_can_be_marked(con, tmp_path):
     next(c for c in report["people"][0]["cases"] if "elder" in c["text"])["reviewed"] = True
     path.write_text(json.dumps(report), encoding="utf-8")
     assert mark_reviewed(tmp_path, path) == 1
-    assert _entries(_review(con, reviewed=reviewed_codes(tmp_path))) == ["person I3, notes"]
+    assert _entries(_review(con, reviewed=lambda: reviewed_codes(tmp_path))) == ["person I3, notes"]
 
 
 @pytest.mark.parametrize("content", ["no json", "[]", '{"people": [{"reviewed": "yes", "cases": []}]}',

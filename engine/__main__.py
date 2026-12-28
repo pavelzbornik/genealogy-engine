@@ -2577,7 +2577,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             options = dict(only_main_component=not args.all_persons,
                            privacy='full' if args.no_redact else args.profile,
                            root_person_id=args.ged_root, house_in_place=args.house_in_place,
-                           reviewed=reviewed_codes(root))
+                           reviewed=lambda: reviewed_codes(root))
             if args.bundle:
                 export_gedcom_bundle(con, args.out, root, bundle_mode=args.bundle,
                                      full_res=args.full_res, overwrite=args.overwrite, **options)

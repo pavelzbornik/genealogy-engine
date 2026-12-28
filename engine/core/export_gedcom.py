@@ -111,12 +111,12 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                   privacy: Optional[str] = None, root_person_id: Optional[str] = None,
                   house_in_place: bool = False, today_year: Optional[int] = None,
                   _media_root: Optional[str] = None, _media: Optional[Dict[str, str]] = None,
-                  _full_res: bool = False, reviewed: Collection[str] = ()) -> str:
+                  _full_res: bool = False, reviewed: Callable[[], Collection[str]] = tuple) -> str:
     """Export canonical SQLite tree to UTF-8 GEDCOM 5.5.1 text.
 
     Raises `SharedEditionBlocked` when a text for the `web` or `private` profile names a person it withholds. The
-    exception's `review` has the findings grouped by person. `reviewed` are the codes a person has cleared
-    (`gedcom_review.reviewed_codes`), besides those in project.json.
+    exception's `review` has the findings grouped by person. `reviewed` gives the codes a person has
+    cleared (`gedcom_review.reviewed_codes`), besides those in project.json. It is called only when there are findings.
     """
     proj_row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
     proj = json.loads(proj_row[0]) if proj_row else {}
@@ -824,7 +824,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     if findings:
         listed = proj.get("gedcom_reviewed_texts")
         names = dict(con.execute("SELECT id, full_name FROM persons"))
-        left = Findings(findings, older, {*reviewed, *(map(str, listed) if isinstance(listed, list) else ())}, names, namesakes,
+        left = Findings(findings, older, {*reviewed(), *(map(str, listed) if isinstance(listed, list) else ())}, names, namesakes,
                         withheld)
         if left:
             blocked = SharedEditionBlocked(left.problems())

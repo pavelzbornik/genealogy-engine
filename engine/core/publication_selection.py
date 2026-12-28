@@ -51,7 +51,7 @@ def open_source(path: Any, work: Path) -> Dict[str, Any]:
         from .publication_privacy import SharedEditionBlocked
         con = connect_db(default_db_path(str(src)), read_only=True)
         try:
-            (root / "family.ged").write_text(export_gedcom(con, reviewed=reviewed_codes(src)), encoding="utf-8")
+            (root / "family.ged").write_text(export_gedcom(con, reviewed=lambda: reviewed_codes(src)), encoding="utf-8")
         except SharedEditionBlocked:  # the reason leaves out the ids: this answer goes to the host's agent
             return {"refused": ["withheld_name_in_text"], "kind": kind}
         finally:

@@ -5,7 +5,6 @@ person to read, and the functions at the end keep that person's decisions in dat
 """
 from __future__ import annotations
 
-import datetime
 import hashlib
 import json
 import os
@@ -13,7 +12,7 @@ import re
 from collections import Counter, defaultdict
 from typing import Any, Collection, Dict, FrozenSet, List, Optional, Set, Tuple
 
-from .calendars import parse_date
+from .calendars import _DATE_WORDS, MONTH_NAMES, fold_ascii, parse_date
 from .publication_privacy import WithheldNames
 from .reasoner import ABOUT_MARGIN, latest_year
 from .storage import read_json, workspace_lock, write_json_atomic
@@ -25,6 +24,7 @@ REGISTER_KINDS = frozenset({
     "military", "migration", "legitimation", "property", "cadastre", "succession", "fiscal", "page_text"})
 PRIVATE_VOLUMES = frozenset({"external_tree", "family_document", "family_tree", "interview", "gravestone"})
 _YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
+_IN_DATES = {*_DATE_WORDS, *MONTH_NAMES, *"of de and et und a az st nd rd th er".split()}
 _CODE = re.compile(r"[0-9a-f]{12}")
 
 Finding = Tuple[str, str, str]  # (entry and field, its text, id of the withheld person)
@@ -62,9 +62,12 @@ def _written(record: Dict[str, Any]) -> Optional[int]:
     iso, text = record.get("date_iso") or "", record.get("date_text") or ""
     if not text:  # the database keeps no precision, so only a full date is sure
         return int(iso[:4]) if re.fullmatch(r"\d{4}-\d\d-\d\d", iso) else None
+    words = {fold_ascii(word) for word in re.findall(r"[^\W\d_]+", text)}  # "" for a word in another script
     date = parse_date(text)
-    if date.get("year") is None or date["precision"] == "unknown":
+    if date.get("year") is None or date["precision"] == "unknown" or words - _IN_DATES or re.search(r"[?+]|[-–—]\s*$", text):
         return None
+    if date["precision"] == "approx" and not any(_DATE_WORDS.get(word) == "approx" for word in words):
+        return None  # the parser says "about" for a date it did not understand
     latest = latest_year(date["year"], date["precision"], date.get("year_end"))
     return None if latest is None else max([latest, *_years(text), *_years(iso)])
 
@@ -81,7 +84,6 @@ class EntryDates:
     def __init__(self, con, records: Dict[str, Dict[str, Any]], withheld: WithheldNames, hidden: Collection[str]):
         self._withheld = withheld
         self._earliest = _earliest_births(con, hidden)
-        self._today = datetime.date.today().year
         volumes = {}
         for vid, extra in con.execute("SELECT id, extra_json FROM volumes"):
             try:
@@ -103,7 +105,7 @@ class EntryDates:
         """The translated entry is from before the person's birth."""
         written, birth = self._records.get(rid, (None, None))[0], self._earliest.get(pid)
         return (written is not None and birth is not None and written < birth
-                and not any(birth <= year <= self._today for year in _years(text)))
+                and not any(year >= birth for year in _years(text)))
 
     def description(self, rid: str, text: Any, pid: str) -> bool:
         """The title or summary repeats a name that the entry, from before the person's birth, has itself."""
@@ -111,10 +113,10 @@ class EntryDates:
             return False
         record = self._records[rid][1]
         readings = [record.get(field) for field in ("orig_text", "translation_text")]
-        known = max(self._withheld.matches(reading)[pid] if self.translation(rid, reading, pid) else 0 for reading in readings)
+        known = max(self._withheld.mentions(reading)[pid] if self.translation(rid, reading, pid) else 0 for reading in readings)
         linked = sum(pid in self._withheld.find(self._names[other]) for other in self._linked[rid])
         # One mention more than the record has can be a remark about somebody else.
-        return self._withheld.matches(text)[pid] <= max(known, linked)
+        return self._withheld.mentions(text)[pid] <= max(known, linked)
 
 
 def _code(finding: Finding) -> str:
@@ -157,7 +159,7 @@ class Findings:
                    for pid, texts in people.items()]
         grouped.sort(key=lambda p: (-p["findings"], p["id"]))
         return {"summary": {"findings": len(self._open), "texts": len({text for (_, text, _), _ in self._open}),
-                            "withheld_people": len(people), "only_given_name_and_birth_year": sum(self._withheld.only_by_year(text, pid) for (_, text, pid), _ in self._open),
+                            "withheld_people": len(people), "only_given_name_and_birth_year": sum(not self._withheld.mentions(text)[pid] for (_, text, pid), _ in self._open),
                             "older_than_the_person": self._older, "reviewed": self._reviewed},
                 "fields": dict(fields.most_common()), "people": grouped}
 
@@ -184,7 +186,10 @@ def _store(root: Any) -> str:
 
 
 def reviewed_codes(root: Any) -> FrozenSet[str]:
-    stored = read_json(_store(root), {})
+    try:
+        stored = read_json(_store(root), {})
+    except ValueError as exc:
+        raise ValueError(f"{_store(root)} is damaged. Restore it, or delete it to review again: {exc}") from exc
     codes = stored.get("reviewed") if isinstance(stored, dict) else None
     return frozenset(map(str, codes)) if isinstance(codes, list) else frozenset()
 
