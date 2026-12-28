@@ -2,6 +2,29 @@
 
 This guide covers concurrent Git research branches, workspace folder migration, family branches, and regional CLI commands.
 
+## Working from the engine checkout
+
+Keep the engine and family repositories side by side as in the [quick start](../README.md#try-the-sample-tree). Run these commands from the engine directory. Where a guide uses `python -I -X utf8 -m engine` or `genealogy-engine`, use `python -m engine` from this checkout and point `--root` at your workspace. Python's isolated mode (`-I`) expects an installed module.
+
+```sh
+python -m engine --root ../my-family-tree sync
+python -m engine --root ../my-family-tree check --main-only
+python -m engine --root ../my-family-tree audit --section links --section content
+python -m engine --root ../my-family-tree export gedcom -o ../my-family-tree/work/tree.ged
+```
+
+`sync` refreshes `work/engine.sqlite` from the JSON and JSONL files. Run it after an engine upgrade. The database uses SQLite FTS5 for search. The reasoner combines [core rules](../engine/ontology/core.json), regional rules and workspace exceptions to check dates, lifespans and roles.
+
+Run `python -m engine --root ../my-family-tree skills sync` after changing `adapters` or upgrading the engine. Commit the updated skills with the new engine version. With `hook install`, the pre-commit hook rejects stale skills when a commit changes the engine version or stages skills. Other commits get a warning.
+
+## Family website
+
+The [Astro app](../engine/web/) reads SQLite through Node.js 22.12 or later. It supports English, Czech and French, including dates in the French Republican calendar (1792–1805). Profiles keep disputed events separate from accepted milestones. When sources agree on the same event, the profile groups their wording and links. The person's timeline and map distinguish events in their own life from mentions in someone else's records.
+
+See the [website guide](../engine/skills/genealogy-web/SKILL.md) for local preview (`npm run build:ssr`) and static builds with Pagefind search (`npm run build:static`). Netlify Edge can restrict access to personal invitations. Use `invites add|list|rename|renew|revoke` to manage them.
+
+`deploy netlify` rebuilds invite-only sites and their [PDF books](book-export.md#netlify-deployments) for every draft or production deployment. Open sites use the existing static build. Supply `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` through the workspace's `.env` so each family site uses its own account. Run under `op run --env-file .env -- ...` for `op://` references.
+
 ## Merging concurrent research branches
 
 Several research threads can push to the same workspace branch. `merge-driver install` adds merge attributes to the workspace's `.gitattributes` and registers three Git merge drivers in `.git/config`. `init` runs it for you, but every new clone needs it once because Git does not copy `.git/config`.
