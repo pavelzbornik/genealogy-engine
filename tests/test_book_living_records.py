@@ -407,7 +407,8 @@ def test_a_witness_without_computed_facts_is_not_named_either(ws, tmp_path, rend
     assert "Zvonek" not in build_book_html(model)
 
 
-STORY = ['<p class="story-lead">{}</p>', '<p class="prose-p"><span class="dropcap">x</span> {}</p>', '<div class="pull-quote">\u201c{}\u201d</div>']
+STORY = ['<p class="story-lead">{}</p>', '<p class="prose-p"><span class="dropcap">x</span> {}</p>', '<div class="pull-quote">\u201c{}\u201d</div>',
+         '<h4 class="story-h4">{}</h4>']
 
 
 @pytest.mark.parametrize("summary", [SUMMARY, "Born 9 March 1968"])

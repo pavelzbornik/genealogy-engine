@@ -244,7 +244,7 @@ def living_record_rules(con: Any) -> Dict[str, RecordRule]:
 
 
 # The elements in which a book prints the text of a story.
-_STORY_TEXT = re.compile(r'<(p|div) class="(?:story-lead|prose-p|pull-quote)">.*?</\1>', re.S)
+_STORY_TEXT = re.compile(r'<(p|div|h4) class="(?:story-lead|prose-p|pull-quote|story-h4)">.*?</\1>', re.S)
 
 
 def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[str],
