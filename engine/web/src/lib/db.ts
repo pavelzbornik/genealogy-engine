@@ -16,6 +16,7 @@ import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
 import { pedigreeSteps, publicStep, weakestStep, type LineEnd, type Step } from './pedigreeSteps.ts';
 import { marksOfRecord } from './scanMarks.ts';
+import { likelyYears, personSearches } from './personSearches.ts';
 import { foldSearchLetters } from './searchLetters.js';
 import {
   eventTimelineYear,
@@ -26,6 +27,7 @@ import {
   formatElectionPartyTitle,
   isoDateYear,
   isSingleElectionEvent,
+  isUsefulBirthWindow,
   personRelationLabel,
 } from './personLabels.ts';
 
@@ -1737,6 +1739,16 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       })
       : [];
 
+    const window = isUsefulBirthWindow(num(pRow.est_birth_min), num(pRow.est_birth_max)) ? { from: Number(pRow.est_birth_min), to: Number(pRow.est_birth_max) } : null;
+    const recorded = (kind: 'birth' | 'death') => ({ year: num(pRow[`${kind}_year`]), end: num(pRow[`${kind}_year_end`]), precision: String(pRow[`${kind}_precision`] || '') });
+    const marriages = allEvents.filter((e) => e.kind === 'marriage' && e.status === 'accepted' && ['groom', 'bride', 'principal'].includes(e.role))
+      .map((e) => likelyYears({ year: e.year, end: e.year_end, precision: e.precision })).filter((y) => y != null);
+    const searches = personSearches(db, pid, {
+      birth: likelyYears(recorded('birth'), window),
+      marriage: marriages.length ? { from: Math.min(...marriages.map((y) => y.from)), to: Math.max(...marriages.map((y) => y.to)) } : null,
+      death: likelyYears(recorded('death')),
+    }, PUBLIC_LOG_KINDS);
+
     // Migration copies a card to each relative's side_text without its linked IDs.
     // Recover them from the anchor. Any one of those relatives can own the question.
     type RawSide = { name: string; text: string; st?: string; records?: string[]; kind?: string; linked?: string[]; anchor_id?: string };
@@ -1909,6 +1921,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       godparents,
       researchItems,
       gaps,
+      searches,
       openQuestions,
     };
   }, dbPath);

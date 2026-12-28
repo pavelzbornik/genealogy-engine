@@ -4,6 +4,7 @@
  * and collateral relatives (/pribuzny/[slug]/), reading exclusively from engine.sqlite.
  */
 import Base from '../layouts/Base.astro';
+import PersonSearches from './PersonSearches.astro';
 import SideNote from './SideNote.astro';
 import LifeLine from './LifeLine.astro';
 import ParentProof from './ParentProof.astro';
@@ -99,7 +100,8 @@ const gapRows = (data.gaps ?? []).map((g: any) => {
     default:
       return null;
   }
-}).filter(Boolean);
+}).map((row: any, i: number) => row && { ...row, kind: data.gaps[i].kind }).filter(Boolean);
+const checkedGroups = new Set((data.searches?.groups ?? []).map((g: any) => g.kind));
 const hasBirthGap = (data.gaps ?? []).some((g: any) => g.kind === 'birth');
 
 // Build horizontal LifeLine events from the person's own accepted events, place pins from mapPoints
@@ -265,6 +267,7 @@ function fmtAge(ageText: string | null | undefined): string {
             <div>
               <b>{row.title}</b>
               {row.details.map((line: string) => <div class="small muted">{line}</div>)}
+              {['birth', 'marriage', 'death'].includes(row.kind) && checkedGroups.has(row.kind) && <div class="small"><a href={`#checked-${row.kind}`}>{t.searches.heading} ↓</a></div>}
             </div>
           </li>
         ))}
@@ -631,6 +634,8 @@ function fmtAge(ageText: string | null | undefined): string {
     )}
   </section>
   ))}
+
+  {data.searches && <PersonSearches searches={data.searches} name={p.given_name || p.full_name} fullName={p.full_name} />}
 
   {(data.researchItems.length > 0 || openQuestions.length > 0) && (
     <section>

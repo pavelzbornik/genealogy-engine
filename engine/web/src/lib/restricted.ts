@@ -102,7 +102,7 @@ const isSubject = (ep: string, e: string) => `(${ep}.role IN ('principal', 'brid
 const EVENTS_OF: Record<string, string[]> = { birth: ['birth', 'baptism'], baptism: ['birth', 'baptism'], death: ['death', 'burial', 'succession'], burial: ['death', 'burial', 'succession'] };
 
 /** `restricted_events` of a person, or null when the field can't be read. */
-function restrictedKinds(extra: unknown): string[] | null {
+export function restrictedKinds(extra: unknown): string[] | null {
   try {
     const kinds = JSON.parse(String(extra)).restricted_events ?? [];
     if (!Array.isArray(kinds) || !kinds.every((k) => typeof k === 'string' && k.trim())) return null;

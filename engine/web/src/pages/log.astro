@@ -141,8 +141,8 @@ const logI18n = JSON.stringify({
       if (focus) first?.focus();
     }
 
-    function apply() {
-      matches = filterEntries(prepared, Object.fromEntries(new FormData(form)) as any);
+    function apply(only = new Set<string>()) {
+      matches = only.size ? prepared.filter((entry: any) => only.has(entry.id)) : filterEntries(prepared, Object.fromEntries(new FormData(form)) as any);
       shown = 0;
       results.replaceChildren();
       const total = matches.length;
@@ -164,7 +164,10 @@ const logI18n = JSON.stringify({
       form.querySelector('input')!.focus();
     });
     more.addEventListener('click', () => showMore(true));
-    apply();
+    // A profile links here with the person and the searches it counts. Any use of the filters shows the whole log again.
+    const link = new URLSearchParams(location.hash.slice(1));
+    form.querySelector<HTMLInputElement>('[name="osoba"]')!.value = link.get('osoba') ?? '';
+    apply(new Set((link.get('zapisy') ?? '').split(',').filter(Boolean)));
   }
 
   init().catch(() => {

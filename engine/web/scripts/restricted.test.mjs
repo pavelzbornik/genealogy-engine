@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { getPersonProfile, getPersonUrlsByIds, getPlacePage, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 import { copyInUse } from '../src/lib/restricted.ts';
 
-const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'pedigreeSteps', 'scanMarks', 'views'];
+const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'pedigreeSteps', 'scanMarks', 'personSearches', 'views'];
 const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
 
 // g8 in the log only looks similar and has to stay.
@@ -777,6 +777,10 @@ const CALLS = {
   fanPoster: { finishedPoster: null }, // its own test below
   mvcrCoverage: { mvcrCoverage: null }, inseeCoverage: { inseeCoverage: null }, // shares in per cent only
   scanMarks: { marksOfRecord: viaDb((db) => lib.scanMarks.marksOfRecord(db, JSON.stringify(['zork', 'I3'].map((id) => ({ id: 'm', box: [0, 0, 1, 1], text: 'kept', person_id: id }))), 'Living person', (r) => ({ name: r.full_name, years: String(r.birth_year), url: r.slug, living: false }))) },
+
+
+  logCoverage: { shownLogEntries: null }, // a condition for a query, no data
+  personSearches: { personSearches: (f) => withDb((db) => ['I1', 'I2', 'I3', 'zork'].map((id) => lib.personSearches.personSearches(db, id, { birth: null, marriage: null, death: null }, '1')), f) },
   views: {
     getMapData: (f) => { const m = lib.views.getMapData(f); return { ...m, places: 0 }; }, getFanChartNodes: (f) => lib.views.getFanChartNodes(6, f), getLineagesAndBranches: (f) => lib.views.getLineagesAndBranches(f),
     getBranchDetail: (f) => ['old', 'b-zork', 'main'].map((b) => lib.views.getBranchDetail('l', b, f)), getFullFamilyList: (f) => [lib.views.getFullFamilyList('', '', 200, f), lib.views.getFullFamilyList('zork', '', 200, f)],
@@ -952,7 +956,7 @@ test('nothing else on the site opens the database or reads around the filter', (
   assert.deepEqual(found(/withUnfilteredDb/).sort(), ['lib/bookLibrary.ts', 'lib/db.ts']);
   assert.deepEqual(found(/\b(FROM|JOIN|INTO)\s+(main|temp)\s*\./i), ['lib/restricted.ts']);
   assert.deepEqual(found(/\bATTACH\b|loadExtension|node:child_process.*sqlite/), []);
-  assert.deepEqual(found(/['"`/]data\/(persons|events|records|relationships|log)|project\.json/), ['lib/db.ts', 'pages/log-index.json.ts']); // the folder layout, and a file name inside a query
+  assert.deepEqual(found(/['"`/]data\/(persons|events|records|relationships|log)|project\.json/), ['lib/db.ts', 'lib/logCoverage.ts']); // the folder layout, and a file name inside a query
 });
 
 test('restricted ranges and rough years disappear from the profile and stored year text', (t) => {
