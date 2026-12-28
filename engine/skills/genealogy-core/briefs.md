@@ -8,7 +8,7 @@ A helper knows only what its brief says. Write one brief per helper, and give it
 
 1. **Question.** One sentence, with the person ID and what would count as an answer.
 2. **Known facts.** Names as written, dates, places, house, spouse and parents, each with its record ID and confidence. Say which ones are doubtful.
-3. **Excluded candidates.** Each namesake already ruled out, with the reason. Take them from `case show <case>` and the person's `note`. Without this list the helper will find them again.
+3. **Excluded candidates.** Each namesake already ruled out, with the reason. Take them from `case show <case>` and the person's `notes` in `report person <person ID>`. Without this list the helper will find them again.
 4. **Already searched.** Paste the research history from `report person <person ID>`, the output of `log coverage --person <person ID>`, and the scans already read. Have the helper run `report volume <volume> --scan <N>` before it opens a page.
 5. **Sources and access.** The one archive this helper owns, its policy from `access status <source>`, and the limit: tickets, items or page views. Portals that share a queue go to one helper (`tickets.md`). Two helpers never work on the same portal.
 6. **Layers that need the user's yes.** A yes given in your conversation does not pass to the helper (`trawl.md`). Either do those pages yourself or leave them out of the brief and say so.
