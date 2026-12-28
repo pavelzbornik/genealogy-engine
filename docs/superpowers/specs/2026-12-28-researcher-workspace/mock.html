@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research overview · Vale family</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:1440px;margin:auto;font:14px/1.45 system-ui,sans-serif;color:#2b2924;font-variant-numeric:tabular-nums;--line:#dedbd2;--ink:#332d24;--dim:#686258;--green:#216052;--rust:#974622;--gold:#a56115;--navy:#466489;--paper:#fbf9f4;--selected:#e3efe9}
+button,textarea,input,select{font:inherit;color:inherit;caret-color:#216052}
+button{border:none;background:none;cursor:pointer;text-align:left;padding:0;min-height:36px}
+button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #d88d29;outline-offset:-3px}
+::selection{background:#ffdfaa;color:#342918}
+.desk{border-radius:var(--radius,10px);overflow:hidden;background:white;border:1px solid var(--line)}
+header,nav,.flex,.bar,.action,.bottom,.stat,.gen,.cap,.filters{display:flex;align-items:center}
+header{background:#322c24;color:white;gap:12px;padding:12px 24px;border-top:3px solid #d99a45}
+header strong{font:21px Georgia,'Liberation Serif',serif;color:#fff4e0}
+header small{color:#e6d9c8}
+header button{border:1px solid #938677;border-radius:6px;padding:7px 12px;display:flex;gap:9px;align-items:center}
+header button:hover,header button[aria-pressed=true]{background:#554935}
+svg{width:18px;height:18px;flex-shrink:0;vertical-align:middle}
+.space{flex:1}
+nav{padding:0 20px;gap:18px;border-bottom:1px solid var(--line);flex-wrap:wrap;row-gap:0;background:#fbf9f4}
+nav button{font-weight:550;font-size:13px;border-bottom:3px solid transparent;min-height:46px;color:#625b50}
+nav button:hover,nav button[aria-current=page]{color:#724317;border-color:#ab6e2c}
+h1,h2,h3,p{margin:0}
+h1,h2{font:normal 35px/1.15 Georgia,'Liberation Serif',serif;color:var(--ink);letter-spacing:-.02em}
+h2{font-size:23px}
+h3{font-size:15px;line-height:1.35}
+small,.dim,.caption{font-size:13px;color:var(--dim);font-weight:400}
+.content{padding:26px 30px 20px}
+.cap,.flex,.action,.filters,.bottom{gap:10px;flex-wrap:wrap}
+.cap{justify-content:space-between;margin-bottom:12px}
+.cap small{font-size:12px}
+.lead{font:18px/1.45 Georgia,'Liberation Serif',serif;max-width:68ch;color:#554b3b;margin:10px 0 18px}
+.lead b{color:var(--green)}
+.two{display:grid;grid-template-columns:1.18fr 1fr;gap:32px}
+section{min-width:0;border-top:1px solid #bfb9ab;padding:20px 0 22px}
+section>p{margin-top:7px}
+.bar{margin:16px 0 10px;gap:3px;overflow:hidden;border-radius:4px}
+.bar span{height:13px;background:var(--tone)}
+.stat,.entry,.gen{width:100%;border-bottom:1px solid #ebe8e1;gap:12px;padding:11px 3px}
+.stat:last-child,.entry:last-child{border-bottom:0}
+.stat:hover,.entry:hover,.gen:hover,.stat[aria-pressed=true],.gen[aria-pressed=true]{background:#f6f3eb}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--tone);flex-shrink:0;display:inline-block}
+.stat strong{font-size:18px;min-width:22px;text-align:right;font-weight:600}
+.stat b,.entry b{font-weight:600}
+.stat small,.entry small,.route small,.job small{display:block;margin-top:3px}
+.stat svg,.entry svg{color:#766d5d;width:15px}
+.gen{display:grid;grid-template-columns:86px 1fr 54px;font-size:13px;gap:10px}
+.gen strong{text-align:right;font-weight:550}
+.blocks{display:grid;grid-template-columns:repeat(16,1fr);gap:3px}
+.blocks i{height:14px;background:#ebe8e1;border-radius:2px}
+.proved{background:#357764!important}.identified{background:#ce963c!important}
+.key{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:#5d5a50;margin:14px 0 8px}
+.key i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px;background:#ebe8e1}
+.caption{margin:12px 0;max-width:66ch;line-height:1.5}
+.link{color:#764517;font-weight:550;font-size:13px;display:inline-flex;align-items:center;gap:5px}
+.link:hover{text-decoration:underline;text-underline-offset:3px}
+.entry{display:flex;align-items:center;gap:12px;min-height:63px}
+.entry>span:first-child{min-width:0}
+.entry>span:nth-last-child(2){margin-left:auto}
+.tag{color:var(--tone,#625640);font-weight:600;font-size:12px;text-align:right;max-width:140px;flex-shrink:0}
+.box{padding:16px 18px;background:var(--paper);border:1px solid #e4ded1;border-radius:7px;margin:12px 0}
+.box p{margin-top:6px;max-width:72ch}
+.box .link{min-height:32px;margin-top:4px}
+.bottom{padding:12px 22px;background:#f7f4ed;color:var(--dim);font-size:12px;border-top:1px solid var(--line);justify-content:space-between}
+input,select,textarea{border-radius:5px;border:1px solid #bdb8ae;min-height:40px;padding:8px 10px;background:white;max-width:100%}
+input{flex:1;min-width:140px}
+.filters{margin:12px 0}
+textarea{width:100%;display:block;min-height:85px;margin:6px 0 12px;resize:vertical;font-weight:400}
+label{font-weight:550}
+.primary,.secondary{padding:9px 14px;border-radius:6px;font-weight:550;font-size:14px;text-align:center}
+.primary{background:#205849;color:white}
+.primary:hover{background:#173f35}
+.secondary{border:1px solid #c8c0b1;color:#62441f}
+.secondary:hover{background:#f6f1e7}
+.route,.job{padding:14px 0;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:14px}
+.route .tag{min-width:85px;text-align:left}
+.route p,.job p{margin:5px 0 0;max-width:68ch}
+.job .pos{font:24px Georgia,serif;color:#715224;width:22px}
+.job>div{flex:1}
+.job .action{gap:16px;margin-top:8px}
+summary{cursor:pointer;color:#754619;font-weight:550;padding:9px 0;font-size:13px}
+details p{font-size:13px;color:#5f574c;margin:4px 0 12px;max-width:68ch}
+.back{margin:0 0 12px}
+#view:focus{outline:none}
+#view{animation:appear .18s cubic-bezier(.16,1,.3,1)}
+@keyframes appear{from{transform:translateY(4px);opacity:.85}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+@media(max-width:980px){.content{padding:20px}.two{gap:20px;grid-template-columns:1.05fr 1fr}.stat{gap:8px}.gen{grid-template-columns:70px 1fr 45px;gap:5px}.blocks{gap:2px}.entry{gap:6px}.tag{max-width:90px}nav{gap:14px;row-gap:0;padding:0 15px}nav button{font-size:12px;min-height:40px}.stat small,.entry small{font-size:12px}h2{font-size:21px}.box{padding:13px}}
+@media(max-width:675px){.content{padding:16px}.two{display:block}header{padding:9px 13px;gap:6px}header strong{font-size:18px}header small{display:none}header button{padding:7px 9px;font-size:13px}nav{justify-content:space-between;gap:0 10px;padding:0 12px}nav button{font-size:12px;min-height:38px}h1{font-size:29px}h2{font-size:22px}.lead{font-size:17px}.cap{gap:6px;margin-bottom:8px}.stat,.entry{padding:12px 0}.gen{grid-template-columns:76px 1fr 46px;min-height:42px}.bottom{padding:12px 14px}.route{display:block}.route .tag{display:block;max-width:none;margin-bottom:6px}.stat small,.entry small{font-size:13px}.entry .tag{max-width:76px}.link{min-height:40px}section{padding:16px 0}.filters>*{width:100%}.filters input{flex:auto}.primary{width:100%}}
+@media(max-width:375px){header>svg{display:none}.stat{gap:6px}.content{padding:13px}.gen{font-size:12px}.blocks{gap:1px}.entry .tag{font-size:11px}nav{gap:0 8px}}
+.desk{--data:#194e45;--tint:#e7f1ed;--neutral:#f4f3ef}
+.content{padding:21px 26px}
+nav{gap:0 20px}
+nav button{min-height:43px}
+header .sample{color:#e5d7c8;font-size:12px}
+h1{font-size:30px}
+.scope{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 15px}
+.scope select,.grouping{font-weight:550;font-size:13px;border-color:#cdc7bc;min-height:35px;padding:5px 8px;max-width:100%}
+.scope label{font-size:13px;color:#625b50}
+.scope strong{font-weight:600}
+.scope .dim{margin-left:auto;font-size:12px}
+.totals{display:flex;align-items:baseline;gap:6px 17px;flex-wrap:wrap;margin:8px 0 14px;padding-bottom:14px;border-bottom:1px solid var(--line);font-size:13px;color:#5a554d}
+.totals b{font-size:16px;color:#2e302b;margin-right:4px}
+.totals span:first-child b{color:var(--data);font-size:22px}
+.summary{font-size:14px;max-width:85ch;line-height:1.55;margin-bottom:18px}
+.summary b{color:var(--data)}
+.analytics{padding:16px 0 18px}
+.analytics h2{font-size:22px}
+.analytics .cap{margin-bottom:10px}
+.tablewrap{overflow:auto;scrollbar-color:#b9ac9c transparent}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{text-align:right;border-bottom:1px solid white;padding:0 9px;border-right:2px solid white}
+th{font-weight:550;color:#565145;font-size:12px;background:#f6f4ef}
+td{height:39px;background:#fbfaf7}
+th button,td button{font:inherit;text-align:inherit;width:100%;min-height:38px}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;z-index:1}
+td:first-child{color:#244a40;font-weight:600}
+td button:hover,th button:hover{text-decoration:underline;text-underline-offset:3px}
+tr:hover td{box-shadow:inset 0 -2px #947647}
+td.val{background:var(--cell);color:#14443b;font-weight:550}
+td.flag{color:#973c26;background:#f9ebe4}
+tr.total td{background:#e8e5dd;color:#332d24;font-weight:650}
+tr .sort{color:#235448;margin-left:4px;display:inline-flex}
+tr .sort svg{width:13px;height:13px}
+.legend{display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;font-size:12px;color:#645f54;margin-top:8px}
+.legend span{display:inline-flex;align-items:center;gap:3px}
+.ramp i{display:inline-block;width:16px;height:10px;border-radius:1px;background:var(--cell)}
+.measure{display:grid;grid-template-columns:104px minmax(65px,1fr) 44px 70px;gap:8px;align-items:center;font-size:13px;width:100%;padding:5px 0;min-height:39px}
+.measure span:nth-last-child(-n+2){text-align:right}
+.measure span:last-child{font-size:12px;color:#6b6258}
+.measure .track{height:10px;background:#eeeae2;border-radius:2px;overflow:hidden}
+.track i{height:100%;display:block;background:#357766}
+.measure:hover,.measure[aria-pressed=true]{background:#f4f5ef}
+.measures .measure:first-child{font-size:12px;color:var(--dim);min-height:24px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.pair .stat{min-height:41px;padding:7px 2px;font-size:13px;gap:8px}
+.pair .stat strong{font-size:16px}
+.pair .stat b{font-weight:550}
+.pair .caption{margin:8px 0 0;font-size:12px}
+.pair section{padding:15px 0 17px}
+.pair .bar{margin:10px 0 4px}
+.pair .bar span{height:10px}
+.pair .entry{min-height:45px;padding:8px 0}
+.pair .entry small{font-size:12px}
+.rule{font:12px ui-monospace,monospace;overflow-wrap:anywhere}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tabs button{font-size:13px;border:1px solid var(--line);padding:5px 10px;border-radius:5px}
+.tabs button[aria-pressed=true]{background:#28584d;color:white;border-color:#28584d}
+.pagebar{display:flex;align-items:center;gap:16px;justify-content:space-between;flex-wrap:wrap;margin-top:14px}
+.pagebar button:disabled{opacity:.5;cursor:default}
+.empty{padding:16px 0;color:#625b50}
+@media(max-width:980px){nav{gap:0 15px}nav button{min-height:35px}.content{padding:16px 18px}.pair{gap:18px}.measure{grid-template-columns:83px 1fr 36px 53px;gap:6px;font-size:12px}.analytics h2{font-size:21px}td,th{padding:0 6px;font-size:12px}.totals{gap:4px 13px}.scope{gap:7px}.scope .dim{margin-left:0}.analytics{padding-top:12px}}
+@media(max-width:675px){.pair{display:block}.content{padding:15px 13px}nav{gap:0 11px;justify-content:start}header .sample{display:none}.totals{gap:2px 12px}.totals b{font-size:14px}.totals span:first-child b{font-size:17px}.summary{font-size:13px}.scope{margin-bottom:10px}.scope select{flex:1;min-width:0}.scope .dim{width:100%}td,th{padding:0 8px}.pair .stat{min-height:44px}.measure{min-height:41px}.scope .link{min-height:32px}.analytics .cap{gap:6px}.pair .cap{gap:4px}.tablewrap{margin:0 -4px}.legend{gap:6px}.analytics .grouping{max-width:100%}}
+@media(min-width:676px) and (max-width:820px){nav{gap:0;justify-content:space-between;padding:0 12px}nav button{font-size:11.5px}th,td{font-size:11.5px;padding:0 5px}}
+@media(max-width:675px){nav{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:0 5px}nav button{font-size:11.5px}.tablewrap{scrollbar-width:thin}td:first-child,th:first-child{max-width:115px;white-space:normal;line-height:1.15}td button{min-height:44px}}
+@media(max-width:375px){nav{display:flex;gap:0 10px;justify-content:start}}
+</style>
+<main><div class="desk">
+<header><svg viewBox="0 0 24 24" fill="none" stroke="#f0be72" stroke-width="1.7"><path d="M5 8v4h14V8M12 12v5"/><rect x="2" y="2" width="6" height="6" rx="1"/><rect x="16" y="2" width="6" height="6" rx="1"/><rect x="9" y="17" width="6" height="5" rx="1"/></svg><strong>Vale family</strong><small>Private research</small><span class="space"></span><button id="queue" data-go="queue"></button></header>
+<nav aria-label="Research workspace"></nav>
+<div class="content" id="view" tabindex="-1"></div>
+<div class="bottom"><span>Fictional project · 28 Dec 2026</span><span>Changes last until you reload this example.</span></div>
+</div></main>
+<script>
+const $=q=>document.querySelector(q)
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const svg=path=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>'
+const arrow=svg('m9 6 6 6-6 6'),back=svg('m10 5-7 7 7 7M3 12h18')
+const sections={home:'Overview',branches:'Branches',quality:'Data quality',ontology:'Ontology',all:'Research',letters:'Correspondence',log:'Activity',people:'Researchers'}
+const types=[
+ ['AI can continue','#216052','An accessible source is still unchecked.'],
+ ['Needs your help','#96441e','A visit, permission or a request is needed.'],
+ ['Waiting for a reply','#43628b','No independent search is ready.'],
+ ['Not assessed','#716650','The search history or access is unclear.'],
+ ['Known options exhausted','#645277','Checked sources and reasons to reopen are on file.'],
+ ['Answered','#216052','A record answers the question.']
+]
+// Each route describes the evidence for one assessment in the fictional project.
+const questions=[
+ ['Where was Ada Vale baptized?',0,'Westmere · 1840','Research agent','28 Dec','Check the parish duplicate for May 1840. Record the page and both parents, or describe the gap.',[
+ ['Partial','Parish register','Baptisms, pp. 41 to 56. Scans of pages 49 and 50 are missing.','Log 87 · 27 Dec'],
+ ['Waiting','Millbrook office','A clerk is checking the missing pages. The same letter asks about Elias.','Letter 14 · 20 Nov'],
+ ['Available','Parish duplicate','The district copy includes May 1840. Images 25 to 31 are open online.','Catalog D4 · 28 Dec']]],
+ ['Who witnessed the Rowan marriage?',0,'Millbrook · 1862','Mira','27 Dec','Read entry 27 and compare the witnesses with the two households. Do not merge the men.',[
+ ['Checked','Marriage index','Entry 27 names the couple but gives no witnesses.','Log 83 · 26 Dec'],['Available','Marriage register','The public scan of entry 27 includes both signatures.','Volume M6 · image 42']]],
+ ['Where did the miller live?',0,'Northwick · 1871','Research agent','26 Dec','Read lease index pages 13 to 16. Stop if the address is ambiguous.',[
+ ['Partial','Estate book','An earlier search ended at page 12.','Log 79 · 26 Dec'],['Available','Lease index','The next four pages are online.','Volume L8 · pp. 13 to 16']]],
+ ['Which Leon Rowan was the father?',0,'Westmere · 1837','Mira','28 Dec','Compare the 1837 household lists for houses 17 and 71. Flag any conflicting names before going further.',[
+ ['Conflict','Father and son','The baptism names house 17. The imported parent link points to a resident of house 71. Twelve ancestors depend on this link.','Check 12 · 28 Dec'],['Available','Household lists','Both addresses appear in the digitized census.','Census C2 · images 8 and 19']]],
+ ['When did Iris March die?',1,'Northwick · 1918','Mira','27 Dec','',[
+ ['Checked','Death index','The index and its supplement end in 1910. The archive confirms no online duplicate.','Log 84 · 27 Dec'],['Manual','Civil register','The office requires a signed request. The draft is ready for you.','Letter 17 · 27 Dec']]],
+ ['Who inherited the Vale farm?',1,'Westmere · 1883','Mira','23 Dec','',[
+ ['Checked','Probate index','Both indexes point to packet 82. The catalog lists no digital copy.','Log 72 · 22 Dec'],['Manual','Probate packet','The reading room permits in-person consultation only. Bring the packet reference.','Archive note · 23 Dec']]],
+ ['How did Elias spell his surname?',2,'Millbrook · 1862','Mira','20 Nov','',[
+ ['Checked','Marriage record','The signature is cut off on the public image and the duplicate.','Log 54 · 19 Nov'],['Waiting','Full-page scan','The clerk has the request. This letter also covers Ada’s baptism.','Letter 14 · 20 Nov']]],
+ ['Who were the parents of Nora Reed?',2,'Oakbridge · 1899','Mira','18 Dec','',[
+ ['Checked','Parish registers','No baptism in either local register. The civil series is offline.','Log 67 · 17 Dec'],['Waiting','Civil birth extract','Await the reply before asking the county for a duplicate.','Letter 16 · 18 Dec']]],
+ ['Where did Jules March enlist?',3,'District unknown · 1870','Unknown','','',[
+ ['Unknown','Military rolls','No search history is linked. Check the district and which rolls survive before assigning a search.','No activity recorded']]],
+ ['Was Iris listed in the census?',3,'Northwick · 1901','Research agent','22 Dec','',[
+ ['Partial','Census','The index returned 82 names. The search stopped after 40. Access to the remaining pages has not been checked.','Log 71 · 22 Dec']]],
+ ['Where was Owen Vale buried?',4,'Old Ferry · 1875','Mira','21 Dec','',[
+ ['Checked','Burial register and duplicate','No entry in either volume for 1874 to 1876. Both volumes are complete.','Log 69 · 19 Dec'],['Checked','Cemetery and probate records','The cemetery list and estate papers give no burial place. The archive confirmed it has no other series for this period.','Archive reply · 20 Dec'],['Reopen if','New source appears','A family notice, a neighboring parish or a newly cataloged cemetery book could change this conclusion.','Review · 21 Dec']]],
+ ['When did Mara Rowan marry?',5,'Westmere · 1885','Research agent','28 Dec','',[
+ ['Verified','Marriage register','Entry 64 names the couple and both sets of parents. They married on 7 May 1885.','Record M64 · 28 Dec']]],
+ ['What was the maiden name of Ada’s mother?',5,'Millbrook · 1862','Mira','24 Dec','',[
+ ['Verified','Marriage papers','The original certificate names her as Iris March.','Record M27 · 24 Dec']]]
+]
+const mail=[
+ ['Millbrook office','Overdue by 8 days','Sent 20 Nov · Two questions in one letter',[0,6],'The office is checking two missing pages and a signature. One search can proceed independently.'],
+ ['Northwick civil registry','Ready for you','Draft · 27 Dec',[4],'The death extract requires your signature. This draft has not been sent.'],
+ ['Oakbridge town hall','Awaiting reply','Sent 18 Dec',[7],'Requested a full copy of the birth record.'],
+ ['Oakbridge county archive','On hold','Depends on the town hall reply',[7],'Check the town hall reply before requesting a second copy.'],
+ ['Old Ferry archive','Replied','Received 20 Dec',[10],'The archive confirmed the surviving series. The burial location remains unknown.']
+]
+const issues=[
+ ['Doubtful parent link','12 ancestors depend on the identification of Leon Rowan.',3,'High impact'],
+ ['Conflicting house numbers','The baptism and the imported tree disagree. Check the census.',3,'Conflict'],
+ ['Incomplete census search','Only 40 of 82 index results were read.',9,'Partial']
+]
+const generations=[['Parents',2,2,2],['Grandparents',4,4,4],['Generation 3',8,8,7],['Generation 4',16,13,9],['Generation 5',32,18,11],['Generation 6',64,21,10]]
+const labels=['Parents','Grandparents','Great-grandparents','2× great-grandparents','3× great-grandparents','4× great-grandparents']
+let view='home',filter=-1,search='',person='',detail=-1,origin='home',editing=-1,notice='',gen=4
+let queue=[{id:2,text:questions[2][5]}]
+const open=()=>qids.filter(i=>questions[i][1]<5).length
+const count=k=>nGroup(k)
+const btn=(a,t,c='link',extra='')=>'<button data-go="'+a+'" class="'+c+'" '+extra+'>'+t+'</button>'
+const entry=(a,name,sub,tag='',tone='')=>btn(a,'<span><b>'+name+'</b><small>'+sub+'</small></span><span class="tag" style="--tone:'+tone+'">'+tag+'</span>'+arrow,'entry')
+const title=(t,meta='')=>'<div class="cap"><h1>'+t+'</h1><small>'+meta+'</small></div>'
+const head=(t,a='',link='View all')=>'<div class="cap"><h2>'+t+'</h2>'+(a?btn(a,link+arrow):'')+'</div>'
+const qrow=i=>{const q=questions[i],t=types[q[1]];return entry('q:'+i,q[0],q[2]+' · '+(q[4]?q[3]+' · '+q[4]:'No activity recorded')+(queue.some(j=>j.id===i)?' · Queued':''),t[0],t[1])}
+function chart(full=false){
+ const [name,n,k,d]=generations[gen]
+ return '<section>'+head('Ancestor coverage',full?'':'coverage','Inspect')+
+ '<p class="dim">66 of 126 positions filled across six generations.</p>'+
+ '<div class="key"><span><i class="proved"></i>Has a document</span><span><i class="identified"></i>Indirect evidence or name only</span><span><i></i>Missing</span></div>'+
+ generations.map(([label,total,known,doc],j)=>btn('gen:'+j,'<span>Gen. '+(j+1)+'</span><span class="blocks" aria-hidden="true" style="grid-template-columns:repeat('+Math.min(total,16)+',1fr)">'+Array.from({length:total},(_,i)=>'<i class="'+(i<doc?'proved':i<known?'identified':'')+'"></i>').join('')+'</span><strong>'+known+'/'+total+'</strong>','gen','aria-label="'+labels[j]+', '+known+' known of '+total+', '+doc+' with documents" aria-pressed="'+(full&&j===gen)+'"')).join('')+
+ (full?'<div class="box"><h3>'+labels[gen]+'</h3><p>'+d+' with documents, '+(k-d)+' without a direct document and '+(n-k)+' missing.</p><p class="dim">Each square is a position, grouped by evidence. An ancestor can occupy more than one position.</p></div>':'')+
+ '<p class="caption">A document can support a person’s identity while the link to a parent remains uncertain.</p>'+btn('checks','Check the evidence behind the tree '+arrow)+'</section>'
+}
+const issueRow=i=>entry('q:'+issues[i][2],issues[i][0],issues[i][1],issues[i][3],i<2?'#984322':'#7b591a')
+const mailRow=i=>entry('letter:'+i,mail[i][0],mail[i][2],mail[i][1],i===0?'#9a3e26':'#476182')
+const activity=()=>questions.map((q,i)=>i).filter(i=>questions[i][4]).sort((a,b)=>{const date=i=>Number(questions[i][4].endsWith('Dec'))*31+parseInt(questions[i][4]);return date(b)-date(a)})
+function recent(){return '<section>'+head('Latest activity','log','Activity log')+(activity().filter(i=>qids.includes(i)).slice(0,3).map(i=>entry('q:'+i,questions[i][6].at(-1)[1],questions[i][0]+' · '+questions[i][3],questions[i][4])).join('')||'<p>No activity recorded.</p>')+'</section>'}
+function queueSummary(){return queue.length?queue.map((j,k)=>entry('q:'+j.id,(k+1)+'. '+questions[j.id][0],j.text,'Queued','#216052')).join(''):'<p>No tasks queued.</p>'}
+function pager(total){
+ if(total<=12)return ''
+ return '<div class="pagebar"><b>'+(offset+1)+' to '+Math.min(offset+12,total)+' of '+total+'</b>'+btn('prev','Previous','link',offset?'':'disabled')+btn('next','Next','link',offset+12<total?'':'disabled')+'</div>'
+}
+function results(){
+ const q=search.trim().toLowerCase()
+ const list=questions.map((d,i)=>[d,i]).filter(([d,i])=>qids.includes(i)&&(filter===-1||filter===d[1]||filter===6&&d[1]<5)&&(!person||d[3]===person)&&d.flat(2).join(' ').toLowerCase().includes(q))
+ return pager(list.length)+list.slice(offset,offset+12).map(([,i])=>qrow(i)).join('')||'<p class="box">No matching questions. '+btn('all','Clear filters')+'</p>'
+}
+function list(){
+ return title('Research questions',open()+' open · '+count(5)+' answered')+scopeBar()+
+ '<div class="filters"><input aria-label="Search questions, places or researchers" type="search" placeholder="Search people, places or sources" value="'+esc(search)+'"><select aria-label="Research status"><option value="-1">All questions</option><option value="6" '+(filter===6?'selected':'')+'>All open</option>'+types.map((t,i)=>'<option value="'+i+'" '+(i===filter?'selected':'')+'>'+t[0]+' ('+count(i)+')</option>').join('')+'</select></div>'+
+ (person?'<p>'+person+' · '+btn('all','Clear researcher')+'</p>':'')+'<div id="results">'+results()+'</div>'
+}
+function question(){
+ const q=questions[detail],t=types[q[1]],job=queue.find(j=>j.id===detail)
+ const routes=q[6].map(([status,name,desc,id])=>'<div class="route"><span class="tag" style="--tone:'+(status==='Available'?'#216052':status==='Waiting'?'#466489':'#895028')+'">'+status+'</span><div><h3>'+name+'</h3><p>'+desc+'</p><small>'+id+'</small></div></div>').join('')
+ const linked=mail.map((m,i)=>m[3].includes(detail)?mailRow(i):'').join('')
+ return btn('return',back+' '+(sections[origin]||'Next session'),'link back')+title(q[0],q[2])+
+ '<p class="lead"><strong style="color:'+t[1]+'">'+t[0]+'.</strong> '+t[2]+'</p><div class="two"><section>'+head('Search history and leads')+routes+
+ '<p class="caption">'+(q[4]?'Last update · '+q[3]+' · '+q[4]:'No activity recorded')+'</p></section><section>'+
+ (q[1]===0?head('Next session')+'<label>Instructions for the agent<textarea>'+esc(job?job.text:q[5])+'</textarea></label>'+btn('enqueue',job?'Save instructions':'Add to next session','primary')+'<p class="caption">The agent checks access again when it picks up this task. Saving does not start a search.</p>':head('What happens next')+'<p>'+['','You can review the request or arrange the visit. The agent cannot take that step for you.','Check the correspondence before making another request.','Review the missing search or access information before assigning this question.','The question stays visible. Reassess it when a new source appears.','The answer is recorded. Revisit it if new evidence conflicts.'][q[1]]+'</p>')+
+ (linked?'<br><h3>Linked correspondence</h3>'+linked:'')+'</section></div>'
+}
+function queueView(){
+ return title('Next session','Whole project · '+queue.length+' queued')+'<p class="lead">The agent will take the first available task when its next session starts.</p>'+
+ (notice?'<p class="box" role="status">'+notice+'</p>':'')+
+ (queue.length?queue.map((j,k)=>'<div class="job"><span class="pos">'+(k+1)+'</span><div><h3>'+questions[j.id][0]+'</h3>'+
+ (editing===k?'<label>Instructions<textarea>'+esc(j.text)+'</textarea></label>'+btn('save','Save changes','primary')+' '+btn('cancel','Cancel','secondary'):'<p>'+esc(j.text)+'</p><div class="action">'+(k?btn('up:'+k,'Move up'):'')+(k<queue.length-1?btn('down:'+k,'Move down'):'')+btn('edit:'+k,'Edit')+btn('remove:'+k,'Remove')+btn('q:'+j.id,'View evidence')+'</div>')+'</div></div>').join(''):'<p class="box">No tasks queued. Choose a question with an available search.</p>')+
+ '<div class="action" style="margin:18px 0">'+btn('f:0','Find work for AI','primary')+'</div><section>'+head('Last session')+entry('q:11','Mara Rowan’s marriage','Picked up 28 Dec at 09:14 · Research agent · Record M64','Answered','#216052')+entry('q:0','Ada Vale’s baptism','Picked up 28 Dec at 10:20 · Research agent · Missing pages, duplicate located','New lead','#466489')+'</section>'
+}
+function page(){
+ if(view==='home')return dashboard()
+ if(['branches','quality','ontology'].includes(view))return analyticalView()
+ if(view==='all')return list()
+ if(view==='q')return question()
+ if(view==='queue')return queueView()
+ if(view==='coverage')return title('Tree coverage')+'<div class="two">'+chart(true)+'<section>'+head('Confidence in the links')+'<p>The tree includes 12 ancestors whose connection depends on a doubtful father and son link.</p>'+issueRow(0)+'<p class="caption">Finding a name fills a position. Verifying a parent requires evidence for that relationship.</p>'+btn('checks','See all checks '+arrow)+'</section></div>'
+ if(view==='checks')return title('Other checks','Whole project · Last checked 28 Dec · 14:30')+'<p class="lead">Three findings concern two questions. Verify the parent link before tracing that line further.</p>'+issues.map((_,i)=>issueRow(i)).join('')
+ if(view==='letters')return title('Correspondence','Whole project · 5 requests · 2 awaiting replies')+'<p class="lead">One reply is overdue. The Northwick request needs your signature.</p>'+mail.map((_,i)=>mailRow(i)).join('')
+ if(view==='letter'){const m=mail[detail];return btn('letters',back+' All correspondence','link back')+title(m[0],m[1])+'<p>'+m[2]+'</p><p class="lead">'+m[4]+'</p><section>'+head('Questions in this request')+m[3].map(qrow).join('')+'</section>'}
+ if(view==='log'){
+ const history=activity().filter(i=>qids.includes(i))
+ return title('Activity','Latest update per question')+scopeBar()+pager(history.length)+(history.slice(offset,offset+12).map(i=>{const q=questions[i],r=q[6].at(-1);return entry('q:'+i,r[1]+' · '+r[0],q[0]+' · '+q[3]+' · '+r[3],q[4])}).join('')||'<p>No activity recorded.</p>')
+ }
+ return title('Researchers')+scopeBar()+'<p class="lead">Questions grouped by the last recorded contributor.</p>'+['Mira','Research agent','Unknown'].map((p,j)=>entry('person:'+j,p,['Researcher · Last update 28 Dec','Last session 28 Dec · Two tasks picked up','No contributor recorded'][j],qids.filter(i=>questions[i][3]===p).length+' questions')).join('')
+}
+// Fixed fictional rows keep every drill-down and total reproducible.
+const fmt=n=>n.toLocaleString('en-US')
+const percent=(n,d)=>d?Math.round(n*100/d)+'%':'N/A'
+const cohorts=[
+ ['Direct ancestors','Other connected','Outside main tree'],
+ ['Vale','Rowan','March','Reed','Other surnames'],
+ ['Vale · Main line','Vale · Millbrook','Vale · Old Ferry','Vale · Unlinked A','Vale · Unlinked B','Rowan · Main line','Rowan · Westmere','Rowan · Unlinked','March · Main line','March · Northwick','Reed · Oakbridge','Other or unplaced']
+]
+const sizes=[92,721,332,184,63,83,521,89,61,608,258,7812]
+const fields=['Birth year','Birthplace','Death year','Death place','Both parents','Has a source']
+const rules=[
+ ['death_before_birth','Death before birth','Hard error','The death date precedes the birth date. Compare the original dates and check for namesakes.'],
+ ['parent_age_soft','Unusual parent age','Warning','The age calculated from the two births falls outside the usual range. Check the relationship and the dates.'],
+ ['jurisdiction_mismatch','Register outside jurisdiction','Warning','The register and the place do not agree for the event year. Check parish boundaries.'],
+ ['cross_record_birth_year','Conflicting birth years','Information','Ages in different records imply different birth years. Compare the original entries.'],
+ ['register_missing_place','Missing event place','Information','The register may identify a missing birthplace. Check the entry.'],
+ ['parent_age_soft','Parent age exception','Exception','A researcher checked the original ages and accepted this unusual parent age.']
+]
+let seed=195731
+const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+const people=[]
+const names=['Ada','Hugo','Nora','Elsa','Owen','Jonas','Leo','Alma','Elias','Iris','Sabine','Mara','Cyril','Lucia','Emil','Rosa']
+sizes.forEach((total,branch)=>{
+ for(let j=0;j<total;j++){
+  const id=people.length+1,line=[0,0,0,0,0,1,1,1,2,2,3,4][branch]
+  const group=[0,5,8].includes(branch)?0:[3,4,7].includes(branch)?2:branch===11?(j<448?0:j<3611?1:2):1
+  const factor=group===0?.97:group===2?(branch===11?.36:.71):branch===11?.61:.82
+  const flags=[1,.72,.81,.56,.89,1.12].map(m=>rand()<m*factor)
+  const rule=id%2531===0?0:id%193===0?1:id%269===0?2:id%117===0?3:!flags[1]&&id%41===0?4:id%401===0?5:-1
+  const surname=line<4?cohorts[1][line]:['Bell','Flint','Rose','Sable','Hill','Field','Lane'][id%7]
+  people.push({id,name:names[id%16]+' '+surname,group,line,branch,flags,rule,year:flags[0]?1670+Math.floor(rand()*250):null})
+ }
+})
+const members=[93,1500,821,1501,2146,821,1500,2755,2147,2146,821,1503,93]
+const bindPerson=(i,name)=>{people[members[i]-1].name=name}
+;['Ada Vale','Elias Rowan','Owen Vale','Leon Rowan','Iris March','Owen Vale','Elias Rowan','Nora Reed','Jules March','Iris March','Owen Vale','Mara Rowan','Ada Vale'].forEach((name,i)=>bindPerson(i,name))
+for(const [id,y] of [[93,1840],[1500,1837],[1501,1808],[821,1812],[2146,1820],[1503,1864]]){
+ const p=people[id-1];p.year=y;p.flags[0]=true
+}
+const topics=[
+ ['Find the birth entry for ','Read the remaining pages in the duplicate birth register. Record the entry number and parents or the exact pages checked.'],
+ ['Identify the parents of ','Compare the marriage witnesses with the household list. Cite both entries and flag conflicting names.'],
+ ['Locate the household of ','Check the census images for the listed district. Record the house number and household members.']
+]
+for(let i=0;i<288;i++){
+ const p=people[(i*1747+683)%people.length]
+ const k=[0,3,0,1,3,5,0,4,3,1,5,3][(i+Math.floor(i/12))%12]
+ const town=['Old Ferry','Westmere','Oakbridge','Millbrook','Northwick'][i%5]
+ const source=['Local register','Marriage papers','Census'][i%3]
+ const person=p.name+' · P'+p.id
+ const route=[
+ ['Available',source,'Online images remain unread for this district. Check the catalog reference before opening the volume.','Catalog '+(300+i)],
+ ['Manual',source,'The archive has no online copy or substitute. A reading room visit is required.','Access note '+(300+i)],
+ [],
+ ['Unknown',source,'No search coverage is linked. Check which volumes survive and how to access them.','Unassessed'],
+ ['Reopen if',source,'The original and duplicate are missing. The archive checked substitute indexes. Reopen if a new inventory lists the volume.','Review '+(300+i)],
+ ['Verified',source,'A researcher checked the entry against the original image.','Record '+(300+i)]
+ ][k]
+ members.push(p.id)
+ questions.push([topics[i%3][0]+person,k,town+' · '+source,k===3?'Unknown':k===0?'Research agent':'Mira',k===3?'':(1+i%17)+' Dec',k===0?topics[i%3][1]:'',[route]])
+}
+// Research into a possible connection never changes a relationship.
+const links=[
+ [3,224,'Do the Old Ferry and Millbrook Vales share a parent?','An Old Ferry marriage names a witness from Millbrook. The two households share a surname, but no record identifies a common parent.','Compare the original marriage entry with the Millbrook baptism register. Transcribe the parents and houses. Keep the families separate unless the identities are proven.','Marriage M17 · Millbrook register B4','Available'],
+ [4,286,'Does the second Vale household belong to the mill family?','The two surviving leases name different fathers. No earlier lease or probate register is known.','Reopen if the estate inventory is found or an earlier lease appears.','Estate inventory E8 · Review 12 Dec','Reopen if'],
+ [7,274,'Did a Westmere Rowan move to Oakbridge?','Two households use the same unusual trade. Neither record names a birthplace.','Read the Oakbridge marriage papers for the place of origin and parents. Compare them with Westmere births. Report any conflict without joining the branches.','Marriage file M32 · Westmere births B1','Available']
+]
+for(const [branch,i,title,reason,step,ref,state] of links){
+ const q=questions[i]
+ q[0]=title;q[2]=cohorts[2][branch];q[5]=q[1]===0?step:''
+ q[6]=[['Unproven','Possible connection',reason,'Branch notes · '+q[4]],[state,'Evidence to look for',step,ref]]
+}
+function branchLeads(){
+ const list=links.filter(([,i])=>qids.includes(i))
+ if(!list.length)return ''
+ return '<section>'+head('Possible connections')+'<p class="dim">These groups are separate in the tree. Open a question to examine the evidence.</p>'+list.map(([,i])=>qrow(i)).join('')+'</section>'
+}
+const dataKeys=['group','line','branch']
+const groupNames=['Connection to tree','Surname group','Branch']
+let scope='',groupBy=0,sortBy=1,desc=true,field=1,ruleFilter=-1,offset=0
+let subset=people,ids=new Set(),qids=[]
+const matches=(p,key)=>!key||key.split(',').every(test=>{const [dim,val]=test.split('.');return p[dataKeys[dim]]===Number(val)})
+function recalc(){
+ subset=people.filter(p=>matches(p,scope))
+ ids=new Set(subset.map(p=>p.id))
+ qids=members.map((m,i)=>ids.has(m)?i:-1).filter(i=>i>=0)
+}
+const selected=()=>scope?scope.split(',').map(s=>{const [dim,v]=s.split('.');return cohorts[dim][v]}).join(' / '):'Whole database'
+const summaryOf=rows=>{
+ const nums=fields.map((_,j)=>rows.reduce((s,p)=>s+Number(p.flags[j]),0))
+ const r=rules.map((_,j)=>rows.filter(p=>p.rule===j).length)
+ return {n:rows.length,nums,r}
+}
+const nGroup=i=>qids.filter(j=>questions[j][1]===i).length
+const heat=v=>['#f5f4ed','#e0eee8','#c0dfd3','#96c8b7','#71b29e'][Math.min(4,Math.floor(v*5))]
+function scopeBar(){
+ return '<div class="scope"><label for="scope">Scope</label><select id="scope"><option value="">Whole database</option>'+cohorts.map((groups,i)=>'<optgroup label="'+groupNames[i]+'">'+groups.map((label,j)=>'<option value="'+i+'.'+j+'" '+(scope===i+'.'+j?'selected':'')+'>'+label+'</option>').join('')+'</optgroup>').join('')+(scope.includes(',')?'<option selected value="'+scope+'">'+selected()+'</option>':'')+'</select>'+(scope?btn('reset','Clear scope'):'')+'<span class="dim">'+fmt(subset.length)+' of '+fmt(people.length)+' people · Fictional snapshot</span></div>'
+}
+function matrix(){
+ const rows=cohorts[groupBy].map((name,v)=>{
+  const key=groupBy+'.'+v
+  const pop=subset.filter(p=>matches(p,key))
+  const {n,nums,r}=summaryOf(pop)
+  const active=qids.filter(j=>questions[j][1]!==5&&matches(people[members[j]-1],key))
+  return {key,values:[name,n,nums[0]/n,nums[1]/n,nums[4]/n,nums[5]/n,r[0]+r[1]+r[2],active.length,active.filter(j=>questions[j][1]===0).length]}
+ }).filter(row=>row.values[1])
+ rows.sort((a,b)=>(desc?-1:1)*(sortBy?a.values[sortBy]-b.values[sortBy]:a.values[0].localeCompare(b.values[0])))
+ const names=['Group','People','Birth yr','Birthplace','Parents','Source','Flags','Open','AI ready']
+ const table=rows.map(({key,values})=>'<tr>'+values.map((val,i)=>{
+  const rate=i>=2&&i<=5
+  const target='slice:'+key+':'+i
+  return '<td '+(rate?'class="val" style="--cell:'+heat(val)+'"':i===6&&val?'class="flag"':'')+'>'+btn(target,rate?percent(val,1):i?fmt(val):val,'','aria-label="'+values[0]+', '+names[i]+' '+(rate?percent(val,1):i?val:'')+'"')+'</td>'
+ }).join('')+'</tr>').join('')
+ return '<section class="analytics"><div class="cap"><h2>Compare groups</h2><select aria-label="Group by" id="group">'+groupNames.map((name,i)=>'<option value="'+i+'" '+(groupBy===i?'selected':'')+'>'+name+'</option>').join('')+'</select></div><div class="tablewrap"><table><thead><tr>'+names.map((name,i)=>'<th '+(i===sortBy?'aria-sort="'+(desc?'descending':'ascending')+'"':'')+'>'+btn('sort:'+i,name+(i===sortBy?'<span class="sort">'+svg(desc?'m5 9 7 7 7-7':'m5 15 7-7 7 7')+'</span>':''),'')+'</th>').join('')+'</tr></thead><tbody>'+table+'</tbody></table></div><div class="legend"><span>Select a percentage to inspect gaps. Flags count errors and warnings.</span><span class="ramp">0% '+[0,.21,.41,.61,.81].map(v=>'<i style="--cell:'+heat(v)+'"></i>').join('')+' 100%</span></div></section>'
+}
+function measures(full=false){
+ const {n,nums}=summaryOf(subset)
+ return '<section>'+head('Data completeness',full?'':'quality','Inspect gaps')+'<div class="measures"><div class="measure"><span>Field</span><span></span><span>Filled</span><span>Missing</span></div>'+fields.map((f,i)=>btn('field:'+i,'<span>'+f+'</span><span class="track"><i style="width:'+nums[i]*100/n+'%"></i></span><span>'+percent(nums[i],n)+'</span><span>'+fmt(n-nums[i])+'</span>','measure','aria-pressed="'+(full&&field===i)+'"')).join('')+'</div><p class="caption">Share of selected profiles with each field recorded. A blank can be expected, especially for witnesses or living people.</p></section>'
+}
+const severity=['Hard errors','Warnings','Information','Exceptions']
+const buckets=[[0],[1,2],[3,4],[5]]
+function findings(full=false){
+ const {r}=summaryOf(subset)
+ return '<section>'+head('Ontology results',full?'':'ontology','Inspect rules')+'<p class="caption">Full database check · 28 Dec, 14:25 · '+fmt(people.length)+' people checked</p>'+severity.map((s,i)=>btn('severity:'+i,'<i class="dot" style="--tone:'+['#a13829','#ae651c','#456784','#81766c'][i]+'"></i><b>'+s+'</b><span class="space"></span><strong>'+buckets[i].reduce((x,j)=>x+r[j],0)+'</strong>'+arrow,'stat','aria-pressed="'+(full&&ruleFilter===i)+'"')).join('')+'<p class="caption">Counts are findings in scope. Accepted exceptions stay separate. '+btn('checks','Other checks '+arrow)+'</p></section>'
+}
+function routeCounts(){
+ const qty=qids.filter(j=>questions[j][1]<5).length
+ return '<section>'+head('Remaining research','f:6',qty+' open')+(qty?'<div class="bar">'+types.slice(0,5).map((t,i)=>'<span style="flex:'+nGroup(i)+';--tone:'+t[1]+'"></span>').join('')+'</div>'+types.slice(0,5).map((t,i)=>btn('f:'+i,'<i class="dot" style="--tone:'+t[1]+'"></i><b>'+t[0]+'</b><span class="space"></span><strong>'+nGroup(i)+'</strong>'+arrow,'stat')).join(''):'<p class="empty">No open research questions linked to this selection.</p>')+'<p class="caption">One count per question. A pending letter can coexist with an available online lead.</p></section>'
+}
+function relatedMail(){
+ const linked=mail.map((m,i)=>m[3].some(j=>qids.includes(j))?i:-1).filter(i=>i>=0)
+ return '<section>'+head('Correspondence','letters','All mail')+(linked.slice(0,3).map(mailRow).join('')||'<p class="empty">No letters linked to this selection.</p>')+'<p class="caption">Each letter counts once, even when it covers several questions.</p></section>'
+}
+function dashboard(){
+ const {n,r}=summaryOf(subset)
+ const active=qids.length-nGroup(5)
+ const unlinked=subset.filter(p=>[3,4,7].includes(p.branch)).length
+ return title('Research overview','28 Dec 2026 · 14:30')+scopeBar()+
+ '<div class="totals"><span><b>'+fmt(n)+'</b>people</span>'+(scope?'':'<span><b>18,642</b>events</span><span><b>7,316</b>records</span>')+'<span><b>'+fmt(unlinked)+'</b>in unlinked branches</span><span><b>'+active+'</b>open questions</span></div>'+
+ '<p class="summary"><b>AI can pursue '+nGroup(0)+' questions.</b> '+nGroup(1)+' need your help and '+nGroup(2)+' await a reply. '+nGroup(3)+' still need assessment. '+(r[0]?'Check '+r[0]+' hard '+(r[0]===1?'error':'errors')+' before extending the affected lines.':'No hard errors in this selection.')+'</p>'+
+ (scope?branchLeads():'')+matrix()+'<div class="pair">'+measures()+findings()+'</div><div class="pair">'+routeCounts()+relatedMail()+'</div><div class="pair">'+recent()+ '<section>'+head('Next session','queue','Project queue')+queueSummary()+'</section></div>'
+}
+function profileList(rows,ontology=false){
+ const size=10
+ const note=p=>'P'+p.id+' · '+cohorts[2][p.branch]+' · '+(p.year?'Born '+p.year:'Birth year missing')
+ return '<div class="pagebar"><b>'+fmt(rows.length)+(ontology?' findings':' people')+'</b>'+(rows.length?'<span>'+fmt(offset+1)+' to '+fmt(Math.min(offset+size,rows.length))+'</span>':'')+btn('prev','Previous','link',offset?'':'disabled')+btn('next','Next','link',offset+size<rows.length?'':'disabled')+'</div>'+
+ rows.slice(offset,offset+size).map(p=>'<details><summary>'+p.name+' · '+(ontology?rules[p.rule][1]+' · ':'')+note(p)+'</summary>'+(ontology?'<p><span class="rule">'+rules[p.rule][0]+'</span> · '+rules[p.rule][2]+'</p><p>'+rules[p.rule][3]+'</p>':'')+'<p>Missing fields · '+(fields.filter((_,i)=>!p.flags[i]).join(', ')||'None of the six tracked fields')+'</p>'+members.map((id,j)=>id===p.id?qrow(j):'').join('')+'</details>').join('')
+}
+function analyticalView(){
+ if(view==='branches')return title('Branch analysis')+scopeBar()+matrix()+'<p class="caption">Unlinked groups share a surname and have internal relationships. Their connection to the named line is unproven. People outside the main tree also include witnesses and unrelated households.</p>'+branchLeads()+'<div class="pair">'+routeCounts()+relatedMail()+'</div>'
+ if(view==='quality')return title('Data completeness')+scopeBar()+'<div class="pair">'+measures(true)+'<section>'+head(['Missing birth year','Missing birthplace','Missing death year','Missing death place','One or both parents missing','No linked source'][field])+profileList(subset.filter(p=>!p.flags[field]))+'</section></div><details><summary>Direct ancestors only · Generation coverage</summary>'+chart()+'</details>'
+ if(view==='ontology'){
+  const affected=subset.filter(p=>p.rule>=0&&(ruleFilter>=10?p.rule===ruleFilter-10:ruleFilter===-1?p.rule<5:ruleFilter===4?p.rule<3:buckets[ruleFilter].includes(p.rule)))
+  return title('Ontology results')+scopeBar()+'<div class="pair">'+'<div>'+findings(true)+'<section>'+head('By rule')+rules.map(([id,label,level],i)=>entry('severity:'+(10+i),label,'<span class="rule">'+id+'</span> · '+level,summaryOf(subset).r[i])).join('')+'</section></div><section>'+head(ruleFilter===-1?'Active findings':ruleFilter===4?'Errors and warnings':ruleFilter>=10?rules[ruleFilter-10][1]:severity[ruleFilter],'ontology','All active')+profileList(affected,true)+'</section></div>'
+ }
+}
+recalc()
+
+function draw(){
+ $('nav').innerHTML=Object.entries(sections).map(([k,v])=>btn(k,v,'',((view==='q'?origin:view==='letter'?'letters':view)===k?'aria-current="page"':''))).join('')
+ $('#queue').innerHTML=svg('M8 5h13M8 12h13M8 19h13M3 5h.2M3 12h.2M3 19h.2')+' Next session · '+queue.length
+ $('#queue').setAttribute('aria-pressed',view==='queue')
+ $('#view').innerHTML=page()
+}
+$('main').onclick=e=>{
+ const b=e.target.closest('button[data-go]')
+ if(!b)return
+ const [a,v]=b.dataset.go.split(':'),n=Number(v)
+ notice=''
+ if(!['prev','next','q','return','letter'].includes(a))offset=0
+ if(a==='enqueue'||a==='save'){
+  const t=$('textarea')
+  if(!t.value.trim()){t.setCustomValidity('Enter instructions before saving.');t.reportValidity();return}
+  const id=a==='save'?queue[editing].id:detail
+  const job=queue.find(j=>j.id===id)
+  if(job)job.text=t.value.trim()
+  else queue.push({id,text:t.value.trim()})
+  notice=job?'Instructions updated.':'Added at priority '+queue.length+'. The agent has not started yet.'
+  editing=-1;view='queue'
+ }else if(['up','down','remove','edit','cancel'].includes(a)){
+  editing=-1
+  if(a==='edit')editing=n
+  if(a==='remove'){queue.splice(n,1);notice='Removed from the queue. The question stays open.'}
+  if(a==='up'||a==='down'){const to=n+(a==='up'?-1:1);queue.splice(to,0,queue.splice(n,1)[0])}
+ }else{
+  editing=-1
+  if(a==='q'){origin=view==='letter'?'letters':view;detail=n;view='q'}
+  else if(a==='letter'){detail=n;view='letter'}
+  else if(a==='return')view=origin
+  else if(a==='sort'){desc=n===sortBy?!desc:n!==0;sortBy=n}
+  else if(a==='reset'){scope='';offset=0;recalc()}
+  else if(a==='field'){field=n;offset=0;view='quality'}
+  else if(a==='severity'){ruleFilter=n;offset=0;view='ontology'}
+  else if(a==='prev'||a==='next')offset+=(a==='prev'?-1:1)*(['all','log'].includes(view)?12:10)
+  else if(a==='slice'){
+   const col=Number(b.dataset.go.split(':')[2])
+   scope=[...scope.split(',').filter(k=>k&&k.split('.')[0]!==v.split('.')[0]),v].join(',')
+   offset=0;recalc()
+   if(col>=2&&col<=5){field=[0,1,4,5][col-2];view='quality'}
+   else if(col===6){ruleFilter=4;view='ontology'}
+   else if(col>6){filter=col===7?6:0;person='';search='';view='all'}
+   else{groupBy=v.startsWith('2.')?0:2;view='home'}
+  }
+  else if(a==='branches'){groupBy=2;sortBy=1;desc=true;view=a}
+  else if(a==='ontology'||a==='quality'){ruleFilter=-1;offset=0;view=a}
+  else if(a==='gen'){gen=n;view='coverage'}
+  else if(['all','f','person'].includes(a)){filter=a==='f'?n:-1;person=a==='person'?['Mira','Research agent','Unknown'][n]:'';search='';view='all'}
+  else view=a
+ }
+ draw()
+ const dest=editing>=0?$('textarea'):$('#view')
+ dest.focus({preventScroll:true})
+ if(dest.getBoundingClientRect().top<0||editing>=0)dest.scrollIntoView({block:'start'})
+}
+$('main').oninput=e=>{
+ if(e.target.matches('textarea'))e.target.setCustomValidity('')
+ if(e.target.matches('input')){offset=0;search=e.target.value;$('#results').innerHTML=results()}
+}
+$('main').onchange=e=>{if(e.target.id==='scope'){scope=e.target.value;offset=0;recalc();draw();return}
+ if(e.target.id==='group'){groupBy=Number(e.target.value);draw();return}
+ if(e.target.matches('select')){offset=0;filter=Number(e.target.value);$('#results').innerHTML=results()}}
+draw()
+</script>
+</html>
