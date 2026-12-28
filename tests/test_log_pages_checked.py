@@ -132,3 +132,59 @@ def test_restricted_name_with_quotes_in_coverage_hides_the_entry(tmp_path):
         assert restricted_ids(con, also=["I3"]).search_log == {"named"}
     finally:
         con.close()
+
+
+# What a search was for, and other researchers' work ------------------------------------------------------------------
+
+NOTES = {"repository": "A cousin's tree", "checked": "compiled", "access": "browser", "years": "1838-1846"}
+
+
+def test_purpose_is_stored_changed_and_printed(tmp_path, capsys):
+    root, db = _seed_family(tmp_path)
+    writer.append_search_log(root, entry("not_found", dict(ITEM, purpose=["birth", "parents"])), db)
+    assert writer.show_search_log(root, "search")["current"]["coverage"][0]["purpose"] == ["birth", "parents"]
+    assert main(["--root", root, "log", "coverage"]) == 0
+    assert "purpose: birth, parents" in capsys.readouterr().out
+    writer.change_search_log(root, "search", {"coverage": [dict(ITEM, purpose=["death"])]}, reason="Mixed up", db_path=db)
+    con = connect_db(db, read_only=True)
+    assert json.loads(con.execute("SELECT coverage_json FROM search_log WHERE id='search'").fetchone()[0])[0]["purpose"] == ["death"]
+
+
+@pytest.mark.parametrize("purpose", [[], "birth", ["baptism"], ["birth", "birth"], [["birth"]], [{}], [None], None, {"birth": 1}])
+def test_a_purpose_outside_the_list_is_refused(purpose):
+    with pytest.raises(ValueError, match="purpose"):
+        validate_coverage(entry("limited", dict(ITEM, purpose=purpose)))
+
+
+def test_other_researchers_work_cannot_support_a_miss():
+    validate_coverage(entry("limited", NOTES))
+    validate_coverage(entry("not_found", NOTES, ITEM))
+    with pytest.raises(ValueError, match="index or register"):
+        validate_coverage(entry("not_found", NOTES))
+
+
+def test_an_entry_without_a_purpose_reads_as_before(tmp_path, capsys):
+    root, db = _seed_family(tmp_path)
+    writer.append_search_log(root, entry("not_found", ITEM), db)
+    assert main(["--root", root, "log", "coverage"]) == 0
+    out = capsys.readouterr().out
+    assert "Milltown Archive" in out and "purpose" not in out
+
+
+def test_the_help_names_the_new_fields(capsys):
+    with pytest.raises(SystemExit):
+        main(["log", "add", "--help"])
+    out = capsys.readouterr().out
+    assert "compiled" in out and '"purpose": ["birth"]' in out
+
+
+@pytest.mark.parametrize("items,status", [
+    ([dict(NOTES, ref="5014")], "UNSEARCHED"),
+    ([dict(NOTES, ref="5014"), {"ref": "5014", "checked": "catalog"}], "CATALOG_ONLY"),
+    ([dict(NOTES, ref="5014"), {"ref": "5014", "checked": "register", "years": "1838-1846"}], "EXHAUSTED")])
+def test_a_book_known_from_notes_only_was_not_searched(items, status):
+    from engine.core.spatial import _evaluate_book_log_status
+    book = {"number": "5014", "id": "5014", "ref": "5014", "kinds": {"N": [1838, 1846]}}
+    log = {"id": "l1", "volume_id": None, "coverage": items, "searched_persons": ["I2"], "outcome": "not_found", "text": ""}
+    found = _evaluate_book_log_status(book, [log], person_id="I2", target_years=(1838, 1846))
+    assert found == (status, [] if status == "UNSEARCHED" else ["l1"], [])

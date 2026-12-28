@@ -170,10 +170,13 @@ Every row of `coverage --json` has the same keys, with null where there is no va
 
 ## Saying what a search read
 
-A `coverage` item in a log entry names the source (`repository`, `collection`, `ref`, `years`), how far the search got (`checked`) and how the source can be reached (`access`). These optional fields say what was read and whether the search can be trusted:
+A `coverage` item in a log entry names the source (`repository`, `collection`, `ref`, `years`), what was read (`checked`) and how the source can be reached (`access`). `checked` is `register` for the pages themselves, `index`, `catalog`, or `compiled` when only other researchers' notes or trees were read. A `compiled` item cannot support the outcome `not_found`, and `report nearby-parishes` does not count it as a search of the book.
+
+These optional fields say what the search was for, what was read and whether the search can be trusted:
 
 | Field | Value | Meaning |
 |---|---|---|
+| `purpose` | list of `birth`, `marriage`, `death`, `parents`, `other` | What the search was for. A baptism counts as birth, a burial as death |
 | `pages` | text | Scans, images, pages or folios that were read, such as `images 12-48, 60` |
 | `gaps` | text | What is missing or unreadable, such as `images 30-31 torn` |
 | `query` | text | The search as typed, with its filters |
@@ -185,13 +188,15 @@ A `coverage` item in a log entry names the source (`repository`, `collection`, `
 ```json
 {"text": "Looked for the baptism of Anna Miller", "coverage": [
   {"repository": "Milltown Archive", "collection": "Baptisms index", "years": "1840-1860", "checked": "index", "access": "browser",
-   "query": "surname Carver", "control": {"query": "Anna Miller 1850", "found": true},
+   "purpose": ["birth"], "query": "surname Carver", "control": {"query": "Anna Miller 1850", "found": true},
    "results": 40, "result_limit": 100, "rows_reviewed": 40}]}
 ```
 
 `log add`, `log fix` and `batch` refuse the outcome `not_found` when an item has a control search that found nothing, when fewer rows were reviewed than there are results, or when the reviewed rows reached the limit and no total is given. Log such a search as `limited`, or give the incomplete source its own entry. Entries stored earlier stay as they are.
 
 `log add` refuses unknown top-level fields, as `log fix` does.
+
+Entries without a `purpose` stay valid and are never given one from their text. Add it with `log fix` when you know it.
 
 `log coverage` prints these fields under each source. The website's log shows only the collection and its pages, because a query, a control or a gap can name people. `report volume --scan` reads the entry's own `scans` and `volume_id`, so set those too when the search read one catalogued volume.
 

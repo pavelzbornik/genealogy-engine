@@ -489,7 +489,8 @@ def _evaluate_book_log_status(
 
     own_spans: List[Tuple[int, int]] = []
     for log in logs:
-        cov_items = log["coverage"] or [None]
+        # Other researchers' notes say nothing about whether anyone opened the book.
+        cov_items = [ci for ci in log["coverage"] or [None] if (ci or {}).get("checked") != "compiled"]
         hit_items = [ci for ci in cov_items if _book_matches_log(book, log, ci)]
         if not hit_items:
             continue

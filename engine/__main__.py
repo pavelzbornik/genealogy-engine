@@ -226,12 +226,14 @@ def build_parser() -> argparse.ArgumentParser:
             "Entry JSON shape:\n"
             '  {"date": "YYYY-MM-DD", "title": "...", "text": "...",\n'
             '   "coverage": [{"repository": "...", "collection": "...", "ref": "...", "years": "1850-1890",\n'
-            '                 "checked": "catalog|index|register", "access": "script|browser|on_request|blocked", "url": "...",\n'
+            '                 "checked": "catalog|index|register|compiled", "access": "script|browser|on_request|blocked", "url": "...",\n'
+            '                 "purpose": ["birth"],\n'
             '                 "pages": "images 12-48", "gaps": "images 30-31 torn", "query": "surname Carver",\n'
             '                 "control": {"query": "Anna Miller 1850", "found": true},\n'
             '                 "results": 40, "result_limit": 100, "rows_reviewed": 40}]}\n'
             "Use --outcome limited when only part of the source was checked; not_found requires index or register coverage.\n"
-            "The fields from pages on are optional. control is a search for an entry known to be in the index, results the\n"
+            "The fields from purpose on are optional. purpose is a list of birth (or baptism), marriage, death (or burial),\n"
+            "parents and other. checked is compiled when only other researchers' notes or trees were read. control is a search for an entry known to be in the index, results the\n"
             "total the site reports, result_limit the most it shows. not_found is refused when the control was not found,\n"
             "when fewer rows were reviewed than there are results, or when the limit was reached and no total is given.\n"
             "Unknown fields are refused.\n"

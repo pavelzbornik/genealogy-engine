@@ -39,7 +39,7 @@ A coverage item in the log says which source a search used. This change adds two
 - `log coverage` prints the purpose.
 - Nothing fills these in from free text.
 
-**Older entries** have no purpose. They stand under "Other searches", with their years and result but without the yellow band. An entry without any coverage has no bar. It counts in "All 5 searches about Josiah, with dates", which leads to the log page. `log fix` can add a purpose to an old entry.
+**Older entries** have no purpose. They stand under "Other searches", with their years and result but without the yellow band. An entry without any coverage has no bar. It counts in "All 5 searches about Josiah, with dates", which leads to the log page. `log fix` can add a purpose to an old entry. Nearly all entries in real workspaces are like this at first. When no search of a person has a purpose, the section shows its lines without group headings, so nobody reads "Other searches" above the only list there is.
 
 ## The section
 
@@ -84,4 +84,9 @@ A coverage item in the log says which source a search used. This change adds two
 - `built-*.png` stand beside the mocks, and `docs/research-tracking.md` describes the additions.
 - `uvx --from pytest pytest -q` and the web tests pass.
 
-Work starts after #331 and the living-people fix are on `main`.
+## Build
+
+Two PRs, because `engine/web/` waits for another change.
+
+1. **The log fields.** `engine/core/history.py`, `engine/core/spatial.py`, the help of `log add`, `tests/test_log_pages_checked.py`, `docs/research-tracking.md`. Depends on: #331.
+2. **The section on the profile.** Depends on: 1, and the living-people fix on `main`.
