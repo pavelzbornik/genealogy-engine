@@ -29,7 +29,7 @@ Brief: a reader finds the entry on the scan at once and reads its text under it.
 Today's rules decide which records reach a book at all, and they stay. The text adds names that the book has not printed before, so it gets its own rule. The plate leaves the text out when:
 
 - the record is a private family record;
-- the record is linked to a living or restricted person;
+- the record is linked to a living or restricted person, or to someone with a restricted event;
 - the text contains the name of a living or restricted person, by the check that shared books already use.
 
 The plate then looks like today's, with the outline. The build report counts the plates without text and names the record IDs, so the author can look. The final clearance check on the whole book stays as it is.
@@ -55,3 +55,11 @@ Nobody creates or edits anything here, so there is no lifecycle table.
 - `uvx --from pytest pytest -q` and the web tests pass.
 
 The website fix waits until the living-people fix is on `main`. The book part does not depend on it.
+
+## Build
+
+Failing tests first, one commit per task.
+
+1. **Plate data and privacy.** `engine/core/book_model.py`: boxes, text and its kind on `ArchivalPlate`, and the privacy rules. `tests/test_book_plates.py`. Depends on: none.
+2. **Plate drawing.** `engine/core/export_book.py`: outline, text, image size, page breaks and report. `tests/test_book_plates.py`, `docs/book-export.md`, `built.png`. Depends on: 1.
+3. **Website print fault.** `engine/web/src/styles/global.css`. Depends on: the living-people fix on `main`.

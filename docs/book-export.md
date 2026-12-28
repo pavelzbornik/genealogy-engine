@@ -56,6 +56,15 @@ No check can judge what a scan shows, a copy of a scan under another name, a lin
 
 The importer cannot store a restriction on a single event or family. It leaves such events out, records their kind on each person concerned as `restricted_events` (for example `["birth"]`, with no date, place or text), and reports each one under `privacy_warnings`, naming the GEDCOM id and tag only. The book treats a restricted kind as unknown for that person, so no estimated year or era stands in for it. `RESN locked` guards against editing, not publication, so it is reported and imported without a restriction. Lineages seeded at import skip restricted ancestors, because a lineage takes its name from its anchor's surname.
 
+## Archival plates
+
+A plate shows a record's scan with its title, summary and source. When the record has them, the plate also shows:
+
+- **The entry.** Each box set with `record boxes` gets a thin outline. A box that covers 85% or more of the picture gets none, because it would only frame it.
+- **The text.** The stored translation stands under the summary. Without one, the original transcription stands there. A long text may run on to the next page.
+
+The text is left out when the record is linked to a living or restricted person or to someone with a restricted event, or when the text itself names a living or restricted person. The export result lists those records in `privacy.plates_without_text`. The check finds full names as the tree stores them, so read the plates before sharing: it can miss a nickname, an inflected name or a first name alone.
+
 ## Proof and shared renditions
 
 `--rendition proof` (the default) is the author's private review. It labels withheld slots, counts withheld descendants and notes that restricted people were omitted, so the author can see what is missing.
@@ -64,7 +73,7 @@ The importer cannot store a restriction on a single event or family. It leaves s
 
 Before writing a shared file, the exporter checks the generated HTML. It refuses when a withheld person's name (one no published person shares), anchor or a proof-only label appears. It also refuses when a record that is about a living person is listed or appears with its title and exact date, or when the scan, the summary or the link of any record that involves a living person appears. Quotes in stories are not refused. A refused export writes no HTML or PDF, prints the reasons by GEDCOM id and exits with status 2. In Python it raises `SharedEditionBlocked`. The check covers what the engine generates. It cannot tell whether free text, a scan or an image is safe, so the result lists those under `needs_owner_review`.
 
-The export result carries a `privacy` block (`version`, `rendition`, `restricted`, `left_out_ancestors`, `restricted_events`, `living_records`, `clearance`, `needs_owner_review`). `engine/core/publication_privacy.py` holds the same rules for other renderers: `is_restricted`, `is_withheld`, `restricted_events`, `living_record_rules`, `officiant_links`, `clearance_problems` and `record_problems`. `WithheldNames` in the same module looks for names in many short texts and serves the GEDCOM export.
+The export result carries a `privacy` block (`version`, `rendition`, `restricted`, `left_out_ancestors`, `restricted_events`, `living_records`, `plates_without_text`, `clearance`, `needs_owner_review`). `engine/core/publication_privacy.py` holds the same rules for other renderers: `is_restricted`, `is_withheld`, `restricted_events`, `living_record_rules`, `officiant_links`, `clearance_problems` and `record_problems`. `WithheldNames` in the same module looks for names in many short texts and serves the GEDCOM export.
 
 ## Shared story metadata
 

@@ -15,12 +15,13 @@ import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import lru_cache
+from html import escape
 from typing import TYPE_CHECKING, Any, Collection, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote
 
 from . import branches
-from .publication_privacy import (WithheldNames, is_restricted, is_withheld, living_record_rules, officiant_links,
-                                  restricted_events)
+from .publication_privacy import (WithheldNames, clearance_problems, is_restricted, is_withheld, living_record_rules,
+                                  officiant_links, restricted_events)
 from .book_coverage import Coverage, coverage, snapshot_husbands, snapshot_people
 from .book_metadata import PUBLICATION, edition_text, validate_stories
 from .book_geography import Geography, geography
@@ -75,6 +76,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "carriers": "nositelů",
         "plates_heading": "Archivní desky",
         "plate_label": "Deska",
+        "plate_translation": "Překlad",
+        "plate_transcription": "Přepis",
         "story_parent": "Rodič",
         "story_children": "Potomci",
         "open_original": "otevřít originál",
@@ -149,6 +152,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "carriers": "porteurs / naissances",
         "plates_heading": "Planches d'archives",
         "plate_label": "Planche",
+        "plate_translation": "Traduction",
+        "plate_transcription": "Transcription",
         "story_parent": "Parent",
         "story_children": "Enfants",
         "open_original": "ouvrir l'original",
@@ -223,6 +228,8 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "carriers": "bearers",
         "plates_heading": "Archival Plates",
         "plate_label": "Plate",
+        "plate_translation": "Translation",
+        "plate_transcription": "Transcription",
         "story_parent": "Parent",
         "story_children": "Children",
         "open_original": "open original",
@@ -495,6 +502,9 @@ class ArchivalPlate:
     url: str
     portal: str
     crop_path: str
+    boxes: List[List[float]] = field(default_factory=list)
+    text: str = ""
+    text_kind: str = ""  # "translation" or "transcription", empty without text
 
 
 @dataclass
@@ -636,6 +646,7 @@ class BookModel:
     # For the clearance check: every record of the tree that must not be printed in full, and the links no page may have.
     guarded_records: List[Dict[str, Any]] = field(default_factory=list)
     withheld_urls: Set[str] = field(default_factory=set)
+    plates_without_text: List[str] = field(default_factory=list)  # their text names, or concerns, a withheld person
     registered_children: Dict[str, List[str]] = field(default_factory=dict)
     reading: Reading = field(default_factory=Reading)
 
@@ -708,6 +719,17 @@ def _maps_without(raw: Optional[str], records: Collection[str]) -> str:
 def cited_records(paragraph: str) -> List[str]:
     """Record IDs in reading order, using the same local links as the book."""
     return linked_ids(paragraph, RECORD_ROUTE)
+
+
+def _entry_boxes(raw: Optional[str]) -> List[List[float]]:
+    """The boxes that mark a record's entry on its scan, as fractions of the picture. Damaged ones are left out."""
+    try:
+        boxes = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    return [box for box in (boxes if isinstance(boxes, list) else ())
+            if isinstance(box, list) and len(box) == 4 and all(type(v) in (int, float) for v in box)
+            and 0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1]
 
 
 @lru_cache(maxsize=8)
@@ -1229,7 +1251,7 @@ def build_book_model(
     records_by_person: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
     for r in con.execute("""
         SELECT rec.id, rec.title, rec.url, rec.volume_id, rec.year, rec.date_iso,
-               rec.kind, rec.summary, v.title AS vol_title, v.archive AS vol_archive,
+               rec.kind, rec.summary, rec.boxes_json, rec.orig_text, rec.translation_text, v.title AS vol_title, v.archive AS vol_archive,
                pr.person_id, pr.role
         FROM records rec
         LEFT JOIN volumes v ON rec.volume_id = v.id
@@ -1281,6 +1303,9 @@ def build_book_model(
                 "kind": r["kind"] or "other",
                 "summary": "" if rule else safe_text(r["summary"] or ""),
                 "crop_path": crop_path,
+                "boxes": [] if rule else _entry_boxes(r["boxes_json"]),
+                "orig_text": "" if rule else (r["orig_text"] or "").strip(),
+                "translation_text": "" if rule else (r["translation_text"] or "").strip(),
             }
         if rid not in [x[0] for x in records_by_person[r["person_id"]]]:
             records_by_person[r["person_id"]].append((rid, r["role"] or ""))
@@ -1588,6 +1613,9 @@ def build_book_model(
                     url=r["url"],
                     portal=_portal_label(r["url"], locale),
                     crop_path=str(r["crop_path"]),
+                    boxes=r["boxes"],
+                    text=r["translation_text"] or r["orig_text"],
+                    text_kind="translation" if r["translation_text"] else "transcription" if r["orig_text"] else "",
                 )
             )
         return out_plates
@@ -2615,10 +2643,20 @@ def build_book_model(
                          and (pid in scoped_person_ids or family_page and pid in family_page.people)},
         restricted_event_count=sum(len(persons[pid]["restricted_kinds"]) for pid in scoped_person_ids if pid in persons),
     )
+    # A scan's text can name people the book never prints: a godfather, a later note about a child. An official without
+    # dates counts as living and is on most registers, so their link alone doesn't take the text; their full name does.
+    officiants = officiant_links(con)
+    concerns_withheld = {r["record_id"] for r in con.execute("SELECT record_id, person_id FROM person_records")
+                         if (r["record_id"], r["person_id"]) not in officiants
+                         and (p := persons.get(r["person_id"])) and (p["withheld"] or p["restricted_kinds"])}
+    for plate in (p for chapter in model.chapters for p in chapter.archival_plates if p.text):
+        if (plate.record_id in concerns_withheld or _private_text(plate.text, living_only_names, living_slugs)
+                or clearance_problems(escape(plate.text), model.withheld_people, model.published_names, ())):
+            plate.text = plate.text_kind = ""
+            model.plates_without_text.append(plate.record_id)
     named = {anchor[2:]: persons[anchor[2:]] for _, _, anchor in person_index}
     # The source catalogue can include a record with another, withheld participant.
     # Check every participant before illustrating a new page with its actual scan. An official is no obstacle.
-    officiants = officiant_links(con)
     participants = defaultdict(set)
     subjects = defaultdict(set)
     for rid, pid, role in con.execute("SELECT record_id, person_id, role FROM person_records"):
