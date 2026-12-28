@@ -1444,7 +1444,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
     for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents',
-                 'uncertain', 'handoff', 'backlog', 'branches'):
+                 'uncertain', 'handoff', 'backlog', 'branches', 'weak-links'):
         p = report_sub.add_parser(name)
         p.add_argument('--json', action='store_true')
         p.add_argument('--no-sync', action='store_true')
@@ -1466,6 +1466,9 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument('--today', help='Reference date YYYY-MM-DD for overdue requests')
         elif name == 'branches':
             p.add_argument('lineage', nargs='?', help='Only this lineage (slug)')
+        elif name == 'weak-links':
+            p.add_argument('-n', '--limit', type=int, default=None,
+                           help='Max links per list (default: 20 as text, all with --json)')
         elif name == 'backlog':
             p.add_argument('--tier', choices=backlog_mod.TIERS, default=None, help='Show only one priority tier (P0..P4)')
             p.add_argument('--kind', default=None, help='Filter to one backlog item kind (e.g. fs_missing_direct_ancestor)')
@@ -1635,6 +1638,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         result = reports.branches_report(con, args.lineage)
                         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
                               else reports.format_branches(result))
+                        return 0
+                    if args.report_cmd == 'weak-links':
+                        limit = 20 if args.limit is None and not args.json else args.limit
+                        result = reports.weak_links_report(con, limit=limit)
+                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
+                              else reports.format_weak_links(result))
                         return 0
                     if args.report_cmd == 'backlog':
                         result = backlog_mod.build_backlog(con, root, today=args.today)
