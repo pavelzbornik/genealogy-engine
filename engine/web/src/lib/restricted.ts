@@ -139,7 +139,8 @@ interface Who {
   isOther: (name: unknown) => boolean;
 }
 
-const lastPart = (url: unknown) => String(url ?? '').replace(/[?#].*$/, '').split('/').filter(Boolean).at(-1) ?? '';
+const decoded = (text: string) => { try { return decodeURIComponent(text); } catch { return text; } };
+const lastPart = (url: unknown) => decoded(String(url ?? '').replace(/[?#].*$/, '').split('/').filter(Boolean).at(-1) ?? '');
 
 /** A finished tree of an older workspace: nodes with name, years, birth, death, href, spouses and children. */
 function withoutPeople(value: any, who: Who): any {
@@ -501,7 +502,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     }
   }
   // Old maps, trees and texts also hold addresses that nobody has any more.
-  const givesAway = (name: unknown, ownName?: unknown) => { const key = String(name ?? ''); return exposing.has(key) || (!inUse.has(key) && exposes(key, ownName)); };
+  const givesAway = (name: unknown, ownName?: unknown) => { const key = decoded(String(name ?? '')); return exposing.has(key) || (!inUse.has(key) && exposes(key, ownName)); };
   db.function('exposes_living', { deterministic: true }, (name) => (givesAway(lastPart(name)) ? 1 : 0));
   if (telling.size) {
     const key = addressKey(source);
@@ -546,9 +547,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
   db.function('names_hidden_in', { deterministic: true }, (json) => (callsIn(JSON.parse(String(json || '[]'))) ? 1 : 0));
   // [text](/person/page-name/) becomes its text. No "[" inside, or a list in a JSON field would lose its bracket.
   db.function('without_links', { deterministic: true }, (text) => (typeof text !== 'string' ? text : text.replace(/\[([^[\]]*)\]\(([^)\s]*)\)/g, (all, label, url) => {
-    const last = url.replace(/[?#].*$/, '').split('/').filter(Boolean).at(-1) ?? '';
-    let page = last;
-    try { page = decodeURIComponent(last); } catch { /* not encoded */ }
+    const page = lastPart(url);
     return pages.has(page) && (!words.has(page) || toPeople.some((prefix) => url.includes(prefix))) || (toFamily.some((prefix) => url.includes(prefix)) && givesAway(page)) ? label : all;
   })));
   db.function('without_routes', (text) => withoutRoutes(text, hidden, noYear, who) as string);

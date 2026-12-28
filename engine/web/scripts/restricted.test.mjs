@@ -1093,6 +1093,20 @@ test('an old address that only a map, tree, list or link still holds is checked 
   assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), 'Ned, Ned, [Eva](/person/eva-brook-1850/), [Hill](/place/eva-brook-hill/)');
 });
 
+test('an address written with percent signs is read like any other', (t) => {
+  const file = makeDb(t, `INSERT INTO persons(id, slug, full_name) VALUES ('I50', 'eva-brook-1990', 'Éva Brook'), ('I51', 'ned-moss', 'Ned Moss');
+    INSERT INTO person_computed(person_id, in_main_component, is_living, profile_url) VALUES ('I50', 1, 1, NULL), ('I51', 1, 0, '/person/%C3%89va-brook-kid/');
+    INSERT INTO stories(path, title, body) VALUES ('s', 'S', '[Ned](/person/%65va-brook-son/)');
+    UPDATE branches SET extra_json = '{"person_map":{"%C3%89va-brook-son":"I51","100%-ned":"I51"},"member_slugs":["%65va-brook-son","ned-moss"],"tree":[{"id":"x1","name":"Ned Moss","href":"/person/%C3%89va-brook-son/","slug":"%65va-brook-son"},{"id":"x2","name":"Someone","href":"/person/%65va-brook-1990/"}]}';
+    ${LIVING_OFF}`);
+  const data = dump(file);
+  const extra = JSON.parse(data.branches[0].extra_json);
+  assert.deepEqual([extra.person_map, extra.member_slugs], [{ '100%-ned': 'I51' }, ['ned-moss']]);
+  assert.deepEqual(extra.tree.map((p) => [p.name, p.href, p.slug]), [['Ned Moss', null, undefined], ['Living person', null, undefined]]);
+  assert.equal(data.person_computed.find((c) => c.person_id === 'I51').profile_url, null);
+  assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), 'Ned');
+});
+
 test('the full name of a living person in an address counts, also when id and page name are different', (t) => {
   const people = [['I50', 'eva-brook-1990', 'Eva Brook', 1], ['I51', 'eva-brook-son', 'Ned Moss', 0], ['I52', 'brook-eva-aunt', 'Tilda Moss', 0], ['I53', 'eva-brook-1850', 'Eva Brook', 0], ['I54', 'eva-moss', 'Eva Moss', 0], ['I55', 'eva-brook-1990b', 'Eva Brook', 0], ['I56', 'eva-brook-19901', 'Eva Brook', 0]];
   const file = makeDb(t, people.map(([id, slug, name, living]) => `INSERT INTO persons(id, slug, given_name, surname, full_name) VALUES ('${id}', '${slug}', '${name.split(' ')[0]}', '${name.split(' ')[1]}', '${name}'); INSERT INTO person_computed(person_id, in_main_component, is_living) VALUES ('${id}', 1, ${living});`).join('') + LIVING_OFF);
