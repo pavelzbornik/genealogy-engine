@@ -530,20 +530,23 @@ _ADOPTIVE_ROLES = ('adoptive_father', 'adoptive_mother')
 
 
 class _DirectLine:
-    """The root person's ancestors and the accepted links between them, walked upward from the root.
+    """The root person's ancestors and the accepted links between them, walked upward from the root, or anyone's
+    ancestors with `start`.
 
     `links` holds one entry per child and parent with the best confidence of its evidence (`none` without any).
     A link is `sound` when it is documented, or when child and parent are both living and only the family can vouch
-    for it (`fam` or no evidence, `living_family`). `disputed` maps (child, role) to the disputed parents."""
+    for it (`fam` or no evidence, `living_family`). It is `known` when it is sound, or when the family vouches (`fam`)
+    for the root person's parents and grandparents; charts draw it solid. `disputed` maps (child, role) to the disputed parents."""
 
-    def __init__(self, con: sqlite3.Connection):
+    def __init__(self, con: sqlite3.Connection, start: Optional[str] = None):
         row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
         self.root = (_json(row[0], {}) if row else {}).get('root_person_id')
         self.people = {p['id']: dict(p, kekules=_json(p['kekules'], [])) for p in _rows(
             con, "SELECT p.id, p.full_name, pc.all_kekules_json AS kekules, pc.is_living FROM persons p "
-                 "JOIN person_computed pc ON pc.person_id=p.id WHERE pc.is_direct_ancestor=1")}
-        if self.root not in self.people:
-            raise ValueError('project.json needs a root_person_id that names a person in the tree')
+                 "JOIN person_computed pc ON pc.person_id=p.id" + ("" if start else " WHERE pc.is_direct_ancestor=1"))}
+        self.start = start or self.root
+        if self.start not in self.people:
+            raise ValueError(f'Unknown person: {start}' if start else 'project.json needs a root_person_id that names a person in the tree')
         evidence: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for ev in _rows(con, 'SELECT relationship_id, record_id, confidence FROM relationship_evidence ORDER BY rowid'):
             evidence[ev['relationship_id']].append(ev)
@@ -573,32 +576,35 @@ class _DirectLine:
                 'relationship_id': r['id'], 'child': child, 'parent': parent, 'role': r['role'],
                 'confidence': confidence, 'living_family': family, 'sound': confidence == 'doc' or family,
                 'record_ids': list(dict.fromkeys(ev['record_id'] for ev in found if ev['record_id']))}
+        near = {self.root} | {link['parent'] for link in best.values() if link['child'] == self.root}
+        for link in best.values():
+            link['known'] = link['sound'] or link['confidence'] == 'fam' and link['child'] in near
         self.up: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for link in best.values():
             self.up[link['child']].append(link)
-        reached = self.above(self.root) | {self.root}
+        reached = self.above(self.start) | {self.start}
         self.links = [link for link in best.values() if link['child'] in reached]
 
     def number(self, pid: str) -> float:
         return min(self.people[pid]['kekules'], default=float('inf'))
 
-    def above(self, pid: str, sound_only: bool = False) -> set:
-        """`pid` and everyone above, without the root person."""
+    def above(self, pid: str, only: Optional[str] = None) -> set:
+        """`pid` and everyone above, without the person the walk starts from. `only` keeps to `sound` or `known` links."""
         seen, stack = {pid}, [pid]
         while stack:
             for link in self.up.get(stack.pop(), ()):
-                if link['parent'] not in seen and (link['sound'] or not sound_only):
+                if link['parent'] not in seen and (only is None or link[only]):
                     seen.add(link['parent'])
                     stack.append(link['parent'])
-        return seen - {self.root}
+        return seen - {self.start}
 
     def weakest(self) -> Dict[str, Optional[Dict[str, Any]]]:
         """For each person, the weakest link on the route to the root whose weakest link is strongest, or None when
         that route is sound. Of equally weak links the one nearest the root, which has more ancestors above it."""
         found: Dict[str, Optional[Dict[str, Any]]] = {}
         for allowed in range(len(_LINK_STRENGTH)):
-            first: Dict[str, Optional[Dict[str, Any]]] = {self.root: None}
-            queue = [self.root]
+            first: Dict[str, Optional[Dict[str, Any]]] = {self.start: None}
+            queue = [self.start]
             for child in queue:
                 for link in self.up.get(child, ()):
                     strength = 0 if link['sound'] else _LINK_STRENGTH[link['confidence']]
@@ -621,7 +627,7 @@ def weak_links_report(con: sqlite3.Connection, limit: Optional[int] = None) -> D
     if limit is not None and limit < 0:
         raise ValueError('--limit must be 0 or more')
     line = _DirectLine(con)
-    documented = line.above(line.root, sound_only=True)
+    documented = line.above(line.start, only='sound')
     ranked, no_evidence = [], []
     for link in line.links:
         if link['sound']:
@@ -636,7 +642,7 @@ def weak_links_report(con: sqlite3.Connection, limit: Optional[int] = None) -> D
         links.sort(key=lambda x: (-x['ancestors_behind'], line.number(x['child']['id']),
                                   line.number(x['parent']['id']), x['relationship_id']))
     return {
-        'summary': {'ancestors': len(line.above(line.root)), 'documented_only': len(documented),
+        'summary': {'ancestors': len(line.above(line.start)), 'documented_only': len(documented),
                     'weak': len(ranked), 'no_evidence': len(no_evidence),
                     'living_family_knowledge': sum(link['living_family'] for link in line.links)},
         'links': ranked[:limit], 'no_evidence': no_evidence[:limit]}
@@ -753,6 +759,84 @@ def line_ends_for_items(con, questions):
     ends.sort(key=lambda e: (order.index(e['group']), line.number(e['person']['id']), e['person']['id']))
     return {'summary': {'ends': len(ends), **{g: sum(e['group'] == g for e in ends) for g in order},
                         'living_without_parent': living}, 'ends': ends}
+
+
+def chart_steps(con: sqlite3.Connection, start: str) -> Dict[str, Any]:
+    """What an ancestor chart from `start` shows of its links: `links` maps (child, parent) to `doc`, `known`, `prob`,
+    `fam`, `mh` or `none`, and `uncertain` holds the ancestors whom no route of `doc` and `known` links reaches."""
+    line = _DirectLine(con, start)
+    everyone = line.above(start)
+    return {'links': {(x['child'], x['parent']): 'doc' if x['confidence'] == 'doc' else 'known' if x['known']
+                      else x['confidence'] for x in line.links},
+            'uncertain': everyone - line.above(start, only='known'), 'ancestors': len(everyone)}
+
+
+_YEARS_RE = re.compile(r'(\d{4})(?:\s*[-\u2013]\s*(\d{4}))?')
+
+
+def _years_read(coverage: Any) -> str:
+    """The years of a search as at most two ranges, or nothing when they are not all plain years."""
+    spans = []
+    for source in coverage if isinstance(coverage, list) else ():
+        found = _YEARS_RE.fullmatch(str((source.get('years') if isinstance(source, dict) else None) or '').strip())
+        first, last = (int(found[1]), int(found[2] or found[1])) if found else (1, 0)
+        if first > last:
+            return ''
+        spans.append((first, last))
+    merged: List[List[int]] = []
+    for first, last in sorted(spans):
+        if merged and first <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], last)
+        else:
+            merged.append([first, last])
+    return '' if len(merged) > 2 else ', '.join(str(a) if a == b else f'{a}\u2013{b}' for a, b in merged)
+
+
+def line_end_reasons(con: sqlite3.Connection, root: str) -> Dict[str, Dict[str, Any]]:
+    """For each person `line_ends_report` lists: the missing parents and why the line stops, as a code that a page or a
+    chart words for its readers. No title, note or log text is in it, because those can name people.
+
+    `code` is `unnamed`, `waiting`, `in_progress`, `exhausted`, `not_found` (with the `years` of the latest search),
+    `searched`, `to_check` or `no_search`, and None when nothing certain can be said or it must not be shown. Nobody
+    knows whether an item or a search was about the parents. Restricted people are left out."""
+    import datetime
+
+    from .couple_chart import _hidden_events, _unnamed_visible
+    from .publication_privacy import is_restricted
+
+    today = datetime.date.today().year
+    out: Dict[str, Dict[str, Any]] = {}
+    for end in line_ends_report(con, root)['ends']:
+        pid, missing = end['person']['id'], [m['role'] for m in end['missing']]
+        row = _rows(con, 'SELECT p.privacy, p.extra_json, pc.is_living, pc.birth_year, pc.primary_kekule FROM persons p '
+                         'JOIN person_computed pc ON pc.person_id=p.id WHERE p.id=?', (pid,))[0]
+        if is_restricted(row):
+            continue
+        items, searches = end['items'], end['searches']
+        states = {i['status'] for i in items}
+        latest = searches['confirmed'][-1] if searches['confirmed'] else None
+        code, years = None, ''
+        if _hidden_events(row)[0]:
+            pass    # the years of a search would give the restricted birth away
+        elif end['group'] == 'unnamed':
+            code = 'unnamed' if all(_unnamed_visible(row, role, today) for role in missing) else None
+        elif 'cekame' in states:
+            code = 'waiting'
+        elif 'probiha' in states:
+            code = 'in_progress'
+        elif any(i['reason'] == 'vycerpano' for i in items):
+            code = 'exhausted'
+        elif latest and latest['outcome'] == 'not_found':
+            code = 'not_found'
+            years = _years_read(_json(con.execute('SELECT coverage_json FROM search_log WHERE id=?', (latest['id'],)).fetchone()[0], []))
+        elif latest:
+            code = 'searched'
+        elif 'k_provereni' in states:
+            code = 'to_check'
+        elif not searches['possible']:
+            code = 'no_search'
+        out[pid] = {'missing': missing, 'code': code, 'years': years}
+    return out
 
 
 def _end_lines(end: Dict[str, Any]) -> List[str]:
