@@ -192,6 +192,27 @@ def test_someone_who_starts_to_count_as_living_leaves_the_index(tmp_path):
     assert ws.found("quill") == ["Bea", "Zork"]
 
 
+def test_a_lineage_drawing_places_living_people_without_their_year(tmp_path):
+    ws = Workspace(tmp_path, True)
+    write_json_atomic(ws.store.relationship_shard_path("r"), {"r": {
+        "id": "r", "kind": "parent_child", "from_person_id": "Bea", "to_person_id": "Zork", "role": "mother", "status": "accepted"}})
+    path = ws.store.event_shard_path({"volume_id": "v"})
+    events = json.loads(Path(path).read_text(encoding="utf-8"))
+    events["birth_z"]["date"] = {"iso": "1893", "year": 1893, "precision": "year"}
+    write_json_atomic(path, events)
+    project = ws.store.load_project()
+    project["lineages"] = [{"slug": "q", "name": "Quill", "anchor_person_id": "Zork", "forms": ["Quill"]}]
+    ws.store.save_project(project)
+    ws.save(Zork={"surname": "Quill", "living_override": True}, Bea={"surname": "Quill"})
+
+    def years():
+        with closing(sqlite3.connect(ws.db)) as con:
+            return dict((pid, (year, estimated)) for pid, year, estimated in con.execute("SELECT person_id, year, estimated FROM derived_branch_members"))
+    assert years() == {"Bea": (1850, 0), "Zork": (1893, 0)}
+    show_living(ws, False)
+    assert years() == {"Bea": (1850, 0), "Zork": (1880, 1)}
+
+
 def test_only_a_clear_yes_shows_living_people(tmp_path):
     ws = Workspace(tmp_path, True)
     ws.save(Zork={"living_override": True})

@@ -22,7 +22,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.37"
+SCHEMA_VERSION = "1.3.38"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """

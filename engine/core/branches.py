@@ -550,12 +550,14 @@ def recompute(con: sqlite3.Connection) -> None:
     """Rebuild the derived tables the website reads."""
     from .branch_layout import drawings      # these two import this module
     from .branch_names import web_names
+    from .restricted import living_ids
 
     con.execute("DELETE FROM branch_drawings")
     con.execute("DELETE FROM derived_branches")
     con.execute("DELETE FROM derived_branch_members")
     inputs = load_inputs(con)
-    hidden = protected_years(inputs)
+    # A dot's distance from the middle is a year, so living people stand at an estimate too while the site hides them.
+    hidden = protected_years(inputs) | living_ids(con)
     for slug, tree in derive(inputs, hide_year=hidden).items():
         con.executemany(
             "INSERT INTO derived_branches(line_slug, position, slug, kind, root_person_id, attach_person_id, people, "

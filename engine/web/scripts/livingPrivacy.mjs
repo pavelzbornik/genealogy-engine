@@ -57,10 +57,11 @@ test('living people on the live site and in static builds', async (t) => {
   t.after(() => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 }));
   /** A workspace and its own copy of the website's code, so builds can run side by side and leave the working tree alone. */
   const site = (name, show) => {
-    const root = path.join(temp, name), web = path.join(root, 'web');
-    fs.mkdirSync(web, { recursive: true });
+    const root = path.join(temp, name), web = path.join(temp, `${name}-engine`, 'web');
+    for (const folder of [root, web]) fs.mkdirSync(folder, { recursive: true });
     for (const part of ['src', 'scripts', 'gate', 'astro.config.mjs', 'package.json', 'tsconfig.json']) fs.cpSync(part, path.join(web, part), { recursive: true });
     fs.symlinkSync(path.resolve('node_modules'), path.join(web, 'node_modules'), 'junction');
+    fs.cpSync('../ontology', path.join(web, '..', 'ontology'), { recursive: true }); // word lists that the site shares with the engine
     const env = { ...process.env, GENEALOGY_MEDIA_ROOT: root, GENEALOGY_ENGINE_DB: path.join(root, 'work', 'engine.sqlite'),
       GENEALOGY_STATIC_OUT: './dist-static', GENEALOGY_MODE: 'server', HOST: '127.0.0.1', PORT: '0' };
     const set = (locale, shown) => execFileSync('python3', ['-m', 'engine.web.scripts.fixtures.living_family', root, locale, String(shown)], { cwd: '../..', env });

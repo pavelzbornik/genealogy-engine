@@ -619,6 +619,10 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
         WHERE NOT EXISTS (SELECT 1 FROM main.places below WHERE below.parent_place_id = pl.id) GROUP BY pl.id HAVING min(lived.hidden)`);
   }
 
+  // The sync places living people of a lineage at an estimate. A drawing from an older sync gives their year away.
+  const outdated = has('derived_branch_members') ? `t.line_slug IN (SELECT m.line_slug FROM main.derived_branch_members m JOIN hidden_person h ON h.id = m.person_id
+    WHERE h.living AND m.year IS NOT NULL AND NOT m.estimated)` : '0';
+
   const isHidden = (column: string) => `t.${column} IN (SELECT id FROM hidden_person)`;
   const label = (column: string) => `(SELECT label FROM hidden_person WHERE id = t.${column})`;
   const id = (column: string) => `coalesce((SELECT alias FROM hidden_person WHERE id = t.${column}), t.${column})`;
@@ -677,9 +681,10 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     places: { keep: 't.id NOT IN (SELECT id FROM hidden_place)' },
     place_jurisdictions: { keep: 't.place_id NOT IN (SELECT id FROM hidden_place)' },
     branches: { set: { founder_ids_json: text, extra_json: routes } },
-    derived_branches: { set: { slug: text, root_person_id: id, attach_person_id: id, name: blank(isHidden('root_person_id'), label('root_person_id')), auto_slug: text, parent_slug: text, married_in_json: text, entry_id: id } },
-    derived_branch_members: { set: { person_id: id, parent_id: id, branch_slug: text } }, // the sync stores an estimated year for a protected person
-    branch_drawings: { set: { data_json: (c) => `without_ids(without_drawn_names(t.${c}))` } },
+    derived_branches: { set: { slug: text, root_person_id: id, attach_person_id: id, name: blank(isHidden('root_person_id'), label('root_person_id')), auto_slug: text, parent_slug: text, married_in_json: text, entry_id: id,
+      year_from: blank(outdated), year_to: blank(outdated) } },
+    derived_branch_members: { set: { person_id: id, parent_id: id, branch_slug: text, year: blank('t.person_id IN (SELECT id FROM hidden_person WHERE living)') } }, // the sync stores an estimated year for a restricted person
+    branch_drawings: { set: { data_json: (c) => `without_ids(without_drawn_names(t.${c}))` }, keep: `NOT ${outdated}` },
     organizations: { keep: 't.id NOT IN (SELECT id FROM hidden_organization)' },
     organization_names: { keep: 't.organization_id NOT IN (SELECT id FROM hidden_organization)' },
     organization_identifiers: { keep: 't.organization_id NOT IN (SELECT id FROM hidden_organization)' },

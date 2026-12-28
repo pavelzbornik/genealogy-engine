@@ -66,6 +66,7 @@ test('visitor research across SSR, static pages and Pagefind before and after wi
     fs.cpSync(name, path.join(web, name), { recursive: true });
   }
   fs.symlinkSync(path.resolve('node_modules'), path.join(web, 'node_modules'), 'junction');
+  fs.cpSync('../ontology', path.join(root, 'ontology'), { recursive: true }); // word lists that the site shares with the engine
   const build = mode => execFileSync('npm', ['run', 'build:' + mode], { cwd: web, env });
   fixture('published');
   build('ssr');

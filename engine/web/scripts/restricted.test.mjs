@@ -923,7 +923,16 @@ test('a damaged schema cannot make a marked person public', (t) => {
 
 // `living_policy.show_on_web` off: everyone living is hidden the same way, under a label of their own.
 const setPolicy = (value) => `UPDATE _meta SET value = json_set(value, '$.living_policy', json('${JSON.stringify(value)}')) WHERE key = 'project_json';`;
-const LIVING_OFF = `UPDATE person_computed SET is_living = 0 WHERE person_id = 'I1'; ${setPolicy({ show_on_web: false })}`; // of the family only zork lives
+const LIVING_OFF = `UPDATE person_computed SET is_living = 0 WHERE person_id = 'I1'; UPDATE derived_branch_members SET estimated = 1 WHERE person_id = 'zork'; ${setPolicy({ show_on_web: false })}`; // of the family only zork lives
+
+test('a lineage drawing from before the setting counted, with real years, is not shown', (t) => {
+  const file = makeDb(t, `${LIVING_OFF} UPDATE derived_branches SET year_from = 1920, year_to = 1950; UPDATE derived_branch_members SET estimated = 0;`);
+  const data = dump(file);
+  assert.deepEqual(data.branch_drawings, []);
+  assert.deepEqual(data.derived_branches.map((b) => [b.year_from, b.year_to]), [[null, null], [null, null]]);
+  assert.deepEqual(Object.fromEntries(data.derived_branch_members.map((m) => [m.person_id === 'I1', m.year])), { true: 1978, false: null });
+  assert.equal(dump(makeDb(t, null)).branch_drawings.length, 1);
+});
 
 test('with living people off no table shows a living person, and their place stays under "Living person"', (t) => {
   const file = makeDb(t, LIVING_OFF);
