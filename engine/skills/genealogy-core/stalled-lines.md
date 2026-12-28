@@ -15,6 +15,14 @@ A line stalls when the obvious searches for a parent, a baptism or a marriage ca
 - An attached source is a pointer. Open the image before you cite it as `doc`, and check that it concerns this person.
 - When you read only another researcher's notes or tree, log it with `checked: "compiled"` and the outcome `limited`, or `found` when it gave a lead. It never proves that a record is missing, so the register still has to be read.
 
+### Follow a witness through the local records
+
+Start with `connections person PERSON --json`. Use exact IDs from the workspace. A lead can come from a single godparent whose own family is known. Follow a promising act with `connections record RECORD` and check a recurring participant with `connections witness PERSON`. Discovery sets aside witnesses who appear with more than three families. Read `--frequent-only` and repeat the original search with `--expand PERSON` if one matters.
+
+Without a candidate, try `connections branch LINEAGE BRANCH` or `connections scan --limit 5`. Test a date window with `connections house ADDRESS`, `connections place PLACE` or `connections organization ORGANIZATION` and `--from-year` or `--to-year`. A witness at a house need never have lived there.
+
+Run `connections between PERSON_A PERSON_B` before proposing a relationship. Read each cited act and the search log. A tree link may lack a citation, and two records can be copies of one act. Keep the suggested note private. Never publish or contact someone on the strength of a lead.
+
 ## 3. Look at the pages next to a match
 
 - When you find one act of the family, read the entries on the same page, then the page before and after. Twins, a second marriage, a burial soon after a birth and relatives who came on the same day often stand there.

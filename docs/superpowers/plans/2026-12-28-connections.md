@@ -16,33 +16,33 @@ Follow the spec's privacy rules before traversal. Implement each task here in de
 
 Depends on: none
 
-- [ ] In `tests/test_connection_index.py` test exclusions, accepted family paths, cycles, date and role preservation, citation filtering and deduplication. Use fictional fixtures shared by the following tasks.
-- [ ] Add `engine/core/connection_index.py` with snapshot loading and path lookup. Run `uvx --from pytest pytest -q tests/test_connection_index.py`.
+- [x] In `tests/test_connection_index.py` test exclusions, accepted family paths, cycles, date and role preservation, citation filtering and deduplication. Use fictional fixtures shared by the following tasks.
+- [x] Add `engine/core/connection_index.py` with snapshot loading and path lookup. Run `uvx --from pytest pytest -q tests/test_connection_index.py`.
 
 ## 2. Discovery and comparison
 
 Depends on: 1
 
-- [ ] In `tests/test_connections.py` test the Ada case, both directions, detached branches, recurring names, independent events, folded witnesses, paging and large groups.
-- [ ] Implement person, between, branch and scan in `engine/core/connections.py` and `engine/core/connection_leads.py`. Run `uvx --from pytest pytest -q tests/test_connections.py`.
+- [x] In `tests/test_connections.py` test the Ada case, both directions, detached branches, recurring names, independent events, folded witnesses, paging and large groups.
+- [x] Implement person, between, branch and scan in `engine/core/connections.py` and `engine/core/connection_leads.py`. Run `uvx --from pytest pytest -q tests/test_connections.py`.
 
 ## 3. Records, participants and context
 
 Depends on: 2
 
-- [ ] In `tests/test_connection_context.py` test scoped records, witness roles, inclusive intervals, visits, similarly named places and organization roles.
-- [ ] Add these five queries to `engine/core/connections.py`. Run `uvx --from pytest pytest -q tests/test_connection_context.py`.
+- [x] In `tests/test_connection_context.py` test scoped records, witness roles, inclusive intervals, visits, similarly named places and organization roles.
+- [x] Add these five queries to `engine/core/connections.py`. Run `uvx --from pytest pytest -q tests/test_connection_context.py`.
 
 ## 4. CLI and report navigation
 
 Depends on: 3
 
-- [ ] In `tests/test_connections_cli.py` test all modes in both formats against Python, invalid inputs, sync, report flags and default behavior.
-- [ ] Wire `engine/__main__.py`, `engine/core/connections_cli.py` and `engine/core/backlog.py`. Run `uvx --from pytest pytest -q tests/test_connections_cli.py tests/test_engine_reports.py tests/test_backlog.py`.
+- [x] In `tests/test_connections_cli.py` test all modes in both formats against Python, invalid inputs, sync, report flags and default behavior.
+- [x] Wire `engine/__main__.py`, `engine/core/connections_cli.py` and `engine/core/backlog.py`. Run `uvx --from pytest pytest -q tests/test_connections_cli.py tests/test_engine_reports.py tests/test_backlog.py`.
 
 ## 5. Agent workflow
 
 Depends on: 4
 
-- [ ] In `tests/test_connections_workspace.py` verify corrections through a real workspace in all three adapter configurations. Check the installed agent guidance.
-- [ ] Update `engine/skills/genealogy-core/stalled-lines.md` and `docs/research-tracking.md`. Run `uvx --from pytest pytest -q tests/test_connections_workspace.py tests/test_docs_lint.py`.
+- [x] In `tests/test_connections_workspace.py` verify corrections through a real workspace in all three adapter configurations. Check the installed agent guidance.
+- [x] Update `engine/skills/genealogy-core/stalled-lines.md` and `docs/research-tracking.md`. Run `uvx --from pytest pytest -q tests/test_connections_workspace.py tests/test_docs_lint.py`.

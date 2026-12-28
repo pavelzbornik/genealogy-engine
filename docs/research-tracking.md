@@ -2,6 +2,33 @@
 
 This guide covers session handoffs, weak parent links, line ends, outbound requests, research items and sources, visitor privacy testing, the coverage worklist, search logs and their corrections, and homonymous-couple cases.
 
+## Follow connections in local records
+
+When a line stalls, look for a witness or godparent who appears with another family. Use exact IDs from the workspace. These fictional examples start with Ada Fern. One of her godparents also appears as Bram Pool's mother. Check the original acts and the search log before proposing a relationship.
+
+```bash
+genealogy-engine connections person ada --json
+genealogy-engine connections record fern_42
+genealogy-engine connections witness iris
+genealogy-engine connections between ada bram
+genealogy-engine report record brook_17 --connections
+genealogy-engine connections house east --from-year 1870 --to-year 1890
+genealogy-engine connections place fern --to-year 1885
+genealogy-engine connections organization guild --from-year 1880
+genealogy-engine connections branch first away
+genealogy-engine connections scan --limit 5
+```
+
+Start with a branch or scan when you have no candidate. Families follow accepted parent and couple links. Discovery ranks pairs by the number of people connecting them. Ties share a count. A witness who appears with more than three families goes on a separate list. Repeat discovery with `--frequent-only` to page through it or `--expand iris` to include one witness. Repeat `--expand` for several. Direct comparisons include everyone eligible. An existing family path gives `already_connected`.
+
+The record query follows each participant to other acts. The witness query groups appearances by the subjects' families. House, place and organization group observations by the participants' families. A visit implies neither residence nor membership. Year bounds include overlapping intervals and omit undated events with a count. An unbounded search puts undated events last.
+
+Use `--limit` (default 20, maximum 100) and the returned `next_offset` as `--offset`. Groups preview five appearances. Repeat the same query and filters with `--evidence GROUP` to page through the rest. Start again after a correction. The CLI refreshes the projection unless you pass `--no-sync`. In Python, call `engine.core.connections.query(con, "between", ["ada", "bram"], limit=5)` on a synchronized engine connection. The result matches CLI JSON. Invalid queries raise `ValueError`.
+
+Add `--connections` to `report person`, `report record`, `report branches`, `report handoff` or `report backlog` for suggested commands. In JSON, `next_queries` holds argument lists. Review each command before running it. The reports retain their own privacy rules. Connections excludes living and restricted people even when the website shows living people. Undated people can be misclassified. Keep the output private.
+
+Copy a suggested note into the usual research workflow only after checking its citations. Separate uncited tree links from what an act says. A second citation may point to a copy. Connections never changes the tree, creates tasks or contacts anyone.
+
 ## Private research dashboard
 
 Start one local dashboard per workspace. Store a random password of at least 20 characters in 1Password. Replace the example item reference with yours. Run this from an environment with the engine installed and `GENEALOGY_ENGINE_DB` unset.
