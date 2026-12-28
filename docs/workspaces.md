@@ -51,7 +51,7 @@ The old module and command names (`slusne.py stav`, `fary.py zapis` ...) keep wo
 - It refuses the import, and names the IDs, when a person or relationship ID in the file is already in use. A person's slug or legacy ID counts too, and so does an ID that existing relationships, events or record links use for a missing person. A new workspace already holds its root person, usually `I1`, so import the first file without `--merge`.
 - Volume, record and document IDs come from the file name. To merge a second file with the same name, rename it first.
 - `project.json` stays as it is, root person and lineages included, so `--merge` refuses `--root-person`. Only a project without a root person gets one from the file.
-- An existing place is used when its name or one of its aliases is exactly the file's place text. Any other text gets a new place, such as `pl_millbrook-2`. Join duplicates afterwards with `place merge`.
+- An existing place is used when its name or one of its aliases is exactly the file's place text. Any other text gets a new place, such as `pl_millbrook-2`. Join duplicates afterwards with `registry merge places <keep_id> <drop_id>`.
 
 A refused import writes nothing. If any import fails partway, with or without `--merge`, the engine puts the workspace's files back.
 
