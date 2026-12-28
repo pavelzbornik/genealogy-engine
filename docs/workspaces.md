@@ -175,7 +175,7 @@ With `show_on_web` off, everyone who counts as living keeps their place in the a
 - An organisation, house or place known only through living people has no page. Neither does a town or region when that is true of every place in it.
 - If the start person is living, the fan and the family tree open on "Living person". The home page has no profile of its own and stays, with the site's name and texts.
 - A finished fan poster in the workspace (`plakat-vejir.png`) is not used, because nobody can check who is on it. The site draws its own.
-- Books stay online. They never list living people.
+- Books and posters stay online after the next print. The general edition does not name living people in its registers. It can still print the date and the scan of a record about one, so read it before you offer it for download.
 
 The site can't judge what you write. Stories, news, notes, transcriptions, captions, place and house histories, and the site's name, introduction and contact in `project.json` appear as they are, so take names of living people out by hand. A link to a living person's page becomes plain text. To find the texts that name one person, run `person privacy <id> restricted --dry-run`, which changes nothing, and read `mentions`. A picture that belongs to no record or document is not checked either.
 
