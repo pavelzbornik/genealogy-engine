@@ -157,6 +157,34 @@ def test_audit_names_a_damaged_face(ws, damage):
     assert ("face_invalid", "d1") in {(f.code, f.entity_ids[0]) for f in _findings(ws) if f.entity_ids}
 
 
+@pytest.mark.parametrize("marks_value", [{"id": "m1", "box": BOX, "person_id": "P1"}, {"m1": {"person_id": "P1"}}, [[{"person_id": "P1"}]]])
+def test_marks_of_a_wrong_shape_still_link_the_person_and_are_named(ws, marks_value):
+    path = CanonicalStore(ws).documents_path()
+    data = read_json(path)
+    row = data[0] if isinstance(data, list) else data["d1"]
+    row["marks"] = marks_value
+    write_json_atomic(path, data)
+    sync_db(ws)
+    assert marks.photo_people(row) == ["ada", "P1"], "sync and book photos both use it"
+    with sqlite3.connect(default_db_path(ws)) as con:
+        assert ("P1",) in con.execute("SELECT person_id FROM document_persons").fetchall()
+    assert ("face_invalid", "d1") in {(f.code, f.entity_ids[0]) for f in _findings(ws) if f.entity_ids}
+
+
+def test_a_face_with_a_foreign_field_is_named_and_does_not_break_the_preview(ws, tmp_path, capsys):
+    marks.add_marks(ws, "photo", "d1", [{"box": BOX, "unknown": True}])
+    path = CanonicalStore(ws).documents_path()
+    data = read_json(path)
+    (data[0] if isinstance(data, list) else data["d1"])["marks"][0]["text"] = 123
+    write_json_atomic(path, data)
+    sync_db(ws)
+    assert "face_invalid" in {f.code for f in _findings(ws)}
+    (Path(ws) / "documents").mkdir(exist_ok=True)
+    (Path(ws) / "documents" / "d1.png").write_bytes(b"x")
+    assert run(capsys, ws, "preview", "photo", "d1", "-o", str(tmp_path / "m.html"))[1]["marks"] == 0
+    assert "d1.png" in (tmp_path / "m.html").read_text(encoding="utf-8"), "an imported photo lies in documents/"
+
+
 def test_preview_numbers_faces_from_left_to_right(ws, tmp_path, capsys):
     crops = Path(ws) / "crops"
     crops.mkdir(exist_ok=True)

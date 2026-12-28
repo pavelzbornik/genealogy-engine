@@ -7,6 +7,7 @@ highest number given.
 """
 from __future__ import annotations
 
+import glob
 import html
 import json
 import math
@@ -47,7 +48,7 @@ def readable_marks(value: Any) -> List[Dict[str, Any]]:
 def readable_faces(value: Any) -> List[Dict[str, Any]]:
     """The faces of a stored list that a page can use, from left to right, as they are numbered."""
     faces = [m for m in (value if isinstance(value, list) else ())
-             if isinstance(m, dict) and isinstance(m.get("id"), str) and valid_box(m.get("box"))
+             if isinstance(m, dict) and not set(m) - {"id", *FIELDS["photo"]} and isinstance(m.get("id"), str) and valid_box(m.get("box"))
              and all(m.get(k) is None or isinstance(m[k], str) and m[k].strip() for k in ("person_id", "name", "note"))
              and all(type(m.get(k, False)) is bool for k in ("deceased", "unknown", "uncertain"))
              and sum(bool(m.get(k)) for k in WHO) == 1 and (m.get("name") or not m.get("deceased"))]
@@ -55,11 +56,16 @@ def readable_faces(value: Any) -> List[Dict[str, Any]]:
 
 
 def photo_people(photo: Dict[str, Any]) -> List[str]:
-    """Everyone from the tree a photo shows: those it lists and those on its marks, a damaged mark included."""
-    marks = photo.get("marks")
-    marked = [m["person_id"] for m in (marks if isinstance(marks, list) else ())
-              if isinstance(m, dict) and isinstance(m.get("person_id"), str)]
-    return list(dict.fromkeys([*(photo.get("person_ids") or []), *marked]))
+    """Everyone from the tree a photo shows: those it lists and those on its marks."""
+    return list(dict.fromkeys([*(photo.get("person_ids") or []), *people_named(photo.get("marks"))]))
+
+
+def people_named(marks: Any) -> List[str]:
+    """Every person ID in stored marks, whatever their shape: damaged marks must not make anyone less hidden."""
+    if isinstance(marks, dict):
+        own = marks.get("person_id")
+        return ([own] if isinstance(own, str) else []) + [p for v in marks.values() for p in people_named(v)]
+    return [p for v in marks for p in people_named(v)] if isinstance(marks, list) else []
 
 
 def _checked(store: CanonicalStore, kind: str, entry: Any) -> Dict[str, Any]:
@@ -277,10 +283,12 @@ def preview_marks(root, kind, owner_id, out_path):
     """Write a local page that shows the numbered boxes on the scan, to check where they were placed."""
     from pathlib import Path
 
-    from .layout import find_media
+    from .layout import find_media, folder
 
     marks = list_marks(root, kind, owner_id)["marks"]
     scan = find_media(root, "crops", owner_id + ".jpg") or find_media(root, "sources", owner_id + ".jpg")
+    if not scan and kind == "photo":     # an imported photo keeps its own format
+        scan = next((str(p) for p in sorted(Path(folder(root, "documents")).glob(glob.escape(owner_id) + ".*"))), None)
     if not scan:
         raise ValueError(f"{owner_id} has no {'picture' if kind == 'photo' else 'scan'}")
     boxes, lines = [], []
@@ -288,8 +296,8 @@ def preview_marks(root, kind, owner_id, out_path):
         left, top, right, bottom = (v * 100 for v in mark["box"])
         boxes.append(f'<i style="left:{left:.4g}%;top:{top:.4g}%;width:{right - left:.4g}%;height:{bottom - top:.4g}%">'
                      f"<b>{n}</b></i>")
-        label = mark.get("text") or mark.get("name") or mark.get("person_id") or "unknown"
-        details = [mark["id"], mark.get("person_id") if mark.get("text") else None, "deceased" if mark.get("deceased") else None, mark.get("note"), "uncertain" if mark.get("uncertain") else None]
+        label = mark["text"] if kind == "record" else mark.get("name") or mark.get("person_id") or "unknown"
+        details = [mark["id"], mark.get("person_id") if kind == "record" else None, "deceased" if mark.get("deceased") else None, mark.get("note"), "uncertain" if mark.get("uncertain") else None]
         lines.append(f"<li>{html.escape(label)} <small>{html.escape(' · '.join(d for d in details if d))}</small></li>")
     page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Marks on {html.escape(owner_id)}</title><style>
 body{{font:16px/1.5 sans-serif;margin:1rem}}div{{position:relative;display:inline-block}}img{{display:block;max-width:100%}}
@@ -332,11 +340,13 @@ def face_problems(con) -> List[tuple]:
     found = []
     for did, caption, raw in con.execute("SELECT id, caption, marks_json FROM documents WHERE marks_json <> '[]' ORDER BY id").fetchall():
         stored = json.loads(raw)
-        for n, mark in enumerate(stored if isinstance(stored, list) else [stored], 1):
+        if not isinstance(stored, list):
+            found.append(("face_invalid", did, "its marks must be a list"))
+        for n, mark in enumerate(stored if isinstance(stored, list) else (), 1):
             mid = str(mark.get("id") or n) if isinstance(mark, dict) else str(n)
             if not readable_faces([mark]):
                 found.append(("face_invalid", did, f"mark {mid}: it needs an ID, a box inside the picture and exactly one of person_id, "
-                              "name and unknown, and its other fields must be of the right type"))
+                              "name and unknown, and only known fields of the right type"))
             elif mark.get("person_id") and mark["person_id"] not in people:
                 found.append(("face_person_missing", did, f"mark {mid}: unknown person {mark['person_id']}"))
         for name in _living_in_caption(con, caption, photo_people({"marks": stored})):
