@@ -118,7 +118,6 @@ def test_a_wide_strip_is_prepared_sharp_enough_for_print(tmp_path, monkeypatch, 
 
 @pytest.mark.parametrize("edition", ["general", "personal"])
 @pytest.mark.parametrize("change", [
-    "INSERT INTO person_records (person_id, record_id, via, role) VALUES ('I2', 'rec_1750_bapt', 'event', 'witness')",
     "UPDATE records SET translation_text='Godfather was Petr Kovář' WHERE id='rec_1750_bapt'",
     "UPDATE records SET translation_text='Godfather was PETR  KOVÁŘ' WHERE id='rec_1750_bapt'",
 ])
@@ -132,6 +131,32 @@ def test_text_near_a_living_person_is_left_out_and_reported(tmp_path, edition, c
     assert model.plates_without_text == [REC]
     out = export_book(con, root, out_path=str(tmp_path / "book.html"), scope="family", edition=edition)
     assert out["privacy"]["plates_without_text"] == [REC]
+
+
+LINK = "INSERT INTO person_records (person_id, record_id, via, role) VALUES ('I2', 'rec_1750_bapt', 'event', ?)"
+
+
+@pytest.mark.parametrize("rendition", ["proof", "shared"])
+def test_a_record_that_mentions_a_living_person_has_no_plate(tmp_path, rendition):
+    """Its scan stays out as a whole, so there is nothing for a text to stand under."""
+    root, con = workspace(tmp_path, boxes=[ENTRY], translation_text="Josef, son of a smith")
+    con.execute(LINK, ("witness",))
+    con.commit()
+    model = build_book_model(con, root, scope="family", rendition=rendition)
+    assert not [p for c in model.chapters for p in c.archival_plates if p.record_id == REC]
+    out = export_book(con, root, out_path=str(tmp_path / "book.html"), scope="family", rendition=rendition)
+    assert "son of a smith" not in (tmp_path / "book.html").read_text(encoding="utf-8")
+    assert {r["id"]: r["treatment"] for r in out["privacy"]["living_records"]}[REC] == "reduced"
+
+
+def test_an_official_without_dates_does_not_take_the_text_but_their_name_does(tmp_path):
+    root, con = workspace(tmp_path, translation_text="Josef, son of a smith")
+    con.execute(LINK, ("officiant",))
+    model, pl = plate(root, con)
+    assert "son of a smith" in draw(pl) and model.plates_without_text == []
+    con.execute("UPDATE records SET translation_text='Baptised by Petr Kovář' WHERE id=?", (REC,))
+    model, pl = plate(root, con)
+    assert "Petr" not in draw(pl) and model.plates_without_text == [REC]
 
 
 def test_text_that_names_a_restricted_person_is_left_out(tmp_path):
