@@ -36,6 +36,9 @@ def test_people_search_guide_ships_with_the_common_skills(tmp_path: Path):
     assert "(directories.md#living-relatives)" in skill
     guide = (places / "directories.md").read_text(encoding="utf-8")
     assert "## Living relatives" in guide
+    assert "(../genealogy-core/trawl.md)" in guide
+    packaged = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"skills/genealogy-core/trawl.md"' in packaged
     for host in ("webmii.com", "hlidacstatu.cz", "northdata.com"):
         assert host in guide
 
