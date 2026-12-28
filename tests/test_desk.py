@@ -241,3 +241,23 @@ def test_private_instructions_do_not_reach_exports(family, tmp_path):
         subprocess.run([sys.executable, "-I", str(ROOT / "cli.py"), "--root", family,
                         "export", kind, "-o", str(target)], check=True)
         assert target.stat().st_size and b"veiledtask" not in target.read_bytes()
+
+
+def test_claim_cannot_supply_a_newer_revision_than_its_checks(family, monkeypatch):
+    from engine.core.desk_queue import QueueConflict
+
+    db = default_db_path(family)
+    assess(family)
+    app = Desk(family, db)
+    app({"op": "add", "revision": 1, "item_id": "q", "instruction": "Read image 6"})
+    read = DeskQueue.state
+
+    def change_after_read(queue):
+        snapshot = read(queue)
+        queue.change("edit", {"revision": 2, "item_id": "q", "instruction": "Read image 7"})
+        return snapshot
+
+    monkeypatch.setattr(DeskQueue, "state", change_after_read)
+    with pytest.raises(QueueConflict):
+        change(family, db, "claim", {"session": "agent", "revision": 3})
+    assert read(app.queue)["tasks"][0]["status"] == "queued"

@@ -10,7 +10,6 @@ from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-
 from urllib.parse import urlsplit
 
 from ..adapters.common import access, sources
@@ -106,12 +105,13 @@ def change(root, db, action, fields):
     if not isinstance(fields, dict):
         raise ValueError("Expected a JSON object")
     queue = DeskQueue(root)
-    state = queue.state()
     if action == "state":
-        return state
-    payload = {"revision": state["revision"], **fields}
+        return queue.state()
     if action in ("assess", "claim"):
         with workspace_lock(root):
+            # Bind eligibility to the exact task list used for the archive ownership check.
+            state = queue.state()
+            payload = {**fields, "revision": state["revision"]}
             sync_db(root, db_path=db)
             with closing(connect_db(db, read_only=True)) as con:
                 research = _research(con, root, queue)
@@ -126,7 +126,7 @@ def change(root, db, action, fields):
                 else:
                     payload["checks"] = _checks(research, state["tasks"])
                 return queue.change(action, payload)
-    return queue.change(action, payload)
+    return queue.change(action, {"revision": queue.state()["revision"], **fields})
 
 
 def command(root, db, action, fields, port):
