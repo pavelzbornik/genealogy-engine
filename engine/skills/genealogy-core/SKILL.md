@@ -28,13 +28,13 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 - Fill each participant's `recorded` (as written) and age; old events: `backfill-ages`, then `set-age`. README: cross-record consistency.
 - Death records: capture `cause_of_death` (`status`: `stated|illegible|blank|no_column`, `original`, `translation`, `confidence`, `note`); never guess modern diagnoses.
 - Publish scans with `record media`. Set `boxes` on multi-entry pages.
-- Log misses (`log add --person <ID>:searched --outcome limited|not_found` with `coverage`). For censuses add `census` (`log add --help`).
+- Log misses (`log add --person <ID>:searched --outcome limited|not_found` with `coverage`). Censuses: add `census` (`log add --help`). Stalled line: `stalled-lines.md`.
 - Deaths after 1970, death notices, graves: `graves-and-notices.md`.
 - Family sources (`portal: "family"`): record interviews, certificates, and gravestone photos in a family volume; their text and media stay hidden on the web and in GEDCOM unless `"extra": {"public": true}` is set with user consent.
 
 ## 4. Improving the Engine
-When you repeat a helper, learn an archive portal's rules, or hit a misleading engine error:
-1. Check existing PRs/branches on the engine repo (`git -C vendor/engine remote get-url origin`).
+When you repeat a helper, learn a portal's rules, or hit a misleading engine error:
+1. Check existing engine PRs/branches (`git -C vendor/engine remote get-url origin`).
 2. Work in a separate worktree from `origin/main` (never edit `vendor/engine` in place).
 3. Write a failing test first; route scripted network calls via `brake.py` (`sources.py`), browser downloads and FS viewing via `engine access take` / `done` (`tickets.md`), and credentials via `.env` (`op://` only, `engine access check-env`, `op run --env-file .env`; sign-in slots: `signin.md`). Record browser-only portals; never bypass blocks; only the user opens another access layer (`trawl.md`).
 4. Run full `pytest`, commit with Conventional Commits, push, and open a PR.
