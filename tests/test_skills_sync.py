@@ -172,3 +172,13 @@ def test_web_writing_guide_is_packaged_synced_and_linked(tmp_path: Path):
     assert (web / "writing.md").is_file()
     guide = (web / "SKILL.md").read_text(encoding="utf-8")
     assert "`writing.md`" in guide and "`living_policy.show_on_web` is not `true`, leave living people's names out" in guide
+
+
+def test_scan_marks_guide_is_packaged_synced_and_linked(tmp_path: Path):
+    assert '"skills/genealogy-core/scan-marks.md"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    (tmp_path / "project.json").write_text(json.dumps({"adapters": ["global"]}), encoding="utf-8")
+    sync_skills(str(tmp_path))
+    core = tmp_path / ".agents" / "skills" / "genealogy-core"
+    assert (core / "scan-marks.md").is_file()
+    for name in ("briefs.md", "page-text.md"):
+        assert "`scan-marks.md`" in (core / name).read_text(encoding="utf-8")
