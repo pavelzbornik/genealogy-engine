@@ -12,7 +12,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from .calendars import fold_ascii
 from .edits import _NAME_PLACEHOLDERS, _is_placeholder_name_part
 from .ideas import in_lineage
-from .marks import mark_problems
+from .marks import face_problems, mark_problems
 from .reasoner import _haversine_km
 from .layout import find_media, folder_name, media_heads
 
@@ -581,6 +581,9 @@ def check_references_and_media(
 
     for code, rec_id, mark_id, problem in mark_problems(con):
         findings.append(AuditFinding("references", "warning", code, f"{rec_id}, mark {mark_id}: {problem}", [rec_id]))
+
+    for code, doc_id, problem in face_problems(con):
+        findings.append(AuditFinding("references", "warning", code, f"{doc_id}, {problem}", [doc_id]))
 
     if include_media:
         locale = _lang(_project_json(con).get("locale") or "")

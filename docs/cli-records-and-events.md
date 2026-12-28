@@ -103,6 +103,23 @@ genealogy-engine mark remove record rec_1 m3 --reason "Read twice"
 - For a living person the page shows the reading and the "Living person" label, without the note, years or a link.
 - `audit` reports a mark that is damaged, names an unknown person, or holds words that the record's transcription lacks.
 
+### Faces on a family photo
+
+The same commands mark faces on a photo from `documents.json`. Mark them by hand. The engine recognises nobody.
+
+```bash
+genealogy-engine mark add photo d1 --box 0.12,0.2,0.2,0.41 --person p_ada
+genealogy-engine mark add photo d1 --box 0.4,0.18,0.47,0.38 --name "Miss Orris, teacher" --deceased
+genealogy-engine mark add photo d1 --box 0.7,0.2,0.78,0.4 --unknown --note "In the doorway"
+genealogy-engine mark edit photo d1 m3 --person p_tom --uncertain
+genealogy-engine mark preview photo d1 -o work/faces.html
+```
+
+- A face has exactly one of `person_id`, `name` (someone who is not in the tree) and `unknown`. In `mark edit` a new answer replaces the old one. The other fields are `box`, `note`, `uncertain` and, with a name, `deceased`.
+- Faces are numbered from left to right, so `--after` is refused.
+- Marking someone from the tree also adds them to the photo's `person_ids`. The photo then stands on their profile, and hiding them hides the photo. Removing the mark keeps that link, and the command says so.
+- The website shows a `name` only with `--deceased`. The command warns when it is missing, and when the caption names a marked person who is living. `audit` reports such captions, damaged faces and unknown people.
+
 ### Extraction warnings and event relocation
 
 - `record apply` and `audit --section extraction` warn with `age_not_extracted` or `occupation_not_extracted` when a complete act's text gives an age or an occupation that no participant holds. An exception with the record ID and the value the warning names dismisses one.
