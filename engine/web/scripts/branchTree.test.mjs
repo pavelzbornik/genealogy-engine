@@ -171,3 +171,12 @@ test('texts exist in three languages with their own plurals', () => {
   assert.match(drawingSvg(of('cs').wide, of('cs')), /asi 1830/);
   assert.match(drawingSvg(of('fr').wide, of('fr')), /vers 1830/);
 });
+
+test('a name wider in the reader’s font than measured is not cut at the edge of the drawing, but the rings are', () => {
+  const v = branchTree(fixture(), 'rybnicek', opts);
+  const named = { ...drawing, rings: [[1900, 60, 0, 0, 0]], names: [['P3', 'pavel', 0, 40, 'start', 'Pavel 1830']] };
+  const svg = drawingSvg(named, v);
+  assert.match(svg, /^<svg [^>]*overflow="visible"/);
+  assert.match(svg, /<svg x="0" y="0" width="100" height="80" viewBox="0 0 100 80" overflow="hidden"><path class="ax" [^>]*><\/svg><g class="br"/);
+  assert.doesNotMatch(drawingSvg({ ...named, names: [] }, v), /overflow="visible"/);
+});

@@ -192,7 +192,9 @@ const REST = '#B9AB97';
 const UP = -Math.PI / 2;
 const SPAN = (112 * Math.PI) / 180;      // same opening as branch_layout.SPAN
 
-/** One drawing as SVG text. Neighbours of one group share a <g>, which keeps the thousand dots of a large family small. */
+/** One drawing as SVG text. Neighbours of one group share a <g>, which keeps the thousand dots of a large family small.
+ *  Names may overflow it: they are placed by the width of one font, and a reader’s font can be a few pixels wider.
+ *  The rings may not: the outer ones are wider than the drawing, so they have a box of their own that cuts them. */
 export function drawingSvg(d: Drawing, view: Pick<BranchTreeView, 'people' | 'colors' | 'top' | 'head'>, { titles = true, natural = false } = {}): string {
   const [x, y, w, h] = d.box;
   const [cx, cy] = d.center;
@@ -227,6 +229,7 @@ export function drawingSvg(d: Drawing, view: Pick<BranchTreeView, 'people' | 'co
     });
   const top = d.dots.find((o) => o[0] === view.top && o[4] === 'line');
   const label = top ? `<text class="you" x="${top[1]}" y="${(top[2] - 13).toFixed(1)}" text-anchor="middle">${esc(view.head)}</text>` : '';
-  return `<svg viewBox="${x} ${y} ${w} ${h}" ${natural ? `width="${w}" height="${h}"` : 'width="100%"'} aria-hidden="true">${rings}`
+  const cutRings = names && rings ? `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}" overflow="hidden">${rings}</svg>` : rings;
+  return `<svg viewBox="${x} ${y} ${w} ${h}" ${natural ? `width="${w}" height="${h}"` : 'width="100%"'}${names && ' overflow="visible"'} aria-hidden="true">${cutRings}`
     + `<g class="br" fill="none" stroke-linecap="round">${curves}</g><g class="dt">${dots}</g>${names && `<g class="nm">${names}</g>`}${label}</svg>`;
 }

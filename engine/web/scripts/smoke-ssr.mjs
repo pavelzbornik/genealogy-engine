@@ -164,6 +164,12 @@ try {
     console.log(`OK ${route} (${res.status}, ${html.length} bytes, ${ms} ms)`);
   }
 
+  for (const route of ['/books/', '/books/none.pdf', '/books/none/none.pdf']) {
+    const res = await fetch(`${base}${route}`);
+    await res.arrayBuffer();
+    assert.equal(res.status, 404, `${route} returned ${res.status}`);
+  }
+
   // Dynamically test first available JPEG image in crops/ (vyrezy/ in an older workspace) if present
   const hidden = privateRecordIds(dbPath);
   const vyrezyDir = ['crops', 'vyrezy'].map((n) => path.join(resolveMediaRoot(), n)).find((d) => fs.existsSync(d)) || '';
