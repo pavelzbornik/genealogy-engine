@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import { getStats, getProjectConfig, withDb } from '../lib/db.ts';
+import { isRestrictedId } from '../lib/restricted.ts';
 import { getDictionary, getRoutes, localeTag, tpl } from '../i18n/index.ts';
 import { IMPLEX } from '../lib/familyTreeLayout.ts';
 
@@ -11,6 +12,7 @@ const routes = getRoutes(cfg.locale);
 const count = stats.mainFamily.toLocaleString(localeTag(t.locale));
 const rootId = cfg.root_person_id || 'I1';
 const rootName = withDb((db) => {
+  if (isRestrictedId(rootId)) return ''; // a hidden start person has no first name to give
   const row = db.prepare('SELECT full_name FROM persons WHERE id = ?').get(rootId) as { full_name?: string } | undefined;
   return row?.full_name ? String(row.full_name).split(' ')[0] : '';
 });
@@ -418,7 +420,7 @@ const clientI18n = JSON.stringify({
     const rows: Array<[string, string]> = [];
     if (fmt(p.birth)) rows.push([L.birth, esc(fmt(p.birth))]);
     if (fmt(p.death)) rows.push([L.death, esc(fmt(p.death))]);
-    if (p.living) rows.push(['', `<span class="living-note">${esc(L.livingPerson)}</span>`]);
+    if (p.living && p.name !== L.livingPerson) rows.push(['', `<span class="living-note">${esc(L.livingPerson)}</span>`]);
     $('.vr-me').innerHTML = `<article class="me-card">
         <h1>${esc(p.name)}</h1>
         <p class="rel">${id === D.root ? esc(L.rootSubtitle) : esc(p.rel)}${p.years ? ` · <span class="muted">${esc(p.years)}</span>` : ''}</p>

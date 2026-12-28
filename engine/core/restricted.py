@@ -1,4 +1,4 @@
-"""What a person's own restriction (`privacy`, `restricted_events`) takes off the website.
+"""What a person's own restriction (`privacy`, `restricted_events`) and `living_policy.show_on_web` take off the website.
 
 The site applies the same rules to every query (engine/web/src/lib/restricted.ts); the sync uses this module for the
 visitors' search index, which a view can't filter. tests/test_restricted_search.py compares the two.
@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Pattern, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from .calendars import fold_ascii
 
@@ -105,7 +105,31 @@ def _quiet(con, kinds: Set[Tuple[str, str]], events: Set[str]) -> Set[str]:
     return quiet
 
 
-def _called(con, people: Set[str]) -> Optional[Pattern[str]]:
+class _Names:
+    """Finds whole names in a text. One pattern of all names is too slow once every living person is among them, so this
+    looks up each word of the text among the first words of the names."""
+
+    _START = re.compile(r"[\w-]+|[^\w-]")
+
+    def __init__(self, names: Iterable[str]):
+        self._by_start: Dict[str, List[str]] = {}
+        for name in names:
+            self._by_start.setdefault(self._START.match(name).group(), []).append(name)
+
+    def search(self, text: str) -> bool:
+        after_word = False
+        for found in self._START.finditer(text):
+            word = found.group()
+            is_word = word[0] == "-" or word[0] == "_" or word[0].isalnum()
+            for name in () if after_word else self._by_start.get(word, ()):
+                end = found.start() + len(name)
+                if text.startswith(name, found.start()) and not re.match(r"[\w-]", text[end:end + 1]):
+                    return True
+            after_word = is_word
+        return False
+
+
+def _called(con, people: Set[str]) -> Optional[_Names]:
     """Finds what a text can call them by: id, page name, old ids and full name. A bare number says too little, and an
     old id or page name that is one ordinary word stands for much else."""
     names = set(people)
@@ -115,7 +139,7 @@ def _called(con, people: Set[str]) -> Optional[Pattern[str]]:
         names.update(n for n in [slug, *old] if n and not n.isalpha() and not n.isdigit())
         if " " in (full_name or "").strip():
             names.add(full_name)
-    return re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(map(re.escape, sorted(names)))) if names else None
+    return _Names(filter(None, names)) if names else None
 
 
 def _strings(value: Any) -> Iterable[str]:
@@ -133,8 +157,7 @@ def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
     if not people and not kinds:
         return None
     concerned = people | {pid for pid, _ in kinds}
-    marks = ",".join("?" * len(concerned))
-    near = {r[0] for r in con.execute(f"SELECT DISTINCT event_id FROM event_participants WHERE person_id IN ({marks})", sorted(concerned))}
+    near = {r[0] for pid in concerned for r in con.execute("SELECT event_id FROM event_participants WHERE person_id = ?", (pid,))}
     events, only_theirs = set(), set()
     for eid in near:
         kind, org = con.execute("SELECT kind, organization_id FROM events WHERE id = ?", (eid,)).fetchone() or (None, None)
@@ -144,8 +167,7 @@ def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
             events.add(eid)
         if not {pid for pid, _ in parts} - people:
             only_theirs.add(eid)
-    named = {r[0] for r in con.execute(
-        f"SELECT record_id FROM person_records WHERE person_id IN ({','.join('?' * len(people))})", sorted(people))}
+    named = {r[0] for pid in people for r in con.execute("SELECT record_id FROM person_records WHERE person_id = ?", (pid,))}
     named |= {rid for eid in events for (rid,) in con.execute(
         "SELECT record_id FROM event_evidence WHERE event_id = ? AND record_id IS NOT NULL", (eid,))}
     named |= _cited(con, kinds)
@@ -169,13 +191,32 @@ def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
     items = {r[0] for r in con.execute("SELECT item_id, person_id FROM research_item_persons") if r[1] in people}
     log = {r[0] for r in con.execute("SELECT log_id, person_id FROM search_log_persons") if r[1] in people}
     called = _called(con, people)
-    # The log page shows the collection and pages of a coverage item, so a name there hides the entry too.
+    # The log page also shows its id, the volume, the scans, the result, and the collection and pages of a coverage item,
+    # so a name there hides the entry too.
     # Compare the decoded values: in the JSON text, the "n" of an escaped line break would join the name after it.
-    for lid, person_ids, record_ids, text, coverage in con.execute(
-            "SELECT id, person_ids_json, record_ids_json, text, coverage_json FROM search_log"):
-        if (called and any(map(called.search, [text or "", *_strings(json.loads(coverage or "[]"))]))) or _ids(person_ids) & people or _ids(record_ids) & named:
+    for lid, person_ids, record_ids, coverage, *shown in con.execute(
+            "SELECT l.id, l.person_ids_json, l.record_ids_json, l.coverage_json, l.id, l.volume_id, v.title, l.text, l.scans, l.result "
+            "FROM search_log l LEFT JOIN volumes v ON v.id = l.volume_id"):
+        if (called and any(map(called.search, [*filter(None, shown), *_strings(json.loads(coverage or "[]"))]))) or _ids(person_ids) & people or _ids(record_ids) & named:
             log.add(lid)
     return Restricted(*map(frozenset, (people, events, records, blank, organizations, items, log, _quiet(con, kinds, events))))
+
+
+def living_ids(con) -> Set[str]:
+    """Everyone living while the site does not show them, else nobody. Only a clear yes in the settings shows them."""
+    row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
+    try:
+        if json.loads(row[0])["living_policy"]["show_on_web"] is True:
+            return set()
+    except (KeyError, TypeError, ValueError):
+        pass
+    return {r[0] for r in con.execute("SELECT p.id FROM persons p LEFT JOIN person_computed c ON c.person_id = p.id "
+                                      "WHERE coalesce(c.is_living, 1) <> 0")}
+
+
+def hidden_ids(con) -> Optional[Restricted]:
+    """What the site leaves out: everything about restricted people, and about living ones unless it shows them."""
+    return restricted_ids(con, also=living_ids(con))
 
 
 # Texts that people write. No rule can tell whether a name in them means this person, so the command lists them.

@@ -825,6 +825,19 @@ test('a finished fan poster in the workspace is served only while nobody is mark
   assert.equal(poster(marked), 'DRAWN 3');
 });
 
+test('a restriction on someone already hidden as living ends the kept poster', async (t) => {
+  const { finishedPoster } = await import('../src/lib/fanPoster.ts');
+  const file = makeDb(t, LIVING_OFF);
+  let drawn = 0;
+  const poster = () => String(finishedPoster(path.dirname(file), () => Buffer.from(`DRAWN ${++drawn}`), file));
+  const first = poster();
+  assert.equal(poster(), first);
+  const db = new DatabaseSync(file);
+  db.exec("UPDATE persons SET privacy = 'restricted' WHERE id = 'zork'");
+  db.close();
+  assert.notEqual(poster(), first);
+});
+
 test('the marked person as the start person of the site gives a neutral tree, no error and no name', (t) => {
   const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='I1'");
   for (const [name, functions] of Object.entries(CALLS)) {
@@ -919,4 +932,263 @@ test('the end of a restricted range stays out of notes and a rough birth can sti
 test('a damaged schema cannot make a marked person public', (t) => {
   const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='zork'; DROP INDEX idx_persons_restricted_events; ALTER TABLE persons DROP COLUMN extra_json");
   assert.throws(() => withDb((db) => db.prepare('SELECT full_name FROM persons').all(), file), /restriction/i);
+});
+
+// `living_policy.show_on_web` off: everyone living is hidden the same way, under a label of their own.
+const setPolicy = (value) => `UPDATE _meta SET value = json_set(value, '$.living_policy', json('${JSON.stringify(value)}')) WHERE key = 'project_json';`;
+const LIVING_OFF = `UPDATE person_computed SET is_living = 0 WHERE person_id = 'I1'; UPDATE derived_branch_members SET estimated = 1 WHERE person_id = 'zork'; ${setPolicy({ show_on_web: false })}`; // of the family only zork lives
+
+test('a lineage drawing from before the setting counted, with real years, is not shown', (t) => {
+  const file = makeDb(t, `${LIVING_OFF} UPDATE derived_branches SET year_from = 1920, year_to = 1950; UPDATE derived_branch_members SET estimated = 0;`);
+  const data = dump(file);
+  assert.deepEqual(data.branch_drawings, []);
+  assert.deepEqual(data.derived_branches.map((b) => [b.year_from, b.year_to]), [[null, null], [null, null]]);
+  assert.deepEqual(Object.fromEntries(data.derived_branch_members.map((m) => [m.person_id === 'I1', m.year])), { true: 1978, false: 0 });
+  assert.equal(dump(makeDb(t, null)).branch_drawings.length, 1);
+  const tree = withDb((db) => lib.branchTree.branchTree(db, 'l', { name: 'L', locale: 'en', base: '/lineage/l/', focus: '' }), makeDb(t, LIVING_OFF));
+  assert.ok(tree.shown);
+  assert.deepEqual(Object.values(tree.people).filter((p) => p.name === 'Living person'), [{ name: 'Living person', tip: 'Living person' }]);
+});
+
+test('with living people off no table shows a living person, and their place stays under "Living person"', (t) => {
+  const file = makeDb(t, LIVING_OFF);
+  const data = dump(file);
+  for (const [table, rows] of Object.entries(data)) assert.doesNotMatch(JSON.stringify(rows).replace('Zorkville and I770', ''), /zork|1947|p7|I77|1999/i, table);
+  const hidden = data.persons.find((p) => p.full_name === 'Living person');
+  assert.deepEqual([data.persons.length, hidden.slug, hidden.surname, hidden.sex, hidden.notes], [4, null, '', 'U', '']);
+  assert.equal(data.person_computed.find((c) => c.person_id === hidden.id).primary_kekule, 2);
+  assert.deepEqual(data.relationships.map((r) => [r.from_person_id, r.to_person_id]), [[hidden.id, 'I1'], ['I3', hidden.id], ['I2', 'I1']]);
+  assert.deepEqual(JSON.parse(data.branch_drawings[0].data_json).wide.names.map((n) => n[5]), ['Living person', 'Carl 1920']);
+  for (const name of ['zork', 'zork-quill', '@I77@', hidden.id]) assert.equal(getPersonProfile(name, file), null, name);
+  assert.equal(isPrivateRecordMedia('rec_z.jpg', file), true);
+  assert.equal(getPersonProfile('carl', file).person.full_name, 'Carl Quill');
+});
+
+for (const [name, functions] of Object.entries(CALLS)) {
+  test(`${name}: no output tells anything about a living person while the setting is off`, (t) => {
+    const file = makeDb(t, LIVING_OFF);
+    for (const [fn, call] of Object.entries(functions)) if (call) assert.doesNotMatch(plain(call(file)), TELLS, `${name}.${fn}`);
+  });
+}
+
+test('only show_on_web true shows living people', (t) => {
+  for (const policy of [{ show_on_web: false }, {}, { show_on_web: null }, { show_on_web: 'true' }, { presumed_dead_after_years: 100 }]) {
+    assert.equal(getPersonProfile('zork-quill', makeDb(t, setPolicy(policy))), null, JSON.stringify(policy));
+  }
+  assert.equal(getPersonProfile('zork-quill', makeDb(t, "UPDATE _meta SET value = json_remove(value, '$.living_policy')")), null, 'no policy');
+  const file = makeDb(t, null);
+  assert.equal(getPersonProfile('zork-quill', file).person.full_name, 'Zork Quill');
+  assert.equal(withDb((db) => db.location(), file), withUnfilteredDb((db) => db.location(), file), 'no copy');
+});
+
+test('a mode changes nothing about who is hidden', (t) => {
+  const on = makeDb(t, null), off = makeDb(t, LIVING_OFF);
+  const before = process.env.GENEALOGY_MODE;
+  t.after(() => { if (before === undefined) delete process.env.GENEALOGY_MODE; else process.env.GENEALOGY_MODE = before; });
+  process.env.GENEALOGY_MODE = 'static';
+  assert.equal(getPersonProfile('zork-quill', on).person.full_name, 'Zork Quill');
+  assert.equal(getPersonProfile('zork-quill', off), null);
+});
+
+test('a site without living people reads the database itself, and turning the setting on brings them back', (t) => {
+  const none = makeDb(t, `UPDATE person_computed SET is_living = 0; ${setPolicy({ show_on_web: false })}`);
+  assert.equal(withDb((db) => db.location(), none), withUnfilteredDb((db) => db.location(), none));
+  const file = makeDb(t, LIVING_OFF);
+  assert.equal(getPersonProfile('zork-quill', file), null);
+  const db = new DatabaseSync(file);
+  db.exec(setPolicy({ show_on_web: true }));
+  db.close();
+  assert.equal(getPersonProfile('zork-quill', file).person.full_name, 'Zork Quill');
+});
+
+test('someone without computed data counts as living, as in the books', (t) => {
+  const file = makeDb(t, `${LIVING_OFF} DELETE FROM person_computed WHERE person_id = 'zork';`);
+  assert.doesNotMatch(JSON.stringify(dump(file).persons), /zork/i);
+});
+
+test('a restricted person keeps the private label whether they live or not, in every language', (t) => {
+  for (const [locale, living, hiddenLabel] of [['en', 'Living person', 'Private person'], ['cs', 'Žijící osoba', 'Soukromá osoba'], ['fr', 'Personne vivante', 'Personne privée']]) {
+    const file = makeDb(t, `UPDATE persons SET privacy = 'restricted' WHERE id = 'zork'; ${setPolicy({ show_on_web: false })}
+      UPDATE _meta SET value = json_set(value, '$.locale', '${locale}') WHERE key = 'project_json'`);
+    const data = dump(file);
+    const byPosition = Object.fromEntries(data.person_computed.map((c) => [c.primary_kekule, [data.persons.find((p) => p.id === c.person_id).full_name, c.is_living]]));
+    assert.deepEqual(byPosition, { 1: [living, 1], 2: [hiddenLabel, 0], 3: ['Bea Moss', 0], 4: ['Carl Quill', 0] });
+    const gedcom = lib.views.exportGedcom551(file);
+    assert.match(gedcom, new RegExp(`1 NAME ${living}\\n`));
+    assert.match(gedcom, new RegExp(`1 NAME ${hiddenLabel}`));
+  }
+});
+
+test('an id that holds the id of a living person does not name them', (t) => {
+  // zork-son died young and has no page name, so his id would be his address.
+  const more = `INSERT INTO persons(id, slug, full_name, sex) VALUES ('zork_quill', 'tom', 'Tom Quill', 'M'), ('zork_quill-son', NULL, 'Ned Moss', 'M'), ('zork_quill_1850', 'old-1850', 'Old Moss', 'M');
+    INSERT INTO person_computed(person_id, in_main_component, is_direct_ancestor, is_living) VALUES ('zork_quill', 1, 0, 1), ('zork_quill-son', 1, 0, 0), ('zork_quill_1850', 1, 0, 0);
+    INSERT INTO relationships(id, kind, from_person_id, to_person_id, status) VALUES ('r9', 'parent_child', 'zork_quill', 'zork_quill-son', 'accepted');`;
+  const file = makeDb(t, more + LIVING_OFF);
+  const { persons } = dump(file);
+  assert.doesNotMatch(JSON.stringify([persons, lib.views.exportGedcom551(file), lib.familyTreeGraph.buildFullFamilyGraph(file)]), /zork/i);
+  const son = persons.find((p) => p.full_name === 'Ned Moss');
+  assert.equal(getPersonProfile(son.id, file).person.full_name, 'Ned Moss');
+  assert.equal(persons.find((p) => p.full_name === 'Old Moss').slug, 'old-1850', 'a page name stays');
+});
+
+test('a house or place known only through living people goes, one shared with others stays', (t) => {
+  const more = `INSERT INTO places(id, name) VALUES ('p1', 'Moss'), ('p7', 'Zorktown'), ('p8', 'Upper Moss');
+    INSERT INTO addresses(id, place_id, label) VALUES ('home', 'p7', '12'), ('mill', 'p1', '3'), ('empty', 'p8', '4');
+    INSERT INTO events(id, kind, status, place_id, address_id) VALUES ('live_z', 'residence', 'accepted', 'p7', 'home'), ('mill_z', 'residence', 'accepted', 'p1', 'mill'), ('mill_c', 'residence', 'accepted', 'p1', 'mill');
+    INSERT INTO event_participants(event_id, person_id, role, recorded_json) VALUES ('live_z', 'zork', 'resident', '{}'), ('mill_z', 'zork', 'resident', '{}'), ('mill_c', 'I3', 'resident', '{}');
+    INSERT INTO address_events(address_id, event_id) VALUES ('home', 'live_z'), ('mill', 'mill_z'), ('mill', 'mill_c');`;
+  const left = (file) => withDb((db) => ['places', 'addresses'].map((table) => db.prepare(`SELECT id FROM ${table} ORDER BY id`).all().map((r) => r.id)), file);
+  assert.deepEqual(left(makeDb(t, more + LIVING_OFF)), [['p1', 'p8', 'p9'], ['empty', 'mill']]);
+  assert.deepEqual(left(makeDb(t, more)), [['p1', 'p7', 'p8', 'p9'], ['empty', 'home', 'mill']]);
+  assert.deepEqual(left(makeDb(t, `${more} ${LIVING_OFF} UPDATE persons SET privacy = 'restricted' WHERE id = 'zork'`)), [['p1', 'p8', 'p9'], ['empty', 'mill']], 'living and restricted');
+  // A restriction alone keeps the list of places, as before.
+  assert.deepEqual(left(makeDb(t, `${more} UPDATE persons SET privacy = 'restricted' WHERE id = 'zork'`)), [['p1', 'p7', 'p8', 'p9'], ['empty', 'home', 'mill']]);
+});
+
+test('a page name or old address that holds the id or dated page name of a living person goes, a namesake keeps theirs', (t) => {
+  const file = makeDb(t, `INSERT INTO persons(id, slug, full_name, sex) VALUES ('eva_brook', 'eva-brook-1990', 'Eva Brook', 'F'), ('C1', 'eva_brook-son', 'Ned Moss', 'M'), ('C2', 'eva-brook-1990-son', 'Tim Moss', 'M'), ('C3', 'eva-brook', 'Eva Brook', 'F');
+    INSERT INTO person_computed(person_id, in_main_component, is_direct_ancestor, is_living) VALUES ('eva_brook', 1, 0, 1), ('C1', 1, 0, 0), ('C2', 1, 0, 0), ('C3', 1, 0, 0);
+    UPDATE person_computed SET profile_url = '/relative/eva_brook-son/' WHERE person_id = 'C1';
+    INSERT INTO person_legacy_ids(legacy_id, person_id) VALUES ('eva_brook-child', 'C1'), ('ned', 'C1');
+    INSERT INTO stories(path, title, body) VALUES ('s', 'S', '[Ned](/person/eva_brook-son/) and [Eva](/person/eva-brook/)');
+    UPDATE branches SET extra_json = '{"person_map":{"eva_brook-son":"C1","eva-brook":"C3"},"member_slugs":["eva_brook-son","eva-brook"],"tree":{"id":"C1","name":"Ned Moss","href":"/person/eva_brook-son/"}}';
+    ${LIVING_OFF}`);
+  const data = dump(file);
+  assert.doesNotMatch(JSON.stringify(data), /eva_brook|eva-brook-1990/);
+  const slugs = Object.fromEntries(data.persons.map((p) => [p.id, p.slug]));
+  assert.deepEqual([slugs.C1, slugs.C2, slugs.C3], [null, null, 'eva-brook']);
+  assert.equal(getPersonProfile('C1', file).person.full_name, 'Ned Moss');
+  assert.equal(getPersonProfile('ned', file).person.full_name, 'Ned Moss');
+  assert.equal(getPersonProfile('eva_brook-son', file), null);
+  assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), 'Ned and [Eva](/person/eva-brook/)');
+  assert.deepEqual(JSON.parse(data.branches[0].extra_json).person_map, { 'eva-brook': 'C3' });
+});
+
+test('another spelling of the id or page name of a living person counts too, unless it is the own name of the other', (t) => {
+  const people = [['eva_brook', 'eva-brook', 'Eva Brook', 1], ['D1', 'eva-brook-son', 'Ned Moss', 0], ['D2', 'syn-evy-Eva_Brook', 'Tim Moss', 0], ['D3', 'eva-brook-1850', 'Eva Brook', 0],
+    ['D4', 'eva-brookner', 'Eva Brookner', 0], ['eva_brook_1801', 'old-eva', 'Eva Brook', 0], ['D5', 'maria-moss', 'Maria Moss', 0], ['L2', 'maria', 'Maria', 1],
+    ['L3', 'eva-brook-1990', 'Eva Brook', 1], ['D6', 'eva-brook-1990-aunt', 'Eva Brook', 0]];
+  const file = makeDb(t, people.map(([id, slug, name, living]) => `INSERT INTO persons(id, slug, full_name) VALUES ('${id}', '${slug}', '${name}'); INSERT INTO person_computed(person_id, in_main_component, is_living) VALUES ('${id}', 1, ${living});`).join('')
+    + `INSERT INTO person_legacy_ids(legacy_id, person_id) VALUES ('eva-brook-jr', 'D1'); ${LIVING_OFF}`);
+  const { persons, person_legacy_ids: old } = dump(file);
+  const slugs = Object.fromEntries(persons.map((p) => [p.id, p.slug]));
+  assert.deepEqual([slugs.D1, slugs.D2, slugs.D3, slugs.D4, slugs.eva_brook_1801, slugs.D5, slugs.D6], [null, null, 'eva-brook-1850', 'eva-brookner', 'old-eva', 'maria-moss', null]);
+  assert.ok(!old.some((r) => r.legacy_id === 'eva-brook-jr'));
+  assert.ok(!lib.db.listStaticSlugs(file).relatives.some((s) => /eva-brook-son|syn-evy/.test(s)));
+});
+
+test('an old address that only a map, tree, list or link still holds is checked too', (t) => {
+  const node = (id, name, page) => `{"id":"${id}","name":"${name}","href":"/person/${page}/","slug":"${page}"}`;
+  const file = makeDb(t, `INSERT INTO persons(id, slug, full_name) VALUES ('eva_brook', 'eva-brook', 'Eva Brook'), ('C1', 'ned-moss', 'Ned Moss'), ('C3', 'eva-brook-1850', 'Eva Brook');
+    INSERT INTO person_computed(person_id, in_main_component, is_living, profile_url) VALUES ('eva_brook', 1, 1, NULL), ('C1', 1, 0, '/person/eva-brook-kid/'), ('C3', 1, 0, NULL);
+    INSERT INTO stories(path, title, body) VALUES ('s', 'S', '[Ned](/person/eva-brook-son/), [Ned](/lineage/l/main/eva-brook-son/), [Eva](/person/eva-brook-1850/), [Hill](/place/eva-brook-hill/)');
+    UPDATE branches SET extra_json = '{"person_map":{"eva-brook-son":"C1","eva-brook-old":"C3"},"member_slugs":["eva-brook-son","eva-brook-1850","ned-moss"],"tree":[${node('x1', 'Ned Moss', 'eva-brook-son')},${node('C3', 'Eva Brook', 'eva-brook-1850')}]}';
+    ${LIVING_OFF}`);
+  const data = dump(file);
+  const extra = JSON.parse(data.branches[0].extra_json);
+  assert.deepEqual(extra.member_slugs, ['eva-brook-1850', 'ned-moss']);
+  assert.deepEqual(extra.tree.map((p) => [p.name, p.href, p.slug]), [['Ned Moss', null, undefined], ['Eva Brook', '/person/eva-brook-1850/', 'eva-brook-1850']]);
+  assert.equal(data.person_computed.find((c) => c.person_id === 'C1').profile_url, null);
+  assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), 'Ned, Ned, [Eva](/person/eva-brook-1850/), [Hill](/place/eva-brook-hill/)');
+});
+
+test('an address written with percent signs is read like any other', (t) => {
+  const file = makeDb(t, `INSERT INTO persons(id, slug, full_name) VALUES ('I50', 'eva-brook-1990', 'Éva Brook'), ('I51', 'ned-moss', 'Ned Moss');
+    INSERT INTO person_computed(person_id, in_main_component, is_living, profile_url) VALUES ('I50', 1, 1, NULL), ('I51', 1, 0, '/person/%C3%89va-brook-kid/');
+    INSERT INTO stories(path, title, body) VALUES ('s', 'S', '[Ned](/person/%65va-brook-son/)');
+    UPDATE branches SET extra_json = '{"person_map":{"%C3%89va-brook-son":"I51","100%-ned":"I51"},"member_slugs":["%65va-brook-son","ned-moss"],"tree":[{"id":"x1","name":"Ned Moss","href":"/person/%C3%89va-brook-son/","slug":"%65va-brook-son"},{"id":"x2","name":"Someone","href":"/person/%65va-brook-1990/"}]}';
+    ${LIVING_OFF}`);
+  const data = dump(file);
+  const extra = JSON.parse(data.branches[0].extra_json);
+  assert.deepEqual([extra.person_map, extra.member_slugs], [{ '100%-ned': 'I51' }, ['ned-moss']]);
+  assert.deepEqual(extra.tree.map((p) => [p.name, p.href, p.slug]), [['Ned Moss', null, undefined], ['Living person', null, undefined]]);
+  assert.equal(data.person_computed.find((c) => c.person_id === 'I51').profile_url, null);
+  assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), 'Ned');
+});
+
+test('broken or repeated percent signs hide no name, not in an id either', (t) => {
+  const odd = ['%65va-brook-son%', '%65va-brook-son%zz', '%FF%65va-brook-son', '%2565va-brook-son', 'eva%2Dbrook%2dson', '%C3-eva-brook-son'];
+  const file = makeDb(t, `INSERT INTO persons(id, slug, full_name) VALUES ('I50', 'eva-brook-1990', 'Eva Brook'), ('%65va-brook-son', NULL, 'Ned Moss'), ('I52', 'tim%-moss', 'Tim Moss');
+    INSERT INTO person_computed(person_id, in_main_component, is_living) VALUES ('I50', 1, 1), ('%65va-brook-son', 1, 0), ('I52', 1, 0);
+    INSERT INTO stories(path, title, body) VALUES ('s', 'S', '${odd.map((page) => `[Ned](/person/${page}/)`).join('')}[Tim](/person/tim%-moss/)');
+    UPDATE branches SET extra_json = '${JSON.stringify({ person_map: Object.fromEntries(odd.map((page) => [page, 'I52'])), member_slugs: [...odd, 'tim%-moss'], tree: odd.map((page) => ({ name: 'Ned Moss', href: `/person/${page}/` })) })}';
+    ${LIVING_OFF}`);
+  const data = dump(file);
+  const extra = JSON.parse(data.branches[0].extra_json);
+  assert.deepEqual([extra.person_map, extra.member_slugs, extra.tree.map((p) => p.href)], [{}, ['tim%-moss'], odd.map(() => null)]);
+  assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), `${'Ned'.repeat(odd.length)}[Tim](/person/tim%-moss/)`);
+  assert.match(data.persons.find((p) => p.full_name === 'Ned Moss').id, /^person-[0-9a-f]{24}$/);
+  assert.doesNotMatch(plain([lib.familyTreeGraph.buildFullFamilyGraph(file), lib.db.listStaticSlugs(file)]), /65va|eva-brook/);
+});
+
+test('the full name of a living person in an address counts, also when id and page name are different', (t) => {
+  const people = [['I50', 'eva-brook-1990', 'Eva Brook', 1], ['I51', 'eva-brook-son', 'Ned Moss', 0], ['I52', 'brook-eva-aunt', 'Tilda Moss', 0], ['I53', 'eva-brook-1850', 'Eva Brook', 0], ['I54', 'eva-moss', 'Eva Moss', 0], ['I55', 'eva-brook-1990b', 'Eva Brook', 0], ['I56', 'eva-brook-19901', 'Eva Brook', 0]];
+  const file = makeDb(t, people.map(([id, slug, name, living]) => `INSERT INTO persons(id, slug, given_name, surname, full_name) VALUES ('${id}', '${slug}', '${name.split(' ')[0]}', '${name.split(' ')[1]}', '${name}'); INSERT INTO person_computed(person_id, in_main_component, is_living) VALUES ('${id}', 1, ${living});`).join('') + LIVING_OFF);
+  const slugs = Object.fromEntries(dump(file).persons.map((p) => [p.id, p.slug]));
+  assert.deepEqual([slugs.I51, slugs.I52, slugs.I53, slugs.I54, slugs.I55, slugs.I56], [null, null, 'eva-brook-1850', 'eva-moss', null, 'eva-brook-19901']);
+});
+
+test('places that are their own parish seat or refer to each other can go too', (t) => {
+  const file = makeDb(t, `INSERT INTO places(id, name, parent_place_id) VALUES ('own', 'Own', NULL), ('above', 'Above', NULL), ('below', 'Below', 'above'), ('unused', 'Unused', NULL), ('kept', 'Kept', NULL), ('keeper', 'Keeper', 'kept');
+    INSERT INTO place_jurisdictions(place_id, kind, name, seat_place_id) VALUES ('own', 'parish', 'P', 'own'), ('above', 'parish', 'P', 'below'), ('unused', 'parish', 'P', 'unused'), ('keeper', 'parish', 'P', 'keeper');
+    INSERT INTO events(id, kind, status, place_id) VALUES ('b1', 'birth', 'accepted', 'own'), ('b2', 'residence', 'accepted', 'below'), ('b3', 'residence', 'accepted', 'kept'), ('b4', 'residence', 'accepted', 'keeper');
+    INSERT INTO event_participants(event_id, person_id, role, recorded_json) VALUES ('b1', 'zork', 'principal', '{}'), ('b2', 'zork', 'resident', '{}'), ('b3', 'zork', 'resident', '{}'), ('b4', 'I3', 'resident', '{}'); ${LIVING_OFF}`);
+  assert.deepEqual(withDb((db) => db.prepare('SELECT id FROM places ORDER BY id').all().map((r) => r.id), file), ['keeper', 'kept', 'p9', 'unused']);
+});
+
+test('the seat of a hidden organisation and a town above hidden places go too', (t) => {
+  const more = `INSERT INTO places(id, name, parent_place_id) VALUES ('county', 'County', NULL), ('town', 'Town', 'county'), ('quarter', 'Quarter', 'town'), ('seat', 'Seat', NULL), ('shire', 'Shire', NULL), ('vale', 'Vale', 'shire'), ('hill', 'Hill', 'shire');
+    INSERT INTO events(id, kind, status, place_id) VALUES ('b1', 'birth', 'accepted', 'town'), ('b2', 'residence', 'accepted', 'quarter'), ('b3', 'residence', 'accepted', 'vale');
+    INSERT INTO event_participants(event_id, person_id, role, recorded_json) VALUES ('b1', 'zork', 'principal', '{}'), ('b2', 'zork', 'resident', '{}'), ('b3', 'zork', 'resident', '{}');
+    INSERT INTO addresses(id, place_id, label) VALUES ('office', 'seat', '1'), ('club', 'seat2', '2');
+    UPDATE organizations SET seat_address_id = 'office', seat_place_id = 'seat' WHERE id = 'o_zork_only'; UPDATE organizations SET seat_address_id = 'club' WHERE id = 'o_alone';`;
+  const left = (file) => withDb((db) => ['places', 'addresses'].map((table) => db.prepare(`SELECT id FROM ${table} ORDER BY id`).all().map((r) => r.id)), file);
+  assert.deepEqual(left(makeDb(t, more + LIVING_OFF)), [['hill', 'p9', 'shire'], ['club']]);
+  assert.equal(left(makeDb(t, more))[0].length, 8);
+});
+
+test('a log entry that names a living person in any field leaves the log, one about others stays', (t) => {
+  const coverage = [{ collection: 'Estate of Zork Quill', pages: '1-4' }, { repository: 'Papers of Zork Quill', pages: '1' }, { ref: 'Zork Quill 12', pages: '1' }, { collection: 'Estates', pages: '4, Zork Quill' },
+    { query: 'Zork Quill 1947' }, { control: { query: 'Zork Quill', found: true } }, { gaps: 'the page of Zork Quill' }, { collection: 'Estates\nZork Quill', pages: '2' }];
+  const rows = [...coverage.map((item) => ({ coverage_json: JSON.stringify([{ collection: 'First', pages: '9' }, item]) })), { text: 'About Zork Quill' }, { result: 'Found Zork Quill' }, { scans: 'Zork Quill, 3' }];
+  const quote = (s) => `'${s.replaceAll("'", "''")}'`;
+  const more = rows.map((row, i) => `INSERT INTO search_log(id, ${Object.keys(row).join()}) VALUES ('n${i}', ${Object.values(row).map(quote).join()});`).join('')
+    + `INSERT INTO search_log(id, text, result, scans, coverage_json) VALUES ('ok', 'Read the estates', 'Nothing', '3', '[{"collection":"Estates of Zorkville","pages":"1-4","query":"Carl Quill"}]');`;
+  const source = `INSERT INTO volumes(id, title) VALUES ('v1', 'Papers of Zork Quill'), ('zork-quill', 'Papers'), ('v2', 'Papers of Zorkville');
+    INSERT INTO search_log(id, volume_id) VALUES ('n90', 'v1'), ('n91', 'zork-quill'), ('n92', 'letters of zork-quill'), ('ok2', 'v2'), ('zork-quill', NULL);`;
+  const shown = (file) => withDb((db) => db.prepare("SELECT id FROM search_log WHERE id GLOB 'ok*' OR id GLOB 'n[0-9]*' OR id = 'zork-quill' ORDER BY id").all().map((r) => r.id), file);
+  assert.deepEqual(shown(makeDb(t, more + source + LIVING_OFF)), ['ok', 'ok2']);
+  assert.equal(shown(makeDb(t, more + source)).length, rows.length + 6);
+});
+
+test('the living start person gives a neutral tree, no page and no first name on the buttons', (t) => {
+  const file = makeDb(t, setPolicy({ show_on_web: false }));
+  for (const [name, functions] of Object.entries(CALLS)) {
+    for (const [fn, call] of Object.entries(functions)) if (call) assert.doesNotMatch(plain(call(file)), /\bAnna\b|"I1"|1980|zork-|Zork Quill/, `${name}.${fn}`);
+  }
+  assert.match(lib.fanChart.renderFanChartSvg('web', file).svg, /Living person/);
+  assert.equal(getPersonProfile('anna', file), null);
+});
+
+test('pages stay fast in a large tree with many living people', (t) => {
+  const file = makeDb(t, LIVING_OFF);
+  const db = new DatabaseSync(file);
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 12000)
+    INSERT INTO persons(id, slug, full_name, sex, source_file) SELECT 'P' || i, 'p-' || i, 'Person ' || i, 'F', 'x' FROM n;
+    INSERT INTO person_computed(person_id, in_main_component, is_direct_ancestor, is_living) SELECT id, 1, 0, CAST(substr(id, 2) AS INTEGER) % 8 = 0 FROM persons WHERE id LIKE 'P%';
+    INSERT INTO relationships(id, kind, from_person_id, to_person_id, status) SELECT 'x' || id, 'parent_child', id, 'P' || (substr(id, 2) + 1), 'accepted' FROM persons WHERE id LIKE 'P%';
+    INSERT INTO events(id, kind, status) SELECT 'ev' || id, 'birth', 'accepted' FROM persons WHERE id LIKE 'P%';
+    INSERT INTO event_participants(event_id, person_id, role) SELECT 'ev' || id, id, 'principal' FROM persons WHERE id LIKE 'P%';
+    INSERT INTO search_log(id, text) SELECT 'log' || id, 'Read the register of a town, page ' || id || ', and found nobody of the name' FROM persons WHERE id LIKE 'P%';`);
+  db.close();
+  const first = performance.now();
+  getPersonProfile('p-501', file);
+  const made = performance.now() - first;
+  t.diagnostic(`${made.toFixed(0)} ms for the copy`);
+  assert.ok(made < 15000, `${made.toFixed(0)} ms for the copy`);
+  const start = performance.now();
+  for (let i = 0; i < 20; i++) assert.equal(getPersonProfile(`p-${601 + i * 2}`, file).person.id, `P${601 + i * 2}`);
+  const each = (performance.now() - start) / 20;
+  assert.ok(each < 60, `${each.toFixed(0)} ms for one person`);
 });

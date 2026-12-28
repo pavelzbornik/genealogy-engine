@@ -122,7 +122,7 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
   const members = db.prepare(`SELECT m.person_id AS id, m.part, m.year, m.estimated, p.full_name AS name, pc.birth_precision, pc.birth_year_end
     FROM derived_branch_members m LEFT JOIN persons p ON p.id = m.person_id LEFT JOIN person_computed pc ON pc.person_id = m.person_id WHERE m.line_slug = ?`).all(lineSlug) as Array<Record<string, any>>;
   const onLine = members.filter((m) => m.part === 'line');
-  const known = onLine.filter((m) => m.year != null && !m.estimated).map((m) => Number(m.year));
+  const known = onLine.filter((m) => m.year && !m.estimated).map((m) => Number(m.year));
   const line = { people: onLine.length, from: known.length ? Math.min(...known) : null };
   if (!row) return { shown: false as const, branches, line, entries: entries.map(strip), text: { entries: L.page(name, 0).entries } };
 
@@ -130,10 +130,10 @@ export function branchTree(db: DatabaseSync, lineSlug: string, { name, locale, b
     wide: Drawing | null; narrow: Drawing | null; trees: Drawing[]; clusters: Drawing[];
     groups: Array<{ key: string; color: string; people: number; branches: string[] }>; families: Array<{ key: string; color: string; people: number }>;
   };
-  const people: Record<string, { name: string; tip: string }> = {};
+  const people: Record<string, { name: string; tip: string }> = {}; // a living person the site hides has the year 0
   for (const m of members) {
     const who = String(m.name || '');
-    people[m.id] = { name: who, tip: who && m.year != null ? `${who}, ${m.estimated ? `${L.about} ${m.year}` : yearText([Number(m.year), m.birth_precision, m.birth_year_end], locale)}` : who };
+    people[m.id] = { name: who, tip: who && m.year ? `${who}, ${m.estimated ? `${L.about} ${m.year}` : yearText([Number(m.year), m.birth_precision, m.birth_year_end], locale)}` : who };
   }
   const bySlug = new Map(branches.filter((b) => b.kind !== 'part').map((b) => [b.slug, b]));
   // The last of the direct line stands furthest from the root.

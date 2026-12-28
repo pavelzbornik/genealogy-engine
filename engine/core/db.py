@@ -22,7 +22,7 @@ from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 
-SCHEMA_VERSION = "1.3.37"
+SCHEMA_VERSION = "1.3.38"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -848,12 +848,12 @@ def _sync_logs(con, root):
 
 
 def _hide_restricted_logs(con):
-    """Take log lines about a restricted person out of the visitors' index, and put back those of a lifted mark.
+    """Take log lines about a hidden person out of the visitors' index, and put back those of someone shown again.
 
     Runs after `_refresh_log_persons`, which finds the people a line names. `_meta` remembers what is out.
     """
-    from .restricted import restricted_ids
-    restricted = restricted_ids(con)
+    from .restricted import hidden_ids
+    restricted = hidden_ids(con)
     hidden = set(restricted.search_log) if restricted else set()
     row = con.execute("SELECT value FROM _meta WHERE key = 'restricted_log'").fetchone()
     before = set(json.loads(row[0])) if row else set()
@@ -1815,9 +1815,11 @@ def _build_visitor_search(con, kinds):
     # FTS5 rank uses corpus-wide statistics. Keep working text out of the corpus entirely.
     # _sync_logs copies the log entries it writes.
     from .organizations import sensitive_organization_policy
-    from .restricted import restricted_ids
+    from .restricted import hidden_ids
 
-    restricted = restricted_ids(con)
+    restricted = hidden_ids(con)
+    # Relatives and records decide who counts as living, and the project whether the site shows them.
+    who_shows = {"persons", "events", "relationships", "records", "volumes", "project"}
 
     def leave_out(entity_type, ids):
         con.executemany("DELETE FROM visitor_new WHERE entity_type = ? AND entity_id = ?", [(entity_type, i) for i in ids])
@@ -1825,11 +1827,11 @@ def _build_visitor_search(con, kinds):
     proj_row = con.execute("SELECT value FROM _meta WHERE key = 'project_json'").fetchone()
     proj = json.loads(proj_row[0]) if proj_row and proj_row[0] else {}
     lp = proj.get("living_policy") if isinstance(proj, dict) and isinstance(proj.get("living_policy"), dict) else {}
-    show_on_web = bool(lp.get("show_on_web", False))
+    show_on_web = lp.get("show_on_web") is True
     sens_policy = sensitive_organization_policy(lp)
     hidden_cats = sorted(k for k, v in sens_policy.items() if v != "show")
 
-    if kinds & {"persons", "events"}:  # an event decides which notes give a restricted year
+    if kinds & who_shows:  # an event decides which notes give a restricted year
         con.execute("DELETE FROM visitor_new WHERE entity_type = 'person'")
         con.execute(
             "INSERT INTO visitor_new SELECT entity_type, entity_id, title, body, original, title_terms "
@@ -2079,7 +2081,7 @@ def _build_visitor_search(con, kinds):
                         _fold_search(ntitle or npath),
                     ),
                 )
-    if kinds & {"research", "persons"}:
+    if kinds & ({"research"} | who_shows):
         con.execute("DELETE FROM visitor_new WHERE entity_type = 'research'")
         # Read the final rows after legacy duplicate IDs have been resolved.
         for key, title, raw in con.execute(

@@ -142,7 +142,7 @@ If anyone has a restriction, even a full GEDCOM export leaves out data. Back up 
 
 ## Living-person policy (`living_policy`)
 
-`project.json` controls how living people appear across the website, search, news, GEDCOM exports, and books under `living_policy`:
+`living_policy` in `project.json` sets who counts as living and what the website, its search, GEDCOM exports and books show of them:
 
 ```json
 "living_policy": {
@@ -159,10 +159,29 @@ If anyone has a restriction, even a full GEDCOM export leaves out data. Back up 
 ```
 
 - `presumed_dead_after_years` decides who counts as living when nobody has recorded a death or set `person living` by hand. A person with a birth year is living until that many years have passed. A rough birth date counts by its latest possible year: "between 1920 and 1930" by 1930, "before 1930" by 1930 and "about 1920" by 1930, ten years on. "After 1920" has no latest year. For a person without a birth year, or with only an "after", the engine works out the latest possible birth year from their records, parents and children, and counts them as living if it falls inside the period. When that gives no limit, they count as living if a record from the period names them, or if a parent or partner could have been born inside it. A person with none of this evidence counts as not living, so mark them with `engine person living <id> true` if you know better.
+- `show_on_web` decides whether the website shows living people, live and in a static build. Only `true` shows them. With `false`, any other value or no setting they are hidden, as [described below](#hiding-living-people-on-the-website). A new workspace starts with `false`. It also decides whether the [personal edition](book-export.md#website-downloads) of the books exists. Both editions leave living people out of their registers either way.
+- `gedcom_redact_living` masks living people in the GEDCOM file, also in the one visitors download. With `show_on_web` off the download masks them whatever this says.
 - `sensitive_organizations` sets per-category visibility (`"show"` or `"hide"`) for roles of living people in organisations whose category is `health`, `religion`, `union`, or `party`. When missing or unset, every category defaults to `"hide"`.
 - Under `"hide"`, the role and any organisation or record tied only to living participants are omitted from person pages, source pages, organisation pages, place and house pages, lists, search, news, and GEDCOM (including `--no-redact` exports). Deceased people are unaffected.
 - Under `"show"`, the organisation, event role, source title, and direct register link (when one exists) display normally. All four categories (`health`, `religion`, `union`, `party`) follow the same rule and default to `"hide"` unless changed explicitly.
 - Existing workspace-specific approval keys (such as `citlive_schvaleno`) are left untouched.
+
+### Hiding living people on the website
+
+With `show_on_web` off, everyone who counts as living keeps their place in the ancestor list, trees, fans and family pages as "Living person" (`Žijící osoba`, `Personne vivante`). The placeholder has no name, dates, photo or link, and the person's own address gives no page. Relatives' pages, lists, maps, the calendar, posters, the GEDCOM download and the search leave them out or show the placeholder. The rest of the site changes with them:
+
+- A record that names a living person disappears with its scan, also for the deceased people in it. In a tree with many recent records that can be a large part. The same goes for documents, research questions and log lines about them.
+- Their own events disappear. An event they share with someone deceased stays on that person's page with its date and place, without the living person and without its free text.
+- An organisation, house or place known only through living people has no page. Neither does a town or region when that is true of every place in it.
+- If the start person is living, the fan and the family tree open on "Living person". The home page has no profile of its own and stays, with the site's name and texts.
+- A finished fan poster in the workspace (`plakat-vejir.png`) is not used, because nobody can check who is on it. The site draws its own.
+- Books and posters stay online after the next print. The general edition does not name living people in its registers. It can still print the date and the scan of a record about one, so read it before you offer it for download.
+
+The site can't judge what you write. Stories, news, notes, transcriptions, captions, titles of volumes, place and house histories, and the site's name, introduction and contact in `project.json` appear as they are, so take names of living people out by hand. A link to a living person's page becomes plain text. To find the texts that name one person, run `person privacy <id> restricted --dry-run`, which changes nothing, and read `mentions`. A picture that belongs to no record or document is not checked either.
+
+A visitor can still see that there is a living person at that place in the tree, and what relatives' own pages say about themselves. The [page addresses](#page-addresses-of-hidden-people) of families with a living parent change, and a server that cannot write needs one build with write access first. While someone is hidden, the first page after each change of the data can take a few seconds.
+
+To see what visitors see, set `show_on_web`, run `sync` and open the site. A static site changes with the next deploy, and an earlier deploy keeps the pages it had. To hide a single person on a site that shows living people, use the mark below.
 
 ### Hiding one person
 
@@ -188,7 +207,9 @@ In a batch the step is `{"op": "person privacy", "person_id": "...", "privacy": 
 
 `restricted_events` on a person, for example `["birth"]` from a GEDCOM import, hides only that kind of event with its date, place and record.
 
-If an ID contains a restricted year, the site gives the page a new address. A family page with a hidden parent also gets a new address, separate from the placeholder in the tree. If every parent is hidden, the page stays only when a child is visible. A branch page named after a hidden founder gets a new address as well. Old addresses that name a hidden person stop working.
+### Page addresses of hidden people
+
+If an ID contains a restricted year, the site gives the page a new address. So it does when a relative's ID or page name contains the ID or page name of a hidden living person, such as `eva_brook-son` or `eva-brook-son`. A deceased namesake keeps an address made of their own name. A family page with a hidden parent also gets a new address, separate from the placeholder in the tree. If every parent is hidden, the page stays only when a child is visible. A branch page named after a hidden founder gets a new address as well. Old addresses that name a hidden person stop working.
 
 The first build or server that needs one of these addresses creates `.person-url-key` in the workspace's private work folder. When you set `GENEALOGY_ENGINE_DB`, the key sits beside that database. Invite-only deployments always reuse the workspace key even though each build starts with a fresh database. For a read-only server, build once with write access first. Without the key the site refuses to generate the person and family addresses. A build stops as well when it needs the address of such a branch page. A read-only live server logs a warning instead and uses a temporary branch address, which differs between workers and after every restart. A hidden parent's relatives can still open their own profiles unless they also need a replacement ID.
 

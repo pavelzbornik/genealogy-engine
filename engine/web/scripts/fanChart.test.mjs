@@ -27,7 +27,7 @@ function makeDb(locale = 'cs', { consent = true } = {}) {
     CREATE TABLE relationships (id TEXT PRIMARY KEY, kind TEXT, from_person_id TEXT, to_person_id TEXT, role TEXT, status TEXT);
   `);
   db.prepare('INSERT INTO _meta VALUES (?, ?)').run('project_json', JSON.stringify({
-    id: 'test', name: 'Test', locale, url_policy: { ancestor_prefix: '/osoba/' },
+    id: 'test', name: 'Test', locale, living_policy: { show_on_web: true }, url_policy: { ancestor_prefix: '/osoba/' },
   }));
   const insP = db.prepare('INSERT INTO persons VALUES (?,?,?,?,?,?)');
   const insPC = db.prepare('INSERT INTO person_computed VALUES (?,?,?,?,?,?,?,?,?,NULL,?,NULL)');

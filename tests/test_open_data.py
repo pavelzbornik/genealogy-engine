@@ -1161,6 +1161,9 @@ def test_sole_trader_structured_extra_and_end_only_date_dict(tmp_path: Path):
     #   only allowlisted trade + SIREN stay in records.extra_json so the Entreprise row renders with no address
     # - sole trader on an unpublished volume & private non-sole-trader record: extra_json stays empty '{}', soleTrader null
     ws = _make_workspace(tmp_path, country="FR", locale="fr")
+    project = json.loads((ws / "project.json").read_text(encoding="utf-8"))
+    project["living_policy"] = {**project.get("living_policy", {}), "show_on_web": True}  # he counts as living
+    write_json_atomic(ws / "project.json", project)
     write_json_atomic(ws / "data" / "volumes.json", {
         "insee_sirene": {
             "id": "insee_sirene", "archive": "INSEE", "portal": "annuaire-entreprises.data.gouv.fr",
