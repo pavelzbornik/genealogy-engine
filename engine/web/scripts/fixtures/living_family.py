@@ -110,7 +110,15 @@ def populate(store, locale, show):
         "org_teodora": {"id": "org_teodora", "name": "Teodora Clocks", "kind": "company", "seat_place_id": "pl_zanfordham"}})
     write_json_atomic(store.documents_path(), {
         "doc_barnaby": {"caption": "Barnaby at the bench", "person_ids": ["I2"]},
-        "doc_cuthbert": {"caption": "Cuthbert at the mill", "person_ids": ["I4"]}})
+        # The face that nobody marked as deceased is a name to keep back on every site.
+        "doc_cuthbert": {"caption": "Cuthbert at the mill", "person_ids": ["I4"], "marks": [
+            {"id": "m1", "box": [0.1, 0.1, 0.2, 0.3], "person_id": "I4"},
+            {"id": "m2", "box": [0.4, 0.1, 0.5, 0.3], "name": "Percival Yelverby", "note": "Percival Yelverby of the bank"},
+            {"id": "m3", "box": [0.7, 0.1, 0.8, 0.3], "unknown": True, "note": "By the wheel"}]},
+        "doc_group": {"caption": "The mill in summer", "person_ids": ["I4", "I5"], "marks": [
+            {"id": "m1", "box": [0.1, 0.1, 0.2, 0.3], "person_id": "I4"},
+            {"id": "m2", "box": [0.4, 0.1, 0.5, 0.3], "person_id": "I5"},
+            {"id": "m3", "box": [0.7, 0.1, 0.8, 0.3], "person_id": "I1", "note": "Teodora on her birthday", "uncertain": True}]}})
     root = Path(store.root)
     (root / "data" / "stories").mkdir(parents=True, exist_ok=True)
     (root / "data" / "stories" / "vale.md").write_text(
@@ -129,7 +137,7 @@ def populate(store, locale, show):
         append_jsonl(store.log_month_path("2026-01"), {"id": f"log_named_{i}", "date": "2026-01-01", "text": "Read the estates", **more})
     for folder in ("crops", "sources"):
         (root / folder).mkdir(exist_ok=True)
-        for name in [*RECORDS, "doc_barnaby", "doc_cuthbert"]:
+        for name in [*RECORDS, "doc_barnaby", "doc_cuthbert", "doc_group"]:
             (root / folder / f"{name}.jpg").write_bytes(b"\xff\xd8 picture of " + name.encode())
 
 

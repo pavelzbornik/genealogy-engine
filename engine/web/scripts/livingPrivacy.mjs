@@ -17,8 +17,8 @@ const NAMES = /teodora|barnaby|odalys|florizel|wexcombe|isolde|zanfordham|yelver
 const YEARS = /\b(1988|1959|1985|2015|2016|2019)\b/;
 const LIVING_PAGES = ['/person/teodora-vale-1988/', '/person/I1/', '/person/OLDTEODORA/', '/person/barnaby-vale-1959/', '/relative/odalys_vale/',
   '/relative/florizel-wexcombe/', '/relative/isolde-wexcombe/', '/osoba/teodora-vale-1988/', '/personne/barnaby-vale-1959/',
-  '/person/teodora-vale-1988/sheet/', '/relative/florizel-wexcombe/sheet/', '/record/rec_teodora/', '/record/rec_wedding/', '/house/zanfordham-41/', '/place/zanfordham/', '/organization/teodora/', '/organization/org_teodora/'];
-const LIVING_MEDIA = ['rec_teodora', 'rec_barnaby', 'rec_wedding', 'rec_census', 'doc_barnaby'].flatMap((id) => [`/img/${id}.jpg`, `/sources/${id}.jpg`]);
+  '/person/teodora-vale-1988/sheet/', '/relative/florizel-wexcombe/sheet/', '/record/rec_teodora/', '/record/rec_wedding/', '/house/zanfordham-41/', '/place/zanfordham/', '/organization/teodora/', '/organization/org_teodora/', '/photo/doc_group/', '/foto/doc_group/'];
+const LIVING_MEDIA = ['rec_teodora', 'rec_barnaby', 'rec_wedding', 'rec_census', 'doc_barnaby', 'doc_group'].flatMap((id) => [`/img/${id}.jpg`, `/sources/${id}.jpg`]);
 const LISTS = ['/', '/ancestors/', '/overview/', '/family-tree/', '/family-tree.json', '/fan/', '/fan-poster.svg', '/tree.ged', '/log/', '/log-index.json',
   '/news/', '/stories/', '/highlights/', '/map/', '/calendar/', '/places/', '/houses/', '/records/', '/research/', '/lineages/', '/organizations/', '/book/', '/search/',
   ...['Teodora', 'Barnaby', 'Vale', 'Zanfordham', 'Clocks', '1988'].map((word) => `/search/?q=${word}`)];
@@ -81,6 +81,8 @@ test('living people on the live site and in static builds', async (t) => {
     assert.deepEqual(leaks.map(([name, text]) => `${name}: ${leak(name + ' ' + text)}`), []);
     for (const page of [...LIVING_PAGES, ...LIVING_MEDIA]) assert.ok(!(page.slice(1) in files) && !(`${page.slice(1)}index.html` in files), page);
     assert.ok('img/rec_cuthbert.jpg' in files && 'img/doc_cuthbert.jpg' in files);
+    assert.match(files['photo/doc_cuthbert/index.html'], /Cuthbert Vale[\s\S]*Name not shown[\s\S]*Not known yet[\s\S]*By the wheel/);
+    assert.match(files['person/cuthbert-vale/index.html'], /href="\/photo\/doc_cuthbert\/#m1"/);
   });
 
   await t.test('static, setting on: they are all there', () => {
@@ -99,6 +101,9 @@ test('living people on the live site and in static builds', async (t) => {
     for (const [name, text] of Object.entries(files)) {
       if (name.endsWith('/sheet/index.html')) assert.equal(leak(text.replaceAll(`href="/${name.slice(0, -'sheet/index.html'.length)}"`, '')), undefined, name);
     }
+    // A face of someone living is a number and a label, in the page's source too.
+    assert.match(files['photo/doc_group/index.html'], /Cuthbert Vale[\s\S]*Philippa Marrowby[\s\S]*Living person/);
+    for (const name of ['photo/doc_group/index.html', 'photo/doc_cuthbert/index.html']) assert.equal(leak(files[name]), undefined, name);
     assert.ok(!Object.values(files).some((text) => text.includes('"name":"Living person"')));
   });
 
@@ -118,6 +123,7 @@ test('living people on the live site and in static builds', async (t) => {
       off.set(locale, false);
       const pages = await crawl(base);
       assert.ok(pages['/person/cuthbert-vale/'].startsWith('200'));
+      assert.ok(pages[`/${locale === 'cs' ? 'foto' : 'photo'}/doc_cuthbert/`].startsWith('200'), 'the profile links to the photo page');
       assert.deepEqual(JSON.parse(pages['/log-index.json'].slice(4)).entries.map((e) => [e.id, e.pages]), [['log_2', 'Brookford estates: 1-4']]);
       const broken = Object.entries(pages).filter(([route, text]) => /^[45]/.test(text) && !/^\/organi[sz]a/.test(route));
       assert.deepEqual(broken.map(([route, text]) => `${route} ${text.slice(0, 60)}`), []);

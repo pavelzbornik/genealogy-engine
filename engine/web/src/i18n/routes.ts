@@ -26,6 +26,7 @@ export interface SiteRoutes {
   fanPosterSvg: string;
   fanPosterPng: string;
   gedcom: string;
+  photoPrefix: string;
 }
 
 export const EN_ROUTES: SiteRoutes = {
@@ -54,6 +55,7 @@ export const EN_ROUTES: SiteRoutes = {
   fanPosterSvg: '/fan-poster.svg',
   fanPosterPng: '/fan-poster.png',
   gedcom: '/tree.ged',
+  photoPrefix: '/photo/',
 };
 
 export const CS_ROUTES: SiteRoutes = {
@@ -82,6 +84,7 @@ export const CS_ROUTES: SiteRoutes = {
   fanPosterSvg: '/plakat-vejir.svg',
   fanPosterPng: '/plakat-vejir.png',
   gedcom: '/rodokmen.ged',
+  photoPrefix: '/foto/',
 };
 
 export const FR_ROUTES: SiteRoutes = {
@@ -110,6 +113,7 @@ export const FR_ROUTES: SiteRoutes = {
   fanPosterSvg: '/poster-eventail.svg',
   fanPosterPng: '/poster-eventail.png',
   gedcom: '/arbre.ged',
+  photoPrefix: '/photo/',
 };
 
 const ROUTES_BY_LOCALE: Record<Locale, SiteRoutes> = {
@@ -185,6 +189,7 @@ export const PREFIX_ROUTE_REWRITES: Array<[string, string]> = [
   ['/obec/', '/place/'],
   ['/organizace/', '/organization/'],
   ['/zdroj/', '/record/'],
+  ['/foto/', '/photo/'],
   ['/rod/', '/lineage/'],
   ['/rodina/', '/family/'],
   ['/pribehy/', '/stories/'],

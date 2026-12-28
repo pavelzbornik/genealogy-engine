@@ -189,6 +189,17 @@ def test_a_restricted_person_on_a_mark_hides_the_record(ws):
     assert "rec_1" in restricted_ids(_db(root)).records
 
 
+def test_a_person_in_marks_of_a_wrong_shape_is_linked_all_the_same(ws):
+    root, path = ws
+    _second_person(root)
+    records = read_json(path)
+    records["rec_1"]["marks"] = {"id": "m1", "box": BOX, "text": "Le", "person_id": "P2"}
+    write_json_atomic(str(path), records)
+    sync_db(root)
+    with sqlite3.connect(default_db_path(root)) as con:
+        assert con.execute("SELECT count(*) FROM person_records WHERE person_id='P2' AND record_id='rec_1'").fetchone() == (1,)
+
+
 def test_merge_moves_marks_and_removal_is_blocked(ws):
     from engine.core.merge_undo import undo_merge
     root, path = ws

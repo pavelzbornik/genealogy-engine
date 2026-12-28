@@ -570,7 +570,7 @@ function fmtAge(ageText: string | null | undefined): string {
       <div class="docs">
         {data.documents.map((d: any) => (
           <figure>
-            <a href={d.full} target="_blank" rel="noopener">
+            <a href={d.page ?? d.full} {...(d.page ? {} : { target: '_blank', rel: 'noopener' })}>
               <img src={d.img} alt={d.caption} loading="lazy" />
             </a>
             <figcaption>{d.caption}</figcaption>

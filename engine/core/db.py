@@ -21,9 +21,9 @@ from .calendars import read_precision
 from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
-from .marks import readable_marks
+from .marks import people_named, photo_people, readable_marks
 
-SCHEMA_VERSION = "1.3.40"
+SCHEMA_VERSION = "1.3.41"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -450,7 +450,9 @@ CREATE INDEX IF NOT EXISTS idx_slog_attempt ON search_log(same_attempt);
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,
     caption TEXT NOT NULL DEFAULT '',
+    -- Those the photo lists and those marked on it.
     person_ids_json TEXT NOT NULL DEFAULT '[]',
+    marks_json TEXT NOT NULL DEFAULT '[]',
     source_file TEXT NOT NULL
 );
 
@@ -654,9 +656,9 @@ def _mark_links(con):
     """(person, record, confidence) for each person named on a mark, a damaged mark included."""
     for rec_id, raw in con.execute("SELECT record_id, marks_json FROM private_record_marks").fetchall():
         marks = json.loads(raw)
-        for mark in marks if isinstance(marks, list) else ():
-            if isinstance(mark, dict) and isinstance(mark.get("person_id"), str):
-                yield mark["person_id"], rec_id, "prob" if mark.get("uncertain") else "doc"
+        for mark in marks if isinstance(marks, list) else [marks]:
+            for pid in people_named(mark):
+                yield pid, rec_id, "prob" if isinstance(mark, dict) and mark.get("uncertain") else "doc"
 
 
 def _volume_is_published(portal: str, extra_json: Optional[str]) -> bool:
@@ -1335,10 +1337,11 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
         for did, doc in items:
             if doc.get("private"):
                 continue   # an imported photo the author has not reviewed for the website
-            pids = doc.get("person_ids") or []
+            pids = photo_people(doc)
             con.execute(
-                "INSERT OR REPLACE INTO documents(id, caption, person_ids_json, source_file) VALUES (?,?,?,?)",
-                (did, doc.get("caption") or "", json.dumps(pids, ensure_ascii=False), rel_path),
+                "INSERT OR REPLACE INTO documents(id, caption, person_ids_json, marks_json, source_file) VALUES (?,?,?,?,?)",
+                (did, doc.get("caption") or "", json.dumps(pids, ensure_ascii=False),
+                 json.dumps(doc.get("marks") or [], ensure_ascii=False), rel_path),
             )
             for pid in pids:
                 con.execute(

@@ -1,0 +1,193 @@
+---
+// A family photo with marked faces: point at a face or a name, see how they belong together, say who someone is.
+import Base from '../../layouts/Base.astro';
+import { getDictionary } from '../../i18n/index.ts';
+import { getPhotoPage, getProjectConfig, listStaticSlugs } from '../../lib/db.ts';
+import type { Face } from '../../lib/photoPage.ts';
+
+export function getStaticPaths() {
+  return listStaticSlugs().photos.map((id) => ({ params: { id } }));
+}
+
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const w = t.photo;
+const photo = getPhotoPage(String(Astro.params.id || ''));
+if (!photo) return new Response('Photo not found', { status: 404 });
+const email = cfg.site?.contact?.email;
+const title = photo.caption || w.kind;
+const fill = (tpl: string, vals: Record<string, unknown>) => tpl.replace(/\{(\w+)\}/g, (_, k) => String(vals[k] ?? ''));
+const label = (f: Face) => ({ person: f.name, named: f.name, living: t.bigFamily.livingPerson, unnamed: w.unnamed, unknown: w.unknown })[f.state] + (f.uncertain && f.name ? '?' : '');
+const ask = (f: Face) => email && (f.state === 'unknown' || (f.uncertain && f.name !== ''));
+const mail = (f: Face) => `mailto:${email}?subject=${encodeURIComponent(fill(w.mailSubject, { title, n: f.n }))}&body=${encodeURIComponent(fill(w.mailBody, { title, n: f.n, id: photo.id }))}`;
+const place = ([l, top, r, b]: number[]) => `left:${l * 100}%;top:${top * 100}%;width:${(r - l) * 100}%;height:${(b - top) * 100}%`;
+const byNumber = new Map(photo.faces.map((f) => [f.n, f]));
+const list = new Intl.ListFormat(t.locale, { type: 'conjunction' });
+// Text with the names as separate parts, so that they can stand out without any markup in the data.
+type Part = string | { name: string; n: number };
+const names = (all: number[]): Part[] => list.formatToParts(all.map(String)).map((p) => (p.type === 'element' ? { name: byNumber.get(Number(p.value))!.short, n: Number(p.value) } : p.value));
+const say = (tpl: string, vals: Record<string, Part[]>): Part[] => tpl.split(/\{(\w+)\}/).flatMap((part, i): Part[] => (i % 2 ? vals[part] ?? [] : [part]));
+const sentences = photo.family ? [
+  ...photo.family.parents.map((p) => say(p.parents.length > 1 ? w.parentsOf : w.parentOf, { parents: names(p.parents), children: names(p.children) })),
+  ...photo.family.couples.map((c) => say(w.couple, { both: names(c) })),
+] : [];
+const drawing = photo.family?.drawing;
+// Only certain, named people can be where a visitor came from.
+const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person').map((f) => [f.mark, { name: f.name, url: f.url }]));
+---
+<Base title={title} wide>
+  <div class="crumbs"><span id="from" hidden><a></a> · </span><span>{w.kind}</span></div>
+  <h1>{title}</h1>
+  <div class="photo" id="photo" data-starts={JSON.stringify(starts)} data-relations={JSON.stringify(photo.relations)} data-words={JSON.stringify(w.relation)}>
+    <div>
+      <div class="pic">
+        <img src={photo.img} alt={title} />
+        <div role="group" aria-label={w.facesLabel}>
+          {photo.faces.map((f, i) => (
+            <button type="button" class:list={['face', { open: f.uncertain || f.state === 'unknown' }]} style={place(f.box)} data-mark={f.mark} tabindex={i === 0 ? 0 : -1} aria-label={`${f.n}: ${label(f)}`} aria-pressed="false"><i aria-hidden="true">{f.n}</i></button>
+          ))}
+        </div>
+      </div>
+      {/* A phone shows the photo and the list far apart, so the chosen face is named here too. */}
+      <p class="chosen" id="chosen" aria-hidden="true" hidden><span class="no"></span><span><b></b><span class="more"></span></span></p>
+      <p class="small"><a href={photo.full} target="_blank" rel="noopener">{w.openPicture}</a></p>
+    </div>
+    <section aria-labelledby="who-h">
+      <h2 id="who-h">{w.who}</h2>
+      <p class="small muted" id="relations-to" hidden>{w.relationsTo} <b></b></p>
+      <ol role="list">
+        {photo.faces.map((f) => (
+          <li data-mark={f.mark}>
+            <span class="no"><span class="sr-only">{w.number} </span>{f.n}</span>
+            <div>
+              <b>{f.url ? <a href={f.url}>{label(f)}</a> : ask(f) ? label(f) : <button type="button" class="pick">{label(f)}</button>}</b>
+              <span class="more">{f.years}<span data-relation></span></span>
+              {f.note && <span class="more">{f.note}</span>}
+              {ask(f) && <a class="btn tell" href={mail(f)}>{w.tell}<span class="sr-only"> ({w.number} {f.n})</span></a>}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  </div>
+  {sentences.length > 0 && (
+    <section class="together">
+      <h2>{w.together}</h2>
+      {drawing && (
+        <div class="kin" aria-hidden="true">
+          <svg viewBox={`0 0 ${drawing.width} ${drawing.height}`} style={`max-width:${drawing.width}px`}>
+            {drawing.lines.map((d) => <path d={d} />)}
+            {drawing.boxes.map((b) => (
+              <g transform={`translate(${b.x} ${b.y})`} data-mark={byNumber.get(b.n)!.mark}>
+                <rect width="200" height="56" rx="8" />
+                <text x="100" y="25" class="name">{byNumber.get(b.n)!.short.length > 20 ? `${byNumber.get(b.n)!.short.slice(0, 19)}…` : byNumber.get(b.n)!.short}</text>
+                <text x="100" y="44">{fill(w.numberInPhoto, { n: b.n })}</text>
+              </g>
+            ))}
+          </svg>
+        </div>
+      )}
+      <ul class:list={['said', { drawn: drawing }]}>{sentences.map((s) => <li>{s.map((part) => (typeof part === 'string' ? part : <><b>{part.name}</b> ({part.n})</>))}</li>)}</ul>
+    </section>
+  )}
+</Base>
+
+<script>
+  const photo = document.querySelector<HTMLElement>('#photo')!;
+  const faces = [...photo.querySelectorAll<HTMLButtonElement>('.face')];
+  const rows = [...photo.querySelectorAll<HTMLElement>('li')];
+  const data = (name: string) => JSON.parse(photo.dataset[name]!);
+
+  function choose(mark: string) {
+    for (const e of document.querySelectorAll<HTMLElement>('[data-mark]')) e.classList.toggle('on', e.dataset.mark === mark);
+    const row = rows.find((e) => e.dataset.mark === mark)!;
+    const line = document.querySelector<HTMLElement>('#chosen')!;
+    line.hidden = false;
+    line.querySelector('.no')!.textContent = faces.find((f) => f.dataset.mark === mark)!.textContent;
+    line.querySelector('b')!.textContent = row.querySelector('b')!.textContent;
+    line.querySelector('.more')!.textContent = row.querySelector('.more')!.textContent;
+    for (const f of faces) { f.tabIndex = f.dataset.mark === mark ? 0 : -1; f.setAttribute('aria-pressed', String(f.dataset.mark === mark)); }
+  }
+  for (const e of [...faces, ...rows]) {
+    const mark = e.dataset.mark!;
+    e.addEventListener('pointerenter', (ev) => { if (ev.pointerType === 'mouse') choose(mark); });
+    e.addEventListener('focusin', () => choose(mark));
+    e.addEventListener('click', () => choose(mark));
+  }
+  photo.addEventListener('keydown', (ev) => {
+    const at = faces.indexOf(ev.target as HTMLButtonElement);
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+    if (at < 0 || !step) return;
+    ev.preventDefault();
+    faces[(at + step + faces.length) % faces.length].focus();
+  });
+
+  // A profile links here with the face of its person. The words then say what the others are to them.
+  function arrive() {
+    const mark = decodeURIComponent(location.hash.slice(1));
+    if (!faces.some((f) => f.dataset.mark === mark)) return;
+    const start = data('starts')[mark];
+    if (!start) { choose(mark); return; }
+    const from = document.querySelector<HTMLElement>('#from')!;
+    if (start.url) {
+      from.querySelector('a')!.href = start.url;
+      from.querySelector('a')!.textContent = start.name;
+      from.hidden = false;
+    }
+    const relations = data('relations')[mark] ?? {};
+    for (const row of rows) {
+      const word = data('words')[relations[row.dataset.mark!]] ?? '';
+      const place = row.querySelector<HTMLElement>('[data-relation]')!;
+      place.textContent = word && place.previousSibling?.textContent?.trim() ? ` · ${word}` : word;
+    }
+    const to = document.querySelector<HTMLElement>('#relations-to')!;
+    to.querySelector('b')!.textContent = start.name;
+    to.hidden = Object.keys(relations).length === 0;
+    choose(mark);
+  }
+  arrive();
+  addEventListener('hashchange', arrive);
+</script>
+
+<style>
+  .photo { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: 1.4rem; align-items: start; margin-top: 1rem; }
+  .pic { position: relative; }
+  .pic img { display: block; width: 100%; border-radius: 8px; }
+  .face { position: absolute; box-sizing: border-box; padding: 0; border: 2px solid #fff; border-radius: 46%; background: transparent; box-shadow: 0 0 0 1px #3b2e2288; cursor: pointer; }
+  .face i { position: absolute; left: 50%; bottom: -15px; transform: translateX(-50%); min-width: 28px; height: 28px; border-radius: 14px; background: #fff; color: #2b2620; font: 700 0.95rem/28px var(--sans); text-align: center; box-shadow: 0 1px 4px #0005; }
+  .face.open { border-style: dashed; }
+  .face.on { border-width: 4px; border-color: #ffd600; z-index: 1; }
+  .face.on i { background: #ffd600; }
+  .face:focus-visible { outline: 3px solid #3b2e22; outline-offset: 3px; }
+  #who-h { margin-top: 0; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  ol li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0.6rem; padding: 0.6rem 0.4rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; cursor: pointer; }
+  ol li.on { background: #fff4dc; box-shadow: inset 3px 0 0 #8a5a2b; }
+  .no { width: 28px; height: 28px; border-radius: 14px; background: #3b2e22; color: #fbf3e6; font-weight: 700; text-align: center; line-height: 28px; }
+  ol b { display: block; font-size: 1.05rem; }
+  .pick { font: inherit; color: inherit; text-align: left; padding: 0; border: 0; background: none; cursor: pointer; }
+  .more { display: block; color: var(--muted); font-size: 0.92rem; }
+  .tell { display: flex; align-items: center; justify-content: center; min-height: 44px; }
+  .chosen { display: none; }
+  .kin { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; }
+  .kin svg { display: block; width: 100%; margin: auto; font-family: var(--sans); }
+  .kin path { fill: none; stroke: #3f7d4a; stroke-width: 3; }
+  .kin rect { fill: #fff; stroke: #cdbfa9; }
+  .kin .on rect { fill: #fff4dc; stroke: #8a5a2b; stroke-width: 2; }
+  .kin text { text-anchor: middle; font-size: 13px; fill: #6e6153; }
+  .kin .name { font-size: 16px; font-weight: 600; fill: #2b2620; }
+  .said { padding-left: 1.2rem; font-size: 1.05rem; }
+  .said li { margin: 0.4rem 0; }
+  @media (max-width: 900px) {
+    .photo { grid-template-columns: minmax(0, 1fr); }
+    .face i { bottom: -25px; min-width: 24px; height: 24px; line-height: 24px; font-size: 0.85rem; }
+    .chosen:not([hidden]) { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0.6rem; margin: 0.8rem 0 0; padding: 0.6rem; background: #fff4dc; border-radius: 8px; min-height: 3rem; }
+  }
+  /* Below its own size the drawing would be too small to read, so the sentences stand there. */
+  .together { container-type: inline-size; }
+  .kin { display: none; }
+  @container (min-width: 800px) {
+    .kin { display: block; }
+    .said.drawn { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
+</style>
