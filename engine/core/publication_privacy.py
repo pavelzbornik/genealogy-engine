@@ -99,6 +99,7 @@ _CZECH_ENDINGS = ("ovi", "eho", "emu", "iho", "imu", "ymi", "imi", "ych", "em", 
 # that can stand between the two.
 _NUMBERED = frozenset("""sn snimek snimku scan image img obr fol folio str strana page pag inv sign cislo no nr cp opis opisu
     kopie copy extract vypis vypisu rodokmen rodokmenu tree index census scitani matrika matriky register registre""".split())
+_BIRTH = re.compile(r"nar|roz$|rozen|rodi|rod$|born|birth|bapt|krt|krest|pokrt|naiss|naqu|geb|nat[aou]?$|b$|n$|nee?$|ne[es]$")
 _FILLERS = frozenset("z ze roku r v of from the year c cislo no nr de du l an annee".split())
 _YEAR_REACH = 40  # characters between a given name and a birth year that belong together
 
@@ -262,7 +263,7 @@ class WithheldNames:
                     found[pid] += 1
                     spans.setdefault(pid, []).append((i + len(name) + bool(gap), i))
             for given, pid in self._years.get(words[i][0], ()):
-                near = self._near(words, forms, i, given, at)
+                near = self._near(text, words, forms, i, given, at)
                 if near:
                     found[pid] += near
         for pid, places in spans.items():
@@ -273,7 +274,7 @@ class WithheldNames:
                     free = end
         return found, mentions
 
-    def _near(self, words: List[Tuple[str, int, int]], forms: List[Forms], year: int, given: Forms, at) -> int:
+    def _near(self, text: str, words: List[Tuple[str, int, int]], forms: List[Forms], year: int, given: Forms, at) -> int:
         """How often the given name stands near the year."""
         count = 0
         for step in (-1, 1):
@@ -282,15 +283,19 @@ class WithheldNames:
                 gap = words[year][1] - words[i][2] if step < 0 else words[i][1] - words[year][2]
                 if gap > _YEAR_REACH:
                     break
-                if forms[i] & given and not self._somebody_else(words, forms, i, year, at):
+                if forms[i] & given and not self._somebody_else(text, words, forms, i, year, at):
                     count += 1
                 i += step
         return count
 
-    def _somebody_else(self, words: List[Tuple[str, int, int]], forms: List[Forms], i: int, year: int, at) -> bool:
+    def _somebody_else(self, text: str, words: List[Tuple[str, int, int]], forms: List[Forms], i: int, year: int, at) -> bool:
         """The given name at `i` is part of a published person's name, and the number is said to be no birth year. A
         married or changed name can be unknown to the tree, so any other wording leaves the question open."""
         if not any(i >= place and at(i - place, name) for form in forms[i] for name, place in self._others.get(form, ())):
+            return False
+        # From three words before the first of the two to three words after the last, nothing may speak of a birth.
+        around = words[max(0, min(i, year) - 3):max(i, year) + 4]
+        if "*" in text[max(0, around[0][1] - 2):around[-1][2] + 2] or any(_BIRTH.match(word) for word, _, _ in around):
             return False
         before = year - 1
         while before >= 0 and words[before][0] in _FILLERS - _NUMBERED:

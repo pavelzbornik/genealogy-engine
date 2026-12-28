@@ -68,6 +68,9 @@ def _record(con, **values):
     {"summary": "Baptism of Pavel Novák"},                                    # linked to the dead namesake
     {"title": "Baptism of Pavel Novák", "date_text": "about 1850"},
     {"title": "Baptism of Pavel Novák", "date_text": "1850-1880"},
+    {"title": "Baptism of Pavel Novák", "date_text": "v roce 1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "en l'an 1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "on 5 May 1850"},
 ])
 def test_an_old_register_entry_cannot_mean_someone_born_later(con, values):
     _record(con, **values)

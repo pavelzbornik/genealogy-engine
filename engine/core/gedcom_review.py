@@ -12,7 +12,7 @@ import re
 from collections import Counter, defaultdict
 from typing import Any, Collection, Dict, FrozenSet, List, Optional, Set, Tuple
 
-from .calendars import _DATE_WORDS, MONTH_NAMES, fold_ascii, parse_date
+from .calendars import _DATE_FILLERS, _DATE_WORDS, MONTH_NAMES, fold_ascii, parse_date
 from .publication_privacy import WithheldNames
 from .reasoner import ABOUT_MARGIN, latest_year
 from .storage import read_json, workspace_lock, write_json_atomic
@@ -24,7 +24,7 @@ REGISTER_KINDS = frozenset({
     "military", "migration", "legitimation", "property", "cadastre", "succession", "fiscal", "page_text"})
 PRIVATE_VOLUMES = frozenset({"external_tree", "family_document", "family_tree", "interview", "gravestone"})
 _YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
-_IN_DATES = {*_DATE_WORDS, *MONTH_NAMES, *"of de and et und a az st nd rd th er".split()}
+_IN_DATES = {*_DATE_WORDS, *_DATE_FILLERS, *MONTH_NAMES, *"of de and et und a az st nd rd th er".split()}
 _CODE = re.compile(r"[0-9a-f]{12}")
 
 Finding = Tuple[str, str, str]  # (entry and field, its text, id of the withheld person)

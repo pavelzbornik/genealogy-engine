@@ -107,7 +107,7 @@ The check ignores case, accents and punctuation. It finds:
 
 - the given name with the surname or maiden name, in either order, also with one word between them. With the surname first that needs a comma, as in "Novák, Ing. Pavel";
 - the full name and the recorded `name_variants`;
-- the first given name within 40 characters of the birth year. It skips a given name inside the full name of a published person when the number is said to be something else, as in "scan 1938" or "a tree of the year 1938";
+- the first given name within 40 characters of the birth year. It skips a given name inside the full name of a published person when the number is said to be something else, as in "scan 1938" or "a tree of the year 1938", and no word or sign nearby speaks of a birth;
 - in a workspace with the `cs` locale, common Czech case endings, such as "Pavla Nováka".
 
 A register entry from before a person's earliest possible birth cannot mean them, so the export does not ask about it. `older_than_the_person` counts these cases. This needs all of the following:
