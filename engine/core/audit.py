@@ -277,11 +277,19 @@ def check_duplicates(con, main_only: bool = False) -> List[AuditFinding]:
     check = DuplicateCheck(con, load_ontology(_project_json(con).get("adapters") or ("cz", "fr")))
     same_spelling: Set[frozenset] = set()
     for group in groups.values():
-        for i, a in enumerate(group):
-            for b in group[i + 1 :]:
+        # Large surname studies can have thousands of entries in one group. Index the
+        # exact given-name matches once, preserving the existing pair order.
+        names: Dict[str, List[Any]] = defaultdict(list)
+        starts = []
+        for row in group:
+            matches = names[fold_ascii(row[1] or "").lower()]
+            matches.append(row)
+            starts.append((matches, len(matches)))
+        for a, (matches, start) in zip(group, starts):
+            if not a[1]:
+                continue
+            for b in matches[start:]:
                 if frozenset((a[0], b[0])) in linked:
-                    continue
-                if not a[1] or fold_ascii(a[1]).lower() != fold_ascii(b[1] or "").lower():
                     continue
                 close = any(
                     x is not None and y is not None and abs(x - y) <= 3

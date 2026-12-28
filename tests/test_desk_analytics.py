@@ -317,3 +317,11 @@ def test_line_ends_keep_report_people_and_searches(family, tmp_path):
     ends = Analytics(family, str(tmp_path)).page(None, "line_ends", "", 0, 10)["rows"]
     assert all("searches" in end for end in ends)
     assert any(end["weakest_link"]["child"]["full_name"] for end in ends if end["weakest_link"])
+
+
+def test_surname_comparison_does_not_normalize_every_pair(snapshot):
+    snapshot.executemany("INSERT INTO persons(id,given_name,surname,source_file) VALUES (?,?, 'Vale', '')",
+                         [(str(i), f"Name {i}") for i in range(120)])
+    with patch.object(audit, "fold_ascii", wraps=audit.fold_ascii) as normalize:
+        assert audit.check_duplicates(snapshot) == []
+        assert normalize.call_count <= 240
