@@ -132,6 +132,8 @@ Three things get through: a marginal note without a year, a title or summary tha
 
 For "Jean-Claude Moss" the check does not report "Jean Moss" when a published person has that first name and surname, unless the birth year stands nearby. If people call him Jean Moss, record that in `name_variants`. A middle name on its own ("Claude Moss") needs a variant too.
 
+Two given names side by side read as one person. In "Viděl Pavel Karla Nováka" (Pavel saw Karel Novák) the check therefore misses a living Karel Novák.
+
 It cannot find a given name on its own, a nickname that is not in `name_variants`, a description such as "his eldest grandson", a misspelling, or a name inside a picture. It does not check a published person's own name outside parentheses. Read the notes yourself before you give a file away.
 
 IDs of records and documents become source IDs and file names. When one holds a withheld name, the export uses a neutral ID instead and does not stop. The `full` profile runs no check, so its notes can name people with a restriction.
