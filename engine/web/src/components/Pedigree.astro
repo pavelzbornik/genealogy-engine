@@ -34,6 +34,8 @@ const place = (slot: number, column: number) => {
   const span = 8 >> g;
   return `grid-column:${column};grid-row:${(slot - (1 << g)) * span + 1} / span ${span}`;
 };
+// Fewer generations need lower rows: each card of the last one still gets 64 px.
+const depth = Math.max(0, ...slots.map(generation));
 const joints = slots.filter((s) => s < 8 && (parentsOf(s).length > 0 || pedigree[s].end)).map((slot) => {
   const parents = parentsOf(slot).map((s) => ({ slot: s, y: s % 2 ? 75 : 25, step: pedigree[s].step as Step }));
   const equal = new Set(parents.map((p) => p.step)).size === 1;
@@ -62,7 +64,7 @@ const shownLevels = levels.map(([label, children]) => [label, children.filter((s
 
 {/* A person in the last column whose own line stops has no room beside the card, so the reason stands inside. */}
 <div class="only-desktop">
-  <div class="steps-grid">
+  <div class="steps-grid" style={`--row:${64 / (8 >> depth)}px`}>
     {slots.map((slot) => {
       const nd = pedigree[slot];
       const Tag = slot === 1 || !nd.url ? 'div' : 'a';

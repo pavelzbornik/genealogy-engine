@@ -54,6 +54,10 @@ export function pedigreeSteps(db: DatabaseSync, start: string): PedigreeSteps {
   return { up, ends, ancestors, uncertain: new Set([...ancestors].filter((id) => !certain.has(id))) };
 }
 
+/** Whether the page has something to show: an ancestor, or why the person's own line stops. */
+export const hasSteps = (pedigree: Record<number, { end: LineEnd | null }> | undefined): boolean =>
+  Object.keys(pedigree ?? {}).length > 1 || Boolean(pedigree?.[1]?.end);
+
 export interface WeakestStep { child: string; roles: Role[]; step: Step; behind: Set<string> }
 
 /** The uncertain step with the most people behind it, among those that certain steps lead to. Both parents of one child

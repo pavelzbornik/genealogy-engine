@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { pedigreeSteps, weakestStep } from '../src/lib/pedigreeSteps.ts';
+import { hasSteps, pedigreeSteps, weakestStep } from '../src/lib/pedigreeSteps.ts';
 
 const make = (rows, ends = []) => {
   const db = new DatabaseSync(':memory:');
@@ -54,6 +54,12 @@ test('line ends keep their code and years, and an older database gives nothing',
   assert.deepEqual(steps.ends.get('jaco'), { missing: ['father', 'mother'], code: 'not_found', years: '1838–1846' });
   const old = pedigreeSteps(new DatabaseSync(':memory:'), 'walt');
   assert.deepEqual([old.ancestors.size, old.ends.size], [0, 0]);
+});
+
+test('a person whose own line stops has something to show, one without ancestors or an end has not', () => {
+  const end = { missing: ['father', 'mother'], code: 'no_search', years: '' };
+  assert.deepEqual([hasSteps({ 1: { end } }), hasSteps({ 1: { end: null } }), hasSteps({ 1: { end: null }, 2: { end: null } }), hasSteps({}), hasSteps(undefined)],
+    [true, false, true, false, false]);
 });
 
 test('every reason the sync can give has words in every language', async () => {

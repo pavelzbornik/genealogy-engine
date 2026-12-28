@@ -8,6 +8,7 @@ import SideNote from './SideNote.astro';
 import LifeLine from './LifeLine.astro';
 import ParentProof from './ParentProof.astro';
 import Pedigree from './Pedigree.astro';
+import { hasSteps } from '../lib/pedigreeSteps.ts';
 import Godparents from './Godparents.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { renderFanChartSvg } from '../lib/fanChart.ts';
@@ -542,7 +543,7 @@ function fmtAge(ageText: string | null | undefined): string {
 
   <Godparents godparents={godparents} />
 
-  {hasPedigree && (
+  {hasSteps(data.pedigree) && (
     <section>
       <h2>{t.person.pedigreeHeading}</h2>
       <Pedigree pedigree={data.pedigree} summary={data.pedigreeSummary} />

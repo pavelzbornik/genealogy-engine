@@ -822,6 +822,12 @@ for (const [who, label, change] of [
   });
 }
 
+test('the page of someone whose own line stops says why', (t) => {
+  const file = makeDb(t, 'UPDATE person_computed SET all_kekules_json = json_array(primary_kekule)');
+  const { pedigree } = getPersonProfile('I2', file);
+  assert.deepEqual([Object.keys(pedigree), pedigree[1].end], [['1'], { missing: ['father', 'mother'], code: 'not_found', years: '1838–1846' }]);
+});
+
 test('every function that reads the database for the site is listed here', () => {
   const dir = new URL('../src/lib/', import.meta.url);
   const reading = {};
