@@ -20,7 +20,7 @@ export function storedFaces(json: unknown): StoredFace[] {
   try { stored = JSON.parse(String(json || '[]')); } catch { return []; }
   if (!Array.isArray(stored)) return [];
   const known = ['id', 'box', 'person_id', 'name', 'deceased', 'unknown', 'note', 'uncertain'];
-  const usable = stored.filter((m): m is StoredFace => Boolean(m) && typeof m === 'object' && !Array.isArray(m) && Object.keys(m).every((k) => known.includes(k)) && typeof m.id === 'string'
+  const usable = stored.filter((m): m is StoredFace => Boolean(m) && typeof m === 'object' && !Array.isArray(m) && Object.keys(m).every((k) => known.includes(k)) && typeof m.id === 'string' && /^m[1-9]\d*$/.test(m.id)
     && Array.isArray(m.box) && m.box.length === 4 && m.box.every((v: unknown) => typeof v === 'number') && 0 <= m.box[0] && m.box[0] < m.box[2] && m.box[2] <= 1 && 0 <= m.box[1] && m.box[1] < m.box[3] && m.box[3] <= 1
     && ['person_id', 'name', 'note'].every((k) => m[k] == null || (typeof m[k] === 'string' && m[k].trim())) && ['deceased', 'unknown', 'uncertain'].every((k) => m[k] === undefined || typeof m[k] === 'boolean')
     && [m.person_id, m.name, m.unknown].filter(Boolean).length === 1 && (m.name || !m.deceased));
@@ -52,13 +52,14 @@ export function photoFaces(db: DatabaseSync, json: unknown, personOf: (id: strin
 }
 
 function related(db: DatabaseSync, people: Map<string, { n: number; mark: string; sex: string }>): Pick<PhotoFaces, 'relations' | 'family'> {
-  const relations: PhotoFaces['relations'] = {};
+  // Without a prototype, so that no key from the data can mean anything else.
+  const relations: PhotoFaces['relations'] = Object.create(null);
   if (people.size < 2) return { relations, family: null };
   const ids = JSON.stringify([...people.keys()]);
   const rows = db.prepare(`SELECT kind, role, from_person_id AS a, to_person_id AS b FROM relationships
     WHERE status = 'accepted' AND kind IN ('parent_child', 'couple') AND (from_person_id IN (SELECT value FROM json_each(?)) OR to_person_id IN (SELECT value FROM json_each(?)))`).all(ids, ids)
     .map((r) => ({ kind: String(r.kind), role: String(r.role || ''), a: String(r.a), b: String(r.b) }));
-  const set = (start: string, other: string, word: Relation) => { (relations[people.get(start)!.mark] ??= {})[people.get(other)!.mark] = word; };
+  const set = (start: string, other: string, word: Relation) => { (relations[people.get(start)!.mark] ??= Object.create(null))[people.get(other)!.mark] = word; };
   const by = (id: string, female: Relation, male: Relation, else_: Relation) => ({ F: female, M: male }[people.get(id)!.sex] ?? else_);
   const parentsOf = new Map<string, string[]>();
   for (const r of rows) if (r.kind === 'parent_child' && people.has(r.b)) parentsOf.set(r.b, [...(parentsOf.get(r.b) ?? []), r.a]);

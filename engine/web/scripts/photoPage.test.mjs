@@ -72,8 +72,8 @@ test('the page names the dead, and says how certain people are related', (t) => 
   const page = getPhotoPage('d1', file);
   assert.deepEqual(page.faces.map((f) => [f.n, f.state, f.name, f.uncertain]), [[1, 'person', 'Frederick Hollis', true], [2, 'person', 'Ada Hollis', false], [3, 'person', 'Dorothy Hollis', false], [4, 'person', 'John Hollis', false],
     [5, 'person', 'Thomas Hollis', false], [6, 'named', 'Miss Orris, teacher', false], [7, 'unnamed', '', false], [8, 'unknown', '', false]]);
-  assert.deepEqual(page.relations.m6, { m4: 'father', m2: 'wife', m3: 'daughter' });
-  assert.deepEqual([page.relations.m3, page.relations.m1], [{ m6: 'father', m2: 'mother' }, undefined]);
+  assert.deepEqual({ ...page.relations.m6 }, { m4: 'father', m2: 'wife', m3: 'daughter' });
+  assert.deepEqual([{ ...page.relations.m3 }, page.relations.m1], [{ m6: 'father', m2: 'mother' }, undefined]);
   assert.deepEqual(page.family.parents, [{ parents: [4], children: [5] }, { parents: [2, 5], children: [3] }]);
   assert.ok(page.family.drawing);
   assert.doesNotMatch(JSON.stringify(page), /Percy|Secret|Olive|"thom"|"john"/);
@@ -81,6 +81,18 @@ test('the page names the dead, and says how certain people are related', (t) => 
   const docs = getPersonProfile('thomas', file).documents;
   assert.deepEqual(docs.map((d) => [d.id, d.page, d.face?.length]), [['d1', '/photo/d1/#m6', 4], ['d2', null, undefined]]);
   assert.equal(getPersonProfile('frederick', file).documents[0].face, null, 'an uncertain face is not cut out');
+});
+
+test('a mark ID that the engine never gives is damage, and nothing reaches the shared object prototype', (t) => {
+  const before = Object.getOwnPropertyNames(Object.prototype).sort();
+  const own = new Map(before.map((k) => [k, Object.getOwnPropertyDescriptor(Object.prototype, k).value]));
+  t.after(() => { for (const k of Object.getOwnPropertyNames(Object.prototype)) if (!before.includes(k)) delete Object.prototype[k]; });
+  const faces = [at(0.1, { id: '__proto__', person_id: 'thom' }), at(0.3, { id: 'unknown', person_id: 'ada' }), at(0.5, { id: 'constructor', person_id: 'john' }), at(0.7, { id: 'm4', person_id: 'doro' })];
+  let page;
+  try { page = getPhotoPage('d1', site(t, { faces })); } catch (error) { page = error; }
+  assert.deepEqual(Object.getOwnPropertyNames(Object.prototype).sort(), before);
+  for (const [k, v] of own) assert.equal(Object.getOwnPropertyDescriptor(Object.prototype, k).value, v, k);
+  assert.deepEqual(page.faces?.map((f) => f.mark), ['m4']);
 });
 
 const living = [...FACES, at(0.9, { id: 'm10', person_id: 'liv', note: 'Olive on her birthday', uncertain: true })];

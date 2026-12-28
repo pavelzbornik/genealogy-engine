@@ -60,7 +60,7 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
           <li data-mark={f.mark}>
             <span class="no"><span class="sr-only">{w.number} </span>{f.n}</span>
             <div>
-              <b>{f.url ? <a href={f.url}>{label(f)}</a> : label(f)}</b>
+              <b>{f.url ? <a href={f.url}>{label(f)}</a> : ask(f) ? label(f) : <button type="button" class="pick">{label(f)}</button>}</b>
               <span class="more">{f.years}<span data-relation></span></span>
               {f.note && <span class="more">{f.note}</span>}
               {ask(f) && <a class="btn tell" href={mail(f)}>{w.tell}<span class="sr-only"> ({w.number} {f.n})</span></a>}
@@ -165,6 +165,7 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
   ol li.on { background: #fff4dc; box-shadow: inset 3px 0 0 #8a5a2b; }
   .no { width: 28px; height: 28px; border-radius: 14px; background: #3b2e22; color: #fbf3e6; font-weight: 700; text-align: center; line-height: 28px; }
   ol b { display: block; font-size: 1.05rem; }
+  .pick { font: inherit; color: inherit; text-align: left; padding: 0; border: 0; background: none; cursor: pointer; }
   .more { display: block; color: var(--muted); font-size: 0.92rem; }
   .tell { display: flex; align-items: center; justify-content: center; min-height: 44px; }
   .chosen { display: none; }

@@ -12,6 +12,7 @@ import html
 import json
 import math
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
@@ -48,7 +49,7 @@ def readable_marks(value: Any) -> List[Dict[str, Any]]:
 def readable_faces(value: Any) -> List[Dict[str, Any]]:
     """The faces of a stored list that a page can use, from left to right, as they are numbered."""
     faces = [m for m in (value if isinstance(value, list) else ())
-             if isinstance(m, dict) and not set(m) - {"id", *FIELDS["photo"]} and isinstance(m.get("id"), str) and valid_box(m.get("box"))
+             if isinstance(m, dict) and not set(m) - {"id", *FIELDS["photo"]} and _number(m) and valid_box(m.get("box"))
              and all(m.get(k) is None or isinstance(m[k], str) and m[k].strip() for k in ("person_id", "name", "note"))
              and all(type(m.get(k, False)) is bool for k in ("deceased", "unknown", "uncertain"))
              and sum(bool(m.get(k)) for k in WHO) == 1 and (m.get("name") or not m.get("deceased"))]
@@ -139,7 +140,7 @@ def _no_order(kind: str, after: Optional[str]) -> None:
 
 def _number(mark: Dict[str, Any]) -> int:
     mid = str(mark.get("id") or "")
-    return int(mid[1:]) if mid[:1] == "m" and mid[1:].isdecimal() else 0
+    return int(mid[1:]) if re.fullmatch("m[1-9][0-9]*", mid) else 0
 
 
 def _write(path, rows):
@@ -345,7 +346,7 @@ def face_problems(con) -> List[tuple]:
         for n, mark in enumerate(stored if isinstance(stored, list) else (), 1):
             mid = str(mark.get("id") or n) if isinstance(mark, dict) else str(n)
             if not readable_faces([mark]):
-                found.append(("face_invalid", did, f"mark {mid}: it needs an ID, a box inside the picture and exactly one of person_id, "
+                found.append(("face_invalid", did, f"mark {mid}: it needs an ID such as m1, a box inside the picture and exactly one of person_id, "
                               "name and unknown, and only known fields of the right type"))
             elif mark.get("person_id") and mark["person_id"] not in people:
                 found.append(("face_person_missing", did, f"mark {mid}: unknown person {mark['person_id']}"))
