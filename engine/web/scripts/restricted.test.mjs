@@ -1155,9 +1155,11 @@ test('a log entry that names a living person in any field leaves the log, one ab
   const quote = (s) => `'${s.replaceAll("'", "''")}'`;
   const more = rows.map((row, i) => `INSERT INTO search_log(id, ${Object.keys(row).join()}) VALUES ('n${i}', ${Object.values(row).map(quote).join()});`).join('')
     + `INSERT INTO search_log(id, text, result, scans, coverage_json) VALUES ('ok', 'Read the estates', 'Nothing', '3', '[{"collection":"Estates of Zorkville","pages":"1-4","query":"Carl Quill"}]');`;
-  const shown = (file) => withDb((db) => db.prepare("SELECT id FROM search_log WHERE id = 'ok' OR id GLOB 'n[0-9]*' ORDER BY id").all().map((r) => r.id), file);
-  assert.deepEqual(shown(makeDb(t, more + LIVING_OFF)), ['ok']);
-  assert.equal(shown(makeDb(t, more)).length, rows.length + 1);
+  const source = `INSERT INTO volumes(id, title) VALUES ('v1', 'Papers of Zork Quill'), ('zork-quill', 'Papers'), ('v2', 'Papers of Zorkville');
+    INSERT INTO search_log(id, volume_id) VALUES ('n90', 'v1'), ('n91', 'zork-quill'), ('n92', 'letters of zork-quill'), ('ok2', 'v2'), ('zork-quill', NULL);`;
+  const shown = (file) => withDb((db) => db.prepare("SELECT id FROM search_log WHERE id GLOB 'ok*' OR id GLOB 'n[0-9]*' OR id = 'zork-quill' ORDER BY id").all().map((r) => r.id), file);
+  assert.deepEqual(shown(makeDb(t, more + source + LIVING_OFF)), ['ok', 'ok2']);
+  assert.equal(shown(makeDb(t, more + source)).length, rows.length + 6);
 });
 
 test('the living start person gives a neutral tree, no page and no first name on the buttons', (t) => {

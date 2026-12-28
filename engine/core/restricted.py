@@ -191,12 +191,13 @@ def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
     items = {r[0] for r in con.execute("SELECT item_id, person_id FROM research_item_persons") if r[1] in people}
     log = {r[0] for r in con.execute("SELECT log_id, person_id FROM search_log_persons") if r[1] in people}
     called = _called(con, people)
-    # The log page also shows the scans, the result, and the collection and pages of a coverage item, so a name there
-    # hides the entry too.
+    # The log page also shows its id, the volume, the scans, the result, and the collection and pages of a coverage item,
+    # so a name there hides the entry too.
     # Compare the decoded values: in the JSON text, the "n" of an escaped line break would join the name after it.
-    for lid, person_ids, record_ids, text, scans, result, coverage in con.execute(
-            "SELECT id, person_ids_json, record_ids_json, text, scans, result, coverage_json FROM search_log"):
-        if (called and any(map(called.search, [text or "", scans or "", result or "", *_strings(json.loads(coverage or "[]"))]))) or _ids(person_ids) & people or _ids(record_ids) & named:
+    for lid, person_ids, record_ids, coverage, *shown in con.execute(
+            "SELECT l.id, l.person_ids_json, l.record_ids_json, l.coverage_json, l.id, l.volume_id, v.title, l.text, l.scans, l.result "
+            "FROM search_log l LEFT JOIN volumes v ON v.id = l.volume_id"):
+        if (called and any(map(called.search, [*filter(None, shown), *_strings(json.loads(coverage or "[]"))]))) or _ids(person_ids) & people or _ids(record_ids) & named:
             log.add(lid)
     return Restricted(*map(frozenset, (people, events, records, blank, organizations, items, log, _quiet(con, kinds, events))))
 

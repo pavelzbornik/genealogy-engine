@@ -187,14 +187,17 @@ def test_a_log_entry_that_names_a_living_person_in_any_field_leaves_the_index(tm
     ws = Workspace(tmp_path, True)
     log = ws.store.log_month_path("2026-04")
     fields = [{"coverage": [{"collection": "Estate of Zork Quill", "pages": "1-4"}]}, {"coverage": [{"control": {"query": "Zork Quill", "found": True}}]},
-              {"coverage": [{"query": "Zork Quill"}]}, {"coverage": [{"gaps": "Zork Quill torn"}]}, {"result": "Found Zork Quill"}, {"scans": "Zork Quill, 3"}]
+              {"coverage": [{"query": "Zork Quill"}]}, {"coverage": [{"gaps": "Zork Quill torn"}]}, {"result": "Found Zork Quill"}, {"scans": "Zork Quill, 3"},
+              {"volume_id": "papers"}, {"volume_id": "zork-quill"}, {"id": "zork-quill"}]
+    write_json_atomic(ws.store.volumes_path(), {"v": {"title": "Register"}, "papers": {"title": "Papers of Zork Quill"}, "zork-quill": {"title": "Papers"}})
     for i, more in enumerate([*fields, {"coverage": [{"collection": "Zorkville", "pages": "1"}], "result": "Bea Quill"}]):
         append_jsonl(log, {"id": f"n{i}", "date": "2026-04-01", "text": "Fieldword", **more})
-    ws.save(Zork={"living_override": True})
-    everything = [f"n{i}" for i in range(len(fields) + 1)]
+    ws.save(Zork={"living_override": True, "slug": "zork-quill"})
+    other = f"n{len(fields)}"
+    everything = [*(f"n{i}" for i in range(len(fields) - 1)), other, "zork-quill"]  # the last field is the id itself
     assert ws.found("fieldword") == everything
     show_living(ws, False)
-    assert ws.found("fieldword") == everything[-1:]
+    assert ws.found("fieldword") == [other]
     show_living(ws, True)
     assert ws.found("fieldword") == everything
 
