@@ -241,6 +241,15 @@ def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[
     text, told = norm(_plain(markup)), norm(prose)
     links = {html.unescape(href).strip() for href in re.findall(r'href="([^"]*)"', markup)}
     scans = {re.split(r"[\\/]", str(path))[-1].rsplit(".", 1)[0] for path in images}
+    words = text.split(" ")
+    runs = {" ".join(words[i:i + n]) for n in (1, 2, 3) for i in range(len(words) - n + 1)}
+
+    def printed(phrase: str) -> bool:
+        """Whether the phrase is in the text. A tree can hold many thousands of records, so the words inside the phrase,
+        which punctuation cannot touch, are looked up before the whole text is searched."""
+        inner = phrase.split(" ")[1:-1][:3]
+        return (not inner or " ".join(inner) in runs) and phrase in text
+
     problems: List[str] = []
     for record in records:
         rid = str(record["id"])
@@ -249,13 +258,13 @@ def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[
             problems.append(f"{rid}: scan of a record that involves a living person")
         if record.get("url") and record["url"] in links:
             problems.append(f"{rid}: link to a page that names a living person")
-        if len(summary) >= 40 and summary in text and summary not in told:
+        if len(summary) >= 40 and summary not in told and printed(summary):
             problems.append(f"{rid}: summary of a record that involves a living person")
         if record.get("left_out"):
             dates = [norm(d) for d in record.get("dates") or () if d]
             if rid in printed_ids:
                 problems.append(f"{rid}: record about a living person is listed")
-            elif title and title not in told and any(
+            elif title and title not in told and printed(title) and any(
                     d in text[max(0, m.start() - 200):m.end() + 200] for m in re.finditer(re.escape(title), text) for d in dates):
                 problems.append(f"{rid}: title and date of a record about a living person")
     return problems

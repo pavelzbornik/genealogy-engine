@@ -14,7 +14,7 @@ sys.path[:0] = [p for p in (ROOT, os.path.join(ROOT, "tests")) if p not in sys.p
 import engine.core.export_book as book
 from engine.core.book_model import SourceEntry, build_book_model
 from engine.core.export_book import build_book_html, export_book
-from engine.core.publication_privacy import SharedEditionBlocked, living_record_rules
+from engine.core.publication_privacy import SharedEditionBlocked, living_record_rules, record_problems
 from test_export_book import _seed_book_workspace
 
 JPEG = b"\xff\xd8\xff\xd9"
@@ -384,3 +384,11 @@ def test_no_sync_refuses_settings_that_were_not_synced(ws, tmp_path, capsys):
     capsys.readouterr()
     assert main(command) == 2 and not out.exists()
     assert "project.json" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("title", ["Christening", "Birth entry", "Birth (Mill)", "Entry in the mill register, p. 4"])
+def test_the_check_finds_a_title_between_punctuation(title):
+    record = {"id": "r", "left_out": True, "url": "", "summary": "", "title": title, "dates": ("1968-03-09",)}
+    assert record_problems(f"<td>1968-03-09</td><td>\u201c<b>{title}</b>\u201d;</td>", (), (), [record])
+    assert not record_problems(f"<td>1968-03-10</td><td>{title}</td>", (), (), [record])
+    assert not record_problems(f"<td>1968-03-09</td><td>{title}</td>", (), (), [record], prose=f"The {title} says")
