@@ -75,9 +75,9 @@ The answer starts with counts and shows the ten people with the most findings:
 {
   "clearance": "blocked",
   "summary": {"findings": 41, "texts": 12, "withheld_people": 3, "only_given_name_and_birth_year": 2,
-              "older_than_the_person": 310, "reviewed": 0},
+              "older_than_the_person": 310, "about_a_published_namesake": 95, "reviewed": 0},
   "fields": {"person notes": 33, "record summary": 8},
-  "kept": {"the record has no clear latest date": 5, "the entry does not have the name as often": 3},
+  "kept": {"the date of the record is not understood": 5, "the entry does not have the name as often": 3},
   "people": [{"id": "I9", "findings": 30, "texts": 4, "same_name_as": ["I2"], "for_example": "person I4, notes"}]
 }
 ```
@@ -115,12 +115,20 @@ The check ignores case, accents and punctuation. It finds:
 A register entry from before a person's earliest possible birth cannot mean them, so the export does not ask about it. `older_than_the_person` counts these cases. This needs all of the following:
 
 - The record is an official entry such as a baptism, a marriage or a census. It is not a photo, a letter, an interview, an index or a source cited from an import, and its volume is not a family document or tree.
-- Its date gives a latest year. "After 1850" does not, nor does a text with words the engine does not know, or a year without the original date text.
+- Its date gives a latest year. "1849-57", "an X" and "about 1850" do. "After 1850" does not, nor does a text with words the engine does not know. A year stored without its date text gets ten spare years.
 - The person has an earliest birth year, and no event or record names them before it. Without a recorded birth the engine's estimate counts, less one year. It rests only on hard limits: a highest age of 115, and the ages at which the recorded parents and children can have been parents or born.
 - The text has no year from that birth on. A marginal note can be a century younger than the entry.
-- A title or summary is written today, so the entry itself must have the name. Either the transcription contains it as often, or as many linked published people have it. A title also passes when it has only words for an act and a family relation, names, places and numbers, as in "Baptism of Ann Moss, daughter of Jan Moss". One other word, as in "copied by Ann Moss", keeps the finding.
+- A title or summary is written today, so the transcription must contain the name as often. A title also passes when it has only words for an act and a family relation, names, places and numbers, as in "Baptism of Ann Moss, daughter of Jan Moss". One other word, as in "copied by Ann Moss", keeps the finding.
 
-The date of an event or a person does not count for notes and event details, because those are written later. A marginal note without a year, or a title that repeats the name of an old namesake but means the living person, gets through.
+The date of an event or a person does not count for notes and event details, because those are written later.
+
+A published person with the same name explains it too, whatever the date and kind of the record. `about_a_published_namesake` counts these cases. The published person must be linked to the record, or be the one whose note it is, and each of them explains one mention. The finding stays when something fits only the withheld person:
+
+- within 120 characters of the name, a year that is later than the record and the published person's death and that the withheld person can have lived in, or the withheld person's own birth year;
+- within four words of the name, a word that speaks of a descendant, a copy or today, such as "grandson", "copied" or "now". In a note, also "son", "father" and the like in front of the name;
+- anywhere in the text, a recorded place or relative of the withheld person that the published one does not have.
+
+Three things get through: a marginal note without a year, a title or summary that repeats the name of an old namesake but means the living person, and a remark about the living person that none of these signs gives away. The name itself is then already in the file as the published person's.
 
 For "Jean-Claude Moss" the check does not report "Jean Moss" when a published person has that first name and surname, unless the birth year stands nearby. If people call him Jean Moss, record that in `name_variants`. A middle name on its own ("Claude Moss") needs a variant too.
 

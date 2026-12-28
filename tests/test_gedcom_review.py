@@ -39,9 +39,12 @@ def con(seeded, tmp_path):
                 "WHERE id='rec_bapt_jan'")
     con.execute("INSERT INTO persons(id, given_name, surname, full_name, source_file) VALUES ('D1', 'Pavel', 'Novák', 'Pavel Novák', 't')")
     con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, birth_year) VALUES ('D1', 1, 0, 1850)")
-    con.execute("INSERT INTO person_records(person_id, record_id, via, confidence) VALUES ('D1', 'rec_bapt_jan', 'test', 'doc')")
     yield con
     con.close()
+
+
+def _link(con, pid="D1", rid="rec_bapt_jan"):
+    con.execute("INSERT INTO person_records(person_id, record_id, via, confidence) VALUES (?, ?, 'test', 'doc')", (pid, rid))
 
 
 def _review(con, **kwargs):
@@ -65,7 +68,16 @@ def _record(con, **values):
 @pytest.mark.parametrize("values", [
     {"title": "Baptism of Pavel Novák"},
     {"translation_text": "Baptised: Pavel Novák, son of a miller."},
-    {"summary": "Baptism of Pavel Novák"},                                    # linked to the dead namesake
+    {"summary": "Baptism of Pavel Novák", "orig_text": "pokřtěn Pavel Novák"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1850-57"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1850?"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1850 a 1857"},
+    {"title": "Baptism of Pavel Novák", "date_text": "entre 1850 et 1857"},
+    {"title": "Baptism of Pavel Novák", "date_text": "12 mai 1810, acte 5"},
+    {"title": "Baptism of Pavel Novák", "date_text": "an X"},
+    {"title": "Baptism of Pavel Novák", "date_text": "17 brumaire an X"},
+    {"title": "Baptism of Pavel Novák", "date_text": "an X-an XII (1801-1804)"},
+    {"title": "Baptism of Pavel Novák", "date_text": "", "date_iso": "1850"},  # a year alone may be a rough one
     {"title": "Baptism of Pavel Novák", "date_text": "about 1850"},
     {"title": "Baptism of Pavel Novák", "date_text": "1850-1880"},
     {"title": "Baptism of Pavel Novák", "date_text": "v roce 1850"},
@@ -87,8 +99,11 @@ def test_an_old_register_entry_cannot_mean_someone_born_later(con, values):
     {"title": "Baptism of Pavel Novák", "date_text": "1850-"},
     {"title": "Baptism of Pavel Novák", "date_text": "od 1850"},
     {"title": "Baptism of Pavel Novák", "date_text": "1850 позже"},
-    {"title": "Baptism of Pavel Novák", "date_text": "1850?"},
-    {"title": "Baptism of Pavel Novák", "date_text": "", "date_iso": "1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1950-87"},
+    {"title": "Baptism of Pavel Novák", "date_text": "20. století"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1857, od 1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "an X et suivants"},
+    {"title": "Baptism of Pavel Novák", "date_text": "", "date_iso": "1980"},
     {"title": "Baptism of Pavel Novák", "date_text": "", "date_iso": ""},
     {"title": "Baptism of Pavel Novák", "date_text": "3. 5. 1987", "date_iso": "1987-05-03"},
     # A later year in the text: a marginal note, or a remark of today.
@@ -114,7 +129,6 @@ def test_in_doubt_the_finding_stays(con, values):
 
 def test_a_summary_needs_the_name_in_the_record_itself(con):
     field = "summary"
-    con.execute("DELETE FROM person_records WHERE person_id='D1'")
     _record(con, **{field: "Baptism, copied by Pavel Novák"})
     assert _entries(_review(con)) == [f"record rec_bapt_jan, {field}"]
     _record(con, **{field: "Baptism of Pavel Novák"}, orig_text="baptizatus est Paulus")
@@ -127,7 +141,6 @@ def test_a_summary_needs_the_name_in_the_record_itself(con):
 
 def test_a_mention_counts_once_however_many_forms_of_the_name_fit(con):
     con.execute("UPDATE persons SET given_name='Pavel Karel', full_name='Pavel Karel Novák' WHERE id='I1'")
-    con.execute("DELETE FROM person_records WHERE person_id='D1'")
     _record(con, orig_text="Pokřtěn Pavel Karel Novák.", title="Entry of Pavel Karel Novák")
     assert _review(con) is None
     _record(con, title="Baptism of Pavel Karel Novák, copied by Pavel K. Novák")
@@ -141,6 +154,87 @@ def test_a_damaged_store_stops_only_an_export_that_needs_it(con, tmp_path):
     assert "elder" in export_gedcom(con, privacy="full", reviewed=lambda: reviewed_codes(tmp_path))
     with pytest.raises(ValueError, match="gedcom-review.json"):
         export_gedcom(con, privacy="web", reviewed=lambda: reviewed_codes(tmp_path))
+
+
+ABOUT_D1 = [
+    ("Pavel Novák sells a field", True),
+    ("Roku 1931 prodal Pavel Novák pole", True),
+    ("Pavel Novák sells a field to Matěj Dvořák", True),
+    ("Pavel Novák, died in 1935", True),                      # D1's own year of death, after the record
+    ("Pavel Novák and Pavel Novák the younger", False),
+    ("Pavel Novák, seen again in 1999", False),
+    ("Sold in 1930. Extract of 1999 for Pavel Novák", False),
+    ("The grandson Pavel Novák keeps the paper", False),
+    ("Fotografii má pravnuk Pavel Novák", False),
+    ("Pavel Novák has the farm today", False),
+    ("Copied by Pavel Novák", False),
+    ("Pavel Novák of Zelená Lhota", False),                   # where only I1 lived
+    ("Pavel Novák, son of Karel Moss", False),                # I1's father
+]
+
+
+def _lifetime(con):
+    """A family paper of 1931. I1 is undated and could have been alive. D1 died in 1935."""
+    con.execute("DELETE FROM events WHERE id='ev_pavel_b'")
+    con.execute("UPDATE person_computed SET birth_year=NULL, est_birth_min=1901 WHERE person_id='I1'")
+    con.execute("UPDATE person_computed SET death_year=1935 WHERE person_id='D1'")
+    con.execute("INSERT INTO places(id, name, source_file) VALUES ('pl_z', 'Zelená Lhota', 't')")
+    con.execute("INSERT INTO events(id, kind, place_id, source_file) VALUES ('ev_z', 'residence', 'pl_z', 't')")
+    con.execute("INSERT INTO event_participants(event_id, person_id, role, source_file) VALUES ('ev_z', 'I1', 'resident', 't')")
+    con.execute("INSERT INTO persons(id, given_name, surname, full_name, source_file) VALUES ('K1', 'Karel', 'Moss', 'Karel Moss', 't')")
+    con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, death_year) VALUES ('K1', 1, 0, 1950)")
+    con.execute("INSERT INTO relationships(id, kind, from_person_id, to_person_id, role, source_file) "
+                "VALUES ('r_k', 'parent_child', 'K1', 'I1', 'father', 't')")
+    _record(con, kind="family_document", date_iso="1931", year=1931, date_text="1931")
+
+
+@pytest.mark.parametrize("field", ["title", "summary", "translation_text"])
+@pytest.mark.parametrize("text,clear", ABOUT_D1)
+def test_a_linked_namesake_explains_the_name_whatever_the_date(con, field, text, clear):
+    _lifetime(con)
+    _record(con, **{field: text})
+    assert _review(con)  # nobody is linked yet
+    _link(con)
+    assert (_review(con) is None) == clear
+
+
+def test_two_linked_namesakes_explain_two_mentions(con):
+    _lifetime(con)
+    con.execute("INSERT INTO persons(id, given_name, surname, full_name, source_file) VALUES ('D4', 'Pavel', 'Novák', 'Pavel Novák', 't')")
+    con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living) VALUES ('D4', 1, 0)")
+    _record(con, summary="Pavel Novák and Pavel Novák the younger")
+    _link(con)
+    assert _review(con)
+    _link(con, "D4")
+    assert _review(con) is None
+
+
+def test_a_relative_or_place_that_both_have_is_no_hint(con):
+    _lifetime(con)
+    _link(con)
+    _record(con, summary="Pavel Novák of Zelená Lhota, son of Karel Moss")
+    con.execute("INSERT INTO event_participants(event_id, person_id, role, source_file) VALUES ('ev_z', 'D1', 'resident', 't')")
+    con.execute("INSERT INTO relationships(id, kind, from_person_id, to_person_id, role, source_file) "
+                "VALUES ('r_k2', 'parent_child', 'K1', 'D1', 'father', 't')")
+    assert _review(con) is None
+
+
+@pytest.mark.parametrize("note,clear", [
+    ("Pavel Novák, miller, died in 1935.", True),
+    ("Pavel Novák moved to the mill.", True),
+    ("Pavel Novák and his son Pavel Novák.", False),
+    ("Father of Pavel Novák.", False),
+    ("Syn Pavel Novák převzal mlýn.", False),
+    ("Pavel Novák, photographed in 1960.", False),
+    ("Pavel Novák lives at the mill today.", False),
+    ("Pavel Novák, son of Karel Moss", False),
+])
+def test_a_note_may_repeat_the_name_of_its_own_person(con, note, clear):
+    _lifetime(con)
+    con.execute("UPDATE persons SET notes=? WHERE id='D1'", (note,))
+    assert (_review(con) is None) == clear
+    con.execute("UPDATE persons SET notes=? WHERE id='I2'", (note,))
+    assert _entries(_review(con))[-1] == "person I2, notes"
 
 
 def test_a_private_family_volume_dates_nothing(con):
@@ -199,22 +293,21 @@ def test_a_birth_event_without_a_year_leaves_the_estimate_alone(con):
     ("Pavel Novák", False),
 ])
 def test_a_title_of_act_words_and_names_alone_is_about_the_act(con, title, clear):
-    con.execute("DELETE FROM person_records WHERE person_id='D1'")
     _record(con, title=title)
     assert (_review(con) is None) == clear
 
 
 def test_the_report_says_why_a_dated_text_was_kept(con):
     _record(con, title="Baptism, copied by Pavel Novák", summary="Pavel Novák, Pavel Novák", date_text="1850 onwards")
-    assert _review(con)["kept"] == {"the record has no clear latest date": 2}
+    assert _review(con)["kept"] == {"the date of the record is not understood": 2}
     _record(con, date_text="1850")
-    assert _review(con)["kept"] == {"the entry does not have the name as often": 1}
+    assert _review(con)["kept"] == {"the entry does not have the name as often": 2}
     con.execute("UPDATE person_computed SET est_birth_min=NULL WHERE person_id='I1'")
     assert _review(con)["kept"] == {"the person has no earliest birth": 2}
 
 
 def test_notes_and_events_are_not_dated_by_their_person(con):
-    con.execute("UPDATE persons SET notes='Pavel Novák has the farm' WHERE id='D1'")
+    con.execute("UPDATE persons SET notes='Pavel Novák has the farm today' WHERE id='D1'")
     assert _entries(_review(con)) == ["person D1, notes"]
 
 
@@ -228,7 +321,7 @@ def test_the_report_groups_equal_texts_under_the_person(con):
     con.execute("UPDATE places SET name='Pavel Novák farm' WHERE id='pl_lhota'")
     _record(con, title="Baptism of Pavel Novák")
     review = _review(con)
-    assert review["summary"] == {"findings": 3, "texts": 2, "withheld_people": 1, "older_than_the_person": 1, "reviewed": 0,
+    assert review["summary"] == {"findings": 3, "texts": 2, "withheld_people": 1, "older_than_the_person": 1, "about_a_published_namesake": 0, "reviewed": 0,
                                  "only_given_name_and_birth_year": 0}
     assert review["fields"] == {"person notes": 2, "place name": 1}
     [person] = review["people"]
@@ -308,6 +401,13 @@ def test_one_ancestor_does_not_stand_for_everybody_with_a_compound_name(con):
     left = {(entry, person["id"]) for person in review["people"] for case in person["cases"] for entry in case["entries"]}
     assert set(large_tree.PLANTED_COMPOUND) <= left
     assert {entry for entry, _ in left} == {entry for entry, _ in large_tree.PLANTED_COMPOUND} and len(left) < 25
+
+
+def test_records_of_dead_namesakes_do_not_stand_for_undated_people(con):
+    large_tree.add_namesakes(con)
+    review = _review(con)
+    left = {(entry, person["id"]) for person in review["people"] for case in person["cases"] for entry in case["entries"]}
+    assert left == set(large_tree.PLANTED_NAMESAKES)  # 1,624 findings before
 
 
 def test_cli_answers_in_short_and_takes_the_review(tmp_path):

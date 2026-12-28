@@ -1,6 +1,6 @@
 """What to do with the texts of a redacted GEDCOM export that name a withheld person.
 
-`EntryDates` rules out people who were not born when a register entry was written. `Findings` groups what is left for a
+`NamesakeTexts` rules out the texts that cannot mean the withheld person. `Findings` groups what is left for a
 person to read, and the functions at the end keep that person's decisions in data/gedcom-review.json.
 """
 from __future__ import annotations
@@ -12,9 +12,10 @@ import re
 from collections import Counter, defaultdict
 from typing import Any, Collection, Dict, FrozenSet, List, Optional, Set, Tuple
 
-from .calendars import _DATE_FILLERS, _DATE_WORDS, MONTH_NAMES, fold_ascii, parse_date
+from .calendars import (_DATE_FILLERS, _DATE_WORDS, _RANGE_WORDS, MONTH_NAMES, REPUBLICAN_MONTHS, ROMAN_MAP,
+                        fold_ascii, parse_date)
 from .publication_privacy import WithheldNames, _fold, _name_forms, _name_words, _text_forms
-from .reasoner import ABOUT_MARGIN, latest_year
+from .reasoner import ABOUT_MARGIN
 from .storage import read_json, workspace_lock, write_json_atomic
 
 # Entries a clerk wrote at the date of the record. The date of a photo, an interview, an index or an imported source
@@ -24,7 +25,15 @@ REGISTER_KINDS = frozenset({
     "military", "migration", "legitimation", "property", "cadastre", "succession", "fiscal", "page_text"})
 PRIVATE_VOLUMES = frozenset({"external_tree", "family_document", "family_tree", "interview", "gravestone"})
 _YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
-_IN_DATES = {*_DATE_WORDS, *_DATE_FILLERS, *MONTH_NAMES, *"of de and et und a az st nd rd th er".split()}
+_DASH = re.compile("[‐‑‒–—−]")
+_SHORT_RANGE = re.compile(r"(?<!\d)(\d{4})\s*[-/]\s*(\d\d)(?!\d)(?!-\d)")
+_REPUBLICAN = re.compile(r"\b(?:ans?\s+|(?<=-)\s*)([ivx]{1,4}|\d{1,2})\b(?!\s*[/.]\s*\d)")
+_REPUBLICAN_WORDS = {"ans", *REPUBLICAN_MONTHS, *(roman.lower() for roman in ROMAN_MAP)}
+_LATIN_MONTHS = ("januar", "februar", "marti", "april", "maii", "maius", "junii", "julii", "august", "septemb", "octob",
+                 "novemb", "decemb")
+# Words of a date, and words beside it that say nothing about its end.
+_IN_DATES = {*_DATE_WORDS, *_DATE_FILLERS, *_RANGE_WORDS, *MONTH_NAMES, *"""of de and et und a az st nd rd th er e bris ber acte actes act
+    no num numero page pages folio fol scan vue sn zapis entry naissances baptemes mariages deces sepultures""".split()}
 _CODE = re.compile(r"[0-9a-f]{12}")
 # Titles as people write them for register entries, folded. "By", "for" and "from" are left out: they lead to a remark.
 _ACTS = frozenset("""baptism birth marriage burial death banns census wedding
@@ -36,6 +45,15 @@ _ACT_WORDS = frozenset("""of and the son daughter child wife husband widow widow
     de du des d l la le les et fils fille enfant epoux epouse veuve veuf pere mere parents avec acte a
     di del della e figlio figlia moglie marito padre madre atto der die des und sohn tochter kind frau mann witwe vater
     mutter eltern mit eintrag""".split())
+_NEAR = 120  # characters around a name in which a year belongs to it
+# Near a name, these speak of a descendant or of today. The first are beginnings of words.
+_LATER = ("vnuk", "vnuc", "vnouc", "pravn", "grandson", "granddau", "grandchil", "descend", "potom", "opsal", "opis", "prepis",
+          "prepsal", "copi", "copy", "fotogr", "photo", "zije", "ziji", "living", "soucasn", "actuel", "aujourd", "majitel")
+_LATER_WORDS = frozenset("petit petite arriere nephew niece neveu niece synovec neter dnes nyni today now lives vit foto dle podle "
+                         "selon according by par pro for pour".split())
+_KIN_WORDS = frozenset("""syn syna synem synu synove son sons fils dcera dcery daughter fille child deti dite enfant bratr bratra
+    brother frere sestra sister soeur otec otce father pere manzel husband epoux of de""".split())
+OLDER, NAMESAKE = "older_than_the_person", "about_a_published_namesake"
 _TOO_OFTEN = "the entry does not have the name as often"
 
 Finding = Tuple[str, str, str]  # (entry and field, its text, id of the withheld person)
@@ -80,28 +98,48 @@ def _earliest_births(con, people: Collection[str]) -> Dict[str, int]:
 
 def _written(record: Dict[str, Any]) -> Optional[int]:
     """The latest year the entry can be from, None when its date does not say."""
-    iso, text = record.get("date_iso") or "", record.get("date_text") or ""
-    if not text:  # the database keeps no precision, so only a full date is sure
-        return int(iso[:4]) if re.fullmatch(r"\d{4}-\d\d-\d\d", iso) else None
-    words = {fold_ascii(word) for word in re.findall(r"[^\W\d_]+", text)}  # "" for a word in another script
-    date = parse_date(text)
-    if date.get("year") is None or date["precision"] == "unknown" or words - _IN_DATES or re.search(r"[?+]|[-–—]\s*$", text):
+    iso, text = record.get("date_iso") or "", _DASH.sub("-", record.get("date_text") or "").strip()
+    if not text:  # the database keeps no precision, so a year or month can stand for "about"
+        full = re.fullmatch(r"(\d{4})(-\d\d(-\d\d)?)?", iso)
+        return int(full[1]) + (0 if full[3] else ABOUT_MARGIN) if full else None
+    words = [fold_ascii(word) for word in re.findall(r"[^\W\d_]+", text)]  # "" for a word in another script
+    if text.endswith(("-", "+")):
         return None
-    if date["precision"] == "approx" and not any(_DATE_WORDS.get(word) == "approx" for word in words):
-        return None  # the parser says "about" for a date it did not understand
-    latest = latest_year(date["year"], date["precision"], date.get("year_end"))
-    return None if latest is None else max([latest, *_years(text), *_years(iso)])
+    republican = [ROMAN_MAP.get(year.upper()) or int(year if year.isdigit() else 0) for year in _REPUBLICAN.findall(fold_ascii(text))]
+    known = _IN_DATES | (_REPUBLICAN_WORDS if republican else set())
+    if any(word not in known and not word.startswith(_LATIN_MONTHS) for word in words):
+        return None
+    if republican and all(1 <= year <= 14 for year in republican):
+        years = [1792 + year for year in republican]  # year X ended in September 1802
+    else:
+        years = []
+        date = parse_date(text)
+        if any(_DATE_WORDS.get(word) == "after" for word in words) and date["precision"] != "range":
+            return None
+    # "1849-57" and "1849/50": the second year is short. "1849-05" is a month.
+    years += [int(first[:2] + last) for first, last in _SHORT_RANGE.findall(text) if int(last) > 12 or "/" in text]
+    years += _years(text)
+    if not years:
+        return None
+    about = "?" in text or any(_DATE_WORDS.get(word) == "approx" for word in words)
+    return max(years + _years(iso)) + (ABOUT_MARGIN if about else 0)
 
 
-class EntryDates:
-    """Whether a text of a record can mean a withheld person, by the date of the record.
+class NamesakeTexts:
+    """Whether a text that has the name of a withheld person can mean them, by what the tree knows about the text.
 
-    The date vouches for the translation of a register entry. A title or summary is written today and can say who copied
-    the entry. It counts when the entry itself has the name, in its transcription or through a linked person who is not
-    withheld. A title also counts when it has nothing but words for an act, names, places and numbers.
-    A year in the text from the person's lifetime, as in a marginal note, always leaves the question open.
+    Two things rule the person out:
 
-    `translation`, `title` and `summary` return why the finding stays, or None when the text cannot mean the person.
+    - The date of a register entry, when it is before their birth. It vouches for the translation. A title or summary is
+      written today and can say who copied the entry. It counts when the entry itself has the name, in its transcription
+      or through a linked person who is not withheld. A title also counts when it has nothing but words for an act,
+      names, places and numbers. A year in the text from the person's lifetime leaves the question open.
+    - A published person with that name who is linked to the record, or whose note it is, whatever the date. Each of them
+      explains one mention. It stays open when something near the name fits only the withheld person: a later year, a
+      word such as "grandson" or "today", or a place or relative that the published person does not have.
+
+    `translation`, `title`, `summary` and `notes` return (OLDER or NAMESAKE, "") when the text cannot mean the person, and
+    otherwise (None, why the finding stays).
     """
 
     def __init__(self, con, records: Dict[str, Dict[str, Any]], withheld: WithheldNames, hidden: Collection[str], czech: bool):
@@ -113,49 +151,108 @@ class EntryDates:
                 volumes[vid] = json.loads(extra or "{}").get("kind")
             except (ValueError, AttributeError):
                 volumes[vid] = "external_tree"  # unreadable, so it vouches for nothing
-        self._records = {
-            rid: (_written(rec), rec) for rid, rec in records.items()
-            if rec.get("kind") in REGISTER_KINDS and rec.get("extraction_state") != "cited"
-            and volumes.get(rec.get("volume_id")) not in PRIVATE_VOLUMES}
-        self._linked: Dict[str, Set[str]] = defaultdict(set)
+        self._records = records
+        self._year = {rid: _written(rec) for rid, rec in records.items()}
+        self._official = {rid for rid, rec in records.items()
+                          if rec.get("kind") in REGISTER_KINDS and rec.get("extraction_state") != "cited"
+                          and volumes.get(rec.get("volume_id")) not in PRIVATE_VOLUMES}
         self._names: Dict[str, str] = {}
         self._name_words: Set[str] = set()
-        for pid, *names in con.execute("SELECT id, full_name, given_name, surname, maiden_surname FROM persons"):
+        everybody = []
+        for row in con.execute("SELECT id, full_name, given_name, surname, maiden_surname FROM persons"):
+            pid, *names = row
+            everybody.append(dict(zip(("id", "full_name", "given_name", "surname", "maiden_surname"), row)))
             if pid not in hidden:
                 self._names[pid] = names[0]
             for word in _name_words(" ".join(name or "" for name in names)):
                 self._name_words.update(_name_forms(word, czech))
+        self._life = {r[0]: (r[1], r[2]) for r in con.execute("SELECT person_id, birth_year, death_year FROM person_computed")}
         self._place_words = {word for r in con.execute("SELECT name FROM places") for word in _name_words(r[0])}
-        for pid, rid in con.execute("SELECT person_id, record_id FROM person_records"):
-            if rid in self._records and pid in self._names:
+        self._linked: Dict[str, Set[str]] = defaultdict(set)
+        for pid, rid in con.execute("SELECT person_id, record_id FROM person_records UNION SELECT ep.person_id, ee.record_id "
+                                    "FROM event_participants ep JOIN event_evidence ee ON ee.event_id = ep.event_id"):
+            if pid in self._names:
                 self._linked[rid].add(pid)
+        self._places: Dict[str, Set[str]] = defaultdict(set)
+        for pid, name in con.execute("SELECT DISTINCT ep.person_id, p.name FROM event_participants ep "
+                                     "JOIN events e ON e.id = ep.event_id JOIN places p ON p.id = e.place_id"):
+            self._places[pid].add(" ".join(_name_words(name)))
+        self._kin: Dict[str, Set[str]] = defaultdict(set)
+        for a, b in con.execute("SELECT from_person_id, to_person_id FROM relationships WHERE status = 'accepted'"):
+            self._kin[a].add(b)
+            self._kin[b].add(a)
+        near = {other for pid in hidden for other in self._kin.get(pid, ())}
+        self._relatives = WithheldNames([p for p in everybody if p["id"] in near], czech=czech)
+        self._full_names = {p["id"]: p["full_name"] for p in everybody}
 
-    def translation(self, rid: str, text: Any, pid: str) -> Optional[str]:
-        if rid not in self._records:
+    def _by_date(self, rid: str, text: Any, pid: str) -> str:
+        """Why the date of the record leaves it open whether the text means the person, or ""."""
+        written, birth = self._year[rid], self._earliest.get(pid)
+        if rid not in self._official:
             return "the record is no official entry"
-        written, birth = self._records[rid][0], self._earliest.get(pid)
         if written is None:
-            return "the record has no clear latest date"
+            record = self._records[rid]
+            return ("the date of the record is not understood" if record.get("date_text") or record.get("date_iso")
+                    else "the record has no date")
         if birth is None:
             return "the person has no earliest birth"
         if written >= birth:
             return "the record is from the person's lifetime"
-        return "the text has a year from the person's lifetime" if any(year >= birth for year in _years(text)) else None
+        return "the text has a year from the person's lifetime" if any(year >= birth for year in _years(text)) else ""
 
-    def title(self, rid: str, text: Any, pid: str) -> Optional[str]:
-        kept = self.summary(rid, text, pid)
-        return None if kept == _TOO_OFTEN and self._only_an_act(str(text)) else kept
+    def _explained(self, text: Any, pid: str, people: Collection[str], written: Optional[int], note: bool = False) -> bool:
+        """The published `people` with that name account for each mention, and nothing near a mention fits only `pid`."""
+        same = [other for other in people if pid in self._withheld.find(self._names[other])]
+        around = self._withheld.around(text, pid)
+        if not around or len(around) > len(same):
+            return False
+        lives = [self._life.get(other, (None, None)) for other in same]
+        latest = max([year for year in (written, *(death for _, death in lives)) if year is not None], default=None)
+        born, own = self._earliest.get(pid), self._life.get(pid, (None, None))[0]
+        for before, after in around:
+            for year in _years(before[-_NEAR:]) + _years(after[:_NEAR]):
+                if year == own and all(birth != own for birth, _ in lives):
+                    return False
+                if (latest is None or year > latest) and (born is None or year >= born):
+                    return False
+            leading, following = _name_words(before)[-4:], _name_words(after)[:4]
+            if any(word.startswith(_LATER) or word in _LATER_WORDS for word in leading + following):
+                return False
+            if note and any(word in _KIN_WORDS for word in leading):
+                return False
+        words = f" {' '.join(_name_words(text))} "
+        shared = set().union(*(self._places.get(other, ()) for other in same))
+        if any(place and f" {place} " in words for place in self._places.get(pid, set()) - shared):
+            return False
+        family = {self._full_names[k] for other in same for k in (other, *self._kin.get(other, ())) if k in self._full_names}
+        return not any(self._full_names[k] not in family for k in self._relatives.find(text) & self._kin.get(pid, set()))
 
-    def summary(self, rid: str, text: Any, pid: str) -> Optional[str]:
-        kept = self.translation(rid, text, pid)
-        if kept:
-            return kept
-        record = self._records[rid][1]
-        readings = [record.get(field) for field in ("orig_text", "translation_text")]
-        known = max(0 if self.translation(rid, reading, pid) else self._withheld.mentions(reading)[pid] for reading in readings)
-        linked = sum(pid in self._withheld.find(self._names[other]) for other in self._linked[rid])
+    def _settled(self, rid: str, text: Any, pid: str, why: str) -> Tuple[Optional[str], str]:
+        if not why:
+            return OLDER, ""
+        return (NAMESAKE, "") if self._explained(text, pid, self._linked[rid], self._year[rid]) else (None, why)
+
+    def translation(self, rid: str, text: Any, pid: str) -> Tuple[Optional[str], str]:
+        return self._settled(rid, text, pid, self._by_date(rid, text, pid))
+
+    def _description(self, rid: str, text: Any, pid: str) -> str:
+        why = self._by_date(rid, text, pid)
+        if why:
+            return why
+        readings = [self._records[rid].get(field) for field in ("orig_text", "translation_text")]
+        known = max(0 if self._by_date(rid, reading, pid) else self._withheld.mentions(reading, pid) for reading in readings)
         # One mention more than the record has can be a remark about somebody else.
-        return None if self._withheld.mentions(text)[pid] <= max(known, linked) else _TOO_OFTEN
+        return "" if self._withheld.mentions(text, pid) <= known else _TOO_OFTEN
+
+    def summary(self, rid: str, text: Any, pid: str) -> Tuple[Optional[str], str]:
+        return self._settled(rid, text, pid, self._description(rid, text, pid))
+
+    def title(self, rid: str, text: Any, pid: str) -> Tuple[Optional[str], str]:
+        why = self._description(rid, text, pid)
+        return self._settled(rid, text, pid, "" if why == _TOO_OFTEN and self._only_an_act(str(text)) else why)
+
+    def notes(self, owner: str, text: Any, pid: str) -> Tuple[Optional[str], str]:
+        return (NAMESAKE, "") if self._explained(text, pid, [owner], None, note=True) else (None, "")
 
     def _only_an_act(self, title: str) -> bool:
         """"Baptism of Ann Moss, daughter of Jan Moss". One unknown word, as in "copied by", or a bracket is a doubt."""
@@ -175,11 +272,12 @@ def _code(finding: Finding) -> str:
 class Findings:
     """The findings of one export that nobody has reviewed."""
 
-    def __init__(self, found: Set[Finding], older: Set[Finding], reviewed: Collection[str], names: Dict[str, str],
+    def __init__(self, found: Set[Finding], settled: Dict[Finding, str], reviewed: Collection[str], names: Dict[str, str],
                  namesakes: Dict[str, List[str]], withheld: WithheldNames, kept: Dict[Finding, str]):
         coded = sorted((finding, _code(finding)) for finding in found)
         self._open = [(finding, code) for finding, code in coded if code not in reviewed]
-        self._reviewed, self._older = len(coded) - len(self._open), len(older)
+        self._reviewed = len(coded) - len(self._open)
+        self._settled = Counter(settled.values())
         self._names, self._withheld, self._kept = names, withheld, kept
         self._same = {pid: namesakes.get(" ".join((names.get(pid) or "?").split()).casefold(), []) for _, _, pid in found}
 
@@ -207,8 +305,8 @@ class Findings:
                    for pid, texts in people.items()]
         grouped.sort(key=lambda p: (-p["findings"], p["id"]))
         return {"summary": {"findings": len(self._open), "texts": len({text for (_, text, _), _ in self._open}),
-                            "withheld_people": len(people), "only_given_name_and_birth_year": sum(not self._withheld.mentions(text)[pid] for (_, text, pid), _ in self._open),
-                            "older_than_the_person": self._older, "reviewed": self._reviewed},
+                            "withheld_people": len(people), "only_given_name_and_birth_year": sum(not self._withheld.mentions(text, pid) for (_, text, pid), _ in self._open),
+                            OLDER: self._settled[OLDER], NAMESAKE: self._settled[NAMESAKE], "reviewed": self._reviewed},
                 "fields": dict(fields.most_common()),
                 "kept": dict(Counter(self._kept[finding] for finding, _ in self._open if finding in self._kept).most_common()),
                 "people": grouped}

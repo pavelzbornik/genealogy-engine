@@ -164,7 +164,7 @@ class WithheldNames:
         self._names: Dict[str, Set[Tuple[Tuple[Forms, ...], int, str]]] = {}
         self._years: Dict[str, List[Tuple[Forms, str]]] = {}
         self._found: Dict[str, Counter] = {}
-        self._mentions: Dict[str, Counter] = {}
+        self._mentions: Dict[str, Dict[str, List[Tuple[str, str]]]] = {}
         self._others: Dict[str, Set[Tuple[Tuple[Forms, ...], int]]] = {}  # published names by given name, and its place
         published: Set[str] = set()
         self._ends: Set[Tuple[str, Tuple[str, ...]]] = set()  # first word of each published name, with every ending
@@ -236,21 +236,25 @@ class WithheldNames:
             if "%" in text or "+" in text:
                 readings.add(unquote_plus(text))
             found: Counter = Counter()
-            mentions: Counter = Counter()
+            mentions: Dict[str, List[Tuple[str, str]]] = {}
             for reading in readings:
                 in_reading, named = self._scan(reading)
                 found |= in_reading
-                mentions |= named
+                mentions.update((pid, places) for pid, places in named.items() if len(places) > len(mentions.get(pid, ())))
             self._found[text], self._mentions[text] = found, mentions
         return self._found[text]
 
-    def mentions(self, text: Any) -> Counter:
-        """How many separate places in the text name each person. `matches` counts one place once per fitting form of the
-        name, and a given name beside the birth year too."""
+    def around(self, text: Any, pid: str) -> List[Tuple[str, str]]:
+        """The separate places in the text that name the person, each as the folded text before and after the name."""
         self.matches(text)
-        return self._mentions[str(text or "")]
+        return self._mentions[str(text or "")].get(pid, [])
 
-    def _scan(self, text: str) -> Tuple[Counter, Counter]:
+    def mentions(self, text: Any, pid: str) -> int:
+        """How many separate places name the person. `matches` counts one place once per fitting form of the name, and a
+        given name beside the birth year too."""
+        return len(self.around(text, pid))
+
+    def _scan(self, text: str) -> Tuple[Counter, Dict[str, List[Tuple[str, str]]]]:
         text = _fold(text)
         words = [(m.group(), m.start(), m.end()) for m in _WORD.finditer(text)]
         forms = [_text_forms(w, self._czech) for w, _, _ in words]
@@ -266,7 +270,7 @@ class WithheldNames:
                     and (gap > 0 or text[words[extra - 1][2]] == ","))
 
         found: Counter = Counter()
-        mentions: Counter = Counter()
+        mentions: Dict[str, List[Tuple[str, str]]] = {}
         spans: Dict[str, List[Tuple[int, int]]] = {}  # by person: end and start of each match, in words
         for i, here in enumerate(forms):
             for name, gap, pid in {entry for form in here for entry in self._names.get(form, ())}:
@@ -281,7 +285,7 @@ class WithheldNames:
             free = 0
             for end, start in sorted(places):
                 if start >= free:
-                    mentions[pid] += 1
+                    mentions.setdefault(pid, []).append((text[:words[start][1]], text[words[end - 1][2]:]))
                     free = end
         return found, mentions
 

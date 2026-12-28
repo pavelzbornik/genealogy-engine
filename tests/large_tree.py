@@ -125,3 +125,43 @@ def add_compound(con) -> None:
     for (_, pid), (table, column, key, text) in PLANTED_COMPOUND.items():
         con.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (text.format(names[pid]), key))
     con.commit()
+
+
+# The third pattern: undated people who may have lived until yesterday, with the names of dead people in the records of
+# the same decades. The records are linked to the dead ones.
+PLANTED_NAMESAKES = {
+    ("record cz_2, title", "N2"): ("records", "title", "cz_2", "Křest, opsal vnuk {}"),
+    ("record cz_3, summary", "N3"): ("records", "summary", "cz_3", "Zápis o {}, 1975 ve Lhotě"),
+    ("record cz_4, translation", "N4"): ("records", "translation_text", "cz_4", "{} a {} mladší"),
+    ("person M5, notes", "N5"): ("persons", "notes", "M5", "Dům má dnes {}."),
+}
+
+
+def add_namesakes(con) -> None:
+    given = ["Jan", "Josef", "Karel", "Tomáš", "Matěj", "Vojtěch", "Šimon", "Prokop"]
+    names = {f"N{n}": f"{name} Vrbatář" for n, name in enumerate(given)}
+    links = []
+    for n, name in enumerate(given):
+        people = [(f"N{n}", 1, None, None, 1816 + n)] + [
+            (f"{key}{n}", 0, 1790 + 30 * k + n, 1860 + 30 * k + n, 1790 + 30 * k + n) for k, key in enumerate("MOP")]
+        for pid, living, birth, death, estimate in people:
+            con.execute("INSERT INTO persons(id, given_name, surname, full_name, sex, notes, source_file) "
+                        "VALUES (?,?,'Vrbatář',?,'M',?,'t')",
+                        (pid, name, names[f"N{n}"], "" if living else f"{names[f'N{n}']}, sedlák, zemřel {death}."))
+            con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, birth_year, death_year, est_birth_min) "
+                        "VALUES (?,1,?,?,?,?)", (pid, living, birth, death, estimate))
+    con.execute("INSERT INTO volumes(id, title, source_file) VALUES ('v_cz', 'Pozemková kniha', 't')")
+    for n in range(800):
+        who, year = n % 8, 1840 + n % 80
+        name = names[f"N{who}"]
+        kind = ("property", "baptism", "other", "family_document")[n // 8 % 4]
+        con.execute("INSERT INTO records(id, volume_id, kind, date_iso, year, date_text, title, translation_text, source_file) "
+                    "VALUES (?,'v_cz',?,?,?,?,?,?,'t')",
+                    (f"cz_{n}", kind, str(year), year, str(year), f"Smlouva: {name}, čp. 12", f"Roku {year} předstoupil {name} a koupil pole."))
+        links.append((f"{'MOP'[n % 3]}{who}", f"cz_{n}"))
+    con.executemany("INSERT INTO person_records(person_id, record_id, via, confidence) VALUES (?,?,'test','doc')", links)
+    for (_, pid), (table, column, key, text) in PLANTED_NAMESAKES.items():
+        con.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (text.format(names[pid], names[pid]), key))
+        if column == "summary":
+            con.execute("UPDATE records SET translation_text='' WHERE id=?", (key,))
+    con.commit()
