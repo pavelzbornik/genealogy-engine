@@ -276,6 +276,7 @@ def test_new_record_evidence_and_explicit_unknown_review(workspace):
     "UPDATE records SET orig_text = 'Ona, widow of Tom' WHERE id = 'deed'",
     "UPDATE records SET translation_text = 'Ona, a widow' WHERE id = 'deed'",
     "UPDATE private_record_texts SET orig_text = 'Ona, widow of Tom' WHERE record_id = 'deed'",
+    "UPDATE private_record_texts SET translation_text = 'Ona, a widow' WHERE record_id = 'deed'",
     "UPDATE private_record_marks SET marks_json = '[{\"id\": \"m1\", \"text\": \"widow\"}]' WHERE record_id = 'deed'",
 ])
 def test_a_corrected_reading_makes_an_assessment_stale(workspace, change):
