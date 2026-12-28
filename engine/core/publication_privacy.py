@@ -7,7 +7,11 @@ from __future__ import annotations
 import html
 import json
 import re
-from typing import Any, Collection, FrozenSet, Iterable, List, Mapping, Sequence
+import unicodedata
+from collections import Counter
+from functools import lru_cache
+from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Mapping, Sequence, Set, Tuple
+from urllib.parse import unquote_plus
 
 PRIVACY_API_VERSION = 1
 
@@ -85,3 +89,168 @@ def clearance_problems(markup: str, withheld: Iterable[Mapping[str, Any]], publi
         if label and (label in text or label in markup):
             problems.append(f"proof-only label present: {label!r}")
     return problems
+
+
+_LETTERS = str.maketrans({"đ": "d", "ð": "d", "ł": "l", "ø": "o", "æ": "ae", "œ": "oe", "ı": "i", "þ": "th"})
+_WORD = re.compile(r"[^\W\d_]+|\d+")
+_CZECH_ENDINGS = ("ovi", "eho", "emu", "iho", "imu", "ymi", "imi", "ych", "em", "im", "ym", "ou", "uv",
+                  "a", "e", "i", "o", "u", "y")
+_YEAR_REACH = 40  # characters between a given name and a birth year that belong together
+
+Forms = FrozenSet[str]
+
+
+def _fold(text: Any) -> str:
+    """Lower case without accents. Other scripts stay, unlike in `calendars.fold_ascii`."""
+    plain = unicodedata.normalize("NFKD", str(text or ""))
+    return "".join(c for c in plain if unicodedata.category(c) not in ("Mn", "Cf")).casefold().translate(_LETTERS)
+
+
+def _name_words(text: Any) -> Tuple[str, ...]:
+    return tuple(_WORD.findall(_fold(text)))
+
+
+def _without_fleeting_e(word: str) -> str:
+    """Pavel and Pavl(a), Marek and Mark(a)."""
+    return re.sub(r"(?<=[^aeiouy])e(?=[lkrcn]$)", "", word) if len(word) > 3 else word
+
+
+@lru_cache(maxsize=100_000)
+def _text_forms(word: str, czech: bool) -> Forms:
+    """What a word in a text can be a case of."""
+    cut = {word[:-len(end)] for end in _CZECH_ENDINGS if word.endswith(end) and len(word) - len(end) > 1} if czech else set()
+    return frozenset({word} | {_without_fleeting_e(w) for w in cut | {word}} if czech else {word})
+
+
+@lru_cache(maxsize=100_000)
+def _name_forms(word: str, czech: bool) -> Forms:
+    stem = word[:-1] if czech and len(word) > 2 and word[-1] in "aeiouy" else word
+    return frozenset({word, _without_fleeting_e(stem)} if czech else {word})
+
+
+def _alternatives(value: Any) -> List[Tuple[str, ...]]:
+    """The name without its parentheses, and what they hold: "Jana (Hana)" is Jana or Hana."""
+    text = str(value or "")
+    return [w for w in map(_name_words, [re.sub(r"\([^)]*\)", " ", text), *re.findall(r"\(([^)]*)\)", text)]) if w]
+
+
+class WithheldNames:
+    """Finds names of withheld people in plain text, for exports that pass on what people wrote.
+
+    `clearance_problems` looks for each full name in one finished page. This class checks many short texts against
+    all names at once. It ignores case, accents and punctuation, and it knows a person by
+
+    - given name and surname or maiden name in either order, also with one more word between them ("Pavel Karel Novák";
+      with the surname first only after a comma, "Novák, Ing. Pavel", or "Karel Novák and Pavel Dvořák" would count),
+    - the full name and each recorded name variant,
+    - the first given name within 40 characters of the birth year.
+
+    `czech=True` also accepts common Czech case endings ("Pavla Nováka"). A name of one word counts unless a name in
+    `published_names` contains that word, as in `clearance_problems`. It can't find a given name on its own, a
+    nickname that is not recorded, or a description such as "his eldest grandson".
+    """
+
+    def __init__(self, people: Iterable[Mapping[str, Any]], published_names: Iterable[str] = (), czech: bool = False):
+        self._czech = czech
+        self._names: Dict[str, Set[Tuple[Tuple[Forms, ...], int, str]]] = {}
+        self._years: Dict[str, List[Tuple[Forms, str]]] = {}
+        self._found: Dict[str, Counter] = {}
+        published = {w for name in published_names for w in _name_words(name)}
+        for person in people:
+            self._add(person, published)
+
+    def _add(self, person: Mapping[str, Any], published: Set[str]) -> None:
+        pid = str(person["id"])
+        variants = [v.get("name") if isinstance(v, Mapping) else v for v in person.get("name_variants") or ()]
+        whole = [w for v in (person.get("full_name"), *variants) for w in _alternatives(v)]
+        single = [w for v in variants for w in _alternatives(v) if len(w) == 1]
+        given = _alternatives(person.get("given_name"))
+        family = _alternatives(person.get("surname")) + _alternatives(person.get("maiden_surname"))
+        for first in given + single:
+            for last in family + single:
+                if first != last:
+                    for g in {first, first[:1]}:
+                        whole += [g + last, last + g]
+                    self._index(first[:1] + last, pid, gap=1)
+                    self._index(last + first[:1], pid, gap=-len(last))
+        for words in set(whole):
+            if len(words) > 1:
+                self._index(words, pid)
+                joined = "".join(words)
+                if len(joined) >= 8:  # an address or a file name; a shorter one is too often another word
+                    self._index((joined,), pid)
+            elif len(words[0]) > 2 and words[0] not in published and not (given and family):
+                self._index(words, pid)
+        year = person.get("birth_year")
+        if year:
+            for first in given + single:
+                if len(first[0]) > 1:
+                    self._years.setdefault(str(year), []).append((_name_forms(first[0], self._czech), pid))
+
+    def _index(self, words: Tuple[str, ...], pid: str, gap: int = 0) -> None:
+        """`gap` is how many words stand before the extra word, negative when a comma has to follow them."""
+        if all(len(w) == 1 for w in words):  # "N. N."
+            return
+        forms = tuple(_name_forms(w, self._czech) for w in words)
+        for form in forms[0]:
+            self._names.setdefault(form, set()).add((forms, gap, pid))
+
+    def find(self, text: Any) -> FrozenSet[str]:
+        """Ids of the withheld people whose name is in the text."""
+        return frozenset(self.matches(text))
+
+    def matches(self, text: Any) -> Counter:
+        """How often the text names each withheld person, by id. More matches than its parts have means that the parts
+        say something new together."""
+        text = str(text or "")
+        if text not in self._found:
+            readings = {text}
+            if "<" in text or "&" in text:
+                readings.add(_plain(text))
+            if "%" in text or "+" in text:
+                readings.add(unquote_plus(text))
+            found: Counter = Counter()
+            for reading in readings:
+                found |= self._scan(reading)
+            self._found[text] = found
+        return self._found[text]
+
+    def _scan(self, text: str) -> Counter:
+        text = _fold(text)
+        words = [(m.group(), m.start(), m.end()) for m in _WORD.finditer(text)]
+        forms = [_text_forms(w, self._czech) for w, _, _ in words]
+
+        def at(start: int, name: Sequence[Forms]) -> bool:
+            return len(forms) >= start + len(name) and all(forms[start + i] & part for i, part in enumerate(name))
+
+        def matches(start: int, name: Tuple[Forms, ...], gap: int) -> bool:
+            if not gap:
+                return at(start, name)
+            extra = start + abs(gap)
+            return (at(start, name[:abs(gap)]) and at(extra + 1, name[abs(gap):]) and words[extra][0].isalpha()
+                    and (gap > 0 or text[words[extra - 1][2]] == ","))
+
+        found: Counter = Counter()
+        for i, here in enumerate(forms):
+            for name, gap, pid in {entry for form in here for entry in self._names.get(form, ())}:
+                if matches(i, name, gap):
+                    found[pid] += 1
+            for given, pid in self._years.get(words[i][0], ()):
+                near = self._near(words, forms, i, given)
+                if near:
+                    found[pid] += near
+        return found
+
+    @staticmethod
+    def _near(words: List[Tuple[str, int, int]], forms: List[Forms], year: int, given: Forms) -> int:
+        """How often the given name stands near the year."""
+        count = 0
+        for step in (-1, 1):
+            i = year + step
+            while 0 <= i < len(words):
+                gap = words[year][1] - words[i][2] if step < 0 else words[i][1] - words[year][2]
+                if gap > _YEAR_REACH:
+                    break
+                count += bool(forms[i] & given)
+                i += step
+        return count

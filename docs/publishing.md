@@ -130,7 +130,7 @@ Some hosts make the book or a family reading site for you. The engine sends them
 
 You set `--host` in your client's configuration, so the agent cannot choose where your files go. Started inside an engine workspace, or with the workspace path after `mcp`, the connector uses that workspace. The agent then has three tools:
 
-- `choose_input` opens a page on your computer where you pick the GEDCOM or ZIP, unless a workspace is already set.
+- `choose_input` opens a page on your computer where you pick the GEDCOM or ZIP, unless a workspace is already set. It refuses a workspace with the reason `withheld_name_in_text` when a note or another text names a living or restricted person. Run `export gedcom` to see [which entries to edit](workspaces.md#texts-that-name-a-withheld-person).
 - `describe_input` gives counts only: people, families, chapters, and pictures by rights.
 - `select_and_send` takes the draft the host's own tools created. It signs you in through your browser the first time and opens the selection screen. There you choose who the book is about, the chapters and each picture's rights, and prepare the file. The screen shows the file's SHA-256, the host and the draft. Nothing leaves your computer until you press "Send this selection". "Do not send" deletes the file.
 

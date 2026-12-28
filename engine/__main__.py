@@ -2530,6 +2530,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "export" and args.exp_cmd == "gedcom":
         from .core.export_gedcom import export_gedcom_bundle
+        from .core.publication_privacy import SharedEditionBlocked
         if args.no_redact and args.profile and args.profile != 'full':
             parser.error('--no-redact conflicts with the selected profile')
         if args.bundle and not args.out:
@@ -2546,6 +2547,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(f"Wrote GEDCOM bundle to {args.out}")
                 return 0
             ged_text = export_gedcom(con, **options)
+        except SharedEditionBlocked as exc:
+            # Without --out the GEDCOM goes to stdout, which is often redirected into the file.
+            print(json.dumps({"clearance": "blocked", "problems": exc.problems, "next":
+                              "Nothing was exported. Edit these entries, or, when a text means someone else, add its "
+                              "review code to the list gedcom_reviewed_texts in project.json."},
+                             ensure_ascii=False, indent=2), file=sys.stdout if args.out else sys.stderr)
+            return 2
         finally:
             con.close()
         if args.out:

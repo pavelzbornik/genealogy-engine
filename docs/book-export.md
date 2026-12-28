@@ -30,7 +30,7 @@ The importer cannot store a restriction on a single event or family. It leaves s
 
 Before writing a shared file, the exporter checks the generated HTML. It refuses when a withheld person's name (one no published person shares), anchor or a proof-only label appears. A refused export writes no HTML or PDF, prints the reasons by GEDCOM id and exits with status 2. In Python it raises `SharedEditionBlocked`. The check covers what the engine generates. It cannot tell whether free text, a scan or an image is safe, so the result lists those under `needs_owner_review`.
 
-The export result carries a `privacy` block (`version`, `rendition`, `restricted`, `left_out_ancestors`, `clearance`, `needs_owner_review`). `engine/core/publication_privacy.py` holds the same rules for other renderers: `is_restricted`, `is_withheld`, `restricted_events` and `clearance_problems`.
+The export result carries a `privacy` block (`version`, `rendition`, `restricted`, `left_out_ancestors`, `clearance`, `needs_owner_review`). `engine/core/publication_privacy.py` holds the same rules for other renderers: `is_restricted`, `is_withheld`, `restricted_events` and `clearance_problems`. `WithheldNames` in the same module looks for names in many short texts and serves the GEDCOM export.
 
 ## Shared story metadata
 
