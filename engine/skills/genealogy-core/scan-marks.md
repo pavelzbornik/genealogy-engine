@@ -17,4 +17,13 @@ A mark is a box around one line or word of an entry, with its reading and, if kn
 6. Run `mark preview record <id> -o work/marks.html` and open the page. Check that each box is on its line and that the order is right. Correct with `mark edit`, or `mark remove` with a reason.
 7. `audit` names damaged marks and marks with words that the transcription lacks. When a reading changes, change the mark and the transcription.
 
-**Living people.** When the person of a mark is living, the page leaves out the note, the years and the link, and still shows the reading. It checks only that mark's own person. Do not name a living person in the note of another mark, and never add a name to a reading that the record does not have.
+## Living people
+
+Readings and notes are public text, and nothing searches them for living people. The page leaves out the note, the years and the link only when that mark's own person is living. It always shows the reading.
+
+- Before you mark an entry, check who in it may be living, also people without a profile. Doubt counts as living.
+- In a `--note`, never write anything that identifies a living person or tells something about them, with or without a name. This holds for every mark, whoever its person is.
+- When the reading itself names or identifies a living person, set `--person` to them. With `living_policy.show_on_web` not `true`, the site then hides the whole record, because it is linked to someone living.
+- When you cannot link them, for example because they have no profile, leave those words unmarked. The record's own transcription would still show them, so ask the user before the record is published.
+- That the words stand in the record is no permission to publish them. When `show_on_web` is `true`, sensitive matters still need the user's consent (`genealogy-web`, Privacy).
+- Never add a name to a reading that the record does not have.
