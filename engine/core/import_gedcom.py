@@ -10,10 +10,12 @@ Supports Geneanet/GeneWeb, Gramps, Heredis, and MyHeritage exports:
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional, Set, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Dict, FrozenSet, Iterable, Iterator, List, Optional, Set, Tuple
 
 from .calendars import fold_ascii, parse_date
 from .db import connect_db, default_db_path, sync_db
@@ -126,8 +128,13 @@ def _restricts(resn: Set[str]) -> bool:
     return bool(resn - _RESN_EDIT_ONLY)
 
 
-def _parse_place(raw_plac: str, places: Dict[str, Dict[str, Any]], default_country: str = "FR") -> Optional[str]:
-    """Parse a GEDCOM PLAC string (including Geneanet 5-part French format) into places dict."""
+def _parse_place(raw_plac: str, places: Dict[str, Dict[str, Any]], default_country: str = "FR",
+                 kept: FrozenSet[str] = frozenset()) -> Optional[str]:
+    """Parse a GEDCOM PLAC string (including Geneanet 5-part French format) into places dict.
+
+    `kept` holds the ids --merge must leave unchanged. Such a place is reused only when it already carries this text
+    as its name or an alias; any other text gets a place of its own.
+    """
     text = (raw_plac or "").strip()
     if not text:
         return None
@@ -156,6 +163,15 @@ def _parse_place(raw_plac: str, places: Dict[str, Dict[str, Any]], default_count
     pid = f"pl_{base_slug}"
     if pid in places and admin_code and places[pid].get("admin_code") and places[pid]["admin_code"] != admin_code:
         pid = f"pl_{base_slug}-{admin_code}"
+    n = 2
+    while kept and pid in places:
+        place = places[pid]
+        if pid in kept:
+            if text in (place.get("name"), *(place.get("aliases") or [])):
+                return pid
+        elif not (admin_code and place.get("admin_code") and place["admin_code"] != admin_code):
+            break   # a place this import added
+        pid, n = f"pl_{base_slug}-{n}", n + 1
 
     if pid not in places:
         entry: Dict[str, Any] = {
@@ -444,8 +460,11 @@ def import_gedcom_to_workspace(
             raise ValueError(f"{first.code}: {first.message} {first.correction}".strip())
         fidelity, plan = plan_import(package, profile="local", approved_media=approved_media,
                                      extra_media=extra_media)
-        result = _import_tree(package.gedcom_path, workspace_root, root_person=root_person, confidence=confidence,
-                              auto_lineages=auto_lineages, replace_existing=replace_existing, plan=plan)
+        if not CanonicalStore(workspace_root).load_project():
+            raise FileNotFoundError(f"Missing project.json in {workspace_root} — run `engine init` first.")
+        with workspace_lock(workspace_root):   # held from the first read, so --merge adds to what is there now
+            result = _import_tree(package.gedcom_path, workspace_root, root_person=root_person, confidence=confidence,
+                                  auto_lineages=auto_lineages, replace_existing=replace_existing, plan=plan)
         result["gedcom_path"] = os.path.abspath(gedcom_path)
         result["fidelity"] = fidelity
         return result
@@ -501,7 +520,10 @@ def _import_tree(
     replace_existing: bool,
     plan: Any,
 ) -> Dict[str, Any]:
-    """Import one decoded tree, writing what `plan` (gedcom_fidelity.Plan) decided for its sources and media."""
+    """Import one decoded tree, writing what `plan` (gedcom_fidelity.Plan) decided for its sources and media.
+
+    The caller holds the workspace lock.
+    """
     parsed = parse_gedcom(gedcom_path)
     indis = parsed["individuals"]
     fams = parsed["families"]
@@ -510,19 +532,24 @@ def _import_tree(
 
     store = CanonicalStore(workspace_root)
     proj = store.load_project()
-    if not proj:
-        raise FileNotFoundError(f"Missing project.json in {workspace_root} — run `engine init` first.")
 
     locale = str(proj.get("locale") or "en")
     default_country = {"fr": "FR", "cs": "CZ"}.get(locale, "US")
-    chosen_root = _resolve_root_person(indis, fams, root_person)
+    keep_root = not replace_existing and bool(proj.get("root_person_id"))
+    if keep_root and root_person:
+        raise ValueError(f"--merge keeps the project's root person {proj['root_person_id']}. "
+                         "Import again without --root-person.")
+    chosen_root = proj["root_person_id"] if keep_root else _resolve_root_person(indis, fams, root_person)
 
+    # What --merge adds to; a plain import replaces it and starts from nothing.
+    existing = _Existing() if replace_existing else _read_existing(store)
     places = {} if replace_existing else (read_json(store.places_path(), {}) or {})
+    kept_places = frozenset(places)
     persons_by_shard: Dict[str, Dict[str, Dict[str, Any]]] = {}
     rels_by_shard: Dict[str, Dict[str, Dict[str, Any]]] = {}
     events_by_shard: Dict[str, Dict[str, Dict[str, Any]]] = {}
 
-    used_slugs: Set[str] = set()
+    used_slugs: Set[str] = set(existing.tokens)
     ev_seq = 0
     rel_count = 0
     restricted_count = 0
@@ -591,8 +618,8 @@ def _import_tree(
             if not (has_date or has_place or has_detail):
                 continue
             ev_seq += 1
-            ev_id = f"ev_ged_{ev_seq:06d}"
-            place_id = _parse_place(ev.get("place") or "", places, default_country=default_country) if has_place else None
+            ev_id = f"ev_ged_{existing.last_event + ev_seq:06d}"
+            place_id = _parse_place(ev.get("place") or "", places, default_country, kept_places) if has_place else None
             date_obj = ev.get("date") or {
                 "iso": None, "year": None, "month": None, "day": None,
                 "precision": "unknown", "orig_calendar": "gregorian", "orig_text": "",
@@ -674,8 +701,8 @@ def _import_tree(
             if not (husb and wife):
                 continue
             ev_seq += 1
-            ev_id = f"ev_ged_{ev_seq:06d}"
-            place_id = _parse_place(ev.get("place") or "", places, default_country=default_country) if has_place else None
+            ev_id = f"ev_ged_{existing.last_event + ev_seq:06d}"
+            place_id = _parse_place(ev.get("place") or "", places, default_country, kept_places) if has_place else None
             date_obj = ev.get("date") or {
                 "iso": None, "year": None, "month": None, "day": None,
                 "precision": "unknown", "orig_calendar": "gregorian", "orig_text": "",
@@ -703,15 +730,16 @@ def _import_tree(
 
     has_masked_entries = any(_is_masked_person(ind) for ind in indis.values())
 
-    with workspace_lock(workspace_root):
-        if has_masked_entries and _workspace_has_real_people(workspace_root):
-            raise ValueError(
-                "Refusing to import a masked GEDCOM export into an existing workspace: real names and "
-                "events of living or protected persons would be lost or duplicated. Export with --profile full "
-                "or import into a new workspace."
-            )
-        if not replace_existing:
-            _refuse_planned_collisions(store, workspace_root, plan)   # before anything is written
+    if has_masked_entries and _workspace_has_real_people(workspace_root):
+        raise ValueError(
+            "Refusing to import a masked GEDCOM export into an existing workspace: real names and "
+            "events of living or protected persons would be lost or duplicated. Export with --profile full "
+            "or import into a new workspace."
+        )
+    if not replace_existing:
+        _refuse_planned_collisions(store, workspace_root, plan, existing, person_objs, seen_rels)
+
+    with _undo_on_failure(store, workspace_root):
         if replace_existing:
             for rel_dir in ("data/persons", "data/relationships", "data/events/unlinked"):
                 abs_dir = os.path.join(workspace_root, *rel_dir.split("/"))
@@ -721,24 +749,25 @@ def _import_tree(
                             os.unlink(os.path.join(abs_dir, fn))
             _remove_earlier_import(store, workspace_root)
 
-        for path, shard in persons_by_shard.items():
-            write_json_atomic(path, shard)
-        for path, shard in rels_by_shard.items():
-            write_json_atomic(path, shard)
-        for path, shard in events_by_shard.items():
-            write_json_atomic(path, shard)
+        for shards in (persons_by_shard, rels_by_shard, events_by_shard):
+            for path, shard in shards.items():
+                if replace_existing:
+                    write_json_atomic(path, shard)
+                else:
+                    store.upsert_sharded_dict(path, shard)
         write_json_atomic(store.places_path(), places)
         _write_planned_sources(store, workspace_root, plan, replace_existing)
 
-        proj["root_person_id"] = chosen_root
-        store.save_project(proj)
+        if not keep_root:
+            proj["root_person_id"] = chosen_root
+            store.save_project(proj)
 
         db_path = default_db_path(workspace_root)
         sync_db(workspace_root, db_path=db_path, force=True)
 
         con = connect_db(db_path, read_only=False)
         try:
-            if auto_lineages and not proj.get("lineages"):
+            if auto_lineages and not keep_root and not proj.get("lineages"):
                 proj["lineages"] = _build_auto_lineages(con, chosen_root)
                 store.save_project(proj)
         finally:
@@ -765,11 +794,12 @@ def _import_tree(
         finally:
             con2.close()
 
+    root_obj = person_objs.get(chosen_root) or existing.persons.get(chosen_root) or {}
     return {
         "gedcom_path": os.path.abspath(gedcom_path),
         "workspace": os.path.abspath(workspace_root),
         "root_person_id": chosen_root,
-        "root_name": f"{indis[chosen_root]['given_name']} {indis[chosen_root]['surname']}".strip(),
+        "root_name": f"{root_obj.get('given_name') or ''} {root_obj.get('surname') or ''}".strip(),
         "counts": {
             "persons": len(indis),
             "relationships": rel_count,
@@ -796,6 +826,99 @@ def _import_tree(
 # --- Sources, citations and media planned by gedcom_fidelity -----------------------------------------------
 
 _IMPORTED = "ged_"   # every volume, record, event file and document an import writes starts with this
+
+
+_EVENT_ID_RE = re.compile(r"^ev_ged_(\d+)$")
+
+
+@dataclass
+class _Existing:
+    """What a workspace already holds, as far as --merge must not collide with it."""
+    persons: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    relationships: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    tokens: Set[str] = field(default_factory=set)       # ids, slugs and legacy ids: each opens one person's page
+    referenced: Set[str] = field(default_factory=set)   # person ids used by relationships, events or record links
+    last_event: int = 0                                 # highest number in an ev_ged_ id
+
+
+def _read_existing(store: CanonicalStore) -> _Existing:
+    out = _Existing()
+    events: Dict[str, Dict[str, Any]] = {}
+    by_kind = {"persons": out.persons, "relationships": out.relationships, "events": events}
+    for _, path, kind in store.iter_canonical_files():
+        if kind in by_kind:   # every shard, since an entry may sit in another shard than its id gives
+            by_kind[kind].update(read_json(path, {}) or {})
+    for pid, person in out.persons.items():
+        out.tokens.update(str(t) for t in (pid, person.get("slug"), *(person.get("legacy_ids") or [])) if t)
+    for rel in out.relationships.values():
+        out.referenced.update((rel.get("from_person_id"), rel.get("to_person_id")))
+    for eid, event in events.items():
+        out.referenced.update(part.get("person_id") for part in event.get("participants") or [])
+        m = _EVENT_ID_RE.match(eid)
+        if m:
+            out.last_event = max(out.last_event, int(m.group(1)))
+    out.referenced.update(row.get("person_id") for row in read_json(store.legacy_record_links_path(), []) or [])
+    return out
+
+
+@contextlib.contextmanager
+def _undo_on_failure(store: CanonicalStore, workspace_root: str) -> Iterator[None]:
+    """Put back every file an import writes or removes when the block fails, and rebuild the database from them."""
+    import shutil
+    import tempfile
+
+    from .layout import folder
+
+    root = os.path.abspath(workspace_root)
+    doc_dir = folder(root, "documents")
+    db_path = default_db_path(workspace_root)
+    had_db = os.path.exists(db_path)
+
+    def files() -> List[str]:
+        found = [p for p in (store.project_path, store.volumes_path(), store.places_path(), store.documents_path(),
+                             store.legacy_record_links_path(), _report_path(workspace_root)) if os.path.isfile(p)]
+        for name in ("persons", "relationships", "events", "records"):
+            for dirpath, _, names in os.walk(os.path.join(store.data_dir, name)):
+                found.extend(os.path.join(dirpath, fn) for fn in names)
+        if os.path.isdir(doc_dir):
+            found.extend(os.path.join(doc_dir, fn) for fn in os.listdir(doc_dir) if fn.startswith(_IMPORTED))
+        return found
+
+    # In the workspace's work folder: moving the copies back then needs no free disk space.
+    backup = tempfile.mkdtemp(prefix="gedcom-import-undo-", dir=store.work_dir)
+    saved: Dict[str, str] = {}
+    try:
+        for path in files():
+            copy = os.path.join(backup, os.path.relpath(path, root))
+            os.makedirs(os.path.dirname(copy), exist_ok=True)
+            shutil.copy2(path, copy)
+            saved[path] = copy
+    except BaseException:
+        shutil.rmtree(backup, ignore_errors=True)
+        raise
+    try:
+        yield
+    except BaseException as exc:
+        try:
+            for path in files():
+                if path not in saved:
+                    os.unlink(path)
+            for path, copy in saved.items():
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                os.replace(copy, path)
+        except OSError as undo_exc:
+            raise RuntimeError(f"The import failed ({exc}) and undoing it failed too ({undo_exc}). "
+                               f"Copy the files left in {backup} back into the workspace.") from exc
+        shutil.rmtree(backup, ignore_errors=True)
+        if had_db:
+            with contextlib.suppress(Exception):   # the next command syncs again
+                sync_db(workspace_root, db_path=db_path, force=True)
+        else:
+            for ext in ("", "-wal", "-shm"):
+                with contextlib.suppress(OSError):
+                    os.unlink(db_path + ext)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def _remove_earlier_import(store: CanonicalStore, workspace_root: str) -> None:
@@ -828,8 +951,9 @@ def _remove_earlier_import(store: CanonicalStore, workspace_root: str) -> None:
                 os.unlink(os.path.join(doc_dir, fn))
 
 
-def _refuse_planned_collisions(store: CanonicalStore, workspace_root: str, plan: Any) -> None:
-    """With --merge, refuse an import whose volumes, record files or documents already exist."""
+def _refuse_planned_collisions(store: CanonicalStore, workspace_root: str, plan: Any, existing: _Existing,
+                               person_ids: Iterable[str], rel_ids: Iterable[str]) -> None:
+    """With --merge, refuse an import whose people, relationships, volumes, record files or documents already exist."""
     from .layout import folder
 
     clash = sorted(set(plan.volumes) & set(read_json(store.volumes_path(), {}) or {}))
@@ -839,9 +963,27 @@ def _refuse_planned_collisions(store: CanonicalStore, workspace_root: str, plan:
     doc_dir = folder(workspace_root, "documents")
     clash += [d["id"] for d in plan.documents
               if (isinstance(docs, dict) and d["id"] in docs) or os.path.exists(os.path.join(doc_dir, d["id"] + d["ext"]))]
+    people = sorted(set(person_ids) & existing.tokens)
+    missing = sorted(set(person_ids) & existing.referenced - existing.tokens)
+    rels = sorted(set(rel_ids) & set(existing.relationships))
+    problems = []
+    if people:
+        problems.append(f"Person IDs already in use: {', '.join(people)}.")
+    if missing:
+        problems.append("Person IDs that existing relationships, events or record links use for someone missing from "
+                        f"the workspace: {', '.join(missing)}.")
+    if rels:
+        problems.append(f"Relationship IDs already in use: {', '.join(rels)}.")
     if clash:
-        raise ValueError(f"Material from an earlier GEDCOM import exists: {', '.join(clash[:5])}. "
-                         "Import again without --merge to replace it.")
+        problems.append(f"Material from an earlier GEDCOM import exists: {', '.join(clash[:5])}. "
+                        "These IDs come from the file name.")
+    if problems:
+        raise ValueError("Nothing was imported. " + " ".join(problems) + " Change them in the GEDCOM file, or import "
+                         "without --merge to replace the workspace's people, relationships and events.")
+
+
+def _report_path(workspace_root: str) -> str:
+    return os.path.join(os.path.abspath(workspace_root), "data", "gedcom-import.json")
 
 
 def _write_planned_sources(store: CanonicalStore, workspace_root: str, plan: Any, replace_existing: bool) -> None:
@@ -871,4 +1013,9 @@ def _write_planned_sources(store: CanonicalStore, workspace_root: str, plan: Any
             shutil.copyfile(doc["source"], os.path.join(doc_dir, doc["id"] + doc["ext"]))   # unchanged copy
             docs[doc["id"]] = doc["entry"]
         write_json_atomic(store.documents_path(), docs)
-    write_json_atomic(os.path.join(workspace_root, "data", "gedcom-import.json"), plan.report)
+    report = plan.report
+    earlier = None if replace_existing else read_json(_report_path(workspace_root))
+    if earlier:   # the people that report describes are still here
+        report = {**report, "earlier": [{k: v for k, v in earlier.items() if k != "earlier"},
+                                        *(earlier.get("earlier") or [])]}
+    write_json_atomic(_report_path(workspace_root), report)

@@ -918,7 +918,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp_ged.add_argument("--root-person", default=None, help="Root person GEDCOM ID or full name (default: auto)")
     p_imp_ged.add_argument("--confidence", choices=("mh", "fam", "prob"), default="mh")
     p_imp_ged.add_argument("--no-auto-lineages", action="store_true")
-    p_imp_ged.add_argument("--merge", action="store_true", help="Do not clear existing persons/relationships first")
+    p_imp_ged.add_argument("--merge", action="store_true",
+                           help="Add to the existing people, relationships and events instead of replacing them. "
+                                "Refused when an ID is already in use; keeps the root person")
 
     # coverage (pokryti)
     p_cov = sub.add_parser(
@@ -2516,15 +2518,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "import" and args.imp_cmd == "gedcom":
         from .core.import_gedcom import import_gedcom_to_workspace
-        res = import_gedcom_to_workspace(
-            args.gedcom_path,
-            root,
-            root_person=args.root_person,
-            confidence=args.confidence,
-            auto_lineages=not args.no_auto_lineages,
-            replace_existing=not args.merge,
-            approved_media=[{"path": p, "rights": "permitted"} for p in args.approve_media],
-        )
+        try:
+            res = import_gedcom_to_workspace(
+                args.gedcom_path,
+                root,
+                root_person=args.root_person,
+                confidence=args.confidence,
+                auto_lineages=not args.no_auto_lineages,
+                replace_existing=not args.merge,
+                approved_media=[{"path": p, "rights": "permitted"} for p in args.approve_media],
+            )
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
