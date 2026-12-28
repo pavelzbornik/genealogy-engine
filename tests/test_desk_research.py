@@ -301,3 +301,14 @@ def test_case_links_require_recorded_evidence(workspace):
     assert desk.detail("a")["activity"]["kind"] == "new_source"
     assert page(desk, case_id="mill") == [desk.items["a"], desk.items["b"]]
     assert con.execute("SELECT COUNT(*) FROM relationships").fetchone()[0] == 0
+
+
+def test_pending_draft_prevents_exhaustion_and_unknown_update_keeps_contributor(workspace):
+    con, data, build, event, root = workspace
+    data["requests"]["draft"] = {"source_id": "office", "item_ids": ["a"]}
+    event("a1", "zalozeni", actor="Ina")
+    event("a2", "pokus", date="2026-01-05", source_id="office")
+    report = build()
+    assert report.items["a"]["actor"] == "Ina"
+    assert report.items["a"]["date"] == "2026-01-05"
+    assert build({"a": assessment(report, "a", "exhausted")}).items["a"]["status"] == "unknown"

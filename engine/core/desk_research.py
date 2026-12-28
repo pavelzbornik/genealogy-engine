@@ -133,11 +133,14 @@ def _source(con, registry, key):
     if key in registry:
         return registry[key]
     row = con.execute("SELECT * FROM volumes WHERE id=?", (key,)).fetchone()
+    private = None
     if row is None:
         row = con.execute("SELECT * FROM records WHERE id=?", (key,)).fetchone()
+        private = con.execute("SELECT * FROM private_record_texts WHERE record_id=?", (key,)).fetchone()
     if row is None:
         return {"id": key, "name": key, "missing": True}
-    return {"id": key, "name": row["title"] or key, "url": row["url"], "revision": _fingerprint(dict(row))}
+    return {"id": key, "name": (private and private["title"]) or row["title"] or key,
+            "url": row["url"], "revision": _fingerprint([dict(row), private and dict(private)])}
 
 
 def _sources(con, registry, item, letters):
@@ -184,6 +187,7 @@ def _classify(item, sources, letters, assessment, stale):
             return "manual"
         if (status == "exhausted" and not sent and linked and assessment.get("references")
                 and (assessment.get("reopen") or "").strip() and not item.get("source_errors")
+                and all(letter["plan"] in ("closed", "replied") for letter in letters)
                 and not any(s.get("missing") for s in sources)):
             return "exhausted"
     return "unknown"
@@ -208,7 +212,8 @@ def _latest(events, logs, assessment):
     if assessment:
         updates.append(dict(id=assessment["item_id"], kind="assessment", date=assessment["date"],
                             actor=assessment.get("actor"), text=assessment.get("reason")))
-    return max((u for u in updates if u.get("date")), key=_order, default=None)
+    dated = sorted((u for u in updates if u.get("date")), key=_order, reverse=True)
+    return (dated[0] if dated else None), next((u["actor"] for u in dated if u.get("actor")), "Unknown")
 
 
 def _researchers(rows):
@@ -255,19 +260,21 @@ class Research:
                             people=[{"id": pid, "name": names.get(pid) or pid} for pid in people],
                             records=[record for pid in people for record in records[pid]],
                             logs=searches, letters=letters, cases=related, source_errors=item.get("source_errors", []))
-            fingerprint = _fingerprint([item, evidence])
+            stable_letters = [{k: v for k, v in letter.items() if k not in ("overdue", "warnings")}
+                              for letter in letters]
+            fingerprint = _fingerprint([item, dict(evidence, letters=stable_letters)])
             assessment = assessments.get(key)
             valid = assessment if _current(assessment, key, fingerprint) else None
             stale = assessment is not None and valid is None
             status = _classify(item, sources, letters, assessment, stale)
-            activity = _latest(evidence["events"], searches, valid)
+            activity, actor = _latest(evidence["events"], searches, valid)
             attempts = {log["same_attempt"] or log["id"] for log in searches
                         if log["searched"] and log["outcome"] in ("limited", "not_found")}
             row = dict(id=key, title=item.get("title") or key, person_ids=people, status=status,
                        engine_status=item.get("status") or "", reason=item.get("reason"), fingerprint=fingerprint,
                        source=(valid or {}).get("source") or "",
                        instruction=valid["instruction"] if status == "ai" else "",
-                       actor=(activity or {}).get("actor") or "Unknown", date=(activity or {}).get("date"),
+                       actor=actor, date=(activity or {}).get("date"),
                        case_ids=[case["id"] for case in related], stale=stale)
             self.items[key] = row
             self._details[key] = dict(row, **evidence, assessment=assessment, next_step=item.get("next_step"),
