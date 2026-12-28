@@ -849,7 +849,9 @@ def _read_existing(store: CanonicalStore) -> _Existing:
         if kind in by_kind:   # every shard, since an entry may sit in another shard than its id gives
             by_kind[kind].update(read_json(path, {}) or {})
     for pid, person in out.persons.items():
-        out.tokens.update(str(t) for t in (pid, person.get("slug"), *(person.get("legacy_ids") or [])) if t)
+        names = [str(t) for t in (pid, person.get("slug"), *(person.get("legacy_ids") or [])) if t]
+        out.tokens.update(names)
+        out.tokens.update(t.strip("@") for t in names)   # the website opens a legacy id `@I1@` as `I1` too
     for rel in out.relationships.values():
         out.referenced.update((rel.get("from_person_id"), rel.get("to_person_id")))
     for eid, event in events.items():
@@ -911,8 +913,11 @@ def _undo_on_failure(store: CanonicalStore, workspace_root: str) -> Iterator[Non
                                f"Copy the files left in {backup} back into the workspace.") from exc
         shutil.rmtree(backup, ignore_errors=True)
         if had_db:
-            with contextlib.suppress(Exception):   # the next command syncs again
+            try:
                 sync_db(workspace_root, db_path=db_path, force=True)
+            except Exception as db_exc:
+                raise RuntimeError(f"The import failed ({exc}). The workspace's files are back as they were, but "
+                                   f"rebuilding the database failed ({db_exc}): run `sync`.") from exc
         else:
             for ext in ("", "-wal", "-shm"):
                 with contextlib.suppress(OSError):

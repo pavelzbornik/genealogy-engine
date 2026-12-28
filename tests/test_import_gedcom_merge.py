@@ -145,10 +145,11 @@ def test_merge_refuses_person_ids_in_use_and_names_them(tmp_path, ws, capsys):
     assert _files(ws) == before
 
 
-def test_merge_refuses_an_id_that_opens_another_person(tmp_path, ws):
+@pytest.mark.parametrize("legacy_id", ["X1", "@X1@"])   # as `person merge` and an older migration leave it
+def test_merge_refuses_an_id_that_opens_another_person(tmp_path, ws, legacy_id):
     shard = next(p for p in (ws / "data" / "persons").glob("*.json") if "I9" in json.loads(p.read_text()))
     people = json.loads(shard.read_text())
-    people["I9"]["legacy_ids"] = ["X1"]   # as `person merge` leaves it
+    people["I9"]["legacy_ids"] = [legacy_id]
     shard.write_text(json.dumps(people), encoding="utf-8")
     with pytest.raises(ValueError, match="already in use: X1"):
         _merge(_second(tmp_path), ws)
@@ -228,6 +229,17 @@ def test_a_failed_undo_says_where_the_files_are(tmp_path, ws, monkeypatch):
     monkeypatch.undo()
     kept = next((ws / "work").glob("gedcom-import-undo-*"))
     assert len(list((kept / "data" / "persons").glob("*.json"))) > 0
+
+
+def test_a_failed_database_rebuild_after_an_undo_is_reported(tmp_path, ws, monkeypatch):
+    before = _files(ws)
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr(ig, "sync_db", fail)
+    with pytest.raises(RuntimeError, match="files are back.*run `sync`"):
+        _merge(_second(tmp_path), ws)
+    assert _files(ws) == before
 
 
 def test_a_plain_import_still_replaces_people_and_relationships(tmp_path, ws):
