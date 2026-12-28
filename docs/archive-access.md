@@ -8,6 +8,10 @@ The [country guides](../README.md#archive-research-skills) cover five countries.
 - [France](workspaces.md#french-research-from-the-cli) has IIIF 2.0 and 3.0 downloads, Arkothèque viewers, FamilySearch film lookup (`fr fsfilm`), ten-year indexes and census windows. Search the Centre Généalogique du Dauphiné index (`fr cgd`), check GeneaBank coverage (`fr geneabank`) or follow FranceArchives links. Use `fr classe` for French and Italian conscription classes. Compare local files from Mémoire des hommes (`fr mdh`), INSEE (`fr insee`) or a Geneanet GEDCOM. The [French guide](../engine/skills/archives-fr/SKILL.md) also covers civil registry requests and how to use the Arkothèque viewer in your own browser.
 - [Italy](../engine/skills/archives-it/SKILL.md) has archive series and years (`it holdings`), Antenati manifests copied from the browser (`it iiif`) and cached PDF finding aids (`it inventory`). Render an Ivrea conscription index by letter with `it rubrica` or find likely birth years and Italian and Latin name forms with `it window`.
 
+## Living relatives
+
+The [directory guide](../engine/skills/genealogy-places/directories.md#living-relatives) covers Webmii for web mentions, Hlídač státu for Czech public roles and North Data for company ties. The engine blocks scripts for all three. Check the browser policy with `engine access status webmii`, `engine access status hlidacstatu` or `engine access status northdata`.
+
 ## Shared access queue
 
 `engine access` coordinates browser sessions. Sources on the same platform, such as the Arkothèque portals AD38, AD04 and AD83, share a queue, a view budget and stops. Check the source policy first. It says whether scripts are allowed, a browser or explicit permission is required, or only the user can visit.

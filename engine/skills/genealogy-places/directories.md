@@ -37,6 +37,20 @@ Use `at residence --place Wien --tree` and `at index match edition.txt --lehmann
 - For recent subscriber listings, enter the name in *Qui* and select the commune or arrondissement from the *Où* suggestions before submitting. [PagesBlanches](https://www.pagesjaunes.fr/pagesblanches)
 - For dated editions, search the BnF catalog for *Annuaire officiel des abonnés au téléphone* and the département. Choose an *alphabétique* or *Pages blanches* volume for residential entries. The Bouches-du-Rhône catalog record runs through 2018/19, but its residential volumes end with 2014/15. Check holdings and viewing arrangements for the exact edition before logging an entry. [BnF catalog](https://catalogue.bnf.fr/) · [Bouches-du-Rhône holdings](https://catalogue.bnf.fr/ark:/12148/cb344341908)
 
+## Living relatives
+
+Use these public search pages for one person at a time when the user asks. Check `engine page layers <site>` and follow the [browser access rules](../genealogy-core/trawl.md) for each site, including any page you follow from a result. An agent driving a browser needs a live allowance. Use only the rendered pages, without scripts, APIs, MCP data feeds or sign-in.
+
+| Source | When to use it | What to check |
+| --- | --- | --- |
+| [Webmii](https://webmii.com/) (`webmii`) | Start here for mentions across websites. Search the full name in quotes and try the spelling without accents. | Wait for the results to load. Open the original page and check who it describes. Several links may repeat one source. |
+| [Hlídač státu](https://www.hlidacstatu.cz/Osoby/Hledat) (`hlidacstatu`) | For Czech public roles and company ties, search *Osoby* by full name. | Check the exact surname, birth year when shown and dated role. Keep namesakes separate. A surname search also returns similar spellings. |
+| [North Data](https://www.northdata.com/) (`northdata`) | When a company or town is known, use *Quick Search* with the full name and a comma before the town. | Even quoted searches can return unrelated surnames. Check the role and dates against the original register. A company seat does not establish residence. |
+
+Keep leads in private research notes. Confirm identity against an independent record before linking a result to a person. A shared name or company cannot establish kinship. Keep living people's details and search links out of public output. Do not contact anyone without the user's approval.
+
+Log a partial search, a page stuck loading or an unresolved match with `--outcome limited`. Record the site and how far you got. A miss says nothing about whether someone is alive.
+
 ## Shared directory workflow
 
 - Search by name and known locality. A hit identifies a listing, and a miss tells you only what that search returned. Check another record for a matching address, occupation, or other identifying detail before linking the listing to a profile. For an unresolved match, use `log add --outcome limited` and note what still needs corroboration.

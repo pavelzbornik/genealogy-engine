@@ -1,6 +1,6 @@
 ---
 name: genealogy-places
-description: "Use for historical maps, house or street geolocation, census and vital record links to place_id and address_id, and renumbering."
+description: "Use for historical maps, house or street geolocation, census and vital record links to place_id and address_id, renumbering, directories and searches for living relatives."
 ---
 
 # Places and historical addresses
@@ -10,7 +10,7 @@ description: "Use for historical maps, house or street geolocation, census and v
 3. In a known place, register every house number, street or hamlet and link the event's `address_id` in `record apply`. Use `address_unresolved` only for unreadable or unidentifiable mentions. The command checks the summary, original and translation. Run `audit --section extraction` for older omissions (`address_not_recorded`, `address_not_linked`).
 4. Set `precision` to `exact`, `approx` or `village`. Leave unverified coordinates null (`lat: null, lon: null`). Keep renumbering in `history[]` (`[{period, label, note}]`).
 
-[Telephone and address directories](directories.md)
+[Telephone and address directories](directories.md) and [living relatives](directories.md#living-relatives)
 
 ## Registry
 
