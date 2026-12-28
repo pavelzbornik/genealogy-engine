@@ -1,6 +1,28 @@
 // Fixed interface copy. Family names, evidence and working instructions stay as recorded.
-export const languages = {en:"English",cs:"Čeština",fr:"Français"}
-const labels = new Map(`
+export const languages = { en: "English", cs: "Čeština", fr: "Français" };
+const labels = new Map(
+  `
+can|Questions AI can pursue|Otázky, které může řešit AI|Questions accessibles à l’IA
+review|Check hard errors before extending the affected lines|Než budete pokračovat, prověřte chyby v těchto liniích|Vérifiez les erreurs avant de prolonger les lignées concernées
+clean|No hard errors in this selection.|Ve výběru nejsou chyby.|Aucune erreur dans cette sélection.
+scroll|Scroll sideways for more columns →|Další sloupce zobrazíte posunutím →|Faites défiler pour voir les autres colonnes →
+choose|Choose a group|Vybrat skupinu|Choisir un groupe
+shared|A finding or question can involve several groups. Unlinked means the surname connection is unproven.|Nález nebo otázka se může týkat více skupin. Nepropojená větev nemá prokázanou vazbu v rámci příjmení.|Un constat ou une question peut concerner plusieurs groupes. Le lien avec la lignée du même nom reste à prouver pour les branches non rattachées.
+language|Language|Jazyk|Langue
+refreshing|Refreshing…|Obnovuji…|Actualisation…
+updated|Snapshot updated|Snímek obnoven|Instantané actualisé
+noCases|No identity cases recorded in this selection.|Ve výběru nejsou případy totožnosti.|Aucun dossier d’identité pour cette sélection.
+noQueue|Queue empty. Open an AI-ready question to add a task.|Fronta je prázdná. Úkol přidáte z otázky připravené pro AI.|File vide. Ouvrez une question accessible à l’IA pour ajouter une tâche.
+noMail|No correspondence for this selection.|Ve výběru není korespondence.|Aucune correspondance pour cette sélection.
+noActivity|No dated activity recorded.|Zatím žádná datovaná aktivita.|Aucune activité datée.
+noSync|No project sync recorded|Synchronizace projektu nezaznamenána|Aucune synchronisation du projet consignée
+files|Snapshot files|Soubory snímků|Fichiers locaux
+invalid|Unreadable snapshot. Coverage unknown.|Nečitelný snímek. Pokrytí není známo.|Copie illisible. Couverture inconnue.
+record_matches_read|Record matches|Shody záznamů|Correspondances d’actes
+myheritage|MyHeritage|MyHeritage|MyHeritage
+allMail|All mail|Veškerá pošta|Tout le courrier
+queueLink|Project queue|Fronta projektu|File du projet
+logLink|Activity log|Deník aktivit|Journal d’activité
 private|Private research|Soukromý výzkum|Recherche privée
 home|Overview|Přehled|Vue d’ensemble
 overview|Research overview|Přehled výzkumu|État des recherches
@@ -143,7 +165,14 @@ conflict|The queue changed. Reload before editing.|Fronta se změnila. Před úp
 refreshFailed|Refresh failed. Showing the previous snapshot.|Obnovení selhalo. Zobrazen předchozí snímek.|Échec de l’actualisation. Instantané précédent affiché.
 error|Could not complete the request.|Požadavek se nezdařil.|Échec de la demande.
 auth|Check the key or sign in again.|Zkontrolujte klíč nebo se znovu přihlaste.|Vérifiez la clé ou reconnectez-vous.
-`.trim().split("\n").map(line=>{const [key,...text]=line.split("|");return [key,text]}))
-export function label(key,lang) {
-  return labels.get(key)?.[Object.keys(languages).indexOf(lang)] ?? key
+`
+    .trim()
+    .split("\n")
+    .map((line) => {
+      const [key, ...text] = line.split("|");
+      return [key, text];
+    }),
+);
+export function label(key, lang) {
+  return labels.get(key)?.[Object.keys(languages).indexOf(lang)] ?? key;
 }
