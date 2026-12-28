@@ -184,7 +184,7 @@ def test_a_cycle_ends_the_walk():
 
 def test_a_line_without_weak_links_says_so():
     text = format_weak_links(weak_links_report(build([('p_nora', 'f', 'father', 'doc')])))
-    assert text == ('Ancestors reached through documented links only: 1 of 1\n\n'
+    assert text == ('Ancestors reached through documented links only: 1 of 1. '
                     'No doubtful parent links on the direct line.')
 
 

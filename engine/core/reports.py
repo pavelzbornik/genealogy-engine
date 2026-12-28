@@ -643,7 +643,7 @@ def format_weak_links(report: Dict[str, Any]) -> str:
         if total > len(report[key]):
             out.append(f'  ... and {total - len(report[key])} more')
     if not summary['weak'] and not summary['no_evidence']:
-        out += ['', 'No doubtful parent links on the direct line.']
+        out[0] += '. No doubtful parent links on the direct line.'
     living = summary['living_family_knowledge']
     if living:
         out += ['', _count(living, 'link between living people rests on family knowledge and is not ranked.',
