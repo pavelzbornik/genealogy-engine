@@ -21,8 +21,9 @@ from .calendars import read_precision
 from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
+from .marks import readable_marks
 
-SCHEMA_VERSION = "1.3.38"
+SCHEMA_VERSION = "1.3.39"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
@@ -160,6 +161,8 @@ CREATE TABLE IF NOT EXISTS records (
     orig_text TEXT NOT NULL DEFAULT '',
     translation_text TEXT NOT NULL DEFAULT '',
     boxes_json TEXT NOT NULL DEFAULT '[]',
+    -- Filled from private_record_marks for public records only.
+    marks_json TEXT NOT NULL DEFAULT '[]',
     crop_status TEXT NOT NULL DEFAULT '',
     extraction_state TEXT NOT NULL DEFAULT 'complete',
     reading_confidence TEXT NOT NULL DEFAULT '',
@@ -192,6 +195,13 @@ CREATE TABLE IF NOT EXISTS private_record_texts (
     year INTEGER,
     date_text TEXT,
     extra_json TEXT NOT NULL DEFAULT '{}',
+    source_file TEXT NOT NULL
+);
+
+-- The marks of every record that has any, as stored. The web never reads this table.
+CREATE TABLE IF NOT EXISTS private_record_marks (
+    record_id TEXT PRIMARY KEY,
+    marks_json TEXT NOT NULL,
     source_file TEXT NOT NULL
 );
 
@@ -607,7 +617,7 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
         "persons": ("persons", "person_legacy_ids"),
         "relationships": ("relationships", "relationship_evidence"),
         "events": ("events", "event_participants", "event_evidence"),
-        "records": ("records", "private_record_texts"),
+        "records": ("records", "private_record_texts", "private_record_marks"),
         "volumes": ("volumes",),
         "places": ("places", "place_jurisdictions"),
         "addresses": ("addresses",),
@@ -623,6 +633,15 @@ def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
     for tbl in tables_by_kind.get(kind, ()):
         con.execute(f"DELETE FROM {tbl} WHERE source_file = ?", (rel_path,))
     con.execute("DELETE FROM search_fts WHERE source_file = ?", (rel_path,))
+
+
+def _mark_links(con):
+    """(person, record, confidence) for each person named on a mark, a damaged mark included."""
+    for rec_id, raw in con.execute("SELECT record_id, marks_json FROM private_record_marks").fetchall():
+        marks = json.loads(raw)
+        for mark in marks if isinstance(marks, list) else ():
+            if isinstance(mark, dict) and isinstance(mark.get("person_id"), str):
+                yield mark["person_id"], rec_id, "prob" if mark.get("uncertain") else "doc"
 
 
 def _volume_is_published(portal: str, extra_json: Optional[str]) -> bool:
@@ -759,6 +778,11 @@ def _split_private_records(con: sqlite3.Connection) -> bool:
         "UPDATE records SET private=0 WHERE volume_id=? AND record_private=0",
         [(vid,) for vid in published_volumes],
     )
+    con.execute("UPDATE records SET marks_json='[]' WHERE marks_json<>'[]'")
+    for rec_id, raw in con.execute("SELECT m.record_id, m.marks_json FROM private_record_marks m "
+                                   "JOIN records r ON r.id=m.record_id WHERE r.private=0").fetchall():
+        con.execute("UPDATE records SET marks_json=? WHERE id=?",
+                    (json.dumps(readable_marks(json.loads(raw)), ensure_ascii=False), rec_id))
     con.execute(
         "UPDATE search_fts SET entity_type='private_record' "
         "WHERE entity_type='record' AND entity_id IN (SELECT id FROM records WHERE private<>0)"
@@ -1056,6 +1080,9 @@ def _load_file_into_db(con: sqlite3.Connection, rel_path: str, abs_path: str, ki
                     rel_path,
                 ),
             )
+            if rec.get("marks"):
+                con.execute("INSERT OR REPLACE INTO private_record_marks(record_id, marks_json, source_file) VALUES (?,?,?)",
+                            (rec_id, json.dumps(rec["marks"], ensure_ascii=False), rel_path))
             _index_text(con, "record", rec_id, rel_path, title, f"{rec_id} {title} {summary} {trans_t} {orig_t}")
         return
 
@@ -1464,6 +1491,10 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         FROM legacy_record_links
         WHERE record_id IS NOT NULL AND record_id <> ''
     """)
+    # A person named on a mark is named by the record, so whatever hides the person hides the record too.
+    con.executemany(
+        "INSERT OR IGNORE INTO person_records(person_id, record_id, via, role, confidence) VALUES (?, ?, 'mark', 'mentioned', ?)",
+        _mark_links(con))
 
     con.execute("DELETE FROM address_events")
     con.execute("""
