@@ -140,7 +140,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_wchk.add_argument("--json", dest="as_json", action="store_true", help="Emit structured JSON report")
 
     # search
-    p_search = sub.add_parser("search", help="Diacritic-insensitive FTS5 search")
+    p_search = sub.add_parser(
+        "search", help="Diacritic-insensitive FTS5 search",
+        description="Diacritic-insensitive FTS5 search. When no entry has every word, entries with any of them are "
+                    "listed, each marked \"match\": \"any_word\".")
     p_search.add_argument("query")
     p_search.add_argument("--type", dest="entity_type", choices=["person", "record", "private_record", "log", "story", "research"])
     p_search.add_argument("-n", "--limit", type=int, default=20)
