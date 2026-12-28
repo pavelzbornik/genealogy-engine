@@ -224,7 +224,7 @@ def render_chart(con: sqlite3.Connection, workspace_root: Any, out_path: str, ki
 
     if kind in WING_KINDS:
         return render_wing_chart(con, out_path, kind, person, partner, layout, generations, descendants, variant,
-                                 audience, theme, locale, report)
+                                 audience, theme, locale, report, str(workspace_root))
     if kind == "couple" and descendants is None:
         result = render_couple_chart(con, workspace_root, out_path, partner_a=person, partner_b=partner,
                                      layout=layout, generations=generations, theme=theme, locale=locale,

@@ -97,7 +97,7 @@ def body_share(page: Any) -> Tuple[float, float]:
                 and abs(r.points[1][0] - r.points[0][0]) > page.safe.w * 0.5)
     if len(ys) < 2:
         return 1.0, 1.0
-    top, bottom = ys[0], ys[-1]
+    top, bottom = ys[0], min(ys[-1], getattr(page, "legend_top", None) or ys[-1])
     xs: List[float] = []
     yy: List[float] = []
     for c in page.cards:

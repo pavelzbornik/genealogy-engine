@@ -259,6 +259,25 @@ Two invented families reach these depths, ancestors and descendants, when as man
 
 The pedigree is the print counterpart of the book's four-generation plates. The person stands at the left and each generation takes the next column to the right. Every card shows the person's number (K, Sosa or Ahnentafel when the person has one in the workspace's ancestor numbering, chart numbers counted from the person otherwise), the name in bold serif, and the years and place in sans. The bar on the left edge takes the lineage's colour from the workspace's lineages, as in the book, or terracotta for the father's line and gold for the mother's. The pedigree keeps as many generations as fit at the minimum type size. It first tries full cards, then compact cards with the years beside the number and no place, and only then fewer generations. A person at the edge whose ancestors go further carries a "+N" mark, and the footer lists them. An explicit `--generations` that does not fit is refused, and the message names the depth that does.
 
+#### How well each step is known
+
+The line between a child and a parent shows the best evidence of that link, not of the person:
+
+| Line | Meaning |
+|---|---|
+| solid green | found in a record |
+| solid grey | known to the family: both people are living, or the link is family knowledge about the root person's parents or grandparents. Also a line to a hidden or missing person, which claims nothing |
+| dashed | probable |
+| closely dotted | family memory, further back |
+| dotted | from another tree |
+| widely dotted | no source |
+
+A dashed card means that no route of solid lines leads to this person. The footer counts these people. An ancestor whom a second, solid route reaches keeps a solid card. `report weak-links` lists the links to work on. It also lists family knowledge about the grandparents, which the chart counts as known.
+
+An end mark shows where a line stops, with a reason from the research items and the search log: "Waiting for a reply", "Research in progress", "Known sources exhausted", "Last search 1838–1846: not found", "Searched, not solved yet", "On the research list", "No search recorded", or that the records name no parent. Nobody records whether an item or a search was about the parents, so read the reason as the state of the research on that person. Titles, next steps and log texts are never printed. A person with a restricted birth, or outside the root person's direct line, gets the mark without a reason. A shared chart has no end marks at all, because a reason at one end and none at the next would point to a hidden parent.
+
+When space is short the words on the lines go first, then the reasons, then the legend. A generation never does. The report says what was left out, and gives `uncertain_ancestors` and `line_ends`.
+
 ### Privacy and repeats in ancestor views
 
 A person reached on several lines is drawn once and the other places refer to their number ("= Sosa 72"). The full card then shows its number too. A cycle in the recorded parentage ends with a repeat card at the second visit, and the report lists it under `cycles`, from the earlier place upward. A private draft keeps a withheld ancestor's place with a label. A shared rendition draws a blank slot there, the same as for an unknown parent, with no name, number, date or colour. A restricted person's ancestors are left out, and a living person's ancestors stay. A shared chart of a withheld person is refused, and shared output passes the clearance check before anything is written.
@@ -344,7 +363,7 @@ Every kind's report has one shape (`report_version` 1). `print.trim_mm` is `[700
 | `hourglass` | `generations`, `requested_generations` (ancestors) | `descendant_generations`, `requested_descendant_generations` |
 | `bowtie` | `generations`, `requested_generations` (ancestors) | |
 | `family-bowtie` | `generations`, `requested_generations` (ancestors) | `descendant_generations`, `requested_descendant_generations` |
-| `pedigree` | `generations`, `requested_generations` (ancestors) | |
+| `pedigree` | `generations`, `requested_generations` (ancestors) | `uncertain_ancestors`, `line_ends` |
 | `branch-tree` | `generations`, `requested_generations` (always every generation) | |
 
 ## From Python
