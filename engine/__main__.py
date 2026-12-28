@@ -41,6 +41,7 @@ from .core.history import OUTCOMES
 from .core.interpreter import git_launch_findings
 from .core import audit as audit_mod
 from .core import backlog as backlog_mod
+from .core import connections_cli
 from .core import reports
 from .core import web_check as web_check_mod
 from .upstream import check_upstream, read_baseline_tag
@@ -1500,6 +1501,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sk_check.add_argument("--no-paths", action="store_true", help="Skip local file path existence checks")
     p_sk_check.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON lint report")
 
+    connections_cli.register(sub)
     p_report = sub.add_parser('report', help='Read-only reports')
     report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
     for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents',
@@ -1508,6 +1510,8 @@ def build_parser() -> argparse.ArgumentParser:
         p = report_sub.add_parser(name)
         p.add_argument('--json', action='store_true')
         p.add_argument('--no-sync', action='store_true')
+        if name in ('person', 'record', 'branches', 'handoff', 'backlog'):
+            p.add_argument('--connections', action='store_true', help='Suggest follow-up Connections queries')
         if name == 'log':
             p.add_argument('refs', nargs='*')
             p.add_argument('--last', type=int)
@@ -1684,6 +1688,26 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
 
+    if args.cmd == 'connections':
+        if not args.no_sync:
+            try:
+                sync_db(root, db_path=db_path)
+            except (sqlite3.Error, ValueError, OSError, KeyError):
+                print("Workspace sync failed. Run engine sync to diagnose the workspace.", file=sys.stderr)
+                return 2
+        try:
+            con = connect_db(db_path, read_only=True)
+            try:
+                result = connections_cli.run(con, args)
+            finally:
+                con.close()
+            print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else connections_cli.render(result))
+            return 0
+        except (sqlite3.Error, ValueError, OSError) as exc:
+            from .core.connections import INVALID, UNAVAILABLE
+            print(INVALID if str(exc) == INVALID else UNAVAILABLE, file=sys.stderr)
+            return 2
+
     if args.cmd in ('report', 'sql'):
         try:
             if not args.no_sync:
@@ -1700,11 +1724,15 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                  'missing-parents': reports.missing_parents_report}
                     if args.report_cmd == 'handoff':
                         result = reports.handoff_report(con, root, today=args.today)
+                        if args.connections:
+                            connections_cli.hints(con, args, result)
                         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
                               else reports.format_handoff(result), end='\n' if args.json else '')
                         return 0
                     if args.report_cmd == 'branches':
                         result = reports.branches_report(con, args.lineage)
+                        if args.connections:
+                            connections_cli.hints(con, args, result)
                         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
                               else reports.format_branches(result))
                         return 0
@@ -1720,7 +1748,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                               else reports.format_line_ends(result))
                         return 0
                     if args.report_cmd == 'backlog':
-                        result = backlog_mod.build_backlog(con, root, today=args.today)
+                        result = backlog_mod.build_backlog(con, root, today=args.today, connections=args.connections)
                         if args.out:
                             os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
                             with open(args.out, 'w', encoding='utf-8') as fh:
@@ -1756,6 +1784,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                         result = reports.volume_report(con, args.query, scan=args.scan, root=root)
                     elif args.report_cmd in ('person', 'record', 'place', 'line'):
                         result = functions[args.report_cmd](con, args.query)
+                        if getattr(args, 'connections', False):
+                            connections_cli.hints(con, args, result)
                     else:
                         result = functions[args.report_cmd](con)
                 finally:

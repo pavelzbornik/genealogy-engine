@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sqlite3
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
@@ -390,6 +391,7 @@ def format_branches(report: List[Dict[str, Any]]) -> str:
                 link = f"part of {b['part_of']}"
             note = '' if b['entry'] else ' (no entry)'
             out.append(f"  {b['slug']}: {b['people']} people, {years}, {link}, {b['name']}{note}")
+            out.extend("    engine " + shlex.join(q) for q in b.get("next_queries", []))
         if line['without_a_place']:
             out.append(f"  Entries without a place in the drawing: {', '.join(line['without_a_place'])}")
         out.extend(f"  ! {p['message']} [{', '.join(p['ids'])}]" for p in line['problems'])
@@ -476,6 +478,7 @@ def format_handoff(report: Dict[str, Any]) -> str:
     out += [f"- {log['date']} [{log['outcome']}] {log['text']}" for log in report['recent_log']] or ['- empty']
     out += ['', '## Content warnings']
     out += [f"- {w['code']}: {w['message']}" for w in report['content_warnings']] or ['- none']
+    out.extend("engine " + shlex.join(q) for q in report.get("next_queries", []))
     return '\n'.join(out) + '\n'
 
 
@@ -1051,7 +1054,9 @@ def format_report(report: Any, locale: str = 'cs') -> str:
         if isinstance(value, dict):
             for key, item in value.items():
                 label = labels.get(key, key)
-                if key == 'transcription_missing' and item:
+                if key == 'next_queries':
+                    lines.extend(' ' * indent + 'engine ' + shlex.join(q) for q in item)
+                elif key == 'transcription_missing' and item:
                     lines.append(' ' * indent + no_transcription)
                 elif key == 'transcription_missing':
                     continue

@@ -67,6 +67,7 @@ OTHER = {
         'record coverage',
         'log coverage',
         'case overlap',
+        'connections person|record|witness|between|branch|house|place|organization|scan',
         'research mailto',
         'research stale',
         'ontology describe',

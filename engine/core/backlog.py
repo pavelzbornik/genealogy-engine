@@ -8,6 +8,7 @@ priority tiers (P0..P4) with JSON snapshot/diff support.
 from __future__ import annotations
 
 import datetime
+import shlex
 import sqlite3
 from collections import Counter, defaultdict
 from typing import Any, Dict, List, Optional, Tuple
@@ -60,9 +61,14 @@ def build_backlog(
     root: str,
     *,
     today: Optional[str] = None,
+    connections: bool = False,
 ) -> Dict[str, Any]:
     """Build a structured, prioritized backlog across all engine diagnostics."""
     items: List[Dict[str, Any]] = []
+    eligible = {}
+    if connections:
+        from .connection_index import person_scope
+        eligible, _ = person_scope(con)
 
     def add(
         tier: str,
@@ -71,6 +77,7 @@ def build_backlog(
         summary: str,
         count: int = 1,
         refs: Optional[List[str]] = None,
+        people: Optional[List[str]] = None,
     ) -> None:
         items.append({
             "tier": tier,
@@ -80,6 +87,10 @@ def build_backlog(
             "count": count,
             "refs": list(refs) if refs else [],
         })
+        if eligible and people:
+            queries = [["connections", "person", p, "--json"] for p in people if p in eligible]
+            if queries:
+                items[-1]["next_queries"] = queries
 
     direct_anc_ids = {
         r[0]
@@ -99,6 +110,7 @@ def build_backlog(
             f"fs:{fsid}",
             f"Duplicate FamilySearch ID {fsid}: {', '.join(pids)}",
             refs=pids,
+            people=pids,
         )
 
     # 2. Reasoner findings -> P0 (hard), P1 (critical soft), P2 (other soft + grouped jurisdiction)
@@ -151,6 +163,7 @@ def build_backlog(
             f"weak_link:{link['relationship_id']}",
             f"Weak parent link ({link['confidence']}), {depend}: {link_text(link)}",
             refs=[link["child"]["id"], link["parent"]["id"], link["relationship_id"]],
+            people=[link["child"]["id"], link["parent"]["id"]],
         )
     if weak["no_evidence"]:
         add(
@@ -160,6 +173,7 @@ def build_backlog(
             f"Parent links on the direct line without evidence: {len(weak['no_evidence'])}",
             count=len(weak["no_evidence"]),
             refs=[link["relationship_id"] for link in weak["no_evidence"][:20]],
+            people=sorted({link[end]["id"] for link in weak["no_evidence"][:20] for end in ("child", "parent")}),
         )
 
     # 4. Disputed vital events -> P1
@@ -187,6 +201,7 @@ def build_backlog(
             f"disp:{r['id']}",
             f"Disputed {r['kind']} {r['date_iso'] or '?'} for {nm} ({pid}){note_part}",
             refs=[pid, r["id"]],
+            people=[pid],
         )
 
     # 5. FamilySearch sync backlog (strictly non-living persons in main component!)
@@ -217,6 +232,7 @@ def build_backlog(
                 f"fs_anc:{r['person_id']}",
                 f"Direct ancestor without FS ID: {kstr}{r['full_name']} ({r['person_id']}){bstr} [{r['derived_status']}]",
                 refs=[r["person_id"]],
+                people=[r["person_id"]],
             )
         elif r["derived_status"] == "doc":
             fs_doc_ids.append(r["person_id"])
@@ -250,16 +266,17 @@ def build_backlog(
                 f"anc:{pid}",
                 f"Documented direct ancestor without record: {person_names.get(pid, pid)} ({pid})",
                 refs=eids,
+                people=[pid],
             )
         elif code == "conflicting_parent":
-            add("P1", code, f"parent:{','.join(eids)}", f["message"], refs=eids)
+            add("P1", code, f"parent:{','.join(eids)}", f["message"], refs=eids, people=eids[:2])
         elif code == "missing_coordinates":
             add("P1", code, f"place_coord:{','.join(eids)}", f["message"], refs=eids)
         elif code == "candidate_duplicate":
             is_anc = any(e in direct_anc_ids for e in eids)
             label = " x ".join(f"{person_names.get(e, e)} ({e})" for e in eids)
             if is_anc:
-                add("P1", "duplicate_direct_ancestor", f"dup:{','.join(eids)}", f"Possible duplicate: {label}", refs=eids)
+                add("P1", "duplicate_direct_ancestor", f"dup:{','.join(eids)}", f"Possible duplicate: {label}", refs=eids, people=eids)
             else:
                 p3_dups.append((f"dup:{','.join(eids)}", f"Possible duplicate: {label}", eids))
         elif code == "address_far_from_place":
@@ -318,6 +335,7 @@ def build_backlog(
             f"Documented non-living persons in main component without FS ID: {len(fs_doc_ids)}",
             count=len(fs_doc_ids),
             refs=fs_doc_ids[:20],
+            people=fs_doc_ids[:20],
         )
 
     # Emit P3 items: media grouped by volume, side duplicates, legacy backfill, other FS missing
@@ -332,7 +350,7 @@ def build_backlog(
             refs=rids[:10],
         )
     for key, msg, eids in p3_dups:
-        add("P3", "duplicate_side", key, msg, refs=eids)
+        add("P3", "duplicate_side", key, msg, refs=eids, people=eids)
 
     bf_cnt = con.execute(
         "SELECT COUNT(*) FROM records WHERE extraction_state = 'legacy_backfill'"
@@ -353,6 +371,7 @@ def build_backlog(
             f"Other non-living persons in main component without FS ID (mh/prob/fam): {len(fs_other_ids)}",
             count=len(fs_other_ids),
             refs=fs_other_ids[:20],
+            people=fs_other_ids[:20],
         )
 
     # Emit P4 items: bulk extraction codes
@@ -424,6 +443,7 @@ def format_backlog(
                 lines.append(f"  {'Rozpad' if is_cs else 'Breakdown'}: {breakdown}")
         for x in t_items[:limit]:
             lines.append(f"  - {x['summary']}")
+            lines.extend("    engine " + shlex.join(q) for q in x.get("next_queries", []))
         if len(t_items) > limit:
             rem = len(t_items) - limit
             if is_cs:
