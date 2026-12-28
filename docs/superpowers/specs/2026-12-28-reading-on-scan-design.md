@@ -99,7 +99,7 @@ The commands can be built at once. The page waits until the living-people fix is
 
 ## Build
 
-Failing tests first, one commit per task.
+Failing tests first. Each task is its own PR, because `engine/web/` waits for another change.
 
 1. **Marks on records.** `engine/core/marks.py`, the `mark` commands, batch steps, sync, audit and the scan warning. A mark's person is linked to the record, so the existing privacy rules see them. `tests/test_marks.py`, `tests/test_cli_lifecycle.py`, `docs/cli-records-and-events.md`. Depends on: none.
-2. **The record page.** The privacy filter, `record/[id].astro`, its script, styles and texts, and the built screenshots. Depends on: 1, and the living-people fix on `main`.
+2. **The record page,** its own PR. The privacy filter, `record/[id].astro`, its script, styles and texts, and the built screenshots. Depends on: 1, and the living-people fix on `main`.
