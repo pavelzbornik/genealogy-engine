@@ -78,6 +78,29 @@ genealogy-engine record boxes rec_1 --clear --reason "Wrong entry" --dry-run
 genealogy-engine record media rec_1 --remove --reason "Wrong page" --dry-run
 ```
 
+### Marks: the reading of each line
+
+`boxes` outline the whole entry. A mark is one line or word inside it, with its reading and, if known, the person it means. Place marks by hand, in reading order. The engine does not read the image.
+
+```bash
+genealogy-engine mark add record rec_1 --box 0.389,0.484,0.477,0.522 --text "late Thorne" --person p_mary --note "Late means her name before marriage."
+genealogy-engine mark add record rec_1 --file work/marks.json
+genealogy-engine mark list record rec_1
+genealogy-engine mark preview record rec_1 -o work/marks.html
+genealogy-engine mark edit record rec_1 m2 --text "E. Lisle" --uncertain --after m4
+genealogy-engine mark edit record rec_1 m1 --person none
+genealogy-engine mark remove record rec_1 m3 --reason "Read twice"
+```
+
+- `--box` is left, top, right and bottom as fractions of the scan, like `boxes`. The file holds a JSON list of marks, or `{"marks": [...]}`, with the fields `box`, `text`, `person_id`, `note` and `uncertain`.
+- A new mark goes to the end. `--after m4` puts it after another mark and `--after first` before all.
+- `mark preview` writes a local page with the numbered boxes on the scan. Open it to check where they are.
+- The engine gives the IDs and never uses one again on the same record. Removing a mark leaves the transcription alone and adds a line to the research log.
+- `--dry-run` works with `add`, `edit` and `remove`. In a batch the steps are `mark add`, `mark edit` and `mark remove`, with `kind`, `id` and `mark_id`.
+- A person named on a mark counts as named by the record, so restricting the person hides the record. `person merge` moves the marks, and `person remove` stops while a mark names the person.
+- `record media` warns when the record already has marks, because their boxes may not fit the new scan.
+- `audit` reports a mark that is damaged, names an unknown person, or holds words that the record's transcription lacks.
+
 ### Extraction warnings and event relocation
 
 - `record apply` and `audit --section extraction` warn with `age_not_extracted` or `occupation_not_extracted` when a complete act's text gives an age or an occupation that no participant holds. An exception with the record ID and the value the warning names dismisses one.

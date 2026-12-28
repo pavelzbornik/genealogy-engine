@@ -96,3 +96,10 @@ Marks follow the record: a hidden record hides them, and a record that names a r
 - `uvx --from pytest pytest -q` and the web tests pass.
 
 The commands can be built at once. The page waits until the living-people fix is on `main`. The skill text goes to the owner of `engine/skills/`.
+
+## Build
+
+Failing tests first, one commit per task.
+
+1. **Marks on records.** `engine/core/marks.py`, the `mark` commands, batch steps, sync, audit and the scan warning. A mark's person is linked to the record, so the existing privacy rules see them. `tests/test_marks.py`, `tests/test_cli_lifecycle.py`, `docs/cli-records-and-events.md`. Depends on: none.
+2. **The record page.** The privacy filter, `record/[id].astro`, its script, styles and texts, and the built screenshots. Depends on: 1, and the living-people fix on `main`.

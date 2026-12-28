@@ -38,7 +38,7 @@ from .db import default_db_path, deferred_post_sync, without_stored_findings
 from .scratch import BATCH_PREFIX, scratch_dir, sweep_stale
 from .storage import read_json
 from .write_checks import deferred_check_changes
-from . import cases, edits, research, surnames
+from . import cases, edits, marks, research, surnames
 from .merge import rename_person
 
 
@@ -51,6 +51,9 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "record apply": (("bundle",), ("allow_homonym", "relocate_events")),
     "record media": (("src", "record_id"), ("crop", "contrast")),
     "record boxes": (("record_id",), ("boxes", "note", "entry", "clear", "reason")),
+    "mark add": (("kind", "id"), ("box", "text", "person_id", "note", "uncertain", "entry", "after")),
+    "mark edit": (("kind", "id", "mark_id"), ("box", "text", "person_id", "note", "uncertain", "after")),
+    "mark remove": (("kind", "id", "mark_id"), ("reason",)),
     "person name-variant": (("person_id", "name"), ("record_id", "remove")),
     "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug")),
     "person note": (("person_id", "text"), ("append",)),
@@ -148,7 +151,7 @@ EXCLUSIONS = {
     "invites renew": "Replaces a one-time key that cannot be replayed.",
 }
 BOOL_KEYS = {"allow_homonym", "relocate_events", "contrast", "remove", "append", "allow_soft",
-             "cascade", "keep_media", "clear", "public", "refresh_slug", "force"}
+             "cascade", "keep_media", "clear", "public", "refresh_slug", "force", "uncertain"}
 PATH_KEYS = ("src", "dep", "nat", "obec", "dnar")
 OBJECT_KEYS = ("bundle", "entry", "changes", "patch", "recorded", "assignments")
 
@@ -341,8 +344,21 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
         from ..adapters.common.crop import save_record_media
         if not _record_exists(root, step["record_id"]):
             raise ValueError("Unknown record: " + step["record_id"] + " (apply its bundle in an earlier step)")
-        return save_record_media(root, step["src"], step["record_id"], crop=step.get("crop"),
-                                 contrast=bool(step.get("contrast")))
+        saved = save_record_media(root, step["src"], step["record_id"], crop=step.get("crop"),
+                                  contrast=bool(step.get("contrast")))
+        warnings = marks.scan_warnings(root, step["record_id"])
+        return dict(saved, warnings=warnings) if warnings else saved
+    if op.startswith("mark "):
+        fields = {k: step[k] for k in marks.FIELDS if k in step}
+        if op == "mark add":
+            if "entry" in step and fields:
+                raise ValueError("Give one mark, or entry with a list of marks")
+            entries = step["entry"].get("marks") if "entry" in step else [fields]
+            return marks.add_marks(root, step["kind"], step["id"], entries, after=step.get("after"), db_path=db_path)
+        if op == "mark edit":
+            return marks.edit_mark(root, step["kind"], step["id"], step["mark_id"], fields, after=step.get("after"),
+                                   db_path=db_path)
+        return marks.remove_mark(root, step["kind"], step["id"], step["mark_id"], reason=step.get("reason"), db_path=db_path)
     if op == "record boxes":
         if step.get("clear"):
             return edits.clear_boxes(root, step["record_id"], reason=step.get("reason"), db_path=db_path)
@@ -547,6 +563,9 @@ _EVENT_NEUTRAL_OPS = _FREE_OPS - {"organization merge", "organization remove"}
 _DEFER_SYNC_OPS = _SOFT_STRICT_CHECK_OPS | _HARD_ONLY_CHECK_OPS | frozenset({
     "registry remove",
     "record boxes",
+    "mark add",
+    "mark edit",
+    "mark remove",
     "record verify",
     "record cause",
     "person name-variant",
