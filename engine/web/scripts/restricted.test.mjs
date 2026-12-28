@@ -1078,6 +1078,21 @@ test('another spelling of the id or page name of a living person counts too, unl
   assert.ok(!lib.db.listStaticSlugs(file).relatives.some((s) => /eva-brook-son|syn-evy/.test(s)));
 });
 
+test('an old address that only a map, tree, list or link still holds is checked too', (t) => {
+  const node = (id, name, page) => `{"id":"${id}","name":"${name}","href":"/person/${page}/","slug":"${page}"}`;
+  const file = makeDb(t, `INSERT INTO persons(id, slug, full_name) VALUES ('eva_brook', 'eva-brook', 'Eva Brook'), ('C1', 'ned-moss', 'Ned Moss'), ('C3', 'eva-brook-1850', 'Eva Brook');
+    INSERT INTO person_computed(person_id, in_main_component, is_living, profile_url) VALUES ('eva_brook', 1, 1, NULL), ('C1', 1, 0, '/person/eva-brook-kid/'), ('C3', 1, 0, NULL);
+    INSERT INTO stories(path, title, body) VALUES ('s', 'S', '[Ned](/person/eva-brook-son/), [Ned](/lineage/l/main/eva-brook-son/), [Eva](/person/eva-brook-1850/), [Hill](/place/eva-brook-hill/)');
+    UPDATE branches SET extra_json = '{"person_map":{"eva-brook-son":"C1","eva-brook-old":"C3"},"member_slugs":["eva-brook-son","eva-brook-1850","ned-moss"],"tree":[${node('x1', 'Ned Moss', 'eva-brook-son')},${node('C3', 'Eva Brook', 'eva-brook-1850')}]}';
+    ${LIVING_OFF}`);
+  const data = dump(file);
+  const extra = JSON.parse(data.branches[0].extra_json);
+  assert.deepEqual(extra.member_slugs, ['eva-brook-1850', 'ned-moss']);
+  assert.deepEqual(extra.tree.map((p) => [p.name, p.href, p.slug]), [['Ned Moss', null, undefined], ['Eva Brook', '/person/eva-brook-1850/', 'eva-brook-1850']]);
+  assert.equal(data.person_computed.find((c) => c.person_id === 'C1').profile_url, null);
+  assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), 'Ned, Ned, [Eva](/person/eva-brook-1850/), [Hill](/place/eva-brook-hill/)');
+});
+
 test('the seat of a hidden organisation and a town above hidden places go too', (t) => {
   const more = `INSERT INTO places(id, name, parent_place_id) VALUES ('county', 'County', NULL), ('town', 'Town', 'county'), ('quarter', 'Quarter', 'town'), ('seat', 'Seat', NULL), ('shire', 'Shire', NULL), ('vale', 'Vale', 'shire'), ('hill', 'Hill', 'shire');
     INSERT INTO events(id, kind, status, place_id) VALUES ('b1', 'birth', 'accepted', 'town'), ('b2', 'residence', 'accepted', 'quarter'), ('b3', 'residence', 'accepted', 'vale');

@@ -127,8 +127,10 @@ interface Who {
   /** The restricted kinds of someone who stays, by any of their names. */
   kinds: (name: unknown) => Set<string> | undefined;
   noYear: (name: unknown) => boolean;
-  /** Whether an id or address gives a hidden living person away. `id` says whose it is, if it is not one of today's. */
-  exposes: (name: unknown, id?: unknown) => boolean;
+  /** Whether an id or address gives a hidden living person away. `ownName` is its owner's name, for one that is out of use. */
+  exposes: (name: unknown, ownName?: unknown) => boolean;
+  /** The full name of someone, by id. */
+  nameOf: (id: unknown) => unknown;
   record: (id: unknown) => boolean;
   tells: (text: string) => boolean;
   /** Whether a text names a hidden person or one with a restricted birth or death. */
@@ -152,8 +154,8 @@ function withoutPeople(value: any, who: Who): any {
       spouses: withoutPeople(value.spouses ?? [], who), children: withoutPeople(value.children ?? [], who) };
   }
   const kept = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutPeople(v, who)]));
-  if (who.exposes(lastPart(kept.href))) kept.href = null;
-  for (const key of ['id', 'slug']) if (who.exposes(kept[key])) delete kept[key];
+  if (who.exposes(lastPart(kept.href), value.name)) kept.href = null;
+  for (const key of ['id', 'slug']) if (who.exposes(kept[key], value.name)) delete kept[key];
   if (Array.isArray(kept.records)) kept.records = kept.records.filter((id: unknown) => !who.record(id));
   const kinds = names.map(who.kinds).find(Boolean);
   if (kinds && (kinds.has('birth') || kinds.has('death'))) {
@@ -198,7 +200,7 @@ function withoutRoutes(raw: unknown, hidden: Set<string>, noYear: Set<string>, w
   if (data?.tree) data.tree = withoutPeople(data.tree, who);
   if (Array.isArray(data?.record_ids)) data.record_ids = data.record_ids.filter((id: unknown) => !who.record(id));
   for (const map of [data?.person_map, data?.branch_redirects?.persons]) {
-    if (map && typeof map === 'object') for (const [address, id] of Object.entries(map)) if (hidden.has(String(id)) || (noYear.has(String(id)) && YEAR.test(address)) || who.exposes(lastPart(address), id)) delete map[address];
+    if (map && typeof map === 'object') for (const [address, id] of Object.entries(map)) if (hidden.has(String(id)) || (noYear.has(String(id)) && YEAR.test(address)) || who.exposes(lastPart(address), who.nameOf(id))) delete map[address];
   }
   return JSON.stringify(data);
 }
@@ -482,15 +484,17 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     return found.some((part) => !part.split('-').every((word) => own.has(word)));
   };
   const exposing = new Set<string>(); // ids, page names and old ids
+  const inUse = new Set<string>(); // the others, already judged with their owner's name
   if (embedding) {
     for (const r of db.prepare(`SELECT id, slug, full_name FROM main.persons${oldIds ? ' UNION ALL SELECT l.person_id, l.legacy_id, p.full_name FROM main.person_legacy_ids l JOIN main.persons p ON p.id = l.person_id' : ''}`).all()) {
       if (hidden.has(String(r.id))) continue;
-      for (const name of [r.id, r.slug]) if (name && exposes(name, r.full_name)) exposing.add(String(name));
+      for (const name of [r.id, r.slug]) if (name) (exposes(name, r.full_name) ? exposing : inUse).add(String(name));
       if (exposing.has(String(r.id))) telling.add(String(r.id));
     }
-    for (const name of exposing) pages.add(name); // links to it in texts
   }
-  db.function('exposes_living', { deterministic: true }, (name) => (exposing.has(lastPart(name)) ? 1 : 0));
+  // Old maps, trees and texts also hold addresses that nobody has any more.
+  const givesAway = (name: unknown, ownName?: unknown) => { const key = String(name ?? ''); return exposing.has(key) || (!inUse.has(key) && exposes(key, ownName)); };
+  db.function('exposes_living', { deterministic: true }, (name) => (givesAway(lastPart(name)) ? 1 : 0));
   if (telling.size) {
     const key = addressKey(source);
     for (const id of telling) newIds.set(id, 'person-' + createHmac('sha256', key).update(id).digest('hex').slice(0, 24));
@@ -509,7 +513,8 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     is: (name) => { const id = idOf(name); return id === undefined ? undefined : alias.get(id); },
     kinds: (name) => { const id = idOf(name); return id === undefined || hidden.has(id) ? undefined : kindsOf.get(id); },
     noYear: (name) => { const id = idOf(name); return id !== undefined && noYear.has(id) && YEAR.test(String(name)); },
-    exposes: (name, id) => exposing.has(String(name ?? '')) || (id !== undefined && exposes(name, nameOf.get(String(id))?.full_name)),
+    exposes: givesAway,
+    nameOf: (id) => nameOf.get(String(id ?? ''))?.full_name,
     record: (id) => namedRecords.has(String(id)),
     tells: (text) => Boolean(called?.test(text)),
     concerns: (text) => Boolean(concerned?.test(text)),
@@ -524,6 +529,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     presumedYears = Number(project.living_policy?.presumed_dead_after_years) || 100;
   } catch { /* the defaults */ }
   const toPeople = [policy.ancestor_prefix, policy.relative_prefix, '/osoba/', '/pribuzny/', '/personne/', '/parent/', '/person/', '/relative/'].filter((p): p is string => typeof p === 'string' && p.length > 1);
+  const toFamily = [...toPeople, policy.line_prefix, '/rod/', '/lignee/', '/lineage/'].filter((p): p is string => typeof p === 'string' && p.length > 1); // a branch can have pages of its people
   const called = calls.size ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${[...calls].map(escape).join('|')})(?![\\p{L}\\p{N}_-])`, 'u') : null;
   db.function('names_hidden', { deterministic: true }, (text) => (typeof text === 'string' && called?.test(text) ? 1 : 0));
   // The decoded values of a JSON field: in its text, the "n" of an escaped line break would join the name after it.
@@ -535,7 +541,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     const last = url.replace(/[?#].*$/, '').split('/').filter(Boolean).at(-1) ?? '';
     let page = last;
     try { page = decodeURIComponent(last); } catch { /* not encoded */ }
-    return pages.has(page) && (!words.has(page) || toPeople.some((prefix) => url.includes(prefix))) ? label : all;
+    return pages.has(page) && (!words.has(page) || toPeople.some((prefix) => url.includes(prefix))) || (toFamily.some((prefix) => url.includes(prefix)) && givesAway(page)) ? label : all;
   })));
   db.function('without_routes', (text) => withoutRoutes(text, hidden, noYear, who) as string);
 
