@@ -33,6 +33,8 @@ The message names the item and suggests `limited`, or a separate entry for that 
 
 - `log coverage` adds the new fields to each line. `--json` and `log show` carry them as stored.
 - The web log page gets one more line of text per entry, `Pages read:`, with the collection and its pages. It does not show the query, control or gaps, because they can name people. No mock is needed for one line.
+
+  ![The log page with the new line, made-up data](2026-12-28-log-pages-checked/built.png)
 - An entry about a person with a restricted profile is hidden today when its text names them. The same test will cover its coverage items, in Python and on the site.
 
 The entry's own `scans` field stays. `report volume --scan` reads it, so an entry about one catalogued volume still sets `volume_id` and `scans`.
