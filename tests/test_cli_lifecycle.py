@@ -11,6 +11,8 @@ from engine import __main__ as cli
 
 # Create, inspect, correct, remove. Multiple routes in one cell are all required.
 LIFECYCLE = {
+    "Desk assessment": ("desk assess", "desk state", "desk assess", "desk withdraw"),
+    "Desk pickup": ("desk claim", "desk state", "desk result,desk correct", "desk release"),
     "Surname names": ("surname names", "surname show", "surname names", "surname names --clear,surname remove"),
     "Surname origin": ("surname origin", "surname show", "surname origin", "surname origin --clear,surname remove"),
     "Surname evidence": ("surname import kotik", "surname show", "surname import kotik", "surname clear-book,surname remove"),
@@ -55,6 +57,7 @@ for setter in ("unnamed-parent", "note", "fs-id", "living", "privacy"):
 # These paths don't create an independently managed genealogy entry.
 OTHER = {
     "Queries and generated reports": (
+        'desk serve',
         'audit',
         'search',
         'web-check',

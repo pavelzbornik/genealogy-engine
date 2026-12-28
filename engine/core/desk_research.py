@@ -294,10 +294,12 @@ class Research:
         selected = {k for k, r in self.items.items() if ids is None or not ids.isdisjoint(r["person_ids"])}
         if kind == "letters":
             rows = [r for r in self.letters.values() if (ids is None or selected.intersection(r["item_ids"]))
+                    and (not filters.get("id") or r["id"] == filters["id"])
                     and (not filters.get("plan") or r["plan"] == filters["plan"])]
         elif kind == "cases":
-            rows = [r for r in self.cases.values() if ids is None or selected.intersection(r["item_ids"])
-                    or not ids.isdisjoint(r["person_ids"])]
+            rows = [r for r in self.cases.values()
+                    if (ids is None or selected.intersection(r["item_ids"]) or not ids.isdisjoint(r["person_ids"]))
+                    and (not filters.get("case_id") or r["id"] == filters["case_id"])]
         elif kind in ("questions", "activity", "researchers"):
             status = filters.get("status")
             search = (filters.get("search") or "").strip().casefold()

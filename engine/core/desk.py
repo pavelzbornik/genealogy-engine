@@ -1,0 +1,323 @@
+"""Private dashboard service shared by the local web UI and the agent's CLI."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import threading
+from collections import Counter
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from urllib.parse import urlsplit
+
+from ..adapters.common import access, sources
+from .db import connect_db, sync_db
+from .desk_fs import FamilySearch
+from .desk_queue import DeskQueue, QueueConflict
+from .desk_research import Research
+from .storage import CanonicalStore, workspace_lock
+
+
+def check_access(source):
+    """Check policy and current portal ownership. This never acquires a ticket."""
+    if source == "local":
+        return ""
+    try:
+        info = access.status(source)[0]
+    except (ValueError, OSError):
+        return "Unknown archive access"
+    archive = sources.source_for(source)
+    if archive and archive.ban_message and (
+            "://" not in source or not archive.script_paths or not archive.script_paths.match(urlsplit(source).path or "/")):
+        return "Archive requires a separate access decision"
+    if info["stopped"] or info["queue"]:
+        return "Archive stopped or busy"
+    if info["policy"] != "scripts_allowed":
+        return "Archive requires a separate access decision"
+    return ""
+
+
+def _portal(row, detail):
+    for source in detail["sources"]:
+        if source["id"] == row["source"]:
+            if source.get("url"):
+                return source["url"]
+            if source.get("kind") == "local":
+                return "local"
+            if row["source"] != "local":
+                return row["source"]
+    return ""
+
+
+def _research(con, root, queue):
+    report = Research(con, root, queue.assessments())
+    decisions = {}
+    for key, row in report.items.items():
+        if row["status"] != "ai":
+            continue
+        detail = report.detail(key)
+        portal = _portal(row, detail)
+        if portal not in decisions:
+            decisions[portal] = check_access(portal) if portal else "Unknown source"
+        if decisions[portal]:
+            for record in (row, detail):
+                record.update(status="unknown", access_reason=decisions[portal], instruction="")
+    return report
+
+
+def _task_revision(detail):
+    # Replacing an assessment can change the proposed task without changing the research evidence.
+    return hashlib.sha256(json.dumps(detail["assessment"], sort_keys=True).encode()).hexdigest()
+
+
+def _archive_key(report, task):
+    item = task["item_id"]
+    if item not in report.items:
+        return task["source"]
+    portal = _portal(task, report.detail(item))
+    if portal == "local":
+        return None
+    archive = sources.source_for(portal)
+    return sources.brake_key(archive) if archive else task["source"]
+
+
+def _checks(report, tasks):
+    checks = {}
+    claimed = {_archive_key(report, t) for t in tasks if t["status"] == "claimed"} - {None}
+    for task in tasks:
+        item = task["item_id"]
+        row = report.items.get(item)
+        if not row:
+            continue
+        reason = row.get("access_reason")
+        if row["status"] != "ai" or task["source"] != row["source"]:
+            reason = reason or "Reassess this search"
+        elif _archive_key(report, task) in claimed:
+            reason = "Source already in use"
+        checks[item] = dict(fingerprint=_task_revision(report.detail(item)), eligible=not reason, reason=reason or "")
+    return checks
+
+
+def change(root, db, action, fields):
+    """CLI only. Never accept access checks or evidence fingerprints from a client."""
+    if not isinstance(fields, dict):
+        raise ValueError("Expected a JSON object")
+    queue = DeskQueue(root)
+    state = queue.state()
+    if action == "state":
+        return state
+    payload = {"revision": state["revision"], **fields}
+    if action in ("assess", "claim"):
+        with workspace_lock(root):
+            sync_db(root, db_path=db)
+            with closing(connect_db(db, read_only=True)) as con:
+                research = _research(con, root, queue)
+                if action == "assess":
+                    item = research.detail(fields.get("item_id"))
+                    payload["fingerprint"] = item["fingerprint"]
+                    if fields.get("status") == "ai":
+                        source = fields.get("source")
+                        if not source or not any(s["id"] == source and not s.get("missing")
+                                                 for s in item["sources"]):
+                            raise ValueError("Choose a linked research source")
+                else:
+                    payload["checks"] = _checks(research, state["tasks"])
+                return queue.change(action, payload)
+    return queue.change(action, payload)
+
+
+def command(root, db, action, fields, port):
+    if not Path(root, "project.json").is_file():
+        raise ValueError("Choose an initialized workspace with project.json")
+    if os.environ.get("GENEALOGY_ENGINE_DB") and db == os.environ["GENEALOGY_ENGINE_DB"]:
+        raise ValueError("Unset GENEALOGY_ENGINE_DB before opening the private workspace")
+    if action != "serve":
+        result = change(root, db, action, fields)
+        if action != "state":
+            result.pop("history", None)
+        print(json.dumps(result, ensure_ascii=False))
+        return
+    from .desk_server import server
+    key = os.environ.pop("GENEALOGY_DESK_KEY", "")
+    if len(key) < 20:
+        raise ValueError("Set GENEALOGY_DESK_KEY from 1Password (at least 20 characters)")
+    if not 0 <= port <= 65535:
+        raise ValueError("Invalid port")
+    with closing(Desk(root, db)) as desk, server(desk, key, port) as httpd:
+        print("http://127.0.0.1:%d" % httpd.server_port, flush=True)
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+PAGE = 12
+DIMENSIONS = ("connection", "lineage", "branch")
+OPERATIONS = ("add", "edit", "move", "remove", "undo", "release")
+
+
+def _counts(report, ids):
+    result = Counter({s: 0 for s in ("ai", "manual", "waiting", "unknown", "exhausted", "answered", "closed")})
+    for item in report.items.values():
+        if ids is None or not ids.isdisjoint(item["person_ids"]):
+            result[item["status"]] += 1
+    result["open"] = sum(result.values()) - result["closed"] - result["answered"]
+    return result
+
+
+def _page(rows, offset):
+    return dict(total=len(rows), rows=rows[offset:offset + PAGE])
+
+
+def _strings(params):
+    return isinstance(params, dict) and all(isinstance(v, str) for v in params.values())
+
+
+def _groups(analytics, research, scope, args, offset):
+    by = args.get("by", "connection")
+    sort = args.get("sort", "people")
+    if by not in DIMENSIONS or sort not in ("people", "label", "birth_year", "birth_place", "parents", "source",
+                                             "flags", "open", "ai"):
+        raise ValueError("Invalid grouping")
+    rows = []
+    for group in analytics.groups(scope, by):
+        ids = group.pop("ids")
+        data = analytics.summary(ids)
+        questions = _counts(research, ids)
+        row = dict(group, people=len(ids), flags=data["flags"], open=questions["open"], ai=questions["ai"])
+        row.update({name: round(100 * n / len(ids), 1) for name, n in data["fields"].items()})
+        rows.append(row)
+    rows.sort(key=lambda r: r[sort] if r[sort] is not None else -1, reverse=args.get("desc", True) is True)
+    return _page(rows, offset)
+
+
+class Desk:
+    """Replace the whole view after a successful refresh. Keep the prior snapshot on error."""
+
+    def __init__(self, root, db):
+        self.root, self.db = root, db
+        self.queue = DeskQueue(root)
+        self.lock = threading.Lock()
+        self.stale = False
+        self._refresh()
+
+    def _refresh(self):
+        from .desk_analytics import Analytics
+        with workspace_lock(self.root):
+            sync_db(self.root, db_path=self.db)
+            with closing(connect_db(self.db, read_only=True)) as con:
+                con.execute("BEGIN")
+                project = CanonicalStore(self.root).load_project()
+                state = self.queue.state()
+                report = _research(con, self.root, self.queue)
+                analytics = Analytics(con, self.root)
+                fs = FamilySearch(con, self.root)
+        self.project = project
+        self.analytics, self.research, self.fs = analytics, report, fs
+        self.as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.seen_revision = state["revision"]
+        self.stale = False
+
+    def close(self):
+        # The report objects own no open file handles or persistent connections.
+        self.analytics = self.research = self.fs = None
+
+    def _write(self, op, args):
+        payload = {k: args[k] for k in ("revision", "item_id", "instruction", "position", "claim_id", "reason")
+                   if k in args}
+        if op == "add":
+            item = self.research.detail(payload.get("item_id"))
+            if item["status"] != "ai" or self.stale:
+                raise ValueError("Refresh this assessment")
+            payload.update(source=item["source"], title=item["title"], fingerprint=_task_revision(item),
+                           references=item["assessment"].get("references", []))
+        if op == "release":
+            payload["actor"] = "Researcher"
+        return self.queue.change(op, payload)
+
+    def __call__(self, args):
+        with self.lock:
+            return self._dispatch(args)
+
+    def _dispatch(self, args):
+        op = args.get("op")
+        scope = args.get("scope", {})
+        offset = args.get("offset", 0)
+        value = args.get("value", "")
+        filters = args.get("filters", {})
+        if (not _strings(scope) or not _strings(filters) or not isinstance(value, str)
+                or type(offset) is not int or not 0 <= offset <= 2**31 or not isinstance(op, str)):
+            raise ValueError("Invalid report parameters")
+        if op == "refresh":
+            self.stale = True
+            try:
+                self._refresh()
+            except (ValueError, sqlite3.Error, OSError, RuntimeError):
+                return {"error": "refreshFailed"}
+            op = "home"
+            scope = {}
+        state = self.queue.state()
+        if state["revision"] != self.seen_revision:
+            if any(e["action"] in ("assess", "withdraw", "result") and e["revision"] > self.seen_revision
+                   for e in state["history"]):
+                self.stale = True
+        if op in OPERATIONS:
+            try:
+                state = self._write(op, args)
+            except QueueConflict:
+                return {"error": "conflict"}
+            op = "queue"
+        ids = self.analytics.members(scope) if scope else None
+        tasks = state["tasks"]
+        out = dict(project=self.project.get("name") or self.project.get("id"), locale=self.project.get("locale"),
+                   as_of=self.as_of, stale=self.stale, revision=state["revision"], queued=len(tasks),
+                   tasks=tasks[:3], can_undo=state["can_undo"])
+        if op in ("home", "branches", "quality", "ontology", "fs", "questions", "activity", "researchers",
+                  "people", "cases"):
+            out["selection"] = {}
+            for dim, key in scope.items():
+                group = next(row for row in self.analytics.groups({}, dim) if row["key"] == key)
+                out["selection"][dim] = group["label"]
+            out["population"] = len(self.analytics.members({}))
+            out["size"] = len(ids) if ids is not None else out["population"]
+        if op in ("home", "branches", "quality", "ontology"):
+            out["summary"] = self.analytics.summary(ids)
+        if op in ("home", "branches", "questions"):
+            out["questions"] = _counts(self.research, ids)
+        if op in ("home", "branches"):
+            out["groups"] = _groups(self.analytics, self.research, scope, args, offset)
+            out["letters"] = self.research.page(ids, "letters", {}, 0, 3)
+            out["cases"] = self.research.page(ids, "cases", {}, 0, 3)
+            out["activity"] = self.research.page(ids, "activity", {}, 0, 3)
+            # Keep long reply chains, draft text and case evidence off the overview.
+            for key, columns in (("letters", ("id", "source_id", "title", "sent_date", "plan", "overdue")),
+                                 ("cases", ("id", "subject"))):
+                preview = out[key]
+                preview["rows"] = [{k: row.get(k) for k in columns} for row in preview["rows"]]
+        if op in ("home", "fs"):
+            out["fs"] = self.fs.summary(ids)
+        if op == "fs":
+            out["page"] = self.fs.page(ids, value or "eligible", offset, PAGE)
+        elif op in ("quality", "ontology", "people"):
+            default = {"quality": "missing", "ontology": "ontology", "people": "people"}[op]
+            kind = args.get("kind") or default
+            if kind not in ("missing", "people", "ontology", "line_ends", "weak_links", "audit"):
+                raise ValueError("Invalid detail report")
+            out["page"] = self.analytics.page(ids, kind, value or ("birth_place" if kind == "missing" else ""),
+                                                offset, PAGE)
+        elif op in ("questions", "letters", "researchers", "cases", "activity"):
+            if filters.get("unassigned"):
+                filters = dict(filters, unassigned=True)
+            out["page"] = self.research.page(None if op == "letters" else ids, op, filters, offset, PAGE)
+        elif op == "question":
+            out["detail"] = self.research.detail(value)
+            out["task"] = next((t for t in tasks if t["item_id"] == value), None)
+        elif op == "queue":
+            out["page"] = _page(tasks, offset)
+            out["history"] = _page(list(reversed(state["history"])), offset)
+        elif op not in ("home", "branches"):
+            raise ValueError("Unknown action")
+        return out

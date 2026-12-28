@@ -100,6 +100,7 @@ def test_shared_replies_and_request_plan(workspace):
     assert desk.items["a"]["status"] == "unknown"
     assert desk.items["b"]["status"] == "waiting"
     assert len(page(desk, "letters")) == 3
+    assert [row["id"] for row in page(desk, "letters", id="draft")] == ["draft"]
     assert len(page(desk, "letters", {"p", "r"})) == 2
     letter, = page(desk, "letters", {"r"})
     assert letter["item_ids"] == ["a", "b"]
