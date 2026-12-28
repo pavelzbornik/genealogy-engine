@@ -22,6 +22,7 @@ FROZEN_LIMITS = {
     "aron.vychodoceskearchivy.cz": (2.0, 2.0),
     "images.soalitomerice.cz": (8.0, 0.1),
     "portafontium.eu": (10.0, 10.0),
+    "slovakiana.sk": (10.0, 10.0),
     "kramerius.cbvk.cz": (10.0, 10.0),
     "kramerius.svkpk.cz": (10.0, 10.0),
     "kramerius5.nkp.cz": (10.0, 10.0),

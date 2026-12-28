@@ -263,6 +263,13 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         note="SOA Plzen: robots.txt Crawl-delay: 10 (an IIIF scan is one request).",
     ),
     Source(
+        name="slovakiana",
+        hosts=("slovakiana.sk",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="Slovakiana (SNA): robots.txt Crawl-delay: 10 (applies to wcm.* API and content.* scans).",
+    ),
+    Source(
         name="kramerius-cbvk",
         hosts=("kramerius.cbvk.cz",),
         request_gap=10.0,

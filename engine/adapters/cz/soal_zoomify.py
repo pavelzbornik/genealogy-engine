@@ -13,6 +13,8 @@ Usage (from the project root):
                 in the network traffic (other scans of the same book have the same path and differ only in the image number)
     address   = the whole image address starting with https:// (with or without "/ImageProperties.xml" at the end), e.g.
                 https://images.soalitomerice.cz/ximage/matriky/zoomify/cz/archives/CZ-214000010/NAD-<number>/dao/images/<folder>/<uuid>.jpg
+                or census sheets (Operáty):
+                https://images.soalitomerice.cz/ximage/operaty/zoomify/cz/archives/CZ-224106010/operaty/dao/images/<folder>/<uuid>.jpg
     reduction = 0 full resolution (for reading and crops), 1 half (for orientation), 2 quarter
 WARNING: the digi.soalitomerice.cz application blocks access for 30 minutes after about 100 quick requests. Use the browser
 only to find the book and the path to the images, then download the scans one at a time with this tool.
