@@ -1107,6 +1107,21 @@ test('an address written with percent signs is read like any other', (t) => {
   assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), 'Ned');
 });
 
+test('broken or repeated percent signs hide no name, not in an id either', (t) => {
+  const odd = ['%65va-brook-son%', '%65va-brook-son%zz', '%FF%65va-brook-son', '%2565va-brook-son', 'eva%2Dbrook%2dson', '%C3-eva-brook-son'];
+  const file = makeDb(t, `INSERT INTO persons(id, slug, full_name) VALUES ('I50', 'eva-brook-1990', 'Eva Brook'), ('%65va-brook-son', NULL, 'Ned Moss'), ('I52', 'tim%-moss', 'Tim Moss');
+    INSERT INTO person_computed(person_id, in_main_component, is_living) VALUES ('I50', 1, 1), ('%65va-brook-son', 1, 0), ('I52', 1, 0);
+    INSERT INTO stories(path, title, body) VALUES ('s', 'S', '${odd.map((page) => `[Ned](/person/${page}/)`).join('')}[Tim](/person/tim%-moss/)');
+    UPDATE branches SET extra_json = '${JSON.stringify({ person_map: Object.fromEntries(odd.map((page) => [page, 'I52'])), member_slugs: [...odd, 'tim%-moss'], tree: odd.map((page) => ({ name: 'Ned Moss', href: `/person/${page}/` })) })}';
+    ${LIVING_OFF}`);
+  const data = dump(file);
+  const extra = JSON.parse(data.branches[0].extra_json);
+  assert.deepEqual([extra.person_map, extra.member_slugs, extra.tree.map((p) => p.href)], [{}, ['tim%-moss'], odd.map(() => null)]);
+  assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), `${'Ned'.repeat(odd.length)}[Tim](/person/tim%-moss/)`);
+  assert.match(data.persons.find((p) => p.full_name === 'Ned Moss').id, /^person-[0-9a-f]{24}$/);
+  assert.doesNotMatch(plain([lib.familyTreeGraph.buildFullFamilyGraph(file), lib.db.listStaticSlugs(file)]), /65va|eva-brook/);
+});
+
 test('the full name of a living person in an address counts, also when id and page name are different', (t) => {
   const people = [['I50', 'eva-brook-1990', 'Eva Brook', 1], ['I51', 'eva-brook-son', 'Ned Moss', 0], ['I52', 'brook-eva-aunt', 'Tilda Moss', 0], ['I53', 'eva-brook-1850', 'Eva Brook', 0], ['I54', 'eva-moss', 'Eva Moss', 0], ['I55', 'eva-brook-1990b', 'Eva Brook', 0], ['I56', 'eva-brook-19901', 'Eva Brook', 0]];
   const file = makeDb(t, people.map(([id, slug, name, living]) => `INSERT INTO persons(id, slug, given_name, surname, full_name) VALUES ('${id}', '${slug}', '${name.split(' ')[0]}', '${name.split(' ')[1]}', '${name}'); INSERT INTO person_computed(person_id, in_main_component, is_living) VALUES ('${id}', 1, ${living});`).join('') + LIVING_OFF);

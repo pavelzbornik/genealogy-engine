@@ -139,7 +139,15 @@ interface Who {
   isOther: (name: unknown) => boolean;
 }
 
-const decoded = (text: string) => { try { return decodeURIComponent(text); } catch { return text; } };
+/** An address without its percent signs, however often it was encoded. In a broken sequence the plain letters still count. */
+function decoded(text: string): string {
+  const once = text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try { return decodeURIComponent(run); } catch {
+      return run.replace(/%(..)/g, (_, hex) => (parseInt(hex, 16) < 128 ? String.fromCharCode(parseInt(hex, 16)) : '-'));
+    }
+  });
+  return once === text ? text : decoded(once); // shorter each time
+}
 const lastPart = (url: unknown) => decoded(String(url ?? '').replace(/[?#].*$/, '').split('/').filter(Boolean).at(-1) ?? '');
 
 /** A finished tree of an older workspace: nodes with name, years, birth, death, href, spouses and children. */
@@ -468,7 +476,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
   const telling = new Set([...noYear].filter((id) => YEAR.test(id)));
   // So does an id, page name or old id of a relative that holds that of a living person, for example eva_brook-son or
   // eva-brook-son. Numbers name nobody, and a namesake's address may hold their own name.
-  const wordsOf = (name: unknown) => String(name ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const wordsOf = (name: unknown) => decoded(String(name ?? '')).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const naming = new Set<string>();
   const nameOf = db.prepare(`SELECT ${['slug', 'full_name', 'given_name', 'surname', 'maiden_surname'].filter((c) => personColumns.includes(c)).join(', ')} FROM main.persons WHERE id = ?`);
   for (const id of everyLiving) {
@@ -502,7 +510,10 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     }
   }
   // Old maps, trees and texts also hold addresses that nobody has any more.
-  const givesAway = (name: unknown, ownName?: unknown) => { const key = decoded(String(name ?? '')); return exposing.has(key) || (!inUse.has(key) && exposes(key, ownName)); };
+  const givesAway = (name: unknown, ownName?: unknown) => {
+    const keys = [String(name ?? ''), decoded(String(name ?? ''))];
+    return keys.some((key) => exposing.has(key)) || (!keys.some((key) => inUse.has(key)) && exposes(name, ownName));
+  };
   db.function('exposes_living', { deterministic: true }, (name) => (givesAway(lastPart(name)) ? 1 : 0));
   if (telling.size) {
     const key = addressKey(source);
