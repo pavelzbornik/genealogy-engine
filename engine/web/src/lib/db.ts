@@ -1741,11 +1741,11 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     const window = isUsefulBirthWindow(num(pRow.est_birth_min), num(pRow.est_birth_max)) ? { from: Number(pRow.est_birth_min), to: Number(pRow.est_birth_max) } : null;
     const recorded = (kind: 'birth' | 'death') => ({ year: num(pRow[`${kind}_year`]), end: num(pRow[`${kind}_year_end`]), precision: String(pRow[`${kind}_precision`] || '') });
-    const weddings = allEvents.filter((e) => e.kind === 'marriage' && e.status === 'accepted' && ['groom', 'bride', 'principal'].includes(e.role))
+    const marriages = allEvents.filter((e) => e.kind === 'marriage' && e.status === 'accepted' && ['groom', 'bride', 'principal'].includes(e.role))
       .map((e) => likelyYears({ year: e.year, end: e.year_end, precision: e.precision })).filter((y) => y != null);
     const searches = personSearches(db, pid, {
       birth: likelyYears(recorded('birth'), window),
-      marriage: weddings.length ? { from: Math.min(...weddings.map((y) => y.from)), to: Math.max(...weddings.map((y) => y.to)) } : null,
+      marriage: marriages.length ? { from: Math.min(...marriages.map((y) => y.from)), to: Math.max(...marriages.map((y) => y.to)) } : null,
       death: likelyYears(recorded('death')),
     }, PUBLIC_LOG_KINDS);
 
