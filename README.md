@@ -4,14 +4,14 @@
 
 Genealogy Engine is a command-line toolkit for family historians working on their own or with AI agents. It shows which branches depend on an uncertain parent, flags conflicting dates and remembers which register pages you've checked. Keep the research in a local Git repository and use it to make a family website, a book or a wall chart.
 
-[Try the sample tree](#try-the-sample-tree) · [Dashboard preview](#private-research-dashboard-preview) · [Make a book](#make-a-book) · [Archive guides](#archive-research-skills) · [Browse the charts](docs/couple-chart.md#catalogue)
+[Try the sample tree](#try-the-sample-tree) · [Research dashboard](#private-research-dashboard) · [Make a book](#make-a-book) · [Archive guides](#archive-research-skills) · [Browse the charts](docs/couple-chart.md#catalogue)
 
 <p align="center">
-  <a href="docs/superpowers/specs/2026-12-25-couple-canopy/built.png">
-    <img src="docs/superpowers/specs/2026-12-25-couple-canopy/built.png" width="600" alt="Family tree with Jules's ancestors in orange, Camille's in blue and purple, and their descendants in green below the couple">
+  <a href="docs/genealogy-engine-collage.png">
+    <img src="docs/genealogy-engine-collage.png" alt="An ancestor fan and pedigree page beside a couple's canopy chart and a green family book with a gold cover design">
   </a>
   <br>
-  <em>A <a href="docs/couple-chart.md#canopy">canopy chart</a> for a fictional couple. Select the poster to see it full size.</em>
+  <em>Made with fictional families. <a href="docs/superpowers/specs/2026-12-25-couple-canopy/built.png">View the full canopy chart</a> or <a href="#make-a-book">make a family book</a>.</em>
 </p>
 
 ## Try the sample tree
@@ -42,11 +42,11 @@ Doubtful links, most dependent ancestors first (6)
 
 Here `mh` means the link comes from an unverified tree. Start with Ned's birth record. It could confirm both parents at once. If it names a different father, check whether Tom and his parents belong on this branch.
 
-## Private research dashboard preview
+## Private research dashboard
 
 What can an agent investigate next? Which questions need your help, and which are waiting on an archive reply?
 
-This preview uses a development build with 10,000 fictional people. Only 511 are direct ancestors. The dashboard starts with everyone, including witnesses and families you haven't connected to your tree.
+[Start the dashboard locally](docs/research-tracking.md#private-research-dashboard) to see everyone in your workspace, including witnesses and families you haven't connected to your tree. In this example, only 511 of the 10,000 fictional people are direct ancestors.
 
 ![Research overview comparing direct ancestors, other connected people and people outside the main tree. Of 244 open questions, one is ready for an agent, one needs the researcher and 242 still need assessment.](docs/research-overview.png)
 
