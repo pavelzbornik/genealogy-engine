@@ -392,3 +392,14 @@ def test_the_check_finds_a_title_between_punctuation(title):
     assert record_problems(f"<td>1968-03-09</td><td>\u201c<b>{title}</b>\u201d;</td>", (), (), [record])
     assert not record_problems(f"<td>1968-03-10</td><td>{title}</td>", (), (), [record])
     assert not record_problems(f"<td>1968-03-09</td><td>{title}</td>", (), (), [record], prose=f"The {title} says")
+
+
+@pytest.mark.parametrize("rendition", ["proof", "shared"])
+def test_a_witness_without_computed_facts_is_not_named_either(ws, tmp_path, rendition):
+    """The title of a reduced record and the shared check know everyone in the tree, computed or not."""
+    ws[1].execute("INSERT INTO persons (id,slug,given_name,surname,full_name,source_file) VALUES ('N1','n1','Ada','Zvonek','Ada Zvonek','p')")
+    add(ws, "death", (FATHER, "principal", "death"), ("N1", "witness", "death"), title="Notice signed by Ada Zvonek")
+    model = build_book_model(ws[1], ws[0], rendition=rendition)
+    assert "N1" in {p["id"] for p in model.withheld_people}
+    assert next(s for s in model.sources if s.record_id == "rec_new").title == ""
+    assert "Zvonek" not in build_book_html(model)

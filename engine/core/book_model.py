@@ -995,14 +995,14 @@ def build_book_model(
         SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex, p.living_override, p.privacy,
                p.extra_json,
                pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
-               pc.is_living, pc.derived_status,
+               coalesce(pc.is_living, 1) AS is_living, pc.derived_status,
                bp.country AS birth_country, bp.admin_code AS birth_admin,
                pc.birth_place_id, pc.death_place_id, pc.birth_year, pc.birth_date, bp.name AS birth_place,
                pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end,
                pc.death_year, pc.death_date, dp.name AS death_place,
                pc.est_birth_min, pc.est_birth_max
         FROM persons p
-        JOIN person_computed pc ON p.id = pc.person_id
+        LEFT JOIN person_computed pc ON p.id = pc.person_id
         LEFT JOIN places bp ON pc.birth_place_id = bp.id
         LEFT JOIN places dp ON pc.death_place_id = dp.id
     """):
