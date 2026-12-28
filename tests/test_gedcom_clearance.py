@@ -352,7 +352,7 @@ def _compound(con, published="Jean Dupontel", **columns):
     ("J.-C. Dupontel", True),
     ("J. C. Dupontel", True),
     ("J.C. Dupontel", True),
-    ("JC Dupontel", True),
+    ("JC Dupontel", False),                    # initials have dots or spaces between them
     ("Jean-C. Dupontel", True),
     ("Dupontel J.-C.", True),
     ("Jean Dupontel, né en 1987", True),       # the birth year makes the first part enough
@@ -379,6 +379,78 @@ def test_the_first_part_counts_when_no_published_person_explains_it(con):
     assert "Jean Dupontel" in export_gedcom(con, privacy="web")
     con.execute("UPDATE persons SET name_variants_json='[\"Jean Dupontel\"]' WHERE id='I1'")
     assert _problems(con)
+
+
+def _finds(text, given, surname, sex="", published=(), czech=False, **more):
+    person = {"id": "P", "given_name": given, "surname": surname, "full_name": f"{given} {surname}", "sex": sex, **more}
+    others = ["Jean Petit", "Pierre Roux", "Jean-Claude Roux", "Karel Dvořák", "Marie Tichá", *published]
+    return bool(WithheldNames([person], others, czech=czech).find(text))
+
+
+@pytest.mark.parametrize("given,surname,sex,text,found", [
+    ("Jana", "Nováková", "F", "Dcera Jana Nováka", False),
+    ("Jana", "Nováková", "F", "Dcera Jana Nováková", True),
+    ("Jana", "Nováková", "F", "u Jany Novákové s Janou Novákovou", True),
+    ("Jana", "Nováková", "F", "Karel a Jana Novákovi", True),
+    ("Jana", "Novák", "F", "Dcera Jana Nováka", False),        # recorded without the ending
+    ("Jana", "Novák", "F", "Jana Nováková", True),
+    ("Jana", "Novák", "F", "Jana Novák", True),
+    ("Jana", "Dlouhá", "F", "syn Jana Dlouhého", False),
+    ("Jana", "Dlouhá", "F", "s Janem Dlouhým", False),
+    ("Jana", "Dlouhá", "F", "dcera Jany Dlouhé", True),
+    ("Jan", "Dlouhý", "M", "Jana Dlouhá", False),
+    ("Jan", "Dlouhý", "M", "syn Jana Dlouhého", True),
+    ("Jan", "Dlouhý", "M", "s Janem Dlouhým", True),
+    ("Jan", "Novák", "M", "Jana Nováková", False),
+    ("Jan", "Novák", "M", "dcera Jana Nováka", True),
+    ("Jan", "Svoboda", "M", "Jana Svobodová", False),
+    ("Jan", "Svoboda", "M", "s Janem Svobodou, u Jana Svobody", True),
+    ("Josefa", "Nováková", "F", "syn Josefa Nováka", False),
+    ("Josefa", "Nováková", "F", "dcera Josefy Novákové", True),
+    ("Františka", "Nováková", "F", "syn Františka Nováka", False),
+    ("Václava", "Nováková", "F", "syn Václava Nováka", False),
+    ("Antonína", "Marková", "F", "syn Antonína Marka", False),
+    ("Antonín", "Marek", "M", "syn Antonína Marka", True),
+    ("Alois", "Novák", "M", "syn Aloise Nováka", True),
+    ("Alois", "Novák", "M", "Aloisie Nováková", False),
+    ("Jana", "Nováková", "", "syn Jana Nováka", False),        # the ending tells without a recorded sex
+])
+def test_a_czech_surname_agrees_with_the_person(given, surname, sex, text, found):
+    assert _finds(text, given, surname, sex, czech=True) == found
+
+
+@pytest.mark.parametrize("given,surname,text,found", [
+    # Initials
+    ("Christian Émile", "Dupont", "Françoise Dupont ce vingt sixième octobre", False),
+    ("Christian Émile", "Dupont", "FRANÇOISE DUPONT CE VINGT SIXIÈME OCTOBRE", False),
+    ("Christian Émile", "Dupont", "Dupont c. é. vingt", False),
+    ("Christian Émile", "Dupont", "vu C. É. Dupont", True),
+    ("Christian Émile", "Dupont", "vu C.-É. Dupont, Dupont C.É.", True),
+    # Parts of two people
+    ("Jean-Jacques", "Petit", "veuve de Jacques Petit, avec Jean-Claude Roux", False),
+    ("Jean-Jacques", "Petit", "veuve de Jacques Petit", False),
+    ("Jean-Jacques", "Petit", "Petit, Jean Roux", False),
+    ("Jean-Jacques", "Petit", "veuve de Jean-Jacques Petit, avec Jean-Claude Roux", True),
+    ("Jean-Jacques", "Petit", "Petit Jean-Jacques, avec Jean-Claude Roux", True),
+    # A comma between two people
+    ("Claude René", "Petit", "Témoins : Jean Petit, Claude et Jean-Aymé Durand", False),
+    ("Claude", "Petit", "Témoins : Jean Petit, Claude et Jean-Aymé Durand", False),
+    ("Claude", "Petit", "Témoins : Claude, Jean Petit", False),
+    ("Claude", "Petit", "Témoins : Petit, Claude et Durand, Jean-Aymé", True),
+    ("Claude", "Petit", "Témoins : Jean Roux, Petit Claude", True),
+    ("Claude", "Petit", "Témoins : Jean Petit, Claude Petit", True),
+    # Longer names of others
+    ("Louis", "Dupont", "Pierre Louis Dupont", False),
+    ("Louis", "Dupont", "Pierre-Louis Dupont", False),
+    ("Louis", "Dupont", "Zéphyrin-Louis Dupont", False),
+    ("Louis", "Dupont", "avec Louis Dupont", True),
+    ("Louis", "Dupont", "Baptême Louis Dupont", True),
+    ("Louis", "Dupont", "Pierre, Louis Dupont", True),
+    ("Louis", "Dupont", "Pierre Roux. Louis Dupont", True),
+    ("Pierre Louis", "Dupont", "Pierre Louis Dupont", True),
+])
+def test_a_name_ends_where_the_next_person_begins(given, surname, text, found):
+    assert _finds(text, given, surname) == found
 
 
 def test_a_month_in_a_date_is_not_a_given_name(con):

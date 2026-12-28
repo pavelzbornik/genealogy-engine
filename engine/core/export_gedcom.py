@@ -94,7 +94,7 @@ def _ged_lines(level: int, tag: str, value: str) -> List[str]:
 def _withheld_names(con: sqlite3.Connection, hidden: Set[str], published: List[str], czech: bool) -> WithheldNames:
     people = []
     for row in con.execute("""
-        SELECT p.id, p.given_name, p.surname, p.maiden_surname, p.full_name, p.name_variants_json, pc.birth_year
+        SELECT p.id, p.sex, p.given_name, p.surname, p.maiden_surname, p.full_name, p.name_variants_json, pc.birth_year
         FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id
     """):
         if row["id"] not in hidden or (row["full_name"] or "").strip().casefold() in ALL_MASKED_NAMES:
@@ -213,7 +213,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         """The lines of a text from the workspace. `sources` are the entries it comes from, each with its part and, for
         a part of a record or note, a method of `NamesakeTexts` that tells whether it can mean a person."""
         named = withheld.matches(value) if withheld else {}
-        if named:
+        # Side by side, two parts can also hide a name: a title that ends in "Jan" before the text "Pavel Novák".
+        if named or withheld and any(withheld.find(part) for _, part, *_ in sources):
             for where, part, *dated in sources:
                 for pid in withheld.find(part):
                     finding = (where, str(part), pid)

@@ -31,6 +31,7 @@ _REPUBLICAN = re.compile(r"\b(?:ans?\s+|(?<=-)\s*)([ivx]{1,4}|\d{1,2})\b(?!\s*[/
 _REPUBLICAN_WORDS = {"ans", *REPUBLICAN_MONTHS, *(roman.lower() for roman in ROMAN_MAP)}
 _LATIN_MONTHS = ("januar", "februar", "marti", "april", "maii", "maius", "junii", "julii", "august", "septemb", "octob",
                  "novemb", "decemb")
+_OPEN = ("suiv", "onward", "later", "dosud", "since", "nadale", "jusqu", "stolet", "siecle", "centur", "jahrhund", "leta", "let")
 # Words of a date, and words beside it that say nothing about its end.
 _IN_DATES = {*_DATE_WORDS, *_DATE_FILLERS, *_RANGE_WORDS, *MONTH_NAMES, *"""of de and et und a az st nd rd th er e bris ber acte actes act
     no num numero page pages folio fol scan vue sn zapis entry naissances baptemes mariages deces sepultures""".split()}
@@ -108,7 +109,15 @@ def _written(record: Dict[str, Any]) -> Optional[int]:
     republican = [ROMAN_MAP.get(year.upper()) or int(year if year.isdigit() else 0) for year in _REPUBLICAN.findall(fold_ascii(text))]
     known = _IN_DATES | (_REPUBLICAN_WORDS if republican else set())
     if any(word not in known and not word.startswith(_LATIN_MONTHS) for word in words):
-        return None
+        # "Mil huit cent vingt et le vingt quatre octobre": whoever recorded the entry has read it into the ISO date. A
+        # full day counts as it is, and a year or month gets spare years. Not when the wording leaves the end open, or when
+        # a year in figures stands beside a rough ISO date.
+        full = re.fullmatch(r"(\d{4})(-\d\d(-\d\d)?)?", iso)
+        if not full or any(word.startswith(_OPEN) or _DATE_WORDS.get(word) == "after" for word in words):
+            return None
+        if full[3]:
+            return max([int(full[1]), *_years(text)])
+        return None if _years(text) else int(full[1]) + ABOUT_MARGIN
     if republican and all(1 <= year <= 14 for year in republican):
         years = [1792 + year for year in republican]  # year X ended in September 1802
     else:
@@ -159,9 +168,9 @@ class NamesakeTexts:
         self._names: Dict[str, str] = {}
         self._name_words: Set[str] = set()
         everybody = []
-        for row in con.execute("SELECT id, full_name, given_name, surname, maiden_surname FROM persons"):
-            pid, *names = row
-            everybody.append(dict(zip(("id", "full_name", "given_name", "surname", "maiden_surname"), row)))
+        for row in con.execute("SELECT id, sex, full_name, given_name, surname, maiden_surname FROM persons"):
+            pid, _, *names = row
+            everybody.append(dict(zip(("id", "sex", "full_name", "given_name", "surname", "maiden_surname"), row)))
             if pid not in hidden:
                 self._names[pid] = names[0]
             for word in _name_words(" ".join(name or "" for name in names)):

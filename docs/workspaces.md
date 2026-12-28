@@ -106,16 +106,16 @@ They go to `data/gedcom-review.json` as codes without names or texts. A code cov
 
 The check ignores case, accents and punctuation. It finds:
 
-- the given name with the surname or maiden name, in either order, also with one word between them. With the surname first that needs a comma, as in "Novák, Ing. Pavel";
-- a given name of several parts, such as Jean-Claude or Jean Claude, with all its parts or their initials: "Jean Claude Moss", "J.-C. Moss", "Jean-C. Moss";
+- the given name with the surname or maiden name, in either order, also with one word between them. With the surname first that needs a comma, as in "Novák, Ing. Pavel". Another given name directly in front makes it somebody else ("Pierre Louis Dupont" is not Louis Dupont), and so does a comma or another surname between two people ("Jean Petit, Claude and ...");
+- a given name of several parts, such as Jean-Claude or Jean Claude, with all its parts or their initials in capitals: "Jean Claude Moss", "J.-C. Moss", "Jean-C. Moss";
 - the full name and the recorded `name_variants`;
 - the first given name within 40 characters of the birth year. It skips a given name inside the full name of a published person when the number is said to be something else, as in "scan 1938" or "a tree of the year 1938", and no word or sign nearby speaks of a birth;
-- in a workspace with the `cs` locale, common Czech case endings, such as "Pavla Nováka".
+- in a workspace with the `cs` locale, common Czech case endings, such as "Pavla Nováka". A surname has to agree with the person's sex: "Jana Nováka" is Jan, not Jana Nováková.
 
 A register entry from before a person's earliest possible birth cannot mean them, so the export does not ask about it. `older_than_the_person` counts these cases. This needs all of the following:
 
 - The record is an official entry such as a baptism, a marriage or a census. It is not a photo, a letter, an interview, an index or a source cited from an import, and its volume is not a family document or tree.
-- Its date gives a latest year. "1849-57", "an X" and "about 1850" do. "After 1850" does not, nor does a text with words the engine does not know. A year stored without its date text gets ten spare years.
+- Its date gives a latest year. "1849-57", "an X" and "about 1850" do. "After 1850" does not. When the engine does not understand the wording, as in "mil huit cent vingt", it trusts the ISO date of the record: a full day as it is, a month or year with ten spare years. The same goes for an ISO date without a date text. Wording that leaves the end open, such as "et suivants", gives no year.
 - The person has an earliest birth year, and no event or record names them before it. Without a recorded birth the engine's estimate counts, less one year. It rests only on hard limits: a highest age of 115, and the ages at which the recorded parents and children can have been parents or born.
 - The text has no year from that birth on. A marginal note can be a century younger than the entry.
 - A title or summary is written today, so the transcription must contain the name as often. A title also passes when it has only words for an act and a family relation, names, places and numbers, as in "Baptism of Ann Moss, daughter of Jan Moss". One other word, as in "copied by Ann Moss", keeps the finding.
