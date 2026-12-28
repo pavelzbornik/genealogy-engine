@@ -7,11 +7,11 @@ Genealogy Engine is a command-line toolkit for family historians working on thei
 [Try the sample tree](#try-the-sample-tree) · [Dashboard preview](#private-research-dashboard-preview) · [Make a book](#make-a-book) · [Archive guides](#archive-research-skills) · [Browse the charts](docs/couple-chart.md#catalogue)
 
 <p align="center">
-  <a href="docs/superpowers/specs/2026-12-25-couple-canopy/built.png">
-    <img src="docs/superpowers/specs/2026-12-25-couple-canopy/built.png" width="600" alt="Family tree with Jules's ancestors in orange, Camille's in blue and purple, and their descendants in green below the couple">
+  <a href="docs/genealogy-engine-collage.png">
+    <img src="docs/genealogy-engine-collage.png" alt="An ancestor fan and pedigree page beside a couple's canopy chart and a green family book with a gold cover design">
   </a>
   <br>
-  <em>A <a href="docs/couple-chart.md#canopy">canopy chart</a> for a fictional couple. Select the poster to see it full size.</em>
+  <em>Made with fictional families. <a href="docs/superpowers/specs/2026-12-25-couple-canopy/built.png">View the full canopy chart</a> or <a href="#make-a-book">make a family book</a>.</em>
 </p>
 
 ## Try the sample tree
