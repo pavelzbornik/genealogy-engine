@@ -14,6 +14,7 @@ from .book_themes import get_theme
 from .chart_plate import quiet_color
 from .couple_layout import Line, Page, Shape, Sheet
 
+UNCERTAIN = "#94600F"
 _DASH = {"prob": "1.6 1.0", "fam": "0.35 0.7", "repeat": "1.2 0.8", "unknown": "0.9 0.9"}
 
 
@@ -77,7 +78,9 @@ def _shape_svg(sh: Shape, c: Dict[str, str], sw: float, scale: float = 1.0) -> s
     kind, ev = sh.kind, sh.evidence
     fill = "url(#hatch)" if sh.fill == "hatch" else c.get(sh.fill, c["paper"])
     stroke, width, dash = c["line"], sw * 0.7, ""
-    if kind in ("partner", "person", "child") and ev == "doc":
+    if ev == "uncertain":   # someone behind an uncertain step
+        stroke, width, dash = UNCERTAIN, sw * 1.6, f"{_f(sw * 11)} {_f(sw * 7)}"
+    elif kind in ("partner", "person", "child") and ev == "doc":
         stroke, width = c["ink-soft"], sw
     elif ev in ("prob", "fam"):
         stroke, width, dash = c["ink-soft"], sw, _DASH[ev]
@@ -85,13 +88,16 @@ def _shape_svg(sh: Shape, c: Dict[str, str], sw: float, scale: float = 1.0) -> s
         stroke, width, dash = c["accent"], sw, _DASH["repeat"]
     elif kind in ("unknown", "blank") or ev == "unknown":
         stroke, dash = c["ink-faint"], _DASH["unknown"]
+    if kind == "chip":      # the ground of a word that stands on a connector
+        return (f'<rect x="{_f(b.x)}" y="{_f(b.y)}" width="{_f(b.w)}" height="{_f(b.h)}" rx="{_f(b.h / 2)}" '
+                f'fill="{sh.fill}"/>')
     if kind == "band":
         return (f'<rect x="{_f(b.x)}" y="{_f(b.y)}" width="{_f(b.w)}" height="{_f(b.h)}" '
                 f'fill="{c.get(sh.fill, c["paper-deep"])}"/>')
     out = [f'<rect x="{_f(b.x)}" y="{_f(b.y)}" width="{_f(b.w)}" height="{_f(b.h)}" rx="{_f(min(0.8, b.h / 6))}" '
            f'fill="{fill}" stroke="{stroke}" stroke-width="{_f(width)}"'
            + (f' stroke-dasharray="{dash}"' if dash else "") + "/>"]
-    if kind in ("partner", "person", "child", "withheld", "repeat") and sh.card is not None:
+    if kind in ("partner", "person", "child", "withheld", "repeat") and sh.card is not None and ev != "uncertain":
         bar = (1.6 if b.w / scale > 50 else 1.0) * scale
         out.append(f'<rect x="{_f(b.x)}" y="{_f(b.y)}" width="{_f(bar)}" height="{_f(b.h)}" '
                    f'fill="{_side_color(sh.side, c)}"/>')

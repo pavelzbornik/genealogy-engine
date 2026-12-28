@@ -18,8 +18,8 @@ WING_KINDS = ("bowtie", "family-bowtie", "pedigree")
 def render_wing_chart(con: sqlite3.Connection, out_path: str, kind: str, person: str, partner: Optional[str],
                       layout: str, generations: Optional[int], descendants: Optional[int], variant: Optional[str],
                       audience: str, theme: Optional[str], locale: Optional[str],
-                      report: Dict[str, Any]) -> Dict[str, Any]:
-    from .ancestry import MAX_SELECTED, build_ancestry
+                      report: Dict[str, Any], workspace_root: str) -> Dict[str, Any]:
+    from .ancestry import MAX_SELECTED, build_ancestry, mark_steps
     from .chart_plate import clearance_check
     from .charts import _merge_people, _privacy
     from .couple_render import write_chart
@@ -40,6 +40,8 @@ def render_wing_chart(con: sqlite3.Connection, out_path: str, kind: str, person:
         # As many as fit by default: every recorded generation, up to MAX_SELECTED.
         extra["requested_generations"] = generations if generations is not None else \
             min(chart.recorded_generations, MAX_SELECTED)
+        mark_steps(con, chart, workspace_root)
+        extra["uncertain_ancestors"], extra["line_ends"] = chart.uncertain_people, len(chart.ends)
         sheet = layout_pedigree(chart, layout, theme=theme, auto=generations is None,
                                 colors=lineage_colors(con, chart))
         withheld = chart.withheld_people

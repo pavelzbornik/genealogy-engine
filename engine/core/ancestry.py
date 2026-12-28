@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
 from .couple_chart import (_EVIDENCE, AUDIENCES, Card, _hidden_events, _Tree, _years, chart_strings,
@@ -50,6 +50,12 @@ class AncestorChart:
     warnings: List[str] = field(default_factory=list)
     focus_id: str = field(default="", repr=False)
     withheld_people: List[Dict[str, Any]] = field(default_factory=list, repr=False)
+    # Set by mark_steps, by chart position. `steps`: how well the link from pos // 2 to pos is known.
+    steps: Dict[int, str] = field(default_factory=dict)
+    uncertain: Set[int] = field(default_factory=set)
+    ends: Dict[int, Dict[str, Any]] = field(default_factory=dict)
+    known_people: int = 0
+    uncertain_people: int = 0
 
     def cards(self) -> List[Card]:
         return [self.focus] + self.ancestors
@@ -159,3 +165,40 @@ def build_ancestry(con, person: str, generations: Optional[int] = None, locale: 
                   "or dates."] if withheld_focus else [],
         focus_id=person, withheld_people=withheld_people,
     )
+
+
+def mark_steps(con, chart: AncestorChart, workspace_root: str) -> None:
+    """Add to a chart how well each step is known, who stands behind an uncertain one, and why lines end.
+
+    A step that touches a hidden person is `hidden` and claims nothing; so does an adoptive parent's. Ends stand at the
+    person when both parents are missing, and at the empty place when one is. A shared chart gets none: a reason at one
+    end and none at the next would point to a hidden parent."""
+    from .reports import chart_steps, line_end_reasons
+
+    tree = _Tree(con)
+    found = chart_steps(con, chart.focus_id)
+    cards = {c.pos: c for c in chart.cards()}
+    people = {1: chart.focus_id}
+    named = {"focus", "person", "repeat"}
+    for pos in sorted(cards)[1:]:
+        child = people.get(pos // 2)
+        people[pos] = pid = tree.parents.get(child, {}).get("father" if pos % 2 == 0 else "mother")
+        shown = pos // 2 in cards and {cards[pos].kind, cards[pos // 2].kind} <= named
+        chart.steps[pos] = found["links"].get((child, pid), "hidden") if shown else "hidden"
+        if cards[pos].kind in named and pid in found["uncertain"]:
+            chart.uncertain.add(pos)
+    chart.known_people, chart.uncertain_people = found["ancestors"], len(found["uncertain"])
+    if chart.audience == "shared":
+        return
+    try:
+        reasons = line_end_reasons(con, workspace_root)
+    except ValueError:   # no root person, so no direct line and no reasons
+        reasons = {}
+    for pos, card in cards.items():
+        if not card.person_id or card.kind == "repeat":
+            continue
+        missing = [role for role in ("father", "mother") if role not in tree.parents.get(card.person_id, {})]
+        slot = pos if len(missing) == 2 else 2 * pos + (missing == ["mother"])
+        if missing and (slot == pos or slot in cards and cards[slot].kind == "unknown"):
+            why = reasons.get(card.person_id, {})
+            chart.ends[slot] = {"missing": missing, "code": why.get("code"), "years": why.get("years", "")}

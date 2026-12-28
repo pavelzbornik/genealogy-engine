@@ -162,3 +162,154 @@ def test_a_restricted_birth_or_person_gives_no_reason(family, tmp_path):
     family.execute("UPDATE persons SET extra_json='{}', privacy='restricted' WHERE id='p_ida'")
     family.commit()
     assert "p_ida" not in line_end_reasons(family, str(tmp_path))
+
+
+# The poster ------------------------------------------------------------------------------------------------------
+
+from engine.core.ancestry import build_ancestry, mark_steps  # noqa: E402
+from engine.core.charts import render_chart  # noqa: E402
+from engine.core.couple_chart import ChartDoesNotFit  # noqa: E402
+from engine.core.pedigree_layout import CHART_WORDS, layout_pedigree  # noqa: E402
+from test_descendant_chart import _assert_clean, joined  # noqa: E402
+
+GREEN, OCHRE = "#2F6A3B", "#94600F"
+
+
+def draw(con, root, start="p_nora", layout="poster", locale="en", audience="private", generations=None):
+    chart = build_ancestry(con, start, generations=generations or 10, locale=locale, audience=audience)
+    mark_steps(con, chart, str(root))
+    return chart, layout_pedigree(chart, layout, auto=generations is None)
+
+
+def shape(sheet, name):
+    return next(s for s in sheet.pages[0].cards if s.card is not None and s.card.name == name)
+
+
+def lines_to(sheet, name):
+    """The connector pieces that end at this person's card."""
+    box = shape(sheet, name).box
+    y = box.y + box.h / 2
+    return [ln for ln in sheet.pages[0].lines if abs(ln.points[-1][0] - box.x) < 0.01 and abs(ln.points[-1][1] - y) < 0.01]
+
+
+def test_steps_and_cards_by_position(family, tmp_path):
+    chart, _ = draw(family, tmp_path)
+    # A link that touches a hidden person claims nothing.
+    assert chart.steps == {2: "hidden", 3: "hidden", 4: "hidden", 5: "hidden", 6: "hidden", 7: "hidden", 8: "prob", 9: "doc",
+                           12: "doc", 13: "none", 16: "doc", 17: "doc", 32: "mh", 33: "hidden"}
+    assert chart.uncertain == {8, 13, 16, 17, 32}
+    assert set(chart.ends) == {5, 7, 9, 12, 13, 17, 32, 33}
+
+
+@pytest.mark.parametrize("layout,min_pt", [("poster", 10), ("page", 7)])
+@pytest.mark.parametrize("locale", ["en", "cs", "fr"])
+def test_the_drawing_is_clean_and_words_carry_the_meaning(family, tmp_path, layout, min_pt, locale):
+    _, sheet = draw(family, tmp_path, layout=layout, locale=locale)
+    _assert_clean(sheet, min_pt)
+    w, text = CHART_WORDS[locale], joined(sheet)
+    for key in ("prob", "mh", "none", "behind", "stops"):
+        assert w[key] in text, key
+    assert w["no_search"] in text and w["count"].format(n=5, all=13) in text
+    assert w["fam"] not in text       # the legend lists only what the chart contains
+
+
+def test_line_patterns(family, tmp_path):
+    _, sheet = draw(family, tmp_path)
+    solid, dashed, dotted = (lines_to(sheet, n)[0] for n in ("Anna Elm", "Josef Alder", "Vit Alder"))
+    assert solid.color == GREEN and solid.dash is None
+    assert dashed.color == OCHRE and dashed.dash and dotted.dash and dotted.dash != dashed.dash
+    assert all(ln.color == "line-strong" and ln.dash is None for ln in lines_to(sheet, "Karl Alder"))
+    assert shape(sheet, "Josef Alder").evidence == shape(sheet, "Matej Alder").evidence == "uncertain"
+    assert shape(sheet, "Anna Elm").evidence == "doc"
+    assert lines_to(sheet, "Matej Alder")[0].color == GREEN      # a documented step behind a probable one
+
+
+def test_parents_of_equal_strength_share_one_label(tmp_path):
+    con = build([("a", "f", "father", "prob"), ("a", "m", "mother", "prob"), ("f", "ff", "father", "prob"),
+                 ("f", "fm", "mother", "mh")], root="a")
+    _, sheet = draw(con, tmp_path, start="a")
+    labels = [t.text for t in sheet.pages[0].texts if t.text in ("probable", "other tree")]
+    # One for both parents, one each for the grandparents, and one in the legend, which has the long form.
+    assert sorted(labels) == ["other tree"] + ["probable"] * 3
+
+
+def test_a_repeated_uncertain_person_is_dashed_at_every_place(tmp_path):
+    con = build([("a", "f", "father", "doc"), ("a", "m", "mother", "doc"), ("f", "g", "father", "prob"),
+                 ("m", "g", "father", "prob")], root="a")
+    chart, _ = draw(con, tmp_path, start="a")
+    assert chart.uncertain == {4, 6}
+
+
+def test_ends_stop_with_a_mark_and_a_reason(family, tmp_path):
+    add_log(family, "l1", "p_rosa", "2026-11-01")
+    coverage(family, "l1", "1838-1846")
+    family.commit()
+    chart, sheet = draw(family, tmp_path)
+    assert "Last search 1838\u20131846: not found" in joined(sheet)
+    # Matej's father is known, so only his mother's place says why it is empty.
+    assert chart.ends[33] == {"missing": ["mother"], "code": "no_search", "years": ""} and 16 not in chart.ends
+
+
+def test_someone_off_the_direct_line_gets_marks_without_reasons(tmp_path):
+    con = build(FAMILY + [("stray", "stray_f", "father", "prob")], LIVING)
+    chart, sheet = draw(con, tmp_path, start="stray")
+    assert chart.ends == {2: {"missing": ["father", "mother"], "code": None, "years": ""},
+                          3: {"missing": ["mother"], "code": None, "years": ""}}
+    assert CHART_WORDS["en"]["stops"] in joined(sheet) and CHART_WORDS["en"]["no_search"] not in joined(sheet)
+
+
+def test_an_ancestor_beyond_the_edge_is_not_an_end(family, tmp_path):
+    chart, _ = draw(family, tmp_path, generations=3)
+    assert 8 not in chart.ends and 16 not in chart.ends
+
+
+@pytest.mark.parametrize("change", ["UPDATE persons SET privacy='restricted' WHERE id='p_josef'",
+                                    "UPDATE person_computed SET is_living=1 WHERE person_id='p_josef'"])
+def test_a_hidden_parent_leaves_no_trace(family, tmp_path, change):
+    family.execute(change)
+    family.commit()
+    chart, sheet = draw(family, tmp_path)
+    assert chart.steps[8] == "hidden" and 4 not in chart.ends and 8 not in chart.ends and 8 not in chart.uncertain
+    shared, page = draw(family, tmp_path, start="p_karl", audience="shared")
+    text = joined(page)
+    assert shared.ends == {} and "Josef Alder" not in text
+    for key in ("stops", "no_search", "waiting", "not_found"):
+        assert CHART_WORDS["en"][key].split("{")[0] not in text
+    assert "ancestors stand" not in text
+
+
+def test_a_shared_chart_draws_no_line_to_a_blank_slot_with_nobody_behind(family, tmp_path):
+    family.execute("UPDATE persons SET privacy='restricted' WHERE id='p_anna'")
+    family.commit()
+    _, sheet = draw(family, tmp_path, start="p_karl", audience="shared")
+    blank = next(s for s in sheet.pages[0].cards if s.kind == "blank")
+    assert not [ln for ln in sheet.pages[0].lines if abs(ln.points[-1][0] - blank.box.x) < 0.01
+                and blank.box.y < ln.points[-1][1] < blank.box.bottom]
+
+
+@pytest.fixture(scope="module")
+def deep(tmp_path_factory):
+    from test_couple_chart import _deepest_husband, _large
+    root, con = _large(tmp_path_factory.mktemp("deep"))
+    yield root, con, _deepest_husband(con)
+    con.close()
+
+
+@pytest.mark.parametrize("layout", ["poster", "page"])
+def test_labels_and_reasons_never_cost_a_generation(deep, layout):
+    root, con, person = deep
+    chart = build_ancestry(con, person, generations=10, locale="en")
+    plain = layout_pedigree(chart, layout)
+    mark_steps(con, chart, str(root))
+    marked = layout_pedigree(chart, layout)
+    assert marked.generations == plain.generations
+    assert any(w.startswith("Left out") for w in marked.warnings) == (layout == "page")   # and the report says so
+    _assert_clean(marked, 10 if layout == "poster" else 7)
+
+
+def test_the_report_counts_and_the_html_has_no_ids(family, tmp_path):
+    out = tmp_path / "p.html"
+    report = render_chart(family, str(tmp_path), str(out), kind="pedigree", person="p_nora", locale="en")
+    assert report["uncertain_ancestors"] == 5 and report["line_ends"] == 8
+    html = out.read_text(encoding="utf-8")
+    assert "p_josef" not in html and 'stroke-dasharray' in html
