@@ -21,7 +21,7 @@ from .calendars import read_precision
 from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
-from .marks import photo_people, readable_marks
+from .marks import people_named, photo_people, readable_marks
 
 SCHEMA_VERSION = "1.3.41"
 MAX_KEKULE = 2 ** 18
@@ -656,9 +656,9 @@ def _mark_links(con):
     """(person, record, confidence) for each person named on a mark, a damaged mark included."""
     for rec_id, raw in con.execute("SELECT record_id, marks_json FROM private_record_marks").fetchall():
         marks = json.loads(raw)
-        for mark in marks if isinstance(marks, list) else ():
-            if isinstance(mark, dict) and isinstance(mark.get("person_id"), str):
-                yield mark["person_id"], rec_id, "prob" if mark.get("uncertain") else "doc"
+        for mark in marks if isinstance(marks, list) else [marks]:
+            for pid in people_named(mark):
+                yield pid, rec_id, "prob" if isinstance(mark, dict) and mark.get("uncertain") else "doc"
 
 
 def _volume_is_published(portal: str, extra_json: Optional[str]) -> bool:
