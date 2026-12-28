@@ -2,6 +2,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { shownLogEntries } from './logCoverage.ts';
 import { restrictedKinds } from './restricted.ts';
+import { mergeYears, yearSpans, type Years } from './yearSpans.ts';
+
+export { yearSpans } from './yearSpans.ts';
 
 export const SEARCH_GROUPS = ['birth', 'marriage', 'death', 'parents', 'other'] as const;
 export type SearchGroupKind = (typeof SEARCH_GROUPS)[number];
@@ -14,6 +17,8 @@ export interface SearchLine {
   /** Where the source is kept, when the source has a name of its own. */
   place: string;
   spans: Array<{ from: number; to: number; reading: Reading }>;
+  /** The same years for the text, one range where they overlap, however they were read. */
+  years: Years[];
   /** The years as they were written, for those that hold no year. */
   yearsText: string[];
   readings: Reading[];
@@ -27,17 +32,9 @@ export interface SearchGroup { kind: SearchGroupKind; lines: SearchLine[]; axis:
 export interface PersonSearches { groups: SearchGroup[]; total: number; /** The entries that count, for the link to the log. */ ids: string[] }
 
 export interface LogEntry { id?: string; outcome: string; coverage: Array<Record<string, unknown>>; /** Restricted events of the others it names. */ hidden?: string[] }
-export interface Years { from: number; to: number }
 interface Facts { birth: Years | null; marriage: Years | null; death: Years | null; /** Kinds the site may not speak of. */ hidden: string[] }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
-
-/** Like `_parse_year_spans` in core/spatial.py: ranges, or else single years. */
-export function yearSpans(years: unknown): Years[] {
-  const ranges = [...text(years).matchAll(/\b(\d{4})\s*[-–—.]+\s*(\d{4})\b/g)].map((m) => [Number(m[1]), Number(m[2])]);
-  const found = ranges.length ? ranges : [...text(years).matchAll(/\b(\d{4})\b/g)].map((m) => [Number(m[1]), Number(m[1])]);
-  return found.map(([a, b]) => ({ from: Math.min(a, b), to: Math.max(a, b) }));
-}
 
 /** How far off an approximate year may be, as in core/reasoner.py. */
 const ABOUT = 10;
@@ -107,23 +104,26 @@ export function groupSearches(entries: LogEntry[], requests: Array<{ source: str
       for (const kind of purposes[i]) {
         const key = JSON.stringify([kind, source, text(item.repository), item.checked]);
         const known = lines.get(key);
-        const line = known?.line ?? { source, place: named ? text(item.repository) : '', spans: [], yearsText: [], readings: [], gaps: false, result, asked: '' };
+        const line = known?.line ?? { source, place: named ? text(item.repository) : '', spans: [], years: [], yearsText: [], readings: [], gaps: false, result, asked: '' };
         if (!known) lines.set(key, { kind, line });
         else if (line.result !== result) line.result = line.result === 'found' || result === 'found' ? 'found' : 'seeLog';
         if (!line.readings.includes(reading)) line.readings.push(reading);
         if (reading === 'partly' && text(item.gaps)) line.gaps = true;
         const spans = yearSpans(item.years);
-        for (const s of spans) if (!line.spans.some((o) => o.from === s.from && o.to === s.to && o.reading === reading)) line.spans.push({ ...s, reading });
+        line.spans.push(...spans.map((s) => ({ ...s, reading })));
         if (!spans.length && text(item.years) && !line.yearsText.includes(text(item.years))) line.yearsText.push(text(item.years));
       }
     });
   }
-  if (!facts.hidden.length) requests.forEach((r, i) => lines.set(`request ${i}`, { kind: 'other', line: { source: r.source, place: '', spans: [], yearsText: [], readings: [], gaps: false, result: 'waiting', asked: r.asked } }));
+  if (!facts.hidden.length) requests.forEach((r, i) => lines.set(`request ${i}`, { kind: 'other', line: { source: r.source, place: '', spans: [], years: [], yearsText: [], readings: [], gaps: false, result: 'waiting', asked: r.asked } }));
   const groups = SEARCH_GROUPS.flatMap((kind): SearchGroup[] => {
     const own = [...lines.values()].filter((l) => l.kind === kind).map((l) => l.line);
     if (!own.length) return [];
-    // Drawn in this order, so what was read in full lies on top.
-    for (const l of own) l.spans.sort((a, b) => Number(a.reading === 'read') - Number(b.reading === 'read') || a.from - b.from || a.to - b.to);
+    for (const l of own) {
+      l.years = mergeYears(l.spans);
+      // Drawn in this order, so what was read in full lies on top.
+      l.spans = (['partly', 'index', 'notes', 'read'] as const).flatMap((reading) => mergeYears(l.spans.filter((s) => s.reading === reading)).map((s) => ({ ...s, reading })));
+    }
     const band = kind === 'other' ? null : kind === 'parents' ? facts.birth : facts[kind];
     const axis = axisOf(own, band);
     return [{ kind, lines: own, axis, band: axis && band }];

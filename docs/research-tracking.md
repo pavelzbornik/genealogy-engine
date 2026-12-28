@@ -181,6 +181,7 @@ These optional fields say what the search was for, what was read and whether the
 | Field | Value | Meaning |
 |---|---|---|
 | `purpose` | list of `birth`, `marriage`, `death`, `parents`, `other` | What the search was for. A baptism counts as birth, a burial as death |
+| `years` | text | The years covered. Ranges can be written `1850-1890`, `1865-70`, `January 1714 to December 1732`, `leden 1688 – květen 1690`, `janvier 1793 à mai 1802` or `Januar 1801 bis März 1805`. Several are separated by commas. Words without a year, such as `toutes`, are kept as they are |
 | `pages` | text | Scans, images, pages or folios that were read, such as `images 12-48, 60` |
 | `gaps` | text | What is missing or unreadable, such as `images 30-31 torn` |
 | `query` | text | The search as typed, with its filters |
@@ -216,6 +217,12 @@ genealogy-engine log cancel log_19 --reason "Duplicate entry" --dry-run
 ```
 
 Pass the same JSON inline or in a file. Omitted fields stay, including fields inside `census`. Arrays such as `persons` and `coverage` replace the whole list. Use JSON `null` to clear an optional field. The complete entry must pass validation. If a legacy reference is invalid, correct it in the same patch. Check the preview and omit `--dry-run` to append the change to this month's log.
+
+Older entries know only `register`, `index` and `catalog`. When one says `register` but only other researchers' notes or trees were read, the profile shows "pages read". Nobody can tell from the entry, so correct it by hand. Copy the `coverage` list from `log show`, set `checked` to `compiled` and give the whole list back. The outcome `not_found` needs a search of the records themselves, so change it to `limited` in the same patch:
+
+```bash
+genealogy-engine log fix log_17 '{"outcome":"limited","coverage":[{"repository":"Milltown Archive","collection":"Miller pedigree","years":"1700-1750","checked":"compiled","access":"browser"}]}' --reason "Only a pedigree was read" --dry-run
+```
 
 `log show` returns the original entry, its correction history, and the current entry. After cancellation the current entry is null and the ID stays reserved. Reports, search, and coverage use only current entries. Audit entries and FamilySearch sync markers are read-only. Use `log add --same-attempt <id>` to group related searches for counting. Each entry keeps its own ID and outcome.
 

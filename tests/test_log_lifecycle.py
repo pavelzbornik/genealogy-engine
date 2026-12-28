@@ -177,3 +177,26 @@ def test_malformed_log_revision(tmp_path, change):
     append_jsonl(str(path), dict(change, id="change", log_target="note"))
     with pytest.raises(ValueError, match="invalid log revision"):
         sync_db(root, db)
+
+
+def test_an_old_entry_can_say_that_only_others_notes_were_read(tmp_path, capsys):
+    """Entries from before `compiled` stand as `register`. The whole coverage list is given again, with a fitting outcome."""
+    root, db = _seed_family(tmp_path)
+    path = tmp_path / "data/log/legacy.jsonl"
+    item = {"repository": "Hill archive", "collection": "Pedigree of a neighbour", "years": "1700-1750", "checked": "register", "access": "browser"}
+    append_jsonl(str(path), {"id": "old", "date": "2000-01-01", "text": "Read the pedigree", "outcome": "not_found", "volume_id": None,
+                             "persons": [{"id": "I2", "role": "searched", "how": "id"}], "coverage": [item]})
+    before = path.read_bytes()
+    fix = lambda patch, *more: main(["--root", root, "--db", db, "log", "fix", "old", json.dumps(patch), "--reason", "Only notes read", *more])
+    compiled = {"coverage": [dict(item, checked="compiled", purpose=["birth"])]}
+    assert fix(compiled) == 2 and "not_found" in capsys.readouterr().err, "nobody searched the records themselves"
+    assert fix(dict(compiled, outcome="limited"), "--dry-run") == 0 and fix(dict(compiled, outcome="limited")) == 0
+    assert path.read_bytes() == before, "the old line stays as it was"
+    row = log_coverage(root, person_id="I2")[0]
+    assert (row["checked"], row["outcome"]) == ("compiled", "limited")
+    con = connect_db(db)
+    try:
+        stored, outcome = con.execute("SELECT coverage_json, outcome FROM search_log WHERE id='old'").fetchone()
+    finally:
+        con.close()
+    assert json.loads(stored)[0]["checked"] == "compiled" and outcome == "limited"
