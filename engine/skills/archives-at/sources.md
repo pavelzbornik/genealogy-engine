@@ -14,7 +14,9 @@ Checked on the institutions' own pages in December 2026. The rules for each host
 - **Most of Austria.** The recognised churches and religious communities kept the registers for the state until 31 July 1938 for marriages and 31 December 1938 for births and deaths. They still hold those books (*Altmatriken*) and issue certificates from them. The *Standesamt* starts after that. [PStG 2013, § 62](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=20008228&Paragraf=62)
 - **Burgenland.** The area belonged to Hungary, where the state took over on 1 October 1895. From that date, ask the municipality, *Standesamt* or *Bezirkshauptmannschaft*; the church books after it have no legal force. [Diocese of Eisenstadt](https://matriken.at/de/gesetzliche_bestimmungen)
 - **Closed years.** Births open 100 years after the entry, marriages after 75 and deaths after 30. Births and marriages stay closed while the person is alive. [Tyrolean State Archives, citing PStG 2013 § 52](https://www.tirol.gv.at/kunst-kultur/landesarchiv/matriken-tirol-online/)
+- **State registers begin** on 1 August 1938 for marriages and on 1 January 1939 for births and deaths, but on 1 October 1895 in Burgenland.
 - **Military registers** from before August 1938 are at the Austrian State Archives (PStG 2013, § 62).
+- **Service records** of men whose home right lay outside today's Austria stayed in the successor states. See `genealogy-core/war-records.md`.
 
 ## Matriken Tirol Online (`matriken-tirol`)
 
@@ -44,3 +46,11 @@ Checked on the institutions' own pages in December 2026. The rules for each host
 - **Search.** Look for the entry in the GenTeam index first. Then the user sends the signed *Benutzerbogen* by email with the full details they have. The office gives no information by phone, does no family research, and charges its fees even when it finds nothing. Visits need an appointment. [Using the archive](https://www.ikg-wien.at/benutzung-des-archivs)
 - **Proves.** A certificate or a copy of the entry can be `doc`.
 - **Cite.** Archiv der IKG Wien, Matrikenamt, register type, year, entry number, and the date of the reply.
+
+## Geneanet indexes for Austria
+
+This section is older than the check of December 2026 and was not part of it. The access rules are in `SKILL.md`. Geneanet is a lead only.
+
+Even on a free account, its indexes cover Vienna parish registers (1600 to 1960) and Lower Austria / Diocese of St. Pölten registers (1628 to 1955), alongside user trees for border areas such as Waldviertel and northern Bohemia.
+
+Archival index hits hide exact dates from free accounts, but show the spouse, collection, region and a 25-year window, and in some collections (Vienna) the parish name and place of origin. Where the parish is shown, that is enough to open the matching parish book on Matricula Online and read the original scan; in others (the St. Pölten index) parish and parents are Premium-only.

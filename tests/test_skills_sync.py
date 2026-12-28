@@ -162,3 +162,13 @@ def test_helper_brief_guide_is_packaged_synced_and_linked(tmp_path: Path):
     core = tmp_path / ".agents" / "skills" / "genealogy-core"
     assert (core / "briefs.md").is_file()
     assert "`briefs.md`" in (core / "coverage.md").read_text(encoding="utf-8")
+
+
+def test_web_writing_guide_is_packaged_synced_and_linked(tmp_path: Path):
+    assert '"skills/genealogy-web/writing.md"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    (tmp_path / "project.json").write_text(json.dumps({"adapters": ["global"]}), encoding="utf-8")
+    sync_skills(str(tmp_path))
+    web = tmp_path / ".agents" / "skills" / "genealogy-web"
+    assert (web / "writing.md").is_file()
+    guide = (web / "SKILL.md").read_text(encoding="utf-8")
+    assert "`writing.md`" in guide and "`living_policy.show_on_web` is not `true`, leave living people's names out" in guide
