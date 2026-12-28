@@ -1,6 +1,6 @@
 # Research tracking, search logs, and disambiguation cases
 
-This guide covers session handoffs, weak parent links, line ends, outbound requests, research items and sources, visitor privacy testing, the coverage worklist, search log corrections, and homonymous-couple cases.
+This guide covers session handoffs, weak parent links, line ends, outbound requests, research items and sources, visitor privacy testing, the coverage worklist, search logs and their corrections, and homonymous-couple cases.
 
 ## Handoff, requests, and highlights
 
@@ -111,6 +111,33 @@ Step 2 needs the FamilySearch snapshots in `work/fs_sync/`. Git ignores that fol
 `--by archive` splits the filtered worklist so that each archive can have one owner. It works as text, `--markdown` and `--json` (which adds every place and the person IDs), and gives the number of people, their places and the lowest ancestor number. Each person counts once, under their birthplace, or else the place of death, residence or any other event. The archive of a place is the portal with most volumes catalogued for it, then the portal of its parish. `other_archives` lists the other portals the place needs. A place with neither is listed under its country and region, which name no archive, and the rest under "unknown". To move a place out of those groups, add its volumes or its parish to the registry. The names match `access status` when the engine knows the portal.
 
 Every row of `coverage --json` has the same keys, with null where there is no value. `coverage --help` describes them. The Czech keys (`popis`, `krok`, `zaznamy` and others) stay beside the English ones (`step_text`, `step`, `record_count`) until all workspaces have moved.
+
+## Saying what a search read
+
+A `coverage` item in a log entry names the source (`repository`, `collection`, `ref`, `years`), how far the search got (`checked`) and how the source can be reached (`access`). These optional fields say what was read and whether the search can be trusted:
+
+| Field | Value | Meaning |
+|---|---|---|
+| `pages` | text | Scans, images, pages or folios that were read, such as `images 12-48, 60` |
+| `gaps` | text | What is missing or unreadable, such as `images 30-31 torn` |
+| `query` | text | The search as typed, with its filters |
+| `control` | `{"query": "...", "found": true}` | A search for an entry known to be in the index, and whether it came up |
+| `results` | whole number | How many results the site reported |
+| `result_limit` | whole number, 1 or more | The most results the site shows for one search |
+| `rows_reviewed` | whole number | How many results were read |
+
+```json
+{"text": "Looked for the baptism of Anna Miller", "coverage": [
+  {"repository": "Milltown Archive", "collection": "Baptisms index", "years": "1840-1860", "checked": "index", "access": "browser",
+   "query": "surname Carver", "control": {"query": "Anna Miller 1850", "found": true},
+   "results": 40, "result_limit": 100, "rows_reviewed": 40}]}
+```
+
+`log add`, `log fix` and `batch` refuse the outcome `not_found` when an item has a control search that found nothing, when fewer rows were reviewed than there are results, or when the reviewed rows reached the limit and no total is given. Log such a search as `limited`, or give the incomplete source its own entry. Entries stored earlier stay as they are.
+
+`log add` refuses unknown top-level fields, as `log fix` does.
+
+`log coverage` prints these fields under each source. The website's log shows only the collection and its pages, because a query, a control or a gap can name people. `report volume --scan` reads the entry's own `scans` and `volume_id`, so set those too when the search read one catalogued volume.
 
 ## Correcting search logs
 

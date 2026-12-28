@@ -26,7 +26,7 @@ from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
 from .scratch import VALIDATION_PREFIX, scratch_dir
 from .stale_copies import record_person_ids, stale_copy_warnings
-from .history import OUTCOMES, apply_log_patch, log_history, validate_coverage
+from .history import LOG_FIELDS, OUTCOMES, apply_log_patch, log_history, validate_coverage
 from .storage import (
     CanonicalStore,
     append_jsonl,
@@ -1737,6 +1737,11 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
     row["date"] = log_date
     row.setdefault("persons", [])
     row.setdefault("outcome", "unspecified")
+    if "log_target" in row:
+        raise ValueError("log_target is reserved for log fix and cancel")
+    unknown = set(row) - LOG_FIELDS
+    if unknown:
+        raise ValueError("unknown log field: " + ", ".join(sorted(unknown)))
     if not row.get("id"):
         row["id"] = f"log_{datetime.datetime.utcnow().strftime('%Y%m%dT%H%M%S%f')}"
     with workspace_lock(root):
@@ -1744,8 +1749,6 @@ def append_search_log(root: str, entry: Dict[str, Any], db_path: Optional[str] =
         con = connect_db(db_path or default_db_path(root), read_only=True)
         try:
             _validate_search_log(con, row, entry.get('outcome'))
-            if 'log_target' in row:
-                raise ValueError('log_target is reserved for log fix and cancel')
             if row['id'] in log_history(root, row.get('same_attempt'))[1]:
                 raise ValueError('log ID already exists: ' + str(row['id']))
             if row.get('same_attempt'):

@@ -19,6 +19,7 @@ const logI18n = JSON.stringify({
   localeTag: localeTag(t.locale),
   indexUrl: routes.logIndexJson,
   scansPrefix: t.logPage.scansPrefix,
+  pagesPrefix: t.logPage.pagesPrefix,
   newestFirst: t.logPage.newestFirst,
   results: t.logPage.results,
 }).replace(/</g, '\\u003c');
@@ -57,6 +58,7 @@ const logI18n = JSON.stringify({
         <h2></h2>
         <p class="book"></p>
         <p class="range"></p>
+        <p class="range pages"></p>
         <details><summary>{t.logPage.fullEntry}</summary><div class="note-body"></div></details>
       </article>
     </template>
@@ -126,6 +128,9 @@ const logI18n = JSON.stringify({
         const range = card.querySelector<HTMLElement>('.range')!;
         range.textContent = entry.range ? `${L.scansPrefix} ${entry.range}` : '';
         range.hidden = !entry.range;
+        const pages = card.querySelector<HTMLElement>('.pages')!;
+        pages.textContent = entry.pages ? `${L.pagesPrefix} ${entry.pages}` : '';
+        pages.hidden = !entry.pages;
         card.querySelector('.note-body')!.textContent = entry.note;
         batch.append(card);
       }

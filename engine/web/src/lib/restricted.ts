@@ -621,7 +621,8 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
     research_items: { keep: 't.id NOT IN (SELECT id FROM hidden_item)' },
     research_item_persons: { keep: 't.item_id NOT IN (SELECT id FROM hidden_item)' },
     research_events: { keep: `NOT ${lists('item_ids_json', 'hidden_item')}` },
-    search_log: { keep: `NOT names_hidden(t.text) AND NOT ${lists('person_ids_json', 'hidden_person')} AND NOT ${lists('record_ids_json', 'named_record')}
+    // The log page shows the collection and pages of a coverage item.
+    search_log: { keep: `NOT names_hidden(t.text)${columns('search_log').includes('coverage_json') ? ' AND NOT names_hidden(t.coverage_json)' : ''} AND NOT ${lists('person_ids_json', 'hidden_person')} AND NOT ${lists('record_ids_json', 'named_record')}
       AND t.id NOT IN (SELECT s.log_id FROM main.search_log_persons s JOIN hidden_person h ON h.id = s.person_id)` },
     search_log_persons: { keep: 't.log_id NOT IN (SELECT s.log_id FROM main.search_log_persons s JOIN hidden_person h ON h.id = s.person_id)' },
     documents: { keep: `NOT ${lists('person_ids_json', 'hidden_person')}` },

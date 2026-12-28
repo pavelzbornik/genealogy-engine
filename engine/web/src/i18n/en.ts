@@ -750,6 +750,7 @@ export const en: Dictionary = {
     fullEntry: 'Full entry',
     loadError: 'Could not load filters.',
     scansPrefix: 'Scans:',
+    pagesPrefix: 'Pages read:',
     newestFirst: 'newest first',
     results: ['result', 'results', 'results'],
   },
