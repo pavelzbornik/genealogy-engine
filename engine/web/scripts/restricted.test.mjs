@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { getPersonProfile, getPersonUrlsByIds, getPlacePage, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 import { copyInUse } from '../src/lib/restricted.ts';
 
-const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'views'];
+const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'scanMarks', 'views'];
 const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
 
 // g8 in the log only looks similar and has to stay.
@@ -773,6 +773,7 @@ const CALLS = {
   metroTimeline: { getMetroTimeline: (f) => lib.metroTimeline.getMetroTimeline(f), getLineageHistoricalMaps: (f) => lib.metroTimeline.getLineageHistoricalMaps(null, f) },
   fanPoster: { finishedPoster: null }, // its own test below
   mvcrCoverage: { mvcrCoverage: null }, inseeCoverage: { inseeCoverage: null }, // shares in per cent only
+  scanMarks: { marksOfRecord: viaDb((db) => lib.scanMarks.marksOfRecord(db, JSON.stringify(['zork', 'I3'].map((id) => ({ id: 'm', box: [0, 0, 1, 1], text: 'kept', person_id: id }))), 'Living person', (r) => ({ name: r.full_name, years: String(r.birth_year), url: r.slug, living: false }))) },
   views: {
     getMapData: (f) => { const m = lib.views.getMapData(f); return { ...m, places: 0 }; }, getFanChartNodes: (f) => lib.views.getFanChartNodes(6, f), getLineagesAndBranches: (f) => lib.views.getLineagesAndBranches(f),
     getBranchDetail: (f) => ['old', 'b-zork', 'main'].map((b) => lib.views.getBranchDetail('l', b, f)), getFullFamilyList: (f) => [lib.views.getFullFamilyList('', '', 200, f), lib.views.getFullFamilyList('zork', '', 200, f)],

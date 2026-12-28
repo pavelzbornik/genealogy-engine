@@ -99,6 +99,8 @@ genealogy-engine mark remove record rec_1 m3 --reason "Read twice"
 - `--dry-run` works with `add`, `edit` and `remove`. In a batch the steps are `mark add`, `mark edit` and `mark remove`, with `kind`, `id` and `mark_id`.
 - A person named on a mark counts as named by the record, so restricting the person hides the record. `person merge` moves the marks, and `person remove` stops while a mark names the person.
 - `record media` warns when the record already has marks, because their boxes may not fit the new scan.
+- The record page lets visitors point at a marked line to read it, or switch the entry to typed text. A phone opens zoomed in on the first line. "The whole entry" lists the readings and replaces the original transcription when they hold all of its words. A record without marks keeps its page as it was.
+- For a living person the page shows the reading and the "Living person" label, without the note, years or a link.
 - `audit` reports a mark that is damaged, names an unknown person, or holds words that the record's transcription lacks.
 
 ### Extraction warnings and event relocation
