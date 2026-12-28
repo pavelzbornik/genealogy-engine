@@ -35,7 +35,7 @@ A coverage item in the log says which source a search used. This change adds two
 
 - `purpose` is optional. An empty list, a repeated value or an unknown one is refused.
 - `checked` already tells register pages from an index, so it needs no second field. The rule that `not_found` needs a register or an index stays, so `compiled` alone can't support it.
-- `report nearby-parishes` ignores `compiled` items. Otherwise it would report a book as partly read that nobody opened.
+- `nearby-parishes` ignores `compiled` items. Otherwise it would report a book as partly read that nobody opened.
 - `log coverage` prints the purpose.
 - Nothing fills these in from free text.
 
@@ -78,7 +78,7 @@ A coverage item in the log says which source a search used. This change adds two
 
 - On an invented person with a read register, one with gaps, an index, notes by others and an open request, the desktop and phone sections match the mocks apart from the points above.
 - Tests cover an old entry without purpose, an entry without coverage, several sources in one entry, each privacy rule, and each refused `purpose`.
-- `report nearby-parishes` lists a book with only a `compiled` item as not searched.
+- `nearby-parishes` lists a book with only a `compiled` item as not searched.
 - The links in "What we're missing" lead to the right group, and appear only when it exists.
 - The section reads correctly in black and white, by keyboard, at 390 px width, and in Czech, French and English.
 - `built-*.png` stand beside the mocks, and `docs/research-tracking.md` describes the additions.

@@ -170,7 +170,7 @@ Every row of `coverage --json` has the same keys, with null where there is no va
 
 ## Saying what a search read
 
-A `coverage` item in a log entry names the source (`repository`, `collection`, `ref`, `years`), what was read (`checked`) and how the source can be reached (`access`). `checked` is `register` for the pages themselves, `index`, `catalog`, or `compiled` when only other researchers' notes or trees were read. A `compiled` item cannot support the outcome `not_found`, and `report nearby-parishes` does not count it as a search of the book.
+A `coverage` item in a log entry names the source (`repository`, `collection`, `ref`, `years`), what was read (`checked`) and how the source can be reached (`access`). `checked` is `register` for the pages themselves, `index`, `catalog`, or `compiled` when only other researchers' notes or trees were read. A `compiled` item cannot support the outcome `not_found`, and `nearby-parishes` does not count it as a search of the book.
 
 These optional fields say what the search was for, what was read and whether the search can be trusted:
 
