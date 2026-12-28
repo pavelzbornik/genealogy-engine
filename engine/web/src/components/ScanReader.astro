@@ -35,7 +35,7 @@ const said = (m: ScanMark) => [m.text, m.uncertain ? w.uncertain : '', about(m)]
       </div>
     </div>
     <div class="scan-tip" data-tip hidden>
-      <button type="button" class="scan-step" data-step="-1" aria-label={w.previous}>‹</button>
+      <button type="button" class="scan-step" data-step="-1" aria-label={w.previous}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
       <div aria-live="polite">
         {marks.map((m, i) => (
           <p data-i={i} hidden>
@@ -46,11 +46,11 @@ const said = (m: ScanMark) => [m.text, m.uncertain ? w.uncertain : '', about(m)]
           </p>
         ))}
       </div>
-      <button type="button" class="scan-step" data-step="1" aria-label={w.next}>›</button>
+      <button type="button" class="scan-step" data-step="1" aria-label={w.next}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
     </div>
   </div>
   <p class="small muted">
-    {marks.some((m) => m.uncertain) && <>{w.dashed} </>}
+    {marks.some((m) => m.uncertain) && <span class="scan-dashed">{w.dashed} </span>}
     <a href={r.has_full ? `/sources/${r.id}.jpg` : `/img/${r.id}.jpg`} target="_blank" rel="noopener">{w.fullPage}</a>
     {r.url && <> · <a href={r.url} target="_blank" rel="noopener">{w.atArchive}</a></>}
   </p>
@@ -63,7 +63,16 @@ const said = (m: ScanMark) => [m.text, m.uncertain ? w.uncertain : '', about(m)]
     const one = <T extends HTMLElement>(q: string) => root.querySelector<T>(q)!;
     const all = (q: string) => [...root.querySelectorAll<HTMLElement>(q)];
     const [stage, sheet, tip] = [one('[data-stage]'), one('[data-sheet]'), one('[data-tip]')];
-    const [lines, words, texts] = [all('.scan-line'), all('.scan-entry li'), all('[data-tip] p')];
+    const [lines, texts, boxes] = [all('.scan-line'), all('[data-tip] p'), all('.hl')];
+    // Plain text until there is a script that gives choosing a word a meaning.
+    const words = all('.scan-entry li').map((li) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = li.textContent;
+      li.replaceChildren(b);
+      return b;
+    });
+    const both = [lines, words];
     const image = one<HTMLImageElement>('img');
     const phone = matchMedia('(max-width: 760px)');
     let current = -1;
@@ -82,7 +91,10 @@ const said = (m: ScanMark) => [m.text, m.uncertain ? w.uncertain : '', about(m)]
         tip.style.left = tip.style.top = '';
       } else {
         tip.style.left = `${Math.max(0, Math.min(line.offsetLeft, stage.clientWidth - tip.offsetWidth - 4))}px`;
-        tip.style.top = `${line.offsetTop + line.offsetHeight + 7}px`;
+        // Below the whole entry, so that its other lines stay free, unless the entry ends far from the line.
+        const end = line.offsetTop + line.offsetHeight;
+        const entry = boxes.find((b) => b.offsetTop <= line.offsetTop + 4 && b.offsetTop + b.offsetHeight >= end - 4 && b.offsetTop + b.offsetHeight - end < 160);
+        tip.style.top = `${(entry ? entry.offsetTop + entry.offsetHeight : end) + 7}px`;
       }
     };
     const hide = () => {
@@ -92,8 +104,7 @@ const said = (m: ScanMark) => [m.text, m.uncertain ? w.uncertain : '', about(m)]
     };
     const show = (i: number) => {
       current = (i + lines.length) % lines.length;
-      lines.forEach((e, n) => { e.classList.toggle('on', n === current); e.tabIndex = n === current ? 0 : -1; });
-      words.forEach((e, n) => e.classList.toggle('on', n === current));
+      for (const list of both) list.forEach((e, n) => { e.classList.toggle('on', n === current); e.tabIndex = n === current ? 0 : -1; });
       texts.forEach((e, n) => { e.hidden = n !== current; });
       tip.hidden = false;
       place();
@@ -101,21 +112,24 @@ const said = (m: ScanMark) => [m.text, m.uncertain ? w.uncertain : '', about(m)]
 
     for (const e of lines) {
       const i = Number(e.dataset.i);
-      e.addEventListener('focus', () => show(i));
-      e.addEventListener('click', () => show(i));
-      e.addEventListener('pointerenter', (ev) => { if (ev.pointerType === 'mouse') show(i); });
+      let rest = 0;
+      // Passing over a line on the way to a link in the note must not change the note.
+      e.addEventListener('pointerenter', (ev) => { if (ev.pointerType === 'mouse') rest = window.setTimeout(() => show(i), 120); });
+      e.addEventListener('pointerleave', () => clearTimeout(rest));
     }
-    for (const e of words) e.addEventListener('click', () => show(Number(e.dataset.i)));
+    for (const list of both) list.forEach((e, i) => { e.tabIndex = i === 0 ? 0 : -1; for (const kind of ['focus', 'click']) e.addEventListener(kind, () => show(i)); });
     for (const e of all('[data-step]')) e.addEventListener('click', () => show(current + Number(e.dataset.step)));
     root.addEventListener('keydown', (ev) => {
-      const line = (ev.target as HTMLElement).closest<HTMLElement>('.scan-line');
+      const list = both.find((l) => l.includes(ev.target as HTMLElement));
       const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
-      if (line && step) { ev.preventDefault(); show(current + step); lines[current].focus({ preventScroll: phone.matches }); }
+      if (list && step) { ev.preventDefault(); show(current + step); list[current].focus({ preventScroll: phone.matches && list === lines }); }
     });
     // Anywhere on the page, because pointing at a line opens the note without moving the focus.
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape' && !tip.hidden) { if (tip.contains(document.activeElement)) lines[current].focus(); hide(); }
     });
+    // A tablet has no Escape key.
+    document.addEventListener('pointerdown', (ev) => { const at = ev.target as HTMLElement; if (![tip, ...lines, ...words].some((e) => e.contains(at))) hide(); });
     for (const b of all('[data-view]')) {
       b.addEventListener('click', () => {
         for (const o of all('[data-view]')) o.setAttribute('aria-pressed', String(o === b));
