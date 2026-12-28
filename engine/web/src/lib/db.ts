@@ -15,6 +15,7 @@ import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
 import { pedigreeSteps, publicStep, weakestStep, type LineEnd, type Step } from './pedigreeSteps.ts';
+import { marksOfRecord } from './scanMarks.ts';
 import { foldSearchLetters } from './searchLetters.js';
 import {
   eventTimelineYear,
@@ -2626,6 +2627,13 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         orig_text: String(rec.orig_text || ''),
         translation_text: String(rec.translation_text || ''),
         boxes: parseJson<number[][]>(rec.boxes_json, []),
+        // Someone living, or whom the site leaves out of this record, is a label only.
+        marks: rec.private ? [] : marksOfRecord(db, rec.marks_json, getDictionary(cfg.locale).bigFamily.livingPerson, (row) => {
+          const id = String(row.id);
+          const living = row.is_living == null || Boolean(row.is_living) || isRestrictedId(id) || (hiddenLivingPidsOnRecord.has(id) && !visiblePidsOnRecord.has(id));
+          return { living, name: living ? getDictionary(cfg.locale).bigFamily.livingPerson : String(row.full_name || id), years: personYears(row, cfg.locale),
+            url: personUrl({ id, slug: row.slug ? String(row.slug) : null, is_direct_ancestor: row.is_direct_ancestor }, cfg) ?? null };
+        }),
         diffs: parseJson<Array<{ co?: string; plati?: string; cte?: string }>>(rec.diffs_json, []),
         extraction_state: String(rec.extraction_state || 'complete'),
         reading_confidence: String(rec.reading_confidence || ''),
