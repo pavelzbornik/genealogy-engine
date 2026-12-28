@@ -100,7 +100,7 @@ Already have a tree? [Import a GEDCOM, folder or ZIP](docs/workspaces.md#importi
 | [Publishing a family book](docs/publishing.md) | Proofs, privacy, chapters and pictures |
 | [Charts](docs/couple-chart.md) | Posters, A4 pages and book spreads |
 | [Records, events, and canonical data CLI](docs/cli-records-and-events.md) | Editing records, events, participants, relationships, registries, and exceptions; age backfill; cross-record consistency; batch rehearsal; vital-date projection |
-| [Research tracking, logs, and cases](docs/research-tracking.md) | Session handoffs, weak parent links, line ends, outbound requests, research items and sources, visitor privacy testing, search log corrections, and homonymous-couple cases |
+| [Research tracking, logs, and cases](docs/research-tracking.md) | Private research dashboard (`desk serve`), FamilySearch snapshot coverage, session handoffs, weak parent links, line ends, outbound requests, research items and sources, visitor privacy testing, search log corrections, and homonymous-couple cases |
 | [Surname origins and distribution](docs/surnames.md) | Lineage surname commands, French INSEE coverage, offline Italian lookup, and Czech lookup via Kotík (1897) |
 | [Workspaces, merge drivers, and regional CLI](docs/workspaces.md) | Git collaboration, the family website, GEDCOM and privacy settings |
 | [Central European archives](docs/central-europe-archives.md) | Offline catalogues, residence records and military searches |

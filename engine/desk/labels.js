@@ -1,0 +1,196 @@
+// Fixed interface copy. Family names, evidence and working instructions stay as recorded.
+export const languages = { en: "English", cs: "Čeština", fr: "Français" };
+const labels = new Map(
+  `
+key|Private workspace key|Klíč k pracovnímu prostoru|Clé de l’espace privé
+login|Sign in|Přihlásit se|Se connecter
+warning|Warning|Varování|Avertissement
+actor|Contributor|Přispěvatel|Contributeur
+date|Date|Datum|Date
+name|Name|Jméno|Nom
+status|Status|Stav|État
+references|References|Odkazy|Références
+candidates|Candidates|Kandidáti|Candidats
+tasks|Tasks|Úkoly|Tâches
+next_step|Next step|Další krok|Prochaine étape
+role|Role|Role|Rôle
+reopen|Reopen when|Znovu otevřít při|Rouvrir si
+notes|Notes|Poznámky|Notes
+channel|Channel|Způsob|Canal
+confidence|Confidence|Jistota|Confiance
+explanation_chain|Explanation|Odůvodnění|Explication
+exception_reason|Exception reason|Důvod výjimky|Motif de l’exception
+can|Questions AI can pursue|Otázky, které může řešit AI|Questions accessibles à l’IA
+review|Check hard errors before extending the affected lines|Než budete pokračovat, prověřte chyby v těchto liniích|Vérifiez les erreurs avant de prolonger les lignées concernées
+clean|No hard errors in this selection.|Ve výběru nejsou chyby.|Aucune erreur dans cette sélection.
+scroll|Scroll sideways for more columns →|Další sloupce zobrazíte posunutím →|Faites défiler pour voir les autres colonnes →
+choose|Choose a group|Vybrat skupinu|Choisir un groupe
+shared|A finding or question can involve several groups. Unlinked means the surname connection is unproven.|Nález nebo otázka se může týkat více skupin. Nepropojená větev nemá prokázanou vazbu v rámci příjmení.|Un constat ou une question peut concerner plusieurs groupes. Le lien avec la lignée du même nom reste à prouver pour les branches non rattachées.
+language|Language|Jazyk|Langue
+refreshing|Refreshing…|Obnovuji…|Actualisation…
+updated|Snapshot updated|Snímek obnoven|Instantané actualisé
+noCases|No identity cases recorded in this selection.|Ve výběru nejsou případy totožnosti.|Aucun dossier d’identité pour cette sélection.
+noQueue|Queue empty. Open an AI-ready question to add a task.|Fronta je prázdná. Úkol přidáte z otázky připravené pro AI.|File vide. Ouvrez une question accessible à l’IA pour ajouter une tâche.
+noMail|No correspondence for this selection.|Ve výběru není korespondence.|Aucune correspondance pour cette sélection.
+noActivity|No dated activity recorded.|Zatím žádná datovaná aktivita.|Aucune activité datée.
+noSync|No project sync recorded|Synchronizace projektu nezaznamenána|Aucune synchronisation du projet consignée
+files|Snapshot files|Soubory snímků|Fichiers locaux
+invalid|Unreadable snapshot. Coverage unknown.|Nečitelný snímek. Pokrytí není známo.|Copie illisible. Couverture inconnue.
+record_matches_read|Record matches|Shody záznamů|Correspondances d’actes
+myheritage|MyHeritage|MyHeritage|MyHeritage
+allMail|All mail|Veškerá pošta|Tout le courrier
+queueLink|Project queue|Fronta projektu|File du projet
+logLink|Activity log|Deník aktivit|Journal d’activité
+private|Private research|Soukromý výzkum|Recherche privée
+home|Overview|Přehled|Vue d’ensemble
+overview|Research overview|Přehled výzkumu|État des recherches
+branches|Branches|Větve|Branches
+quality|Data quality|Kvalita dat|Qualité des données
+ontology|Ontology|Ontologie|Ontologie
+questions|Research|Výzkum|Recherches
+letters|Correspondence|Korespondence|Correspondance
+activity|Activity|Aktivita|Activité
+researchers|Researchers|Badatelé|Chercheurs
+queue|Next session|Příští sezení|Prochaine séance
+fs|FamilySearch|FamilySearch|FamilySearch
+cases|Identity cases|Případy totožnosti|Identités à vérifier
+question|Question|Otázka|Question
+refresh|Refresh|Obnovit|Actualiser
+signout|Sign out|Odhlásit|Se déconnecter
+back|Back|Zpět|Retour
+scope|Scope|Výběr|Périmètre
+whole|Whole database|Celá databáze|Toute la base
+project|Entire project|Celý projekt|Projet entier
+clear|Clear scope|Zrušit výběr|Effacer la sélection
+label|Group|Skupina|Groupe
+people|People|Osoby|Personnes
+events|Events|Události|Événements
+records|Records|Záznamy|Actes
+unlinked|In unlinked branches|V nepropojených větvích|Branches non rattachées
+openQuestions|Open questions|Otevřené otázky|Questions ouvertes
+open|Open|Otevřené|Ouvertes
+remaining|Remaining research|Zbývající výzkum|Recherches à poursuivre
+ai|AI can continue|AI může pokračovat|L’IA peut poursuivre
+manual|Needs your help|Potřebuje vaši pomoc|Votre aide est nécessaire
+waiting|Waiting for a reply|Čeká na odpověď|En attente de réponse
+unknown|Not assessed|Bez posouzení|À évaluer
+exhausted|Known options exhausted|Známé možnosti vyčerpány|Pistes connues épuisées
+closed|Closed|Uzavřené|Clôturées
+answered|Answered|Vyřešené|Résolues
+vycerpano|Closed, sources exhausted|Uzavřeno po vyčerpání zdrojů|Clôturées faute de sources
+odlozeno|Postponed|Odložené|Reportées
+vyloucena|Ruled out|Vyloučené|Pistes écartées
+unassigned|No linked person|Bez přiřazené osoby|Sans personne liée
+compare|Compare groups|Porovnat skupiny|Comparer les groupes
+connection|Connection to tree|Vztah ke stromu|Lien avec l’arbre
+lineage|Surname group|Skupina příjmení|Patronyme
+branch|Branch|Větev|Branche
+direct|Direct ancestors|Přímí předci|Ascendants directs
+main|Other connected|Ostatní propojení|Autres personnes reliées
+outside|Outside main tree|Mimo hlavní strom|Hors de l’arbre principal
+unmatched|Unmatched|Bez skupiny|Hors groupe
+line|Main line|Hlavní linie|Lignée principale
+twig|Small offshoots|Malé větve|Petits rameaux
+rest|Unplaced|Nezařazení|Non classés
+overlap|Groups can overlap. Totals count each person and question once.|Skupiny se mohou překrývat. Součty počítají každou osobu a otázku jednou.|Les groupes peuvent se recouper. Chaque personne et question compte une seule fois dans le total.
+legend|Select a percentage to inspect gaps. Flags count errors and warnings.|Procenta otevřou mezery. Příznaky počítají chyby a varování.|Sélectionnez un pourcentage pour voir les lacunes. Les alertes regroupent erreurs et avertissements.
+flags|Flags|Příznaky|Alertes
+ready|AI ready|Pro AI|Pour l’IA
+birth_year|Birth year|Rok narození|Année de naissance
+birth_place|Birthplace|Místo narození|Lieu de naissance
+death_year|Death year|Rok úmrtí|Année de décès
+death_place|Death place|Místo úmrtí|Lieu de décès
+parents|Both parents|Oba rodiče|Deux parents
+source|Has a source|Má zdroj|Avec source
+coverage|Data completeness|Úplnost dat|Complétude des données
+field|Field|Pole|Champ
+filled|Filled|Vyplněno|Rempli
+missing|Missing|Chybí|Manquant
+gaps|Inspect gaps|Zobrazit mezery|Voir les lacunes
+defYear|A recorded year in the life summary. Estimated search windows do not count.|Rok uvedený v přehledu života. Odhadovaná období se nepočítají.|Année inscrite dans le résumé de vie. Les intervalles de recherche estimés sont exclus.
+defPlace|A resolved place, including places derived from another accepted event.|Určené místo včetně míst odvozených z jiné přijaté události.|Lieu identifié, y compris les lieux déduits d’un autre événement accepté.
+defParents|An accepted link to both father and mother.|Přijatá vazba na otce i matku.|Liens acceptés vers le père et la mère.
+defSource|Any linked record, including witnesses and mentions. This does not prove parentage.|Libovolný záznam včetně svědků a zmínek. Nedokládá rodičovství.|Tout acte lié, même comme témoin ou personne citée. La filiation reste à vérifier.
+blanks|Blanks can be expected for witnesses or living people.|U svědků nebo žijících osob mohou údaje chybět.|Certaines lacunes sont normales pour les témoins ou les personnes en vie.
+generations|Ancestor positions by generation|Pozice předků po generacích|Positions par génération
+positions|Repeated ancestors occupy several positions.|Opakující se předci mají více pozic.|Un même ancêtre peut occuper plusieurs positions.
+weak_links|Weak links|Slabé vazby|Liens fragiles
+line_ends|Line ends|Konce linií|Fins de lignée
+audit|Other checks|Další kontroly|Autres contrôles
+results|Ontology results|Výsledky ontologie|Résultats de l’ontologie
+rules|Inspect rules|Zobrazit pravidla|Voir les règles
+full|Full database check|Kontrola celé databáze|Contrôle de toute la base
+partial|Partial|Částečné|Partiel
+failed|Check failed|Kontrola selhala|Échec du contrôle
+hard|Hard errors|Chyby|Erreurs
+soft|Warnings|Varování|Avertissements
+info|Information|Informace|Informations
+exceptions|Accepted exceptions|Přijaté výjimky|Exceptions acceptées
+checkInfo|Findings in the selection. Accepted exceptions stay separate.|Nálezy ve výběru. Přijaté výjimky se počítají zvlášť.|Résultats de la sélection. Les exceptions acceptées sont comptées séparément.
+latest|Latest activity|Poslední aktivita|Dernière activité
+byActor|Grouped by the last recorded contributor.|Podle posledního známého přispěvatele.|Par dernier contributeur connu.
+Unknown|Unknown|Neznámý|Inconnu
+all|All|Vše|Tout
+empty|No matching results|Žádné výsledky|Aucun résultat
+noPeople|No matching people|Žádné osoby|Aucune personne
+unavailable|Unavailable|Nedostupné|Indisponible
+next|Next|Další|Suivant
+previous|Previous|Předchozí|Précédent
+search|Search|Hledat|Rechercher
+details|Evidence and details|Doklady a podrobnosti|Preuves et détails
+sources|Sources|Zdroje|Sources
+logs|Searches|Pátrání|Recherches effectuées
+history|History|Historie|Historique
+assessment|Assessment|Posouzení|Évaluation
+stalled|Review the search log before another attempt.|Před dalším pokusem zkontrolujte deník.|Consultez le journal avant une nouvelle tentative.
+overdue|Overdue|Po lhůtě|En retard
+send_now|Draft ready|Koncept připraven|Brouillon prêt
+blocked|Blocked|Blokováno|Bloqué
+sent|Sent|Odesláno|Envoyé
+replied|Reply received|Odpověď přijata|Réponse reçue
+unclear|Unclear|Nejasné|Incertain
+new_source|New source|Nový zdroj|Nouvelle source
+excluded|Candidate excluded|Kandidát vyloučen|Candidat écarté
+eligible|Deceased people|Zemřelé osoby|Personnes décédées
+linked|Linked ID|Propojené ID|Identifiant lié
+missingId|No linked ID|Bez ID|Sans identifiant
+conflictId|Duplicate IDs|Duplicitní ID|Identifiants en double
+read|All snapshot channels present|Všechny kanály ve snímku|Tous les canaux présents
+unread|Incomplete snapshot|Neúplný snímek|Copie incomplète
+last|Last recorded project sync|Poslední záznam synchronizace projektu|Dernière synchronisation consignée du projet
+remote|Local evidence only. Current remote status is unknown.|Pouze místní doklady. Aktuální vzdálený stav není znám.|Données locales uniquement. L’état distant actuel est inconnu.
+noFiles|No readable snapshot|Žádný čitelný snímek|Aucune copie lisible
+snapshot|Snapshot|Snímek|Instantané
+queued|Queued|Ve frontě|En attente
+claimed|Picked up|Převzato|Pris en charge
+claim|Pickup|Převzetí|Prise en charge
+release|Return to queue|Vrátit do fronty|Remettre en file
+result|Result|Výsledek|Résultat
+correct|Correction|Oprava|Correction
+assess|Assessment|Posouzení|Évaluation
+withdraw|Withdrawal|Stažení|Retrait
+instruction|Instructions and stopping point|Pokyny a podmínka ukončení|Consignes et critère d’arrêt
+reason|Reason|Důvod|Motif
+add|Add to next session|Přidat na příště|Ajouter à la prochaine séance
+edit|Save changes|Uložit změny|Enregistrer
+move|Move|Přesun|Déplacer
+up|Move up|Posunout výš|Monter
+down|Move down|Posunout níž|Descendre
+remove|Remove|Odebrat|Retirer
+undo|Undo|Vrátit změnu|Annuler
+stale|Evidence changed. Refresh to reassess.|Podklady se změnily. Obnovte přehled.|Les données ont changé. Actualisez pour réévaluer.
+conflict|The queue changed. Reload before editing.|Fronta se změnila. Před úpravou obnovte stránku.|La file a changé. Actualisez avant de modifier.
+refreshFailed|Refresh failed. Showing the previous snapshot.|Obnovení selhalo. Zobrazen předchozí snímek.|Échec de l’actualisation. Instantané précédent affiché.
+error|Could not complete the request.|Požadavek se nezdařil.|Échec de la demande.
+auth|Check the key or sign in again.|Zkontrolujte klíč nebo se znovu přihlaste.|Vérifiez la clé ou reconnectez-vous.
+`
+    .trim()
+    .split("\n")
+    .map((line) => {
+      const [key, ...text] = line.split("|");
+      return [key, text];
+    }),
+);
+export function label(key, lang) {
+  return labels.get(key)?.[Object.keys(languages).indexOf(lang)] ?? key;
+}

@@ -8,10 +8,11 @@ description: "Genealogy workflow for SQLite sync, search, archival record bundle
 `engine sync` rebuilds SQLite from `data/` and `project.json`.
 
 ## 1. Session and Git
-- Keep the main checkout on its default branch (local SSR preview reads it); use worktrees for others.
-- In a fresh clone, install merge drivers and pre-commit guards once: `engine merge-driver install && engine hook install`.
+- Keep main on its default branch for SSR. Use worktrees otherwise.
+- Once per clone, install merge drivers and hooks with `engine merge-driver install && engine hook install`.
 - Never resolve `data/` conflicts with `git checkout --ours/--theirs` or run `git add .` / `git commit -a`; stage only your own files.
-- Start a round: `sync`, `report handoff` (flag overdue requests), baseline snapshots (`coverage --out ...`, `report backlog --out ...`). Split work: `coverage.md`.
+- Start with `sync`, `report handoff` (flag overdue requests), baselines (`coverage --out ...`, `report backlog --out ...`). Split work: `coverage.md`.
+- Queued research: `desk claim` first. See `briefs.md`.
 - End a round: `check --main-only`, `audit --no-sync --section links --section content --section extraction`, `coverage --diff ...`, update `data/news.md` (`data/novinky.md`) if primary records were added, `ideas`, `research stale` (close each listed item that the new acts answer, with `research event` `kind: "uzavreni"`), and `research event` (`kind: "dalsi_krok"`) for unfinished threads.
 
 ## 2. Queries and edits

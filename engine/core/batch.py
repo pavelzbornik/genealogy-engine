@@ -141,6 +141,8 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
 }
 OPS["event merge"] = OPS["person merge-events"]
 EXCLUSIONS = {
+    **{"desk " + action: "The private session queue and its history live outside canonical data."
+       for action in ("assess", "withdraw", "claim", "release", "result", "correct")},
     "merge undo": "The rehearsal leaves out the merge records. Run the undo with --dry-run instead.",
     "invites add": "Issues a one-time key that must not enter a batch report.",
     "invites renew": "Replaces a one-time key that cannot be replayed.",

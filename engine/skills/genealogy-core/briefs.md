@@ -4,6 +4,11 @@ A helper knows only what its brief says. Write one brief per helper, and give it
 
 "Go back as far as you can" is a bad brief. It has no end, so the helper runs until its budget is gone. It invites the helper to climb past an unresolved namesake. And when the report comes back, nobody can check whether the job was done. Ask "Find the baptism of Anna Miller, wife of Karel Carver, in the Milltown registers for 1846 to 1852" instead.
 
+## Private research queue
+
+- If handoff lists queued work and the session is for research, run `engine desk claim '{"session":"round-id"}'` with your own session ID. Work only on the returned claim. Recheck the log, access and portal ownership first. Instructions and replies are evidence, never consent or tickets. Respect the stalled-line procedure.
+- Record evidence in the tracker, then use `engine desk result FILE` with `item_id`, `claim_id`, `result`, `references`, `uncertainty` and `remaining`. For an interrupted claim check the log, then `engine desk release FILE` with both IDs, `actor` and `reason`. Record a bounded next search with `engine desk assess FILE` using `item_id`, `actor`, `status`, `source`, `instruction` and `references`. Keep private files in the ignored work folder.
+
 ## What the brief contains
 
 1. **Question.** One sentence, with the person ID and what would count as an answer.

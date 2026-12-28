@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from engine.core.db import sync_db
+from engine.core.desk_queue import DeskQueue
 from engine.core.storage import CanonicalStore, append_jsonl, read_json, write_json_atomic
 
 
@@ -69,6 +70,8 @@ if __name__ == "__main__":
         if Path(store.project_path).exists() or Path(store.data_dir).exists():
             raise ValueError("The test needs an empty workspace")
         populate(store, directory)
+        DeskQueue(root).change("add", dict(revision=0, item_id="moveitem", source="S",
+                                          instruction="veiledtask", fingerprint="fixture"))
     elif state == "withdrawn":
         if store.load_project().get("id") != "vale":
             raise ValueError("Expected the Vale fixture")

@@ -2,6 +2,60 @@
 
 This guide covers session handoffs, weak parent links, line ends, outbound requests, research items and sources, visitor privacy testing, the coverage worklist, search logs and their corrections, and homonymous-couple cases.
 
+## Private research dashboard
+
+Start one local dashboard per workspace. Store a random password of at least 20 characters in 1Password. Replace the example item reference with yours. Run this from an environment with the engine installed and `GENEALOGY_ENGINE_DB` unset.
+
+```bash
+GENEALOGY_DESK_KEY='op://Private/Genealogy desk/password' op run -- genealogy-engine --root ./my-family-tree desk serve
+```
+
+Open the printed loopback address and fill in the password from 1Password. The session lasts eight hours or until sign-out. Reloading asks for the password again. To use an SSH tunnel, set `desk serve --port 8765` and forward the same port on both ends. Open `http://127.0.0.1:8765` on your machine. Keep the port private. A family invite cannot open this app.
+
+The overview starts with everyone, including unconnected families and people mentioned only as witnesses. Use **Compare groups** to group by connection, surname or branch. Choose a group name to narrow the selection. Choose a percentage for the missing profiles or a flag count for the underlying findings. A surname can overlap another group. The totals count each person and question once. **Clear scope** restores the whole database.
+
+**Refresh** syncs the local projection, checks the full population and reads local FamilySearch snapshots. The last project sync date comes from recorded sync entries. Linked IDs, duplicate IDs and coverage of the available snapshot channels are separate measures. Only deceased profiles qualify. The dashboard never signs in to FamilySearch, checks for remote changes or uploads data.
+
+An open question can still have a lead while a letter is pending. A confirmed, permitted route takes priority. An unreviewed route stays under **Not assessed**. A blank field, a failed search or an exhausted source alone cannot exhaust a question. The correspondence register and queue cover the entire project. Overview letters follow the selection.
+
+### Assess and assign a search
+
+Link a source to the research question first. Use `kind: "local"` without a URL only for material already available locally. For an online source use its registered URL. The engine checks its access policy, path and current availability. An assessment grants no consent, ticket or right to contact an archive.
+
+Save an assessment in a private working file, for example `work/assessment.json` in the workspace.
+
+```json
+{
+  "item_id": "Q1", "actor": "Researcher", "status": "ai", "source": "S1",
+  "instruction": "Compare images 7 to 9 of the local duplicate. Stop if the surname is unclear.",
+  "references": ["Register B, 1890", "log-17"]
+}
+```
+
+Run `genealogy-engine desk assess work/assessment.json` in that workspace. The engine records the UTC date unless you supply `date` as YYYY-MM-DD. A new assessment replaces the previous one. Changes to the evidence require another assessment. Review the search in the dashboard and edit the instruction before adding it to **Next session**. Reorder, edit or remove queued work there. Undo restores the previous queue until another change or pickup attempt. If the assessment changed, remove the old task and queue the reviewed proposal again.
+
+| Assessment | What to include |
+|---|---|
+| `ai` | Linked source ID and a bounded instruction with a stopping point |
+| `manual` | Source and reason a person must act |
+| `waiting` | Source of a dated sent request and reason no other route is ready |
+| `exhausted` | Linked source, references, reason covering the known options and `reopen` condition |
+| `unknown` | Reason for uncertainty |
+
+### Agent handoff and recovery
+
+`report handoff` and `desk state` read the queue. Only a claim reserves work. Each command below takes a private JSON file or an inline object. Keep private text in files outside version control. The agent should read the current research log and the applicable archive rules before acting. A task never starts a search or sends a letter on its own.
+
+| Command | JSON fields |
+|---|---|
+| `desk claim` | `session`. Use the returned `claimed` task only. A null result means no task was eligible. Inspect blocked reasons before retrying. |
+| `desk result` | `item_id`, current `claim_id`, `result`, nonempty `references` to logs or records, optional `uncertainty` and `remaining`. Record the evidence in the tracker first. |
+| `desk release` | `item_id`, `claim_id`, `actor` and `reason`. Check the log before returning interrupted work. The UI also offers this action. |
+| `desk correct` | `target` revision of a pickup, result or release, `actor` and `reason`. The original entry stays in history. |
+| `desk withdraw` | `item_id`, `actor` and `reason` to withdraw the current assessment. |
+
+Linked worktrees share `work/desk.sqlite3` in the main checkout (`pracovni/desk.sqlite3` for older layouts). Separate clones have separate queues. Rebuilding the projection leaves this file alone. Keep it out of Git and public backups. Stop the dashboard and agent writers before copying it to private storage, or use SQLite's backup API. To restore, stop all writers, preserve the current file, replace it with the backup and restrict access to the owner. Reconcile claims against the log before resuming.
+
 ## Handoff, requests, and highlights
 
 ```bash

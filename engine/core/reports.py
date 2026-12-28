@@ -442,13 +442,25 @@ def handoff_report(con: sqlite3.Connection, root: str, today: Optional[str] = No
     ready = [{'id': key, 'source_id': research['requests'][key].get('source_id'),
               'item_ids': research['requests'][key].get('item_ids') or []}
              for key in research['request_plan']['send_now']]
-    return {'in_progress': in_progress, 'overdue_requests': overdue, 'ready_requests': ready,
+    from .desk_queue import DeskQueue
+    desk = DeskQueue.peek(root)
+    return {'desk': desk, 'in_progress': in_progress, 'overdue_requests': overdue, 'ready_requests': ready,
             'request_warnings': research['request_warnings'], 'recent_log': recent_log,
             'content_warnings': warnings}
 
 
 def format_handoff(report: Dict[str, Any]) -> str:
-    out = ['## In progress']
+    out = []
+    desk = report.get("desk", {})
+    if desk.get("warning"):
+        out.append(desk["warning"])
+    tasks = desk.get("tasks", [])
+    if tasks:
+        out.append("## Next session")
+        for position, task in enumerate(tasks, 1):
+            out.append(f"{position}. {task['item_id']} [{task['status']}] {task['source']} · {task['instruction']}")
+        out.append("")
+    out.append('## In progress')
     out += [f"- {i['id']} ({i['status']}): {i['title']}" + (f" -> next: {i['next_step']}" if i['next_step'] else '')
             for i in report['in_progress']] or ['- nothing open']
     out += ['', '## Overdue requests (sent more than 30 days ago, no reply)']
@@ -697,10 +709,15 @@ def line_ends_report(con: sqlite3.Connection, root: str) -> Dict[str, Any]:
     An end whose missing parents are all marked as unnamed in the records is explained, so it comes last."""
     from .research import status as research_status
 
+    return line_ends_for_items(con, research_status(root)['items'])
+
+
+def line_ends_for_items(con, questions):
+    """Use the same line-end definitions for canonical and projected questions."""
     line = _DirectLine(con)
     weakest, searches = line.weakest(), _searches(con)
     items: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    for key, item in sorted(research_status(root)['items'].items()):
+    for key, item in sorted(questions.items()):
         closed = item.get('status') == 'uzavreno'
         for pid in dict.fromkeys(item.get('person_ids') or []):
             items[pid].append({'id': key, 'title': item.get('title') or key, 'status': item.get('status') or '',
