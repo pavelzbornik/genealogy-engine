@@ -164,7 +164,7 @@ try {
     console.log(`OK ${route} (${res.status}, ${html.length} bytes, ${ms} ms)`);
   }
 
-  for (const route of ['/books/', '/books/none.pdf']) {
+  for (const route of ['/books/', '/books/none.pdf', '/books/none/none.pdf']) {
     const res = await fetch(`${base}${route}`);
     await res.arrayBuffer();
     assert.equal(res.status, 404, `${route} returned ${res.status}`);
