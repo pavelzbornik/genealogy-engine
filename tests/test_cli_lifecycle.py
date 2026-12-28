@@ -47,10 +47,10 @@ LIFECYCLE["SIDE card text"] = ("person side-note", "person show", "person side-n
 for setter in ("reading", "cause", "verify"):
     route = "record " + setter
     LIFECYCLE[route] = (route, "record show", route, route + " --clear")
-for setter in ("unnamed-parent", "note", "fs-id", "living"):
+for setter in ("unnamed-parent", "note", "fs-id", "living", "privacy"):
     route = "person " + setter
-    view = "report person --json" if setter in ("living", "unnamed-parent") else "person show"
-    LIFECYCLE[route] = (route, view, route, route if setter in ("fs-id", "living") else route + " --clear")
+    view = "report person --json" if setter in ("living", "privacy", "unnamed-parent") else "person show"
+    LIFECYCLE[route] = (route, view, route, route if setter in ("fs-id", "living", "privacy") else route + " --clear")
 
 # These paths don't create an independently managed genealogy entry.
 OTHER = {

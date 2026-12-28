@@ -2,6 +2,7 @@
  * Rich lineage & branch view builders over engine.sqlite
  * powering BranchSection, BranchGraph, LineTimeline, and LineMap.
  */
+import { isRestrictedId } from './restricted.ts';
 import { withDb, getProjectConfig, vitalRegisterDocIds } from './db.ts';
 import { branchTree, derivedBranches } from './branchTree.ts';
 import { getRecordsByIds } from './views.ts';
@@ -165,7 +166,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         name: String(r.full_name || r.id),
         years: personYears(r, cfg.locale, extra.years_text),
         birthPlace: r.birth_place_id ? placesById.get(String(r.birth_place_id))?.name || '' : '',
-        href: `${ancPrefix}${slug}/`,
+        href: isRestrictedId(r.id) ? undefined : `${ancPrefix}${slug}/`,
         rel: kekuleRelation(k, locale, sex),
         sex,
         k,
@@ -402,7 +403,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         facts: factsByPid.get(String(r.id)) ?? [],
         st,
         has_vital_register_doc: st === 'doc' && vitalDocSet.has(String(r.id)),
-        href: `${ancPrefix}${slug}/`,
+        href: isRestrictedId(r.id) ? undefined : `${ancPrefix}${slug}/`,
       });
       byGen.set(g, list);
     }
@@ -540,7 +541,7 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
         if (!r) return null;
         seen.add(pid);
         const pex = parseJson<Record<string, any>>(r.extra_json, {});
-        const href = r.is_direct_ancestor
+        const href = isRestrictedId(pid) ? null : r.is_direct_ancestor
           ? `${ancPrefix}${r.slug || pid}/`
           : r.slug
           ? `${relPrefix}${r.slug}/`
@@ -552,7 +553,7 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
           .filter(Boolean)
           .map((sr: any) => ({
             name: String(sr.full_name),
-            href: sr.is_direct_ancestor ? `${ancPrefix}${sr.slug || sr.id}/` : sr.slug ? `${relPrefix}${sr.slug}/` : null,
+            href: isRestrictedId(sr.id) ? null : sr.is_direct_ancestor ? `${ancPrefix}${sr.slug || sr.id}/` : sr.slug ? `${relPrefix}${sr.slug}/` : null,
           }));
         const children =
           own || depth < 8

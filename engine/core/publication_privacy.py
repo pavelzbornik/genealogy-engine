@@ -14,19 +14,27 @@ PRIVACY_API_VERSION = 1
 
 def is_restricted(person: Mapping[str, Any]) -> bool:
     """True when the person's `privacy` is anything but "default", so an unknown value never publishes anyone."""
-    return (person.get("privacy") or "default") != "default"
+    return (person.get("privacy") or "default") != "default" or _event_kinds(person) is None
+
+
+def _event_kinds(person):
+    """None means the mark is unreadable. Withhold the whole person in that case."""
+    kinds = person.get("restricted_events")
+    extra = person.get("extra_json")
+    if kinds is None and extra and "restricted_events" in extra:
+        try:
+            kinds = json.loads(extra).get("restricted_events")
+        except (ValueError, AttributeError):
+            return None
+    if kinds is None:
+        return []
+    return kinds if isinstance(kinds, list) and all(isinstance(k, str) and k.strip() for k in kinds) else None
 
 
 def restricted_events(person: Mapping[str, Any]) -> FrozenSet[str]:
     """Kinds of events the source restricted for this person (e.g. "birth"), from the canonical field or the
     `extra_json` column that sync stores it in. The marker carries no date, place or text."""
-    kinds = person.get("restricted_events")
-    if kinds is None and person.get("extra_json"):
-        try:
-            kinds = json.loads(person["extra_json"]).get("restricted_events")
-        except (ValueError, AttributeError):
-            kinds = None
-    return frozenset(str(k) for k in (kinds or ()))
+    return frozenset(_event_kinds(person) or ())
 
 
 def is_withheld(person: Mapping[str, Any]) -> bool:

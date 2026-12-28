@@ -263,3 +263,15 @@ def test_names_are_found_in_texts_as_before():
         assert _private_text(text, names, set()) == plain, text
     assert _private_text("[x](/osoba/jan-novak)", set(), {"jan-novak"})
     assert not _private_text("Eva", set(), set())
+
+
+def test_a_mark_after_reuse_takes_the_set_offline_and_forces_a_reprint(site):
+    assert build(site) == ALL
+    assert build(site) == []
+    catalog, _ = online(site)
+    root, db, _ = site
+    with sqlite3.connect(db) as con:
+        assert not library.guard_problem(con, root, catalog["guard"])
+        con.execute("UPDATE persons SET privacy='restricted' WHERE id='I32'")
+        assert library.guard_problem(con, root, catalog["guard"])
+    assert build(site) == ALL

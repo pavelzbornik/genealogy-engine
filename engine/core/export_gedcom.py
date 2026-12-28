@@ -5,7 +5,7 @@ Implements:
   `living_policy.gedcom_redact_living` is True, living persons appear only as
   locale-labeled masked entries with opaque xrefs and family links, with no
   name, sex, dates, notes, sources, media, or custom tags; `private` also masks
-  people deceased within 30 years; `full` exports all data unmasked).
+  people deceased within 30 years; all profiles respect explicit restrictions).
 - Source citations with PAGE (volume + scan) and QUAY (3=doc, 2=prob, 1=fam, 0=mh).
 - _FSFTID tag for FamilySearch IDs.
 - ASSO tags with RELA Godparent / RELA Witness for event participants.
@@ -136,6 +136,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         persons = [p for p in persons if p['id'] in selected]
     pid_set: Set[str] = {p["id"] for p in persons}
 
+    from .restricted import event_marks, restricted_ids
+    restricted = restricted_ids(con)
     living_label, protected_label = _masked_labels(proj.get("locale"))
     recent_burials = {r[0] for r in con.execute("""
         SELECT ep.person_id FROM events e JOIN event_participants ep ON ep.event_id = e.id
@@ -146,6 +148,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                  else '') for p in persons}
 
     def hidden(pid):
+        if restricted and pid in restricted.persons:
+            return True
         return privacy == 'private' and bool(protected[pid]) or privacy == 'web' and protected[pid] == 'living'
 
     # Collect DB-wide hidden person ids so scoped/subtree exports never leak them via embedded ids or shared records.
@@ -163,16 +167,28 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                 )
             }
 
+    if restricted:
+        all_hidden_pids.update(restricted.persons)
+
     # Map persons -> safe GEDCOM @I...@ xref.
     # Hidden persons (and any relative whose id embeds a hidden person's named id) get opaque sequential xrefs
     # so person ids containing names or years never leak.
+    dated_ids = set()
+    if restricted:
+        # A scoped export can include a relative whose id embeds a marked person's year, but not that person.
+        dated_ids.update(pid for pid in restricted.persons if re.search(r"\d{4}", pid))
+        dated_ids.update(pid for pid, extra in con.execute(
+            "SELECT id, extra_json FROM persons WHERE instr(extra_json, 'restricted_events') > 0"
+        ) if re.search(r"\d{4}", pid) and event_marks(extra))
+    # As in restricted.ts, no letter or number before a dated id, and no digit after it.
+    dated = re.compile(r"(?<![^\W_])(?:%s)(?!\d)" % "|".join(map(re.escape, dated_ids))) if dated_ids else None
     named_hidden_ids = [
-        pid for pid in all_hidden_pids
+        pid for pid in all_hidden_pids - dated_ids
         if len(pid) >= 5 and not re.fullmatch(r'I?\d+', pid)
     ]
 
     def _needs_opaque_xref(pid: str) -> bool:
-        return hidden(pid) or any(hid in pid for hid in named_hidden_ids)
+        return hidden(pid) or bool(dated and dated.search(pid)) or any(hid in pid for hid in named_hidden_ids)
 
     xref_p: Dict[str, str] = {}
     used_xrefs: Set[str] = set()
@@ -330,7 +346,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     for r in ev_rows:
         eid, pid, role = r["id"], r["person_id"], r["role"]
-        if pid not in pid_set:
+        if pid not in pid_set or (restricted and eid in restricted.events):
             continue
         ev_parts_all[eid].append((pid, role))
         if role in ("principal", "groom", "bride"):
@@ -352,6 +368,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
 
     # Records linked to any hidden person stay out of citations, SOUR records, and media.
     hidden_records: Set[str] = set()
+    if restricted:
+        hidden_records.update(restricted.records | restricted.blank_records)
     if all_hidden_pids:
         for rid, pid_r in con.execute("SELECT record_id, person_id FROM person_records"):
             if rid and pid_r in all_hidden_pids:
@@ -379,6 +397,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     # candidacy records whose party facts live in structured extra.election_party.
     election_party_by_rec: Dict[str, Dict[str, Any]] = {}
     for rid_r, rec_r in records.items():
+        if restricted and rid_r in hidden_records:
+            continue
         ep_obj = extract_election_party(rec_r.get("extra_json"))
         if ep_obj is not None:
             election_party_by_rec[rid_r] = ep_obj
@@ -513,7 +533,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         surname = re.sub(r'\s*\([^)]*\)', '', surname).strip()
         name = f"{given} /{surname}/".replace("  ", " ")
         if hidden(pid):
-            name = living_label if protected[pid] == 'living' else protected_label
+            name = protected_label if restricted and pid in restricted.persons else (
+                living_label if protected[pid] == 'living' else protected_label)
         lines.extend(_ged_lines(1, 'NAME', name))
         if not hidden(pid) and p.get("sex") in ("M", "F"):
             lines.append(f"1 SEX {p['sex']}")
@@ -607,7 +628,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                 lines.extend(event_lines(2, ev))
                 emitted_event_ids.add(ev["id"])
 
-            for note in (p.get('notes'), original_name if '(' in original_name else ''):
+            notes = None if restricted and pid in restricted.quiet_persons else p.get('notes')
+            for note in (notes, original_name if '(' in original_name else ''):
                 if note:
                     lines.extend(_ged_lines(1, 'NOTE', note))
             cited = {rid for ev in ev_by_person.get(pid, []) if ev['id'] in emitted_event_ids

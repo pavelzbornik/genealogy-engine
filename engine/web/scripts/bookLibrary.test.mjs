@@ -55,6 +55,7 @@ test('an older set stays up after ordinary edits and hides when something it sho
     'living': [false, "UPDATE person_computed SET is_living=1 WHERE person_id='I1'"],
     'restricted': [false, "UPDATE persons SET privacy='private' WHERE id='I1'"],
     'restricted event': [false, `UPDATE persons SET extra_json='{"restricted_events":["birth"]}' WHERE id='I1'`],
+    'unreadable event mark': [false, `UPDATE persons SET extra_json='{"restricted_events":broken' WHERE id='I1'`],
     'deleted person': [false, "DELETE FROM persons WHERE id='I2'"],
     'merged person': [false, "DELETE FROM persons WHERE id='I2'"],
     'living person dies': [true, "UPDATE person_computed SET is_living=0 WHERE person_id='L1'"],

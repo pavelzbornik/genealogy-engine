@@ -199,6 +199,8 @@ def _build_library(root: Path, source: Path, stage: Path) -> List[str]:
     sync_db(str(root), db_path=str(db))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NETLIFY_", "GENEALOGY_"))}
     env.update(GENEALOGY_ENGINE_DB=str(db), GENEALOGY_MEDIA_ROOT=str(root), GENEALOGY_STATIC_BOOKS="1")
+    # The database is temporary. Give the build the private work folder, never a copy of the key to publish.
+    env["GENEALOGY_PERSON_URL_KEY_DIR"] = folder(root, "work")
     npm = "npm.cmd" if os.name == "nt" else "npm"
     for cmd in ([npm, "ci", "--no-audit", "--no-fund"],
                 ["uv", "run", "--script", str(source / "scripts/publish-books.py"), str(root),

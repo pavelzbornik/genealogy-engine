@@ -398,6 +398,54 @@ def test_invite_deploy_rebuilds_every_time_and_probes_book_files(tmp_path, monke
     assert len(set(builds)) == 2 and not any(stage.exists() for stage in builds)
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_invite_deploys_keep_public_addresses_and_never_publish_the_key(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    from engine.core.layout import folder
+    from engine.core.storage import CanonicalStore, write_json_atomic
+
+    ws, _ = _gated(tmp_path, env=None)
+    store = CanonicalStore(str(ws))
+    pid = "brook_jon_1947"
+    store.save_project(dict(store.load_project(), layout="english", root_person_id=pid))
+    write_json_atomic(store.person_shard_path(pid), {
+        pid: {"id": pid, "full_name": "Jon Brook", "restricted_events": ["birth"], "living_override": False}})
+    run = subprocess.run
+    addresses = []
+
+    def build(cmd, *, cwd, env, check):
+        if cmd[-1] != "build:static":
+            return
+        # Use the staged site's actual URL lookup, without installing npm packages or contacting a host.
+        code = """import { listStaticSlugs } from './src/lib/db.ts';
+          console.log(listStaticSlugs().ancestors[0]);"""
+        slug = run(["node", "--input-type=module", "-e", code], cwd=cwd, env=env, check=check,
+                   stdout=subprocess.PIPE, text=True).stdout.strip()
+        assert slug.startswith("person-") and "brook" not in slug
+        out = cwd / "dist-static"
+        out.mkdir()
+        (out / "index.html").write_text(slug, encoding="utf-8")
+
+    def upload(root, stage, **options):
+        out = stage / "dist-static"
+        assert not list(out.rglob(".person-url-key*"))
+        addresses.append((out / "index.html").read_text(encoding="utf-8"))
+        return 0
+
+    monkeypatch.setattr(deploy, "_credentials", lambda root: {})
+    monkeypatch.setattr(deploy, "_bundle_books", lambda stage, project: [])
+    monkeypatch.setattr(deploy, "_upload_static", upload)
+    monkeypatch.setattr(deploy.subprocess, "run", build)
+    for _ in range(2):
+        assert deploy.deploy_netlify(ws, ROOT / "engine/web", prod=False) == 0
+    assert addresses[0] == addresses[1]
+    key = Path(folder(ws, "work")) / ".person-url-key"
+    assert key.stat().st_size == 32
+    if os.name != "nt":
+        assert key.stat().st_mode & 0o777 == 0o600
+
+
 def test_failed_book_build_never_uploads_previous_bundle(tmp_path, monkeypatch):
     ws, web = _gated(tmp_path)
     run = _Runner()

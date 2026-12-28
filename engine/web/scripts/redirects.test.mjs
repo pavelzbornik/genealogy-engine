@@ -46,6 +46,34 @@ test('former slugs and GEDCOM ids resolve like both SSR routes, before localized
   }
 });
 
+test('a hidden person still reserves their current and former addresses', t => {
+  const { db, dbPath, root } = fixture(t);
+  db.exec(`UPDATE persons SET privacy='restricted' WHERE id='B';
+    INSERT INTO person_legacy_ids VALUES ('bea','A','x'),('old-bea','A','x'),('old-bea','B','x'),('old-ada','A','x');`);
+  const rules = staticRedirects(root, dbPath).filter(line => / 30[12]$/.test(line));
+  assert.ok(rules.includes('/person/old-ada /person/ada/ 302'));
+  assert.deepEqual(rules.filter(line => line.includes('bea')), []);
+});
+
+test('a public relative gets no redirect from an id containing a restricted year', t => {
+  const { db, dbPath, root, page } = fixture(t);
+  db.exec(`INSERT INTO persons (id,slug,source_file,extra_json) VALUES
+    ('I1947','father','x','{"restricted_events":["birth"]}'),('I1947-son','son','x','{}');
+    INSERT INTO person_computed (person_id,in_main_component) VALUES ('I1947-son',1);
+    INSERT INTO person_legacy_ids VALUES ('son-1947','I1947-son','x');`);
+  page('relative/son');
+  assert.deepEqual(staticRedirects(root, dbPath).filter(line => line.includes('1947')), []);
+});
+
+test('a damaged person cannot expose their JSON or block other redirects', t => {
+  const { db, dbPath, root } = fixture(t);
+  db.exec(`UPDATE persons SET extra_json='broken' WHERE id='B';
+    INSERT INTO person_legacy_ids VALUES ('old-bea','B','x'),('old-ada','A','x');`);
+  const rules = staticRedirects(root, dbPath);
+  assert.ok(rules.includes('/person/old-ada /person/ada/ 302'));
+  assert.ok(!rules.some(line => line.includes('old-bea')));
+});
+
 test('hidden and ambiguous addresses, missing pages, loops and rule syntax never enter the file', t => {
   const { db, dbPath, root, page } = fixture(t);
   for (const name of ['living','restricted','events','outside','absent']) {

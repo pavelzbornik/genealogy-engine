@@ -489,7 +489,10 @@ def _auto_name(person: Person, hidden: AbstractSet[str]) -> str:
 
 def _hidden_events(extra: Optional[str]) -> FrozenSet[str]:
     """The restricted events; a baptism dates the birth and a burial the death, so these go with them."""
-    kinds = restricted_events({"extra_json": extra})
+    person = {"extra_json": extra}
+    if is_restricted(person):  # an unreadable event mark hides both
+        return frozenset(("birth", "death"))
+    kinds = restricted_events(person)
     return kinds | ({"birth"} if "baptism" in kinds else set()) | ({"death"} if "burial" in kinds else set())
 
 
@@ -509,7 +512,7 @@ def load_inputs(con: sqlite3.Connection) -> Inputs:
             id=pid, name=name or "", surname=surname or "", maiden=maiden or "", sex=sex or "U",
             year=written_year(year, rough[0], rough[1], project.get("locale")),
             slug=slug or pid, place=places.get(place) or "", living=bool(living),
-            restricted=is_restricted({"privacy": privacy}), hidden_events=_hidden_events(extra),
+            restricted=is_restricted({"privacy": privacy, "extra_json": extra}), hidden_events=_hidden_events(extra),
             given=given or "", death=written_year(death, rough[2], rough[3], project.get("locale")))
         for k in json.loads(kekules or "[]"):
             by_kekule.setdefault(k, pid)

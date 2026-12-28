@@ -163,6 +163,13 @@ def test_import_keeps_individual_restrictions_apart_from_living(tmp_path):
         con.close()
 
 
+def test_the_page_name_of_an_import_holds_no_restricted_birth_year(tmp_path):
+    ws, _ = _import(tmp_path)
+    slugs = {pid: p["slug"] for pid, p in _persons(ws).items()}
+    assert slugs["I5"] == "hedda-pirelle"      # her birth in 1904 is confidential
+    assert slugs["I6"] == "anton-selvane-1902"
+
+
 def test_import_reports_restrictions_without_disclosing_hidden_facts(tmp_path):
     ws, res = _import(tmp_path)
     warnings = res["privacy_warnings"]
@@ -654,3 +661,59 @@ def test_privacy_warnings_read_naturally_for_one_and_many(tmp_path):
     assert "Withheld 2 people whose records carry a privacy restriction." in many["privacy_warnings"]
     for warning in one["privacy_warnings"] + many["privacy_warnings"]:
         assert "(s)" not in warning
+
+
+def test_gedcom_exports_respect_individual_and_event_restrictions(tmp_path):
+    from engine.core.export_gedcom import export_gedcom
+
+    ws, _ = _import(tmp_path)
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        for profile in ("web", "private", "full"):
+            text = export_gedcom(con, privacy=profile)
+            assert "Varnow" not in text and "Harrowgate" not in text
+            assert "Coldwater" not in text and "1904" not in text
+            assert "Hedda /Pirelle/" in text and "1980" in text
+    finally:
+        con.close()
+
+
+def test_full_gedcom_keeps_unmarked_xrefs_when_another_person_hides_a_year(tmp_path):
+    from engine.core.export_gedcom import export_gedcom
+
+    ws, _ = _import(tmp_path)
+    con = connect_db(default_db_path(str(ws)))
+    try:
+        con.execute("UPDATE persons SET privacy='default', extra_json='{}'")
+        for pid in ("I4567", "brook_jon_1947", "brook_jon_1947-son", "reed_alice_1932"):
+            con.execute("INSERT INTO persons(id,full_name,source_file) VALUES (?, 'Example', 'sample')", (pid,))
+            con.execute("INSERT INTO person_computed(person_id,in_main_component) VALUES (?,1)", (pid,))
+        unmarked = export_gedcom(con, privacy="full")
+        con.execute("UPDATE persons SET extra_json=? WHERE id='brook_jon_1947'", (json.dumps({"restricted_events": ["birth"]}),))
+        marked = export_gedcom(con, privacy="full")
+        for xref in ("@I4567@", "@Ireed_alice_1932@"):
+            assert xref in unmarked and xref in marked
+        assert "@Ibrook_jon_1947@" in unmarked and "1947" not in marked
+    finally:
+        con.close()
+
+
+def test_gedcom_dated_ids_respect_digits_and_unicode_letter_boundaries(tmp_path):
+    from engine.core.export_gedcom import export_gedcom
+
+    ws, _ = _import(tmp_path)
+    con = connect_db(default_db_path(str(ws)))
+    try:
+        marks = ("I1947", "柯1947", "Été1947")
+        relatives = ("I1947-son", "child_I1947", "子-柯1947", "Été1947-fille")
+        kept = ("I19470", "I194700", "ÉI1947", "李I1947", "é柯1947", "ØÉté1947")
+        for pid in (*marks, *relatives, *kept):
+            extra = json.dumps({"restricted_events": ["birth"]}) if pid in marks else "{}"
+            con.execute("INSERT INTO persons(id,full_name,source_file,extra_json) VALUES (?,?, 'test',?)",
+                        (pid, "Example", extra))
+            con.execute("INSERT INTO person_computed(person_id,in_main_component) VALUES (?,1)", (pid,))
+        for pid in (*marks, *relatives, *kept):
+            output = export_gedcom(con, privacy="full", root_person_id=pid)
+            assert ("1947" in output) == (pid in kept), pid
+    finally:
+        con.close()
