@@ -102,11 +102,18 @@ def _searches(by_person, people):
 def _records(con, pid):
     rows = con.execute(
         "SELECT pr.*, r.volume_id, r.scan, COALESCE(p.title, r.title) AS title, "
-        "COALESCE(p.summary, r.summary) AS summary, r.reading_confidence "
+        "COALESCE(p.summary, r.summary) AS summary, r.reading_confidence, "
+        "r.orig_text, r.translation_text, p.orig_text AS private_orig, p.translation_text AS private_translation, m.marks_json "
         "FROM person_records pr JOIN records r ON r.id=pr.record_id "
         "LEFT JOIN private_record_texts p ON p.record_id=r.id "
+        "LEFT JOIN private_record_marks m ON m.record_id=r.id "
         "WHERE pr.person_id=? ORDER BY pr.record_id, pr.via, pr.role", (pid,))
-    return [dict(row) for row in rows]
+    records = [dict(row) for row in rows]
+    for record in records:
+        # A corrected transcription or mark is new evidence. The desk doesn't show them, so their fingerprint is enough.
+        record["reading"] = _fingerprint([record.pop(key) for key in (
+            "orig_text", "translation_text", "private_orig", "private_translation", "marks_json")])
+    return records
 
 
 def _cases(con, root, items):

@@ -272,6 +272,26 @@ def test_new_record_evidence_and_explicit_unknown_review(workspace):
     assert changed.items["a"]["fingerprint"] != build().items["a"]["fingerprint"]
 
 
+@pytest.mark.parametrize("change", [
+    "UPDATE records SET orig_text = 'Ona, widow of Tom' WHERE id = 'deed'",
+    "UPDATE records SET translation_text = 'Ona, a widow' WHERE id = 'deed'",
+    "UPDATE private_record_texts SET orig_text = 'Ona, widow of Tom' WHERE record_id = 'deed'",
+    "UPDATE private_record_marks SET marks_json = '[{\"id\": \"m1\", \"text\": \"widow\"}]' WHERE record_id = 'deed'",
+])
+def test_a_corrected_reading_makes_an_assessment_stale(workspace, change):
+    """A transcription, or a mark on the scan, is evidence although the desk shows neither."""
+    con, data, build, event, root = workspace
+    con.execute("INSERT INTO records(id, title, orig_text, source_file) VALUES ('deed', 'West mill deed', 'Ona, wife of Tom', '')")
+    con.execute("INSERT INTO private_record_texts(record_id, title, orig_text, source_file) VALUES ('deed', 'West mill deed', 'Ona, wife of Tom', '')")
+    con.execute("INSERT INTO private_record_marks(record_id, marks_json, source_file) VALUES ('deed', '[{\"id\": \"m1\", \"text\": \"wife\"}]', '')")
+    con.execute("INSERT INTO person_records(person_id, record_id, via, role) VALUES ('p', 'deed', 'event', 'witness')")
+    assessed = {"a": assessment(build(), "a", "unknown", reason="Missing index")}
+    assert not build(assessed).items["a"]["stale"]
+    con.execute(change)
+    assert build(assessed).items["a"]["stale"]
+    assert "widow" not in json.dumps(build(assessed).detail("a")["records"]), "only a fingerprint of the reading is kept"
+
+
 def test_case_links_require_recorded_evidence(workspace):
     con, data, build, event, root = workspace
     con.execute("INSERT INTO volumes(id, title, source_file) VALUES ('v', 'Mill book', '')")
