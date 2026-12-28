@@ -6,7 +6,7 @@ The same change repairs a print fault on the website.
 
 ## Intended UI
 
-The user approved this first step on 2026-12-28. This mock shows only that step. The blue notes explain the cases and are not printed.
+The user chose this first step on 2026-12-28 from the mock of the full version. The mock below shows only the first step, and approving this spec approves it. The blue notes explain the cases and are not printed.
 
 ![Book plates, first step](2026-12-28-book-plates/mock.png)
 
