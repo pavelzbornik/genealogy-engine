@@ -19,6 +19,7 @@ A clear reading of an entry does not show that the entry is about your ancestor.
 
 - A line is no stronger than its weakest link.
 - Before going up a generation, strengthen the weakest link that has the most ancestors above it: a `prob`, an `mh`, or a `fam` not yet checked in a record.
+- Run `report weak-links` to find that link, and `report line-ends` to see where each line stops and whether a research item covers it.
 - Never search above an unresolved namesake. Ancestors found above it may belong to another family.
 - When searches for the link come back empty, follow `stalled-lines.md`.
 
