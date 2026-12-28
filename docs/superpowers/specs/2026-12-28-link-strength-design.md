@@ -72,7 +72,7 @@ People outside the root person's direct line have no line-end report. A poster t
 
 - **Hidden parent.** A person with a hidden parent has an accepted parent, so they are not a line end. The site shows its neutral placeholder there, and no end mark or reason.
 - **Placeholders.** Restricted and living people come from the site's own mechanism, including the "Living person" label that is being built now. A placeholder has no link, end mark or reason. The line to it is grey and makes no claim. Uncertainty still carries through to the people behind it.
-- **Shared posters** have no end marks and no reasons anywhere, because a reason at one end and none at another would point to a hidden parent. No line leads to a blank slot with nobody behind it.
+- **Shared posters** have no end marks and no reasons anywhere, because a reason at one end and none at another would point to a hidden parent. No line leads to a blank slot with nobody behind it. A route through a restricted person does not count when the chart decides who stands behind an uncertain step, because a solid card would hint at that route.
 - **Unnamed parents** follow the fan chart's rule: shown for births at least 100 years ago, or with `--public`. Otherwise the end has a mark without a reason.
 - **Restricted birth.** The reason is left out, because the years of a search would give the birth year away.
 

@@ -295,6 +295,35 @@ def deep(tmp_path_factory):
     con.close()
 
 
+def test_a_route_through_a_restricted_person_never_shows_on_a_shared_chart(tmp_path):
+    """Two trees that differ only in how a hidden mother is linked to the grandfather give the same shared chart."""
+    pages = []
+    for hidden in ([("m", "g", "father", "doc")], [("m", "g", "father", "prob")], []):
+        con = build([("a", "f", "father", "doc"), ("a", "m", "mother", "doc"), ("f", "g", "father", "prob"),
+                     ("g", "gg", "father", "doc")] + hidden, root="a")
+        con.execute("UPDATE persons SET privacy='restricted' WHERE id='m'")
+        con.commit()
+        out = tmp_path / f"{len(pages)}.html"
+        render_chart(con, str(tmp_path), str(out), kind="pedigree", person="a", locale="en", audience="shared")
+        chart = build_ancestry(con, "a", generations=5, locale="en", audience="shared")
+        mark_steps(con, chart, str(tmp_path))
+        assert chart.uncertain == {4, 8}
+        pages.append(out.read_text(encoding="utf-8"))
+    assert pages[0] == pages[1] == pages[2]
+
+
+def test_a_hidden_route_beyond_the_drawn_generations_does_not_show_either(tmp_path):
+    con = build([("a", "f", "father", "doc"), ("a", "m", "mother", "doc"), ("f", "g", "father", "prob"),
+                 ("m", "far", "mother", "doc"), ("far", "g", "father", "doc")], root="a")
+    con.execute("UPDATE persons SET privacy='restricted' WHERE id='far'")
+    chart = build_ancestry(con, "a", generations=1, locale="en", audience="shared")
+    assert not chart.withheld_people
+    chart = build_ancestry(con, "a", generations=2, locale="en", audience="shared")
+    chart.withheld_people = []      # as when the walk stopped below the restricted person
+    mark_steps(con, chart, str(tmp_path))
+    assert chart.uncertain == {4}
+
+
 @pytest.mark.parametrize("layout", ["poster", "page"])
 def test_labels_and_reasons_never_cost_a_generation(deep, layout):
     root, con, person = deep

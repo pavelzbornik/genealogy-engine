@@ -176,7 +176,10 @@ def mark_steps(con, chart: AncestorChart, workspace_root: str) -> None:
     from .reports import chart_steps, line_end_reasons
 
     tree = _Tree(con)
-    found = chart_steps(con, chart.focus_id)
+    # Everyone restricted, not only those this chart came across: a route can pass one further back.
+    hidden = {pid for pid, privacy, extra in con.execute("SELECT id, privacy, extra_json FROM persons")
+              if is_restricted({"privacy": privacy, "extra_json": extra})} if chart.audience == "shared" else ()
+    found = chart_steps(con, chart.focus_id, hidden)
     cards = {c.pos: c for c in chart.cards()}
     people = {1: chart.focus_id}
     named = {"focus", "person", "repeat"}

@@ -588,12 +588,13 @@ class _DirectLine:
     def number(self, pid: str) -> float:
         return min(self.people[pid]['kekules'], default=float('inf'))
 
-    def above(self, pid: str, only: Optional[str] = None) -> set:
-        """`pid` and everyone above, without the person the walk starts from. `only` keeps to `sound` or `known` links."""
+    def above(self, pid: str, only: Optional[str] = None, without: Any = ()) -> set:
+        """`pid` and everyone above, without the person the walk starts from. `only` keeps to `sound` or `known` links,
+        and the walk goes neither to nor past the people in `without`."""
         seen, stack = {pid}, [pid]
         while stack:
             for link in self.up.get(stack.pop(), ()):
-                if link['parent'] not in seen and (only is None or link[only]):
+                if link['parent'] not in seen and link['parent'] not in without and (only is None or link[only]):
                     seen.add(link['parent'])
                     stack.append(link['parent'])
         return seen - {self.start}
@@ -761,14 +762,15 @@ def line_ends_for_items(con, questions):
                         'living_without_parent': living}, 'ends': ends}
 
 
-def chart_steps(con: sqlite3.Connection, start: str) -> Dict[str, Any]:
+def chart_steps(con: sqlite3.Connection, start: str, without: Any = ()) -> Dict[str, Any]:
     """What an ancestor chart from `start` shows of its links: `links` maps (child, parent) to `doc`, `known`, `prob`,
-    `fam`, `mh` or `none`, and `uncertain` holds the ancestors whom no route of `doc` and `known` links reaches."""
+    `fam`, `mh` or `none`, and `uncertain` holds the ancestors whom no route of `doc` and `known` links reaches. A shared chart leaves out some people with
+    everyone above them (`without`); a route through them must not show in how the others are drawn."""
     line = _DirectLine(con, start)
-    everyone = line.above(start)
+    everyone = line.above(start, without=without)
     return {'links': {(x['child'], x['parent']): 'doc' if x['confidence'] == 'doc' else 'known' if x['known']
                       else x['confidence'] for x in line.links},
-            'uncertain': everyone - line.above(start, only='known'), 'ancestors': len(everyone)}
+            'uncertain': everyone - line.above(start, only='known', without=without), 'ancestors': len(everyone)}
 
 
 _YEARS_RE = re.compile(r'(\d{4})(?:\s*[-\u2013]\s*(\d{4}))?')
