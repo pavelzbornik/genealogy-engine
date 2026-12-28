@@ -550,6 +550,33 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         note="Geneanet: browser only (ToS prohibit scraping; Cloudflare Turnstile triggers per query/page in automated browsers).",
     ),
     Source(
+        name="webmii",
+        hosts=("webmii.com",),
+        script_paths=_NO_SCRIPTS,
+        ban_message="Webmii is browser only. Check the original page behind each result (genealogy-places, directories.md).",
+        note="Webmii: public mentions of a name. The results load after the page opens.",
+    ),
+    Source(
+        name="hlidacstatu",
+        hosts=("hlidacstatu.cz",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Use the Hlídač státu Osoby page in a browser only. Do not use the API or MCP server "
+            "(genealogy-places, directories.md)."
+        ),
+        note="Hlídač státu: Czech public roles and organisations. Search results include similar surnames.",
+    ),
+    Source(
+        name="northdata",
+        hosts=("northdata.com", "northdata.fr", "northdata.de"),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "Use North Data Quick Search in a browser only. Check the spelling and company role "
+            "(genealogy-places, directories.md)."
+        ),
+        note="North Data: European business registers. Even quoted searches can return other surnames.",
+    ),
+    Source(
         name="insee-deces",
         hosts=("deces.matchid.io",),
         request_gap=2.0,

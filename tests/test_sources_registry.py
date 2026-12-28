@@ -5,6 +5,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -83,6 +85,11 @@ FROZEN_BANNED_PATTERNS = {
     "beweb.chiesacattolica.it": r"(?!)",
     "familysearch.org": r"(?!)",
     "geneanet.org": r"(?!)",
+    "webmii.com": r"(?!)",
+    "hlidacstatu.cz": r"(?!)",
+    "northdata.com": r"(?!)",
+    "northdata.fr": r"(?!)",
+    "northdata.de": r"(?!)",
     "archiviodistatotorino.cultura.gov.it": r"(?!/fondi)",
     "archives.ain.fr": r"(?!)",
     "archives.haute-garonne.fr": r"(?!)",
@@ -260,6 +267,25 @@ def test_access_policy_comes_from_the_registry_fields():
     assert "some pages" in sources.access_policy(sources.SOURCES["mza"])[1]
     text = sources.access_policy(sources.SOURCES["soa-trebon"])[1]
     assert "with a ticket" in text and "needs the user's yes" in text
+
+
+@pytest.mark.parametrize("name, host, path", [
+    ("webmii", "webmii.com", "/people?n=Iris%20Lark"),
+    ("hlidacstatu", "www.hlidacstatu.cz", "/Osoby/Hledat?Q=Lark"),
+    ("hlidacstatu", "api.hlidacstatu.cz", "/api/v2/osoby/hledat"),
+    ("northdata", "www.northdata.com", "/?query=Iris%20Lark"),
+    ("northdata", "www.northdata.fr", "/"),
+    ("northdata", "www.northdata.de", "/"),
+])
+def test_people_searches_require_browser_access(name, host, path):
+    from engine.adapters.common import brake, sources
+
+    url = f"https://{host}{path}"
+    src = sources.source_for(url)
+    assert src is not None and src.name == name
+    assert sources.access_policy(src)[0] == "browser_needs_yes"
+    with pytest.raises(brake.Stopped):
+        brake.check_banned(host, url)
 
 
 def test_a_ticket_policy_that_needs_a_yes_is_not_an_own_route():

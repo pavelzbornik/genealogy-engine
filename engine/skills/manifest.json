@@ -9,7 +9,7 @@
     {
       "name": "genealogy-places",
       "group": "common",
-      "description": "Houses, addresses, and historical maps. Use when geolocating a house or street address, linking census/vital records to canonical place_id and address_id, or tracking renumbering."
+      "description": "Use for historical maps, house or street geolocation, census and vital record links to place_id and address_id, renumbering, directories and searches for living relatives."
     },
     {
       "name": "genealogy-requests",

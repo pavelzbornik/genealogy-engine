@@ -27,6 +27,19 @@ def test_list_available_skills_filters_by_adapters():
     assert "archives-fr" not in cz_names
 
 
+def test_people_search_guide_ships_with_the_common_skills(tmp_path: Path):
+    (tmp_path / "project.json").write_text('{"adapters": []}', encoding="utf-8")
+    sync_skills(str(tmp_path))
+    places = tmp_path / ".agents" / "skills" / "genealogy-places"
+    skill = (places / "SKILL.md").read_text(encoding="utf-8")
+    assert "living relatives" in skill.split("---")[1]
+    assert "(directories.md#living-relatives)" in skill
+    guide = (places / "directories.md").read_text(encoding="utf-8")
+    assert "## Living relatives" in guide
+    for host in ("webmii.com", "hlidacstatu.cz", "northdata.com"):
+        assert host in guide
+
+
 def test_country_archive_skills_sync_from_project_adapters(tmp_path: Path):
     countries = {"cz": "Czechia", "at": "Austria", "de": "Germany", "it": "Italy", "fr": "France"}
     for country in countries:
