@@ -101,4 +101,9 @@ Nobody creates or edits anything here, so there is no lifecycle table.
 - `built-*.png` stand beside the mocks, and `docs/couple-chart.md` and `docs/research-tracking.md` describe the lines and reasons.
 - `uvx --from pytest pytest -q` and the web tests pass.
 
-Work starts after the living-people fix and both line reports (#336, #335) are on `main`.
+## Build
+
+Two PRs, because `engine/web/` waits for the living-people fix.
+
+1. **Strength, reasons and the poster.** `engine/core/reports.py`, `ancestry.py`, `pedigree_layout.py`, `couple_render.py`, `wing_charts.py`, `tests/test_link_strength.py`, `docs/couple-chart.md`. Depends on: #336 and #335.
+2. **The person page.** The two derived tables, `sync`, the privacy filter, the page and its texts. Depends on: 1, and the living-people fix on `main`.
