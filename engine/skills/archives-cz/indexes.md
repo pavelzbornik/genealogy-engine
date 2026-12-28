@@ -20,4 +20,29 @@ Signed-in reading on `ndk.cz` and `digitalniknihovna.cz` is manual only (`engine
 
 ## Indexes and Kurrent
 
-Ornate initials in 17th- and 18th-century indexes file names under unexpected letters. Š is written "St" or "Sſt" (Sſtiepanek = Štěpánek), W stands for V and O (Wawra, Wotawa), and C, G and K swap. In Kurrent the long ſ looks like f, e like n, a capital W like St or B, and a final -ek like -er. Before you log "not under this letter", read the other letters the clerk may have used, and compare an uncertain letter with a certain one by the same hand. German entries drop the -ová ending (Maria Novak = Marie Nováková). Verify every index entry, especially lines added later, in the register itself.
+Ornate initials in 17th- and 18th-century indexes file names under unexpected letters. Š is written "St" or "Sſt" (Sſtiepanek = Štěpánek), W stands for V and O (Wawra, Wotawa), and C, G and K swap. Always verify the initial letter of a surname at ~3× zoom against known words by the same hand and the index letter: `ſſ` (= Š) is often misread as `P` (e.g. `ſſawelka` = Šavelka), two-stem initials (`Sl-`, `Kl-`, `Bl-`, `Hl-`) as `K` (e.g. `Slama` as `Kama`), and in Kurrent the long ſ looks like f, e like n, a capital W like St or B, and a final -ek like -er. Before you log "not under this letter", read the other letters the clerk may have used, and check adjacent `matrikaId` (±5) on eBadatelna for split standalone index volumes. German entries drop the -ová ending (Maria Novak = Marie Nováková). Verify every index entry, especially lines added later, in the register itself.
+
+## Baptism & candidate-linkage traps
+
+- Verify the baptism month from the column header, and do not confuse the midwife's (*obstetrix*/*Hebamme*) house number with the child's birth house.
+- Before accepting an age-matched baptism candidate, check burials in the years right after birth (a repeated sibling name is strong indirect evidence the elder died).
+- Watch for remarried widows (`1mo voto` / `vdova po`), tabular registers indexing a child under the first given name when the adult used the second, and family trees swapping Roman months (`III`×`VIII`, `IV`×`IX`).
+
+## Czech census sheets (1857–1921) by archive
+
+Census sheets record whole households by house number, bridging post-1910 birth privacy periods. Birth dates come from memory (treat as `prob`, registers win); 1857 records birth year only. Watch for vertical birth-date columns (rotate crop 90°), red statistical pencil codes (skip them), and post-1900 house renumbering.
+
+- **SOA Plzeň / West Bohemia:** `portafontium.py census [village] [district]` + `houses <id>`.
+- **SOA Třeboň:** Start with *HLEDÁNÍ → Jmenné rejstříky* (`Typ materiálu: Sčítání lidu`) to search across the archive by surname.
+- **SOA Litoměřice:** *Operáty* — press Enter inside the *Místo / Lokalita* field (the top search icon clears filters); download via `soal_zoomify.py` (`.../ximage/operaty/zoomify/...`, ≥8 s pauses).
+- **ZA Opava:** *Sčítání* (press Enter inside *Místo / Lokalita*; often under district office fonds such as NAD 158).
+- **SOA Praha:** eBadatelna *Archiválie* → type *Sčítací operáty* (mostly 1869).
+- **MZA Brno:** `www.mza.cz/scitacioperaty/digisada/search` (browser-only; shares the daily scan limit with registers).
+- **FamilySearch:** Collection `1930345` (*Czech Republic Censuses and Inhabitant Registers, 1800–1990*; browse by district → village → year).
+- **Slovakiana (Slovakia 1930–1940):** Browse `slovakiana.sk` (≥10 s between steps) via *Prehľad sčítacieho obvodu* to jump directly to a house sheet for post-1900 Slovak lines.
+
+## Additional portal notes (SOA Litoměřice, zayt.org, Arolsen)
+
+- **SOA Litoměřice image throttling:** `images.soalitomerice.cz` rate-limits bursts (429/503 → 2h/8h blocks); download scans one at a time via `soal_zoomify.py` with ≥8 s pauses.
+- **Jewish registers & familiant books (`zayt.py`):** Search `matriky` (1784–1949), `kontrolni` (Catholic-kept copies, mainly pre-1849), and `familianti` (Bohemia 1811–1848); cite the National Archives fond, inv. no., and folio (`zayt.py info`).
+- **Arolsen Archives (`arolsen.py`):** Do not republish card image copies on family websites (transcript, citation, and link only).
