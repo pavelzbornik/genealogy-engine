@@ -57,6 +57,10 @@ class AncestorChart:
     known_people: int = 0
     uncertain_people: int = 0
 
+    @property
+    def marked(self) -> bool:
+        return bool(self.steps or self.ends)
+
     def cards(self) -> List[Card]:
         return [self.focus] + self.ancestors
 
@@ -182,13 +186,16 @@ def mark_steps(con, chart: AncestorChart, workspace_root: str) -> None:
     found = chart_steps(con, chart.focus_id, hidden)
     cards = {c.pos: c for c in chart.cards()}
     people = {1: chart.focus_id}
-    named = {"focus", "person", "repeat"}
+
+    def named(pos: int) -> bool:   # a hidden person's second place is a repeat card too, so the kind is not enough
+        return cards[pos].kind in ("focus", "person", "repeat") and not is_withheld(tree.row(people[pos]))
+
     for pos in sorted(cards)[1:]:
         child = people.get(pos // 2)
         people[pos] = pid = tree.parents.get(child, {}).get("father" if pos % 2 == 0 else "mother")
-        shown = pos // 2 in cards and {cards[pos].kind, cards[pos // 2].kind} <= named
+        shown = pos // 2 in cards and named(pos) and named(pos // 2)
         chart.steps[pos] = found["links"].get((child, pid), "hidden") if shown else "hidden"
-        if cards[pos].kind in named and pid in found["uncertain"]:
+        if named(pos) and pid in found["uncertain"]:
             chart.uncertain.add(pos)
     chart.known_people, chart.uncertain_people = found["ancestors"], len(found["uncertain"])
     if chart.audience == "shared":
@@ -202,6 +209,6 @@ def mark_steps(con, chart: AncestorChart, workspace_root: str) -> None:
             continue
         missing = [role for role in ("father", "mother") if role not in tree.parents.get(card.person_id, {})]
         slot = pos if len(missing) == 2 else 2 * pos + (missing == ["mother"])
-        if missing and (slot == pos or slot in cards and cards[slot].kind == "unknown"):
+        if missing and (slot == pos or slot in cards and cards[slot].kind in ("unknown", "unnamed")):
             why = reasons.get(card.person_id, {})
             chart.ends[slot] = {"missing": missing, "code": why.get("code"), "years": why.get("years", "")}

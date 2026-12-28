@@ -84,8 +84,8 @@ def _shape_svg(sh: Shape, c: Dict[str, str], sw: float, scale: float = 1.0) -> s
         stroke, width = c["ink-soft"], sw
     elif ev in ("prob", "fam"):
         stroke, width, dash = c["ink-soft"], sw, _DASH[ev]
-    elif kind == "repeat" or ev == "repeat":
-        stroke, width, dash = c["accent"], sw, _DASH["repeat"]
+    elif kind == "repeat" or ev == "repeat":   # where dashes mean an uncertain step, a certain person has none
+        stroke, width, dash = c["accent"], sw, "" if ev == "certain" else _DASH["repeat"]
     elif kind in ("unknown", "blank") or ev == "unknown":
         stroke, dash = c["ink-faint"], _DASH["unknown"]
     if kind == "chip":      # the ground of a word that stands on a connector

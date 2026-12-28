@@ -48,7 +48,7 @@ Brief: a relative should see at a glance which step is weak and what depends on 
 - When father and mother have the same strength, one label stands on their shared line. Otherwise each branch has its own line and label.
 - A card is dashed, with an italic name on the web, when no route of solid lines leads to that person from the person the chart starts at. An ancestor with a second, documented route therefore keeps a solid card, as in `report weak-links`. The report still lists family knowledge about the grandparents as weak, so a chart can show fewer uncertain people than the report.
 - The line above an uncertain person still shows its own strength. A documented step behind a probable one is solid and leads to a dashed card.
-- The legend lists only what the chart contains. The coloured underline and its legend go away. The poster's left bar keeps the lineage colours.
+- The legend lists only what the chart contains. The coloured underline and its legend go away. The poster's left bar keeps the lineage colours on solid cards. A dashed card has no bar, as in the mock.
 - On the phone, each pair of parents has a heading with the strength as a word, as in the mock. If the two differ, each card carries its own word.
 
 ## Line ends

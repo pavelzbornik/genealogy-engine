@@ -206,7 +206,8 @@ class _Pedigree:
     def why(self, card: Card, inner: float) -> List[Tuple[str, float, str, str, str]]:
         """Why the line ends, inside the card: in the last column there is no room beside it, and an empty place has
         nothing else to say. Only these cards get taller."""
-        if self.marking >= _REASONS and card.pos in self.chart.ends and (card.gen == self.depth or card.kind == "unknown"):
+        if self.marking >= _REASONS and card.pos in self.chart.ends and card.kind != "unnamed" \
+                and (card.gen == self.depth or card.kind == "unknown"):
             out: List[Tuple[str, float, str, str, str]] = []
             for text, style, color in ((self.words["stops"] if card.kind != "unknown" else "", "bold", "ink"),
                                        (self.reason(card.pos), "regular", "ink-soft")):
@@ -260,8 +261,8 @@ class _Pedigree:
             if card.kind in ("unknown", "unnamed"):
                 kind, side = card.kind, ""
             evidence, fill = card.evidence, "paper-deep"
-            if chart.steps and kind in ("person", "repeat"):   # the steps carry the evidence, not the person's records
-                evidence = "uncertain" if pos in chart.uncertain else "doc" if kind == "person" else evidence
+            if chart.marked and kind in ("person", "repeat"):   # the steps carry the evidence, not the person's records
+                evidence = "uncertain" if pos in chart.uncertain else "doc" if kind == "person" else "certain"
                 fill = "paper" if pos in chart.uncertain else fill
             plate.shapes.append(Shape(box, kind, evidence, side, card, fill))
             x = box.x + bar + self.pad
@@ -278,7 +279,7 @@ class _Pedigree:
             for font, size, style, color, text in self.lines(card, inner) + self.why(card, inner):
                 plate.add_text(text, x, y, font, size, color, style)
                 y += line_height_mm(size)
-        if chart.steps:
+        if chart.marked:
             self.connect(cards, boxes, gx)
         for t in plate.texts:
             if not safe.contains(t.box):
@@ -324,13 +325,13 @@ class _Pedigree:
                     self.chip(step, mid, (y0 + y) / 2)
             if self.marking == _ALL and shared and above[min(above)] in _WORDED:
                 self.chip(above[min(above)], mid, y0)
-            if pos in self.chart.ends and cards[pos].kind != "unknown":
+            if pos in self.chart.ends and cards[pos].kind != "unnamed":   # that card brings its own bar
                 self.stop(pos, cards[pos], box, gx)
 
     def stop(self, pos: int, card: Card, box: Box, gx: float) -> None:
         """The mark of a line that ends, with the reason beside it unless the card is in the last column."""
         plate, e, y = self.plate, em(self.name_pt), box.y + box.h / 2
-        if card.gen == self.depth:
+        if card.gen == self.depth or card.kind == "unknown":
             plate.lines.append(Line([(box.right, y - box.h * 0.3), (box.right, y + box.h * 0.3)], "ink-soft", self.step_pt * 2))
             return
         x = box.right + min(gx * 0.5, e * 0.9)
@@ -422,10 +423,10 @@ def layout_pedigree(chart: AncestorChart, layout: str = "poster", theme: Optiona
     def attempt(d: int) -> Optional[Tuple[Any, AncestorChart, bool, int, float]]:
         """The most marking that keeps this depth, and type at least three quarters as large as without it."""
         plain = search(d, _LINES)
-        if plain is None or not chart.steps:
+        if plain is None or not chart.marked:
             return plain
         for marking in (_ALL, _REASONS, _LEGEND):
-            found = search(d, marking, plain[2], plain[4] * (0.75 if marking > _LEGEND else 0))
+            found = search(d, marking, plain[2], plain[4] * 0.75)
             if found:
                 return found
         return plain

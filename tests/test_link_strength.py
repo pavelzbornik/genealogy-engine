@@ -324,6 +324,67 @@ def test_a_hidden_route_beyond_the_drawn_generations_does_not_show_either(tmp_pa
     assert chart.uncertain == {4}
 
 
+def end_bars(sheet, box):
+    """End marks that stand on the right edge of a card or beside it."""
+    return [ln for ln in sheet.pages[0].lines if ln.color == "ink-soft" and ln.points[0][0] == ln.points[1][0]
+            and box.right - 0.01 <= ln.points[0][0] < box.right + 20 and box.y <= ln.points[0][1] <= box.bottom]
+
+
+@pytest.mark.parametrize("change", ["UPDATE persons SET privacy='restricted' WHERE id='g'",
+                                    "UPDATE person_computed SET is_living=1 WHERE person_id='g'"])
+def test_a_hidden_person_claims_nothing_at_any_of_their_places(tmp_path, change):
+    con = build([("a", "f", "father", "doc"), ("a", "m", "mother", "doc"), ("f", "g", "father", "prob"),
+                 ("m", "g", "father", "prob")], root="a")
+    con.execute(change)
+    con.commit()
+    chart, sheet = draw(con, tmp_path, start="a")
+    assert {c.kind for c in chart.cards() if c.pos in (4, 6)} == {"withheld", "repeat"}
+    assert chart.steps[4] == chart.steps[6] == "hidden" and chart.uncertain == set()
+    assert "probable" not in joined(sheet)
+
+
+def test_an_empty_place_has_an_end_mark(family, tmp_path):
+    _, sheet = draw(family, tmp_path)
+    assert end_bars(sheet, shape(sheet, "mother unknown").box)
+    assert end_bars(sheet, shape(sheet, "Anna Elm").box) and not end_bars(sheet, shape(sheet, "Karl Alder").box)
+
+
+def test_a_parent_the_records_do_not_name_counts_as_an_end(family, tmp_path):
+    mark_unnamed(family, "p_matej", "mother")
+    family.execute("UPDATE person_computed SET birth_year=1780 WHERE person_id='p_matej'")
+    family.commit()
+    chart, sheet = draw(family, tmp_path)
+    assert next(c for c in chart.cards() if c.pos == 33).kind == "unnamed" and chart.ends[33]["missing"] == ["mother"]
+    # The card says it already, and couple_render gives it a bar.
+    assert CHART_WORDS["en"]["unnamed_mother"] not in joined(sheet)
+
+
+@pytest.mark.parametrize("layout", ["poster", "page"])
+def test_someone_without_recorded_parents_alone_on_the_chart(family, tmp_path, layout):
+    _, sheet = draw(family, tmp_path, start="p_vit", layout=layout)
+    assert end_bars(sheet, shape(sheet, "Vit Alder").box)
+    assert CHART_WORDS["en"]["stops"] in joined(sheet) and CHART_WORDS["en"]["no_search"] in joined(sheet)
+
+
+def test_a_repeated_person_on_a_solid_route_has_a_solid_outline(tmp_path):
+    con = build([("a", "f", "father", "doc"), ("a", "m", "mother", "doc"), ("f", "g", "father", "doc"),
+                 ("m", "g", "father", "prob")], root="a")
+    out = tmp_path / "p.html"
+    render_chart(con, str(tmp_path), str(out), kind="pedigree", person="a", locale="en")
+    cards = [r for r in out.read_text(encoding="utf-8").split("<rect")[1:] if 'stroke="#9E3B2B"' in r]
+    assert len(cards) == 1 and not [r for r in cards if "stroke-dasharray" in r.split("/>")[0]]
+
+
+def test_no_marking_shrinks_the_names_by_more_than_a_quarter(family, tmp_path, monkeypatch):
+    from engine.core import pedigree_layout
+    asked = []
+    real = pedigree_layout._Pedigree
+    monkeypatch.setattr(pedigree_layout, "_Pedigree", lambda *a: asked.append((a[-1], a[3])) or real(*a))
+    draw(family, tmp_path, layout="page")
+    plain = min(size for marking, size in asked if marking == 0)     # the first that fits ends the search
+    assert all(size >= plain * 0.75 for marking, size in asked if marking)
+
+
 @pytest.mark.parametrize("layout", ["poster", "page"])
 def test_labels_and_reasons_never_cost_a_generation(deep, layout):
     root, con, person = deep
