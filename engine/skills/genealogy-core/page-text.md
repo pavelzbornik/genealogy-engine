@@ -10,6 +10,7 @@ When you read a whole register page and its entries are about strangers, keep th
             "transcription": {"orig": "...", "orig_lang": "cs", "translation": "..."}}}
 ```
 
+- For an act of the family, place the reading of each line on its scan as `scan-marks.md` explains.
 - One record per page. `scan`, `summary` and the transcription are required. Put the page's date range in `date.orig_text`.
 - `record apply` refuses `events`, `new_persons` and `relationships` on it. An entry about the family gets its own act record.
 - House numbers in the text need no `address_id`, and the extraction audit skips the record.
