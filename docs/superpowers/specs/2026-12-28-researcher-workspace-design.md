@@ -75,6 +75,10 @@ Correspondence uses the request plan, dependencies, warnings and replies already
 
 Activity distinguishes a new source, a partial search, a ruled-out candidate and a verified answer. Show the latest dated update per question and the full history on inspection. The Researchers tab groups questions by the last recorded contributor. Preserve "Unknown" for unattributed work. No recorded activity does not mean a search stalled.
 
+## FamilySearch sync status
+
+The researcher added this requirement after approving the mock. Include a FamilySearch summary in the overview and a detail view using the same scope. Show deceased people with and without a linked ID, duplicate ID conflicts, snapshot coverage, and the latest recorded sync activity where known. Distinguish an ID from a snapshot and a snapshot from a confirmed change. When there is no trustworthy comparison, say that current remote status is unknown. Use existing local evidence only. Keep living people out of the eligible population and the detail lists. No sign-in, remote checks or uploads.
+
 ## Next session
 
 The researcher edits a suggested instruction before adding it. Show the question, source, prior work, limits and stop condition with the task. Repeated additions open the existing queued instruction. The researcher can reorder the queue, edit instructions or remove work without changing the research record.
@@ -105,6 +109,7 @@ Use the engine's English, Czech and French terminology for interface labels. Kee
 
 ## Done when
 
+- FamilySearch status follows the selected branch. A linked ID without a snapshot stays distinct from a recorded sync. Missing data shows as unknown and no FamilySearch request is sent.
 - Opening the researcher app shows the whole workspace. A fictional fixture with at least 10,000 people exercises the comparison table, server paging and branch selection. Record query times and response sizes. The first page contains no full person dump.
 - A repeated ancestor, overlapping lineages, an unlinked family, a witness outside the tree, an unassigned question and a shared letter all count correctly. Every drill-down agrees with its summary. Clearing scope restores the totals.
 - A researcher can inspect a proposed branch connection, queue a test of it and return to the same selection. No relationship changes.
