@@ -6,7 +6,7 @@ A clear reading of an entry does not show that the entry is about your ancestor.
 
 - Mark a person `doc` only when you read the entry on the scan and two independent details confirm it is the same person: parents, house, spouse or an exact date.
 - A clearly read baptism of another Jan Novák stays `prob`.
-- A duplicate register copies the original, so the original and its copy count as one source.
+- An original, its duplicate register, its index, a transcription and a tree that copied any of them count as one source.
 
 ## Namesakes
 
@@ -17,8 +17,10 @@ A clear reading of an entry does not show that the entry is about your ancestor.
 
 ## Weakest link first
 
+- A line is no stronger than its weakest link.
 - Before going up a generation, strengthen the weakest link that has the most ancestors above it: a `prob`, an `mh`, or a `fam` not yet checked in a record.
 - Never search above an unresolved namesake. Ancestors found above it may belong to another family.
+- When searches for the link come back empty, follow `stalled-lines.md`.
 
 ## Age windows
 

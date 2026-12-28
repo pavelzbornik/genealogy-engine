@@ -125,3 +125,15 @@ def test_core_skill_sync_ships_the_trawl_note(tmp_path: Path):
     assert "`trawl.md`" in (skills / "genealogy-core" / "SKILL.md").read_text(encoding="utf-8")
     for country in ("at", "cz", "fr", "it"):
         assert "genealogy-core/trawl.md" in (skills / f"archives-{country}" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_stalled_line_guides_are_packaged_synced_and_linked(tmp_path: Path):
+    packaged = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    (tmp_path / "project.json").write_text(json.dumps({"adapters": ["global"]}), encoding="utf-8")
+    sync_skills(str(tmp_path))
+    core = tmp_path / ".agents" / "skills" / "genealogy-core"
+    for name in ("stalled-lines.md", "substitute-records.md"):
+        assert f'"skills/genealogy-core/{name}"' in packaged
+        assert (core / name).is_file()
+    assert "`stalled-lines.md`" in (core / "SKILL.md").read_text(encoding="utf-8")
+    assert "`substitute-records.md`" in (core / "stalled-lines.md").read_text(encoding="utf-8")
