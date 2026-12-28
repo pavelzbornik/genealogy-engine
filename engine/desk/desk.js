@@ -1,6 +1,12 @@
 import { label, languages } from "./labels.js";
 
 const $ = (selector) => document.querySelector(selector);
+const browserLanguage = navigator.language.slice(0, 2);
+if (Object.hasOwn(languages, browserLanguage)) {
+  document.documentElement.lang = browserLanguage;
+  $("#keyLabel").textContent = label("key", browserLanguage);
+  $("#login button").textContent = label("login", browserLanguage);
+}
 const view = $("#view");
 const routes = [
   "home",
@@ -91,13 +97,13 @@ function entry(key, title, sub, tag, fn) {
     "entry",
   );
 }
-function pager(total) {
-  const offset = current.offset || 0;
+function pager(total, field = "offset") {
+  const offset = current[field] || 0;
   if (total == null) return hint(t("unavailable"));
   if (!total) return empty();
   if (total <= 12 && !offset) return "";
   const turn = (key, at, disabled) =>
-    btn(key, t(key), () => navigate({ ...current, offset: at }), "secondary", disabled ? "disabled" : "");
+    btn(key, t(key), () => navigate({ ...current, [field]: at }), "secondary", disabled ? "disabled" : "");
   return (
     '<div class="pagebar">' +
     turn("previous", Math.max(0, offset - 12), !offset) +
@@ -115,7 +121,7 @@ function pager(total) {
 const scope = () => current.scope || {};
 function groupName(row) {
   if (["direct", "main", "outside", "unmatched"].includes(row.key)) return t(row.key);
-  if (["line", "twig", "rest"].includes(row.kind))
+  if (["line", "twig", "rest"].includes(row.kind) && row.label.includes(" / "))
     return esc(row.label.slice(0, row.label.lastIndexOf(" / "))) + " / " + t(row.kind);
   return esc(row.label);
 }
@@ -136,7 +142,7 @@ function scopeBar() {
               () => {
                 const copy = { ...scope() };
                 delete copy[dim];
-                navigate({ ...current, scope: copy, offset: 0 });
+                return navigate({ ...current, scope: copy, offset: 0 });
               },
               "secondary",
             ),
@@ -504,7 +510,7 @@ function detailRow(row) {
   if (row.rule_id || row.code)
     return card(
       esc(row.message),
-      t(row.level || row.severity) + " · " + esc(row.rule_id || row.code),
+      t(row.level || (row.severity === "error" ? "hard" : row.severity)) + " · " + esc(row.rule_id || row.code),
       esc(row.exception_reason) + details("details", row),
     );
   return profile(row);
@@ -782,7 +788,7 @@ function job(row, index) {
   );
 }
 function queue() {
-  const tasks = report.page.rows.map(job).join("") || empty();
+  const tasks = report.page.rows.map(job).join("") + pager(report.page.total);
   const history =
     report.history.rows
       .map((h) =>
@@ -792,12 +798,12 @@ function queue() {
           esc(h.result || h.reason) + details("details", h),
         ),
       )
-      .join("") || empty();
+      .join("") + pager(report.history.total, "history_offset");
   return (
     pair(
       panel("queue", tasks, report.can_undo ? btn("undo", t("undo"), () => write("undo")) : ""),
       panel("history", history),
-    ) + pager(Math.max(report.history.total, report.queued))
+    )
   );
 }
 function draw() {
@@ -935,7 +941,12 @@ async function refresh() {
   button.disabled = true;
   button.textContent = label("refreshing", lang);
   try {
-    await request("/api", { op: "refresh" });
+    const updated = await request("/api", { op: "refresh" });
+    if (current.op === "home" && !Object.keys(scope()).length && !current.by && !current.sort && !current.offset) {
+      await navigate(current, "replace", updated);
+      $("#session span").prepend(label("updated", lang) + " · ");
+      return;
+    }
   } finally {
     button.disabled = false;
     button.textContent = label("refresh", lang);

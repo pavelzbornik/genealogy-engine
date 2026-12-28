@@ -2,6 +2,24 @@
 export const languages = { en: "English", cs: "Čeština", fr: "Français" };
 const labels = new Map(
   `
+key|Private workspace key|Klíč k pracovnímu prostoru|Clé de l’espace privé
+login|Sign in|Přihlásit se|Se connecter
+warning|Warning|Varování|Avertissement
+actor|Contributor|Přispěvatel|Contributeur
+date|Date|Datum|Date
+name|Name|Jméno|Nom
+status|Status|Stav|État
+references|References|Odkazy|Références
+candidates|Candidates|Kandidáti|Candidats
+tasks|Tasks|Úkoly|Tâches
+next_step|Next step|Další krok|Prochaine étape
+role|Role|Role|Rôle
+reopen|Reopen when|Znovu otevřít při|Rouvrir si
+notes|Notes|Poznámky|Notes
+channel|Channel|Způsob|Canal
+confidence|Confidence|Jistota|Confiance
+explanation_chain|Explanation|Odůvodnění|Explication
+exception_reason|Exception reason|Důvod výjimky|Motif de l’exception
 can|Questions AI can pursue|Otázky, které může řešit AI|Questions accessibles à l’IA
 review|Check hard errors before extending the affected lines|Než budete pokračovat, prověřte chyby v těchto liniích|Vérifiez les erreurs avant de prolonger les lignées concernées
 clean|No hard errors in this selection.|Ve výběru nejsou chyby.|Aucune erreur dans cette sélection.

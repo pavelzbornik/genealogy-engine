@@ -246,9 +246,11 @@ class Desk:
         op = args.get("op")
         scope = args.get("scope", {})
         offset = args.get("offset", 0)
+        history_offset = args.get("history_offset", 0)
         value = args.get("value", "")
         filters = args.get("filters", {})
         if (not _strings(scope) or not _strings(filters) or not isinstance(value, str)
+                or type(history_offset) is not int or not 0 <= history_offset <= 2**31
                 or type(offset) is not int or not 0 <= offset <= 2**31 or not isinstance(op, str)):
             raise ValueError("Invalid report parameters")
         if op == "refresh":
@@ -277,10 +279,7 @@ class Desk:
                    tasks=tasks[:3], can_undo=state["can_undo"])
         if op in ("home", "branches", "quality", "ontology", "fs", "questions", "activity", "researchers",
                   "people", "cases"):
-            out["selection"] = {}
-            for dim, key in scope.items():
-                group = next(row for row in self.analytics.groups({}, dim) if row["key"] == key)
-                out["selection"][dim] = group["label"]
+            out["selection"] = self.analytics.selection(scope)
             out["population"] = len(self.analytics.members({}))
             out["size"] = len(ids) if ids is not None else out["population"]
         if op in ("home", "branches", "quality", "ontology"):
@@ -317,7 +316,7 @@ class Desk:
             out["task"] = next((t for t in tasks if t["item_id"] == value), None)
         elif op == "queue":
             out["page"] = _page(tasks, offset)
-            out["history"] = _page(list(reversed(state["history"])), offset)
+            out["history"] = _page(list(reversed(state["history"])), history_offset)
         elif op not in ("home", "branches"):
             raise ValueError("Unknown action")
         return out

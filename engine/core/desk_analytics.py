@@ -260,6 +260,10 @@ class Analytics:
             raise ValueError("Unknown group") from error
         return self._all.intersection(*sorted(sets, key=len))
 
+    def selection(self, scope):
+        """Labels for validated scope keys, even when a group has become empty."""
+        return {by: self._groups[by][key]["label"] for by, key in scope.items()}
+
     def groups(self, scope: dict, by: str) -> list:
         if by not in self._groups:
             raise ValueError("Unknown grouping")

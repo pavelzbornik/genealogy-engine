@@ -129,10 +129,26 @@ class DeskQueue:
     and instruction revisions. Keep history separate so undo cannot erase a pickup.
     """
 
+    @staticmethod
+    def _path(root):
+        return Path(folder(main_checkout(root) or root, "work"), "desk.sqlite3")
+
+    @classmethod
+    def peek(cls, root):
+        """A missing or interrupted desk must not prevent a regular research handoff."""
+        path = cls._path(root)
+        if not path.is_file() or path.is_symlink():
+            return {"revision": 0, "tasks": []}
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as con:
+                revision, tasks = con.execute("SELECT revision, tasks FROM queue WHERE id=1").fetchone()
+                return {"revision": revision, "tasks": json.loads(tasks)}
+        except (sqlite3.Error, TypeError, ValueError):
+            return {"revision": None, "tasks": [], "warning": "Queue unavailable. Check the private workspace."}
+
     def __init__(self, root):
-        work = Path(folder(main_checkout(root) or root, "work"))
-        work.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.path = work / "desk.sqlite3"
+        self.path = self._path(root)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.close(os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600))
         with closing(sqlite3.connect(self.path)) as con, con:
             con.execute("CREATE TABLE IF NOT EXISTS queue (id INTEGER PRIMARY KEY, revision INTEGER, "

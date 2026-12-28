@@ -442,15 +442,8 @@ def handoff_report(con: sqlite3.Connection, root: str, today: Optional[str] = No
     ready = [{'id': key, 'source_id': research['requests'][key].get('source_id'),
               'item_ids': research['requests'][key].get('item_ids') or []}
              for key in research['request_plan']['send_now']]
-    from .layout import folder, main_checkout
-    from pathlib import Path
-    path = Path(folder(main_checkout(root) or root, "work"), "desk.sqlite3")
-    desk = {"revision": 0, "tasks": []}
-    if path.is_file() and not path.is_symlink():
-        from contextlib import closing
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as queue:
-            revision, tasks = queue.execute("SELECT revision, tasks FROM queue WHERE id=1").fetchone()
-            desk = {"revision": revision, "tasks": json.loads(tasks)}
+    from .desk_queue import DeskQueue
+    desk = DeskQueue.peek(root)
     return {'desk': desk, 'in_progress': in_progress, 'overdue_requests': overdue, 'ready_requests': ready,
             'request_warnings': research['request_warnings'], 'recent_log': recent_log,
             'content_warnings': warnings}
@@ -458,7 +451,10 @@ def handoff_report(con: sqlite3.Connection, root: str, today: Optional[str] = No
 
 def format_handoff(report: Dict[str, Any]) -> str:
     out = []
-    tasks = report.get("desk", {}).get("tasks", [])
+    desk = report.get("desk", {})
+    if desk.get("warning"):
+        out.append(desk["warning"])
+    tasks = desk.get("tasks", [])
     if tasks:
         out.append("## Next session")
         for position, task in enumerate(tasks, 1):

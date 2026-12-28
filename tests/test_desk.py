@@ -261,3 +261,31 @@ def test_claim_cannot_supply_a_newer_revision_than_its_checks(family, monkeypatc
     with pytest.raises(QueueConflict):
         change(family, db, "claim", {"session": "agent", "revision": 3})
     assert read(app.queue)["tasks"][0]["status"] == "queued"
+
+
+def test_empty_scope_and_history_page(family):
+    app = Desk(family, default_db_path(family))
+    assert app({"op": "home", "scope": {"connection": "outside"}})["size"] == 0
+    for i in range(14):
+        app.queue.change("add", dict(revision=i, item_id=str(i), source="local",
+                                     instruction="Check", fingerprint="fixture"))
+    out = app({"op": "queue", "history_offset": 12})
+    assert len(out["page"]["rows"]) == 12 and len(out["history"]["rows"]) == 2
+    with pytest.raises(ValueError):
+        app({"op": "queue", "history_offset": -1})
+
+
+def test_handoff_does_not_depend_on_queue_initialization(family):
+    from engine.core import reports
+    from engine.core.db import connect_db, sync_db
+    from contextlib import closing
+    db = default_db_path(family)
+    sync_db(family)
+    with closing(connect_db(db)) as con:
+        assert reports.handoff_report(con, family)["desk"]["tasks"] == []
+        path = Path(db).with_name("desk.sqlite3")
+        path.touch()
+        assert "Queue unavailable" in reports.format_handoff(reports.handoff_report(con, family))
+        assert not path.stat().st_size
+        DeskQueue(family)
+        assert reports.handoff_report(con, family)["desk"]["revision"] == 0
