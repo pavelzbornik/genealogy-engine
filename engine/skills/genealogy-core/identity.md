@@ -13,6 +13,7 @@ A clear reading of an entry does not show that the entry is about your ancestor.
 - When several people share the name, list each candidate in the person's `note`: baptism, parents, house, spouse, death, and what excludes them.
 - The best fit stays `prob` until a record excludes the others.
 - Cousins of the same name often lived in one village, sometimes in one house. A house alone does not tell them apart. Ask for the parents and the spouse.
+- `engine search` hits marked `"match": "any_word"` lack some of your words, so the person or fact may still be absent. When you search with a sentence, add `--type record` or `--type log`.
 
 ## Weakest link first
 
