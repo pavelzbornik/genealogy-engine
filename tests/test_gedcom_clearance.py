@@ -312,6 +312,8 @@ def test_placeholders_are_not_names(con):
     ("Pavel Dvořák, scan *1987", True),
     ("Pavel Dvořák, né, registre 1987", True),
     ("nar. scan 1987 Pavel Dvořák", True),
+    ("*   Pavel Dvořák, scan 1987", True),
+    ("Pavel Dvořák, scan 1987 (  * )", True),
     ("Scan 1987: Pavel Dvořák * v Lhotě", True),
     ("Pavel Dvořák, né en 1987", True),
     ("Pavel Dvořák přišel na svět 1987", True),
@@ -505,6 +507,12 @@ def test_the_connector_refuses_such_a_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "export_gedcom", blocked)
     source = open_source(_workspace(tmp_path), tmp_path / "work")
     assert source == {"refused": ["withheld_name_in_text"], "kind": "workspace"}
+
+
+def test_a_text_full_of_one_name_keeps_little_around_it():
+    finder = WithheldNames([{"id": "P", "given_name": "Ann", "surname": "Moss", "full_name": "Ann Moss"}])
+    around = finder.around("Ann Moss. " * 2000, "P")
+    assert len(around) == 2000 and sum(len(before) + len(after) for before, after, _ in around) < 1_000_000
 
 
 def test_a_large_tree_is_checked_fast():

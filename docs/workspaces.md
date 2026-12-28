@@ -128,7 +128,7 @@ A published person with the same name explains it too, whatever the date and kin
 - within four words of the name, a word that speaks of a descendant, a copy or today, such as "grandson", "copied" or "now". In a note, also "son", "father" and the like in front of the name;
 - anywhere in the text, a recorded place or relative of the withheld person that the published one does not have.
 
-Three things get through: a marginal note without a year, a title or summary that repeats the name of an old namesake but means the living person, and a remark about the living person that none of these signs gives away. The name itself is then already in the file as the published person's.
+Three things get through: a marginal note without a year in figures, a title or summary that repeats the name of an old namesake but means the living person, and a remark about the living person that none of these signs gives away. The name itself is then already in the file as the published person's.
 
 For "Jean-Claude Moss" the check does not report "Jean Moss" when a published person has that first name and surname, unless the birth year stands nearby. If people call him Jean Moss, record that in `name_variants`. A middle name on its own ("Claude Moss") needs a variant too.
 

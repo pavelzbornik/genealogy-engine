@@ -118,15 +118,15 @@ def _written(record: Dict[str, Any]) -> Optional[int]:
         if full[3]:
             return max([int(full[1]), *_years(text)])
         return None if _years(text) else int(full[1]) + ABOUT_MARGIN
-    if republican and all(1 <= year <= 14 for year in republican):
-        years = [1792 + year for year in republican]  # year X ended in September 1802
-    else:
-        years = []
-        date = parse_date(text)
-        if any(_DATE_WORDS.get(word) == "after" for word in words) and date["precision"] != "range":
-            return None
-    # "1849-57" and "1849/50": the second year is short. "1849-05" is a month.
-    years += [int(first[:2] + last) for first, last in _SHORT_RANGE.findall(text) if int(last) > 12 or "/" in text]
+    if any(_DATE_WORDS.get(word) == "after" for word in words) and (republican or parse_date(text)["precision"] != "range"):
+        return None
+    # Year X ended in September 1802.
+    years = [1792 + year for year in republican] if all(1 <= year <= 14 for year in republican) else []
+    # "1849-57" and "1849/50": the second year is short, and "1989-15" ends in the next century. "1849-05" is a month.
+    for first, last in _SHORT_RANGE.findall(text):
+        if int(last) > 12 or "/" in text:
+            end = int(first[:2] + last)
+            years.append(end if end >= int(first) else end + 100)
     years += _years(text)
     if not years:
         return None
@@ -218,7 +218,7 @@ class NamesakeTexts:
         lives = [self._life.get(other, (None, None)) for other in same]
         latest = max([year for year in (written, *(death for _, death in lives)) if year is not None], default=None)
         born, own = self._earliest.get(pid), self._life.get(pid, (None, None))[0]
-        for before, after in around:
+        for before, after, _ in around:
             for year in _years(before[-_NEAR:]) + _years(after[:_NEAR]):
                 if year == own and all(birth != own for birth, _ in lives):
                     return False
@@ -314,7 +314,7 @@ class Findings:
                    for pid, texts in people.items()]
         grouped.sort(key=lambda p: (-p["findings"], p["id"]))
         return {"summary": {"findings": len(self._open), "texts": len({text for (_, text, _), _ in self._open}),
-                            "withheld_people": len(people), "only_given_name_and_birth_year": sum(not self._withheld.mentions(text, pid) for (_, text, pid), _ in self._open),
+                            "withheld_people": len(people), "only_given_name_and_birth_year": sum(not any(place.by_name for place in self._withheld.around(text, pid)) for (_, text, pid), _ in self._open),
                             OLDER: self._settled[OLDER], NAMESAKE: self._settled[NAMESAKE], "reviewed": self._reviewed},
                 "fields": dict(fields.most_common()),
                 "kept": dict(Counter(self._kept[finding] for finding, _ in self._open if finding in self._kept).most_common()),

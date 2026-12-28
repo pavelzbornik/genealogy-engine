@@ -107,6 +107,11 @@ def test_an_old_register_entry_cannot_mean_someone_born_later(con, values):
     {"title": "Baptism of Pavel Novák", "date_text": "1950-87"},
     {"title": "Baptism of Pavel Novák", "date_text": "20. století", "date_iso": "1901"},
     {"title": "Baptism of Pavel Novák", "date_text": "1857, od 1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "after an X", "date_iso": "1801"},
+    {"title": "Baptism of Pavel Novák", "date_text": "après an X", "date_iso": "1801"},
+    {"title": "Baptism of Pavel Novák", "date_text": "depuis l'an X", "date_iso": "1801"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1979-15", "date_iso": "1979"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1979/05", "date_iso": "1979"},
     {"title": "Baptism of Pavel Novák", "date_text": "an X et suivants", "date_iso": "1801"},
     {"title": "Baptism of Pavel Novák", "date_text": "mil neuf cent quatre vingt sept", "date_iso": "1987-02-03"},
     {"title": "Baptism of Pavel Novák", "date_text": "mil neuf cent quatre vingt", "date_iso": "1980"},
@@ -195,6 +200,20 @@ def _lifetime(con):
     con.execute("INSERT INTO relationships(id, kind, from_person_id, to_person_id, role, source_file) "
                 "VALUES ('r_k', 'parent_child', 'K1', 'I1', 'father', 't')")
     _record(con, kind="family_document", date_iso="1931", year=1931, date_text="1931")
+
+
+def test_a_given_name_with_the_birth_year_is_a_mention_of_its_own(con):
+    _lifetime(con)
+    con.execute("UPDATE person_computed SET birth_year=1987, est_birth_min=1987 WHERE person_id='I1'")
+    _link(con)
+    filler = "The mill had a wheel. " * 8
+    _record(con, summary=f"Pavel Novák worked at the mill. {filler}")
+    assert _review(con) is None
+    for later in ("Pavel born 1987 lives here.", "Pavel, 1987", "In 1987 came Pavel"):
+        _record(con, summary=f"Pavel Novák worked at the mill. {filler}{later}")
+        assert _review(con), later
+        con.execute("UPDATE persons SET notes=? WHERE id='D1'", (f"Pavel Novák, miller. {filler}{later}",))
+        assert "person D1, notes" in _entries(_review(con)), later
 
 
 @pytest.mark.parametrize("field", ["title", "summary", "translation_text"])
