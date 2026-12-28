@@ -96,3 +96,14 @@ def test_engine_bundled_skills_have_valid_frontmatter_and_no_windows_paths(tmp_p
     # reference files beside SKILL.md (archives-cz/indexes.md), which the budget does not count.
     size = (ws / ".agents" / "skills" / "archives-cz" / "SKILL.md").stat().st_size
     assert size <= 7500, f"archives-cz/SKILL.md is {size} B (budget <= 7500 B)"
+
+
+def test_skills_of_a_czech_and_austrian_workspace_leave_room_for_its_own_texts(tmp_path: Path):
+    # Such a workspace caps AGENTS.md, CLAUDE.md and all synced SKILL.md files together at 38,500 B. Its root files
+    # take about 3,400 B. Over that cap it refuses a rollout, so move detail into reference files, which don't count.
+    from engine.core.skills_sync import sync_skills
+    (tmp_path / "project.json").write_text(json.dumps({"adapters": ["cz", "at", "global"]}), encoding="utf-8")
+    sync_skills(str(tmp_path))
+    sizes = {p.parent.name: p.stat().st_size for p in (tmp_path / ".agents" / "skills").glob("*/SKILL.md")}
+    assert {"archives-at", "archives-cz", "genealogy-core", "genealogy-web"} <= set(sizes)
+    assert sum(sizes.values()) <= 35_000, sizes
