@@ -86,7 +86,64 @@ def name_mentions(text, index):
 # Outcome `not_found` is a negative search of records, so it needs at least one index or register read.
 COVERAGE_CHECKED = frozenset({'catalog', 'index', 'register'})
 COVERAGE_ACCESS = frozenset({'script', 'browser', 'on_request', 'blocked'})
-COVERAGE_FIELDS = ('repository', 'collection', 'ref', 'years', 'checked', 'access', 'url', 'note')
+# From `pages` on: what was read, and whether the search worked and was read to the end.
+COVERAGE_FIELDS = ('repository', 'collection', 'ref', 'years', 'checked', 'access', 'url', 'note',
+                   'pages', 'query', 'control', 'results', 'result_limit', 'rows_reviewed', 'gaps')
+# Top-level fields a person may give a log entry. `log fix` changes only some of them.
+LOG_FIELDS = frozenset({'id', 'kind', 'same_attempt', 'date', 'text', 'title', 'volume_id', 'scans', 'result', 'outcome',
+                        'persons', 'person_ids', 'record_ids', 'coverage', 'census', 'matches_complete'})
+
+
+def _check_search_details(item):
+    for key in ('pages', 'query', 'gaps'):
+        if key in item and not (isinstance(item[key], str) and item[key].strip()):
+            raise ValueError(f'coverage {key} must be nonblank text')
+    if 'control' in item:
+        control = item['control']
+        if (not isinstance(control, dict) or set(control) != {'query', 'found'} or not isinstance(control['found'], bool)
+                or not isinstance(control['query'], str) or not control['query'].strip()):
+            raise ValueError('coverage control must be {"query": "...", "found": true or false}')
+    for key, least in (('results', 0), ('result_limit', 1), ('rows_reviewed', 0)):
+        if key in item and (type(item[key]) is not int or item[key] < least):
+            raise ValueError(f'coverage {key} must be a whole number, {least} or more')
+    for key in ('results', 'result_limit'):
+        if key in item and item.get('rows_reviewed', 0) > item[key]:
+            raise ValueError(f'coverage rows_reviewed is higher than {key}')
+
+
+def _incomplete_search(item):
+    """Why this item cannot support `not_found`, or None."""
+    results, limit, rows = item.get('results'), item.get('result_limit'), item.get('rows_reviewed')
+    if 'control' in item and not item['control']['found']:
+        return f"the control search {item['control']['query']!r} did not find an entry known to be there"
+    if results is not None:
+        if rows is None and results:
+            return f'{results} results, but rows_reviewed does not say how many were read'
+        return f'{rows} of {results} results were reviewed' if results > (rows or 0) else None
+    if limit is not None and rows is None:
+        return f'result_limit is {limit}, but neither results nor rows_reviewed is given'
+    if limit is not None and rows >= limit:
+        return f'{rows} results were reviewed, which is the limit, so there may be more; add results if the site reports a total'
+    return None
+
+
+def search_detail_lines(item):
+    """What was read, as text lines for `log coverage`. Older items give none."""
+    read = [f'{key}: {item[key]}' for key in ('pages', 'gaps') if item.get(key)]
+    search = [f"query: {item['query']}"] if item.get('query') else []
+    if item.get('control'):
+        search.append(f"control: {item['control']['query']} ({'found' if item['control']['found'] else 'not found'})")
+    results, limit, rows = item.get('results'), item.get('result_limit'), item.get('rows_reviewed')
+    counts = []
+    if rows is not None:
+        counts.append(f'reviewed {rows}' + (f' of {results}' if results is not None else ''))
+    elif results is not None:
+        counts.append(f'results {results}')
+    if limit is not None:
+        counts.append(f'limit {limit}')
+    if counts:
+        search.append(', '.join(counts))
+    return ['; '.join(part) for part in (read, search) if part]
 
 
 def validate_coverage(entry):
@@ -105,9 +162,15 @@ def validate_coverage(entry):
             raise ValueError('coverage checked must be one of: ' + ', '.join(sorted(COVERAGE_CHECKED)))
         if not isinstance(item.get('access'), str) or item['access'] not in COVERAGE_ACCESS:
             raise ValueError('coverage access must be one of: ' + ', '.join(sorted(COVERAGE_ACCESS)))
+        _check_search_details(item)
     if entry.get('outcome') == 'not_found' and not any(c['checked'] in ('index', 'register') for c in coverage):
         raise ValueError('outcome not_found needs a coverage item checked as index or register; '
                          'a catalog-only search is limited')
+    for item in coverage if entry.get('outcome') == 'not_found' else ():
+        problem = _incomplete_search(item)
+        if problem:
+            source = ', '.join(str(item[key]) for key in ('repository', 'collection') if item.get(key))
+            raise ValueError(f'outcome not_found: {source}: {problem}. Use limited, or log this source in its own entry')
 
 
 def apply_log_patch(entry, patch):

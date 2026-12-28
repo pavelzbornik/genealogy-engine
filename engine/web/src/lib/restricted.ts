@@ -465,6 +465,10 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
   const toPeople = [policy.ancestor_prefix, policy.relative_prefix, '/osoba/', '/pribuzny/', '/personne/', '/parent/', '/person/', '/relative/'].filter((p): p is string => typeof p === 'string' && p.length > 1);
   const called = calls.size ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${[...calls].map(escape).join('|')})(?![\\p{L}\\p{N}_-])`, 'u') : null;
   db.function('names_hidden', { deterministic: true }, (text) => (typeof text === 'string' && called?.test(text) ? 1 : 0));
+  // The decoded values of a JSON field: in its text, the "n" of an escaped line break would join the name after it.
+  const callsIn = (value: unknown): boolean => (typeof value === 'string' ? Boolean(called?.test(value))
+    : value !== null && typeof value === 'object' && Object.values(value).some(callsIn));
+  db.function('names_hidden_in', { deterministic: true }, (json) => (callsIn(JSON.parse(String(json || '[]'))) ? 1 : 0));
   // [text](/person/page-name/) becomes its text. No "[" inside, or a list in a JSON field would lose its bracket.
   db.function('without_links', { deterministic: true }, (text) => (typeof text !== 'string' ? text : text.replace(/\[([^[\]]*)\]\(([^)\s]*)\)/g, (all, label, url) => {
     const last = url.replace(/[?#].*$/, '').split('/').filter(Boolean).at(-1) ?? '';
@@ -621,7 +625,8 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => string)
     research_items: { keep: 't.id NOT IN (SELECT id FROM hidden_item)' },
     research_item_persons: { keep: 't.item_id NOT IN (SELECT id FROM hidden_item)' },
     research_events: { keep: `NOT ${lists('item_ids_json', 'hidden_item')}` },
-    search_log: { keep: `NOT names_hidden(t.text) AND NOT ${lists('person_ids_json', 'hidden_person')} AND NOT ${lists('record_ids_json', 'named_record')}
+    // The log page shows the collection and pages of a coverage item.
+    search_log: { keep: `NOT names_hidden(t.text)${columns('search_log').includes('coverage_json') ? ' AND NOT names_hidden_in(t.coverage_json)' : ''} AND NOT ${lists('person_ids_json', 'hidden_person')} AND NOT ${lists('record_ids_json', 'named_record')}
       AND t.id NOT IN (SELECT s.log_id FROM main.search_log_persons s JOIN hidden_person h ON h.id = s.person_id)` },
     search_log_persons: { keep: 't.log_id NOT IN (SELECT s.log_id FROM main.search_log_persons s JOIN hidden_person h ON h.id = s.person_id)' },
     documents: { keep: `NOT ${lists('person_ids_json', 'hidden_person')}` },

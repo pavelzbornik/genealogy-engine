@@ -677,6 +677,7 @@ export interface Dictionary {
     fullEntry: string;
     loadError: string;
     scansPrefix: string;
+    pagesPrefix: string;
     newestFirst: string;
     results: [string, string, string];
   };

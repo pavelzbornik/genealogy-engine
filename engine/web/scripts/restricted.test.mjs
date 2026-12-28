@@ -55,6 +55,8 @@ function makeDb(t, mark = "UPDATE persons SET privacy='restricted' WHERE id='zor
     INSERT INTO research_item_persons(item_id,person_id) VALUES ('q1','zork'),('q2','I3');
     INSERT INTO research_events(id,public_text,item_ids_json) VALUES ('e1','Zork found','["q1"]'),('e2','Carl found','["q2"]');
     INSERT INTO search_log(id,person_ids_json,record_ids_json,text) VALUES ('g1','["zork"]','[]','Looked for Zork'),('g2','["I3"]','[]','Looked for Carl'),('g3','[]','["rec_z"]','Read about Zork'),('g4','[]','[]','Read about Zork too'),('g5','[]','[]','Compared @I77@ with others'),('g6','[]','[]','Zork Quill, once more'),('g7','[]','[]','zork: no such file'),('g8','[]','[]','Zorkville and I770'),('g9','[]','[]','All about a quill');
+    INSERT INTO search_log(id,text,coverage_json) VALUES ('g10','Read the estates','[{"collection":"Estate of Zork Quill","pages":"1-4"}]'),
+      ('g11','Read the estates','[{"collection":"Estates\\nZork Quill","pages":"1-4"}]'),('g12','Read the estates','[{"control":{"query":"\\tZork Quill","found":true}}]');
     INSERT INTO places(id,name,extra_json) VALUES ('p9','Hill','{"text":"Home of [Zork the elder](/osoba/zork-quill/) and [Carl](/osoba/carl/)"}');
     INSERT INTO visitor_fts VALUES ('story','data/news.md','News','zork the elder','See [him](/osoba/zork-quill/)','news');
     INSERT INTO stories(path,title,body) VALUES ('data/news.md','News','- [Zork the elder](/person/zork-quill/) met [Carl](/person/carl/), see [him](/osoba/zork/#life).');

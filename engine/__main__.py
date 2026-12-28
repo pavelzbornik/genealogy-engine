@@ -213,8 +213,15 @@ def build_parser() -> argparse.ArgumentParser:
             "Entry JSON shape:\n"
             '  {"date": "YYYY-MM-DD", "title": "...", "text": "...",\n'
             '   "coverage": [{"repository": "...", "collection": "...", "ref": "...", "years": "1850-1890",\n'
-            '                 "checked": "catalog|index|register", "access": "script|browser|on_request|blocked", "url": "..."}]}\n'
+            '                 "checked": "catalog|index|register", "access": "script|browser|on_request|blocked", "url": "...",\n'
+            '                 "pages": "images 12-48", "gaps": "images 30-31 torn", "query": "surname Carver",\n'
+            '                 "control": {"query": "Anna Miller 1850", "found": true},\n'
+            '                 "results": 40, "result_limit": 100, "rows_reviewed": 40}]}\n'
             "Use --outcome limited when only part of the source was checked; not_found requires index or register coverage.\n"
+            "The fields from pages on are optional. control is a search for an entry known to be in the index, results the\n"
+            "total the site reports, result_limit the most it shows. not_found is refused when the control was not found,\n"
+            "when fewer rows were reviewed than there are results, or when the limit was reached and no total is given.\n"
+            "Unknown fields are refused.\n"
             "\n"
             "A census attempt adds a census object, with the census volume when there is one:\n"
             '  {"text": "...", "volume_id": "<volume>", "census": {"year": 1900, "place_id": "<place>", "place": "..."}}\n'
@@ -2974,7 +2981,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "log" and args.log_cmd == "coverage":
-        from .core.history import log_coverage
+        from .core.history import log_coverage, search_detail_lines
         rows = log_coverage(root, access=args.access, person_id=args.person)
         if args.as_json:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
@@ -2982,6 +2989,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             for r in rows:
                 print(f"{r['date']} {r['log_id']} [{r['outcome']}] {r['repository']} – {r.get('collection', '')} "
                       f"{r.get('years', '')} ({r['checked']}, {r['access']}) {r.get('ref', '')}".rstrip())
+                for line in search_detail_lines(r):
+                    print("    " + line)
         return 0
 
     if args.cmd == "merge":

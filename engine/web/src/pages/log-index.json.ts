@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { withDb, getProjectConfig, PUBLIC_LOG_KINDS } from '../lib/db.ts';
 import { getDictionary } from '../i18n/index.ts';
+import { pagesRead } from '../lib/logCoverage.ts';
 
 const OUTCOMES_BY_LOCALE: Record<string, Record<string, string>> = {
   cs: {
@@ -102,7 +103,7 @@ export const GET: APIRoute = () => {
     if (kindCond) conds.push(kindCond);
     const whereClause = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const rows = db.prepare(`
-      SELECT id, log_date, volume_id, scans, result, text${hasOutcome ? ', outcome' : ''}
+      SELECT id, log_date, volume_id, scans, result, text${hasOutcome ? ', outcome' : ''}${cols.has('coverage_json') ? ', coverage_json' : ''}
       FROM search_log
       ${whereClause}
       ORDER BY COALESCE(log_date, '') DESC, id DESC
@@ -123,6 +124,7 @@ export const GET: APIRoute = () => {
         source: vTitle,
         books: vid ? [vid, vTitle] : [],
         range: String(r.scans || ''),
+        pages: pagesRead(r.coverage_json),
         outcome,
         result: String(r.result || ''),
         people: lp ? Array.from(lp.people) : [],

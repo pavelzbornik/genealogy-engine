@@ -750,6 +750,7 @@ export const cs: Dictionary = {
     fullEntry: 'Celý záznam',
     loadError: 'Filtry se nepodařilo načíst.',
     scansPrefix: 'Snímky:',
+    pagesPrefix: 'Přečtené strany:',
     newestFirst: 'nejnovější první',
     results: ['výsledek', 'výsledky', 'výsledků'],
   },
