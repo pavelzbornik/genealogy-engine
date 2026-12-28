@@ -11,6 +11,6 @@ export function selectPoster<T extends { slug: string; edition: string; size: st
 ): T | undefined {
   const line = posters.filter(p => p.slug === slug);
   const wanted = line.filter(p => p.edition === edition);
-  const available = wanted.length ? wanted : line;
+  const available = wanted.length ? wanted : line.filter(p => p.edition === 'general');
   return available.find(p => p.size === size) ?? available[0];
 }

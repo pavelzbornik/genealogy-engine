@@ -665,6 +665,7 @@ export const en: Dictionary = {
       with: 'Show names',
       share: 'Living people and their descendants are not on the poster. You can pass it on.',
       private: 'For the family only. The poster names living people.',
+      onlyWith: 'There is no poster without living people. To get one with their names, choose Show names.',
       download: 'Download poster',
       list: 'Who is who: the list of people on A4 (PDF)',
       alt: 'Poster preview:',

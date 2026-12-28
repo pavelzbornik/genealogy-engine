@@ -58,20 +58,22 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
           <span></span>
         </a>
-        <div id="feedback" role="status"></div>
+        <div class="feedback" id="feedback" role="status"></div>
         <small id="privacy"></small>
       </section>
     </div>
     {wall.length > 0 && <div class="layout poster" id="poster" hidden>
-      <div class="stage"><img id="poster-picture" alt="" /></div>
+      <div class="stage" data-print><img id="poster-picture" alt="" /></div>
       <section>
         <h2>{copy.poster.title}</h2>
         <p class="desc">{copy.poster.lead}</p>
-        <div class="edition" id="poster-size">{copy.poster.size}</div>
-        <div role="group" aria-labelledby="poster-size" class="switch">
-          {Object.keys(sizes).map(size => <button data-size={size}>{size.toUpperCase()}</button>)}
+        <div data-print>
+          <div class="edition" id="poster-size">{copy.poster.size}</div>
+          <div role="group" aria-labelledby="poster-size" class="switch">
+            {Object.keys(sizes).map(size => <button data-size={size}>{size.toUpperCase()}</button>)}
+          </div>
+          <p class="hint" id="paper" aria-live="polite"></p>
         </div>
-        <p class="hint" id="paper" aria-live="polite"></p>
         <div id="poster-living">
           <div class="edition" id="poster-people">{copy.poster.living}</div>
           <div role="group" aria-labelledby="poster-people" class="switch">
@@ -80,11 +82,12 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
           </div>
         </div>
         <p class="hint" id="poster-note" aria-live="polite"></p>
-        <a class="action" id="poster-file" download>
+        <a class="action" id="poster-file" data-print download>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
           <span></span>
         </a>
-        <a class="list" id="poster-list" download>{copy.poster.list}</a>
+        <div class="feedback" id="poster-feedback" role="status"></div>
+        <a class="list" id="poster-list" data-print download>{copy.poster.list}</a>
       </section>
     </div>}
     <p id="empty" role="status" hidden>{copy.empty} <a href={getRoutes(t.locale).stories}>{t.nav.stories}</a></p>
@@ -112,6 +115,7 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
   const editions = root.querySelectorAll<HTMLButtonElement>('[data-edition]');
   const thumbs = root.querySelectorAll<HTMLButtonElement>('.thumbs button');
   const picture = root.querySelector<HTMLImageElement>('#picture')!;
+  const poster = root.querySelector<HTMLImageElement>('#poster-picture');
   const sizes = root.querySelectorAll<HTMLButtonElement>('[data-size]');
   const people = root.querySelectorAll<HTMLButtonElement>('[data-people]');
   let edition = 'general';
@@ -132,19 +136,26 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
 
   function hang(slug: string) {
     if (!posters.length) return;
+    const line = posters.filter(p => p.slug === slug);
     const p = selectPoster(posters,slug,living,size);
-    el('#poster').hidden = !p;
-    if (!p) return;
-    const line = posters.filter(other => other.slug === slug);
+    el('#poster').hidden = !line.length;
+    el('#poster-living').hidden = !line.some(other => other.edition === 'personal');
+    people.forEach(b => {
+      b.disabled = !line.some(other => other.edition === b.dataset.people);
+      b.ariaPressed = String(b.dataset.people === p?.edition);
+    });
+    root.querySelectorAll<HTMLElement>('[data-print]').forEach(part => { part.hidden = !p; });
+    el('#poster-feedback').textContent = '';
+    if (!p) {
+      el('#poster-note').textContent = c.poster.onlyWith;
+      return;
+    }
     sizes.forEach(b => {
       b.hidden = !line.some(other => other.edition === p.edition && other.size === b.dataset.size);
       b.ariaPressed = String(b.dataset.size === p.size);
     });
-    people.forEach(b => b.ariaPressed = String(b.dataset.people === p.edition));
-    el('#poster-living').hidden = !line.some(other => other.edition !== p.edition);
-    const image = root.querySelector<HTMLImageElement>('#poster-picture')!;
-    image.src = '/books/' + p.image;
-    image.alt = c.poster.alt+' '+p.name+' · '+p.size.toUpperCase();
+    poster!.src = '/books/' + p.image;
+    poster!.alt = c.poster.alt+' '+p.name+' · '+p.size.toUpperCase();
     el('#paper').textContent = p.paper;
     el('#poster-note').textContent = p.edition === 'personal' ? c.poster.private : c.poster.share;
     el('#poster-file span').textContent = c.poster.download+' '+p.size.toUpperCase()+' · '+p.weight+' '+c.unit;
@@ -187,6 +198,7 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
   el('#back').onclick = () => preview(slide-1);
   el('#next').onclick = () => preview(slide+1);
   picture.onerror = () => { el('#feedback').textContent = c.error; };
+  if (poster) poster.onerror = () => { el('#poster-feedback').textContent = c.error; };
   window.addEventListener('hashchange',show);
   show();
 </script>
@@ -409,7 +421,7 @@ p {
   display: block;
   margin-top: 12px;
 }
-#feedback:not(:empty) {
+.feedback:not(:empty) {
   padding: 10px 0;
   color: var(--brown);
   font-size: 14px;
@@ -442,6 +454,11 @@ p {
 }
 .poster .switch button {
   min-height: 44px;
+}
+.switch button:disabled {
+  color: var(--sub);
+  background: #f4f0e9;
+  cursor: default;
 }
 .switch button + button {
   border-left: 1px solid #e4ddd1;
@@ -512,6 +529,9 @@ p {
   }
   .poster .stage {
     padding: 12px;
+  }
+  #paper {
+    margin-bottom: 8px;
   }
   .poster .desc {
     order: 0;

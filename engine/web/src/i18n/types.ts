@@ -591,6 +591,7 @@ export interface Dictionary {
       with: string;
       share: string;
       private: string;
+      onlyWith: string;
       download: string;
       list: string;
       alt: string;

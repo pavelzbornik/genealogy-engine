@@ -665,6 +665,7 @@ export const cs: Dictionary = {
       with: 'Uvést jména',
       share: 'Žijící lidé a jejich potomci na plakátu nejsou. Můžete ho poslat i dál.',
       private: 'Jen pro rodinu. Plakát uvádí jména žijících lidí.',
+      onlyWith: 'Bez žijících lidí tento plakát není. Pokud ho chcete se jmény, zvolte Uvést jména.',
       download: 'Stáhnout plakát',
       list: 'Kdo je kdo: seznam lidí na A4 (PDF)',
       alt: 'Náhled plakátu rodu',

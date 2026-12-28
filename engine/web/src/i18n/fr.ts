@@ -665,6 +665,7 @@ export const fr: Dictionary = {
       with: 'Afficher les noms',
       share: 'Les personnes en vie et leurs descendants ne figurent pas sur l’affiche. Vous pouvez la transmettre.',
       private: 'Réservé à la famille. L’affiche nomme des personnes en vie.',
+      onlyWith: 'Il n’y a pas d’affiche sans les personnes en vie. Pour l’avoir avec leurs noms, choisissez Afficher les noms.',
       download: 'Télécharger l’affiche',
       list: 'Qui est qui : la liste des personnes sur A4 (PDF)',
       alt: 'Aperçu de l’affiche :',

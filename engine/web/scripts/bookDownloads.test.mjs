@@ -28,6 +28,8 @@ test('a poster that names living people never replaces one that does not', () =>
   assert.equal(selectPoster(posters,'mills','general','a1'), posters[0]);
   assert.equal(selectPoster(posters,'mills','general','a3'), posters[0]);
   assert.equal(selectPoster(posters,'mills','personal','a3'), posters[1]);
-  assert.equal(selectPoster(posters,'kovar','general','a3'), posters[3]);
+  assert.equal(selectPoster(posters,'kovar','general','a3'), undefined);
+  assert.equal(selectPoster(posters,'kovar','personal','a0'), posters[3]);
+  assert.equal(selectPoster(posters.slice(0,1),'mills','personal','a3'), posters[0]);
   assert.equal(selectPoster(posters,'','general','a3'), undefined);
 });

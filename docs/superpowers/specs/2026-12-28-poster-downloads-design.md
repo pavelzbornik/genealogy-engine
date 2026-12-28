@@ -16,9 +16,9 @@ Tier: low. The block uses the switches, the button and the beige stage of the bo
 
 - The poster belongs to the lineage chosen at the top. "All families" and a lineage that cannot be drawn have no block.
 - Size is a switch of A3, A2, A1 and A0. The line under it gives the centimetres and what a name says on that size.
-- "Living people" is a choice of its own, separate from the edition of the book. It starts at "Leave out". The switch is there only when `living_policy.show_on_web` is on. The note under it says who may get the file.
+- "Living people" is a choice of its own, separate from the edition of the book. It starts at "Leave out". The switch is there only when `living_policy.show_on_web` is on. The note under it says who may get the file. When a lineage has only posters that name living people, "Leave out" is unavailable and nothing is offered until the reader chooses "Show names".
 - The preview follows both choices.
-- One button downloads the poster. A link below it opens the A4 list of who is who.
+- One button downloads the poster. A link below it downloads the A4 list of who is who.
 
 ## Behaviour
 
@@ -34,7 +34,7 @@ Tier: low. The block uses the switches, the button and the beige stage of the bo
 ## Done when
 
 - `/book#<lineage>` shows the block as in the mock at 1280 and 390 px, and `/book` without a lineage does not.
-- Each combination of size and living people downloads a PDF of that paper size, and the list opens as A4.
+- Each combination of size and living people downloads a PDF of that paper size, and the list downloads as A4.
 - With `show_on_web` off, the catalog has no personal poster and the page has no switch for living people.
 - Giving a living person a protected event hides the set, in the publisher's check and on the site.
 - A second publication with unchanged people takes the posters over without drawing them.
