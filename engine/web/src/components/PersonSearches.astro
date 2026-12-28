@@ -23,7 +23,7 @@ const how = (g: SearchGroup, l: SearchLine, r: Reading) => {
 };
 const detail = (g: SearchGroup, l: SearchLine) => {
   if (l.result === 'waiting') return l.asked ? fill(w.asked, { date: formatIsoDate(l.asked, t.locale) }) : '';
-  const span = [...new Set([...l.spans].sort((a, b) => a.from - b.from || a.to - b.to).map(years)), ...l.yearsText].join(', ');
+  const span = [...l.years.map(years), ...l.yearsText].join(', ');
   return [span, ...l.readings.map((r) => how(g, l, r))].filter(Boolean).join(' · ');
 };
 const sentence = (g: SearchGroup, l: SearchLine) => `${[l.source, l.place].filter(Boolean).join(', ')}: ${[w[l.result], detail(g, l).replaceAll(' · ', ', ')].filter(Boolean).join('. ')}.`;

@@ -28,6 +28,7 @@ from .db import default_db_path, sync_db
 from .geocoder import polite_fetch_json
 from .reasoner import _haversine_km
 from .storage import CanonicalStore, read_json, write_json_atomic
+from .year_spans import parse_year_spans
 
 MOBILITY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ontology", "mobility.json")
 _MOBILITY_CACHE: Optional[Dict[str, Any]] = None
@@ -375,18 +376,6 @@ class GovGazetteerProvider(ParishProvider):
         return discovered
 
 
-def _parse_year_spans(text: str) -> List[Tuple[int, int]]:
-    spans: List[Tuple[int, int]] = []
-    for m in re.finditer(r"\b(\d{4})\s*[-–—..]+\s*(\d{4})\b", text or ""):
-        a, b = int(m.group(1)), int(m.group(2))
-        spans.append((min(a, b), max(a, b)))
-    if not spans:
-        for m in re.finditer(r"\b(\d{4})\b", text or ""):
-            y = int(m.group(1))
-            spans.append((y, y))
-    return spans
-
-
 def _spans_cover_range(spans: Sequence[Tuple[int, int]], target: Tuple[int, int]) -> Tuple[bool, bool]:
     """Return (fully_covers, partially_overlaps) for target `(y1, y2)`."""
     if not spans:
@@ -510,7 +499,7 @@ def _evaluate_book_log_status(
             if checked == "catalog":
                 own_catalog = True
                 continue
-            spans = _parse_year_spans((ci or {}).get("years") or "")
+            spans = parse_year_spans((ci or {}).get("years") or "")
             if outcome in ("not_found", "found_elsewhere") and checked in ("index", "register"):
                 if not effective_target:
                     own_full = True

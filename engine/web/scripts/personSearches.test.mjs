@@ -12,10 +12,27 @@ const facts = { birth: { from: 1867, to: 1870 }, marriage: null, death: { from: 
 const item = (collection, years, checked, more = {}) => ({ repository: 'Marsh Record Office', collection, years, checked, purpose: ['birth'], ...more });
 const entry = (outcome, ...coverage) => ({ outcome, coverage });
 
-test('years: ranges, else single years, else nothing', () => {
-  assert.deepEqual(yearSpans('1861–1879, 1885-1880'), [{ from: 1861, to: 1879 }, { from: 1880, to: 1885 }]);
-  assert.deepEqual(yearSpans('about 1868'), [{ from: 1868, to: 1868 }]);
-  assert.deepEqual([yearSpans('mid 19th century'), yearSpans(undefined)], [[], []]);
+const shared = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/year_spans.json', import.meta.url), 'utf8')).cases;
+test('years are read as in the engine (core/year_spans.py), on the same examples', () => {
+  assert.ok(shared.length > 30);
+  for (const [text, spans] of shared) assert.deepEqual(yearSpans(text).map((s) => [s.from, s.to]), spans, text);
+  assert.deepEqual(yearSpans(undefined), []);
+});
+
+test('ranges that overlap or follow each other are one bar and one text, those apart are not', () => {
+  const years = (...all) => groupSearches(all.map((y) => entry('not_found', item('A', y, 'register'))), [], facts).groups[0].lines[0];
+  assert.deepEqual(years('1665–1727, 1675–1705').spans, [{ from: 1665, to: 1727, reading: 'read' }]);
+  assert.deepEqual(years('1861-1865', '1866-1870', '1880').spans.map((s) => [s.from, s.to]), [[1861, 1870], [1880, 1880]]);
+  const line = groupSearches([entry('not_found', item('A', '1861-1865', 'register')), entry('limited', item('A', '1863-1879', 'register'))], [], facts).groups[0].lines[0];
+  assert.deepEqual(line.years, [{ from: 1861, to: 1879 }], 'one range in the text, whatever way it was read');
+  assert.deepEqual(line.spans.map((s) => [s.from, s.to, s.reading]), [[1863, 1879, 'partly'], [1861, 1865, 'read']]);
+});
+
+test('words without a year stand as they were written, without a bar', () => {
+  for (const words of ['an X', 'an VI-an VII', 'toutes']) {
+    const { axis, lines: [line] } = groupSearches([entry('not_found', item('A', words, 'register'))], [], facts).groups[0];
+    assert.deepEqual([axis, line.spans, line.yearsText, line.readings], [null, [], [words], ['read']], words);
+  }
 });
 
 test('a band says no more than the recorded date does', () => {
@@ -42,7 +59,7 @@ test('each way of reading has its own bar and its own words', () => {
   assert.deepEqual(groups[0].lines.map((l) => [l.source, l.readings.join(), l.result]), [
     ['Dunholt baptisms', 'read', 'notThere'], ['Saltmere baptisms', 'partly', 'unsure'], ['Pellam baptisms', 'index', 'notInIndex'],
     ['Notes of a neighbour', 'notes', 'compiled'], ['Holdings list', 'notes', 'catalog'], ['Chapel births', 'read', 'found']]);
-  assert.deepEqual(groups[0].lines[4], { source: 'Holdings list', place: 'Marsh Record Office', spans: [], yearsText: ['mid 19th century'], readings: ['notes'], gaps: false, result: 'catalog', asked: '' });
+  assert.deepEqual(groups[0].lines[4], { source: 'Holdings list', place: 'Marsh Record Office', spans: [], years: [], yearsText: ['mid 19th century'], readings: ['notes'], gaps: false, result: 'catalog', asked: '' });
   assert.deepEqual(groups[0].lines.map((l) => l.gaps), [false, true, false, false, false, false]);
   assert.deepEqual(groups[0].band, facts.birth);
   const { from, to, ticks } = groups[0].axis;
@@ -55,7 +72,7 @@ test('searches of the same source share a line, and different ways of reading it
     entry('limited', item('Dunholt', '1871-1872', 'register')), entry('not_found', item('Dunholt', '1861-1880', 'index')),
   ], [], facts);
   assert.deepEqual(groups[0].lines.map((l) => [l.readings, l.spans.map((s) => `${s.from}-${s.to} ${s.reading}`), l.result]), [
-    [['read', 'partly'], ['1871-1872 partly', '1861-1865 read', '1866-1870 read'], 'seeLog'], [['index'], ['1861-1880 index'], 'notInIndex']]);
+    [['read', 'partly'], ['1871-1872 partly', '1861-1870 read'], 'seeLog'], [['index'], ['1861-1880 index'], 'notInIndex']]);
 });
 
 test('years read in full are drawn over the same years read in part', () => {
