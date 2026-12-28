@@ -246,9 +246,23 @@ def test_a_reviewed_title_is_asked_about_again_when_the_date_beside_it_says_more
     assert title in export_gedcom(con, privacy="web")
     con.execute("UPDATE records SET date_text=? WHERE id='rec_bapt_jan'", (date_text,))
     problems = _problems(con)
-    assert len(problems) == 1 and problems[0].startswith("record rec_bapt_jan, title + date text: names I1 ")
+    assert len(problems) == 1 and problems[0].startswith("record rec_bapt_jan, title + record rec_bapt_jan, date text: names I1 ")
     _project(con, gedcom_reviewed_texts=_codes(problems))
     assert _problems(con)  # the title on its own still needs its code
+
+
+@pytest.mark.parametrize("title,list_name", [
+    ("Friends of Pavel Novák", "Friends of Pavel Novák"),
+    ("Friends of Pavel Novák, poster", "Friends of Pavel Novák"),
+])
+def test_a_text_in_two_fields_that_is_written_once_counts_once(con, title, list_name):
+    party = {"election_party": {"list_name": list_name, "affiliation": "independent_list"}}
+    con.execute("UPDATE records SET title=?, date_iso='', date_text='', extra_json=? WHERE id='rec_bapt_jan'",
+                (title, json.dumps(party)))
+    _project(con, gedcom_reviewed_texts=_codes(_problems(con)))
+    assert title in export_gedcom(con, privacy="web")
+    con.execute("UPDATE records SET date_text='born 1987' WHERE id='rec_bapt_jan'")
+    assert len(_problems(con)) == 1
 
 
 def test_an_unreadable_record_date_is_named_as_the_field(con):

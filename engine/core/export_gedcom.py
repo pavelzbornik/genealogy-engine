@@ -23,7 +23,7 @@ import shutil
 import sqlite3
 import zipfile
 from pathlib import Path
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .layout import find_media
@@ -227,14 +227,16 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         if named:
             findings.update((where, str(part), pid) for where, part in sources for pid in withheld.find(part))
             # Two parts can name someone only together, or say more than each did: a name and, beside it, the year.
-            used = [(where, str(part)) for where, part in sources if part and str(part) in value]
-            used = [(where, part) for where, part in used if not any(part != other and part in other for _, other in used)]
-            for pid, count in named.items():
-                if count > sum(withheld.matches(part)[pid] for _, part in used):
-                    fields = ' + '.join([used[0][0], *(
-                        where.split(', ', 1)[1] if where.split(',')[0] == used[0][0].split(',')[0] else where
-                        for where, _ in used[1:])]) if used else sources[0][0]
-                    findings.add((fields, value, pid))
+            # Each part takes its own piece of the text, so a part held by two fields but written once counts once.
+            rest, used, alone = value, [], Counter()
+            for where, part in sorted(sources, key=lambda s: -len(str(s[1] or ''))):
+                if part and str(part) in rest:
+                    rest = rest.replace(str(part), '\0', 1)
+                    used.append(where)
+                    alone.update(withheld.matches(part))
+            if any(count > alone[pid] for pid, count in named.items()):
+                fields = ' + '.join(dict.fromkeys(where for where, _ in sources if where in used)) or sources[0][0]
+                findings.update((fields, value, pid) for pid, count in named.items() if count > alone[pid])
         return _ged_lines(level, tag, value)
 
     # Map persons -> safe GEDCOM @I...@ xref.
