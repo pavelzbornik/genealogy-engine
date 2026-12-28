@@ -96,3 +96,11 @@ def test_expired_session(tmp_path, monkeypatch):
         token = json.loads(request("/session", {"key": key})[1])["token"]
         monkeypatch.setattr(desk_server, "time", SimpleNamespace(monotonic=lambda: float("inf")))
         assert request("/api", {}, token)[0] == 401
+
+
+def test_other_session_survives_logout_and_empty_results(tmp_path):
+    with client(tmp_path, lambda _: []) as (request, key):
+        first, second = [json.loads(request("/session", {"key": key})[1])["token"] for _ in range(2)]
+        request("/logout", {}, first)
+        assert request("/api", {}, second) == (200, b"[]")
+        assert request("/desk.js")[0] == 404

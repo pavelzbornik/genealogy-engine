@@ -18,7 +18,7 @@ _ASSETS = {
 
 def server(app, key, port=0, assets=Path(__file__).resolve().parents[1] / "desk"):
     if not key or len(key) < 20:
-        raise ValueError("Set GENEALOGY_DESK_KEY from 1Password (at least 20 characters)")
+        raise ValueError("The workspace key needs at least 20 characters")
     sessions = {}
     lock = threading.Lock()
 
@@ -33,7 +33,7 @@ def server(app, key, port=0, assets=Path(__file__).resolve().parents[1] / "desk"
 
         def reply(self, code, body=None, mime="application/json"):
             if not isinstance(body, bytes):
-                body = json.dumps(body or {}, ensure_ascii=False).encode("utf-8")
+                body = json.dumps({} if body is None else body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", mime + "; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -57,7 +57,11 @@ def server(app, key, port=0, assets=Path(__file__).resolve().parents[1] / "desk"
             if self.path not in _ASSETS:
                 return self.reply(404)
             name, mime = _ASSETS[self.path]
-            return self.reply(200, (assets / name).read_bytes(), mime)
+            try:
+                data = (assets / name).read_bytes()
+            except OSError:
+                return self.reply(404)
+            return self.reply(200, data, mime)
 
         def do_POST(self):
             if not self.local():
@@ -73,7 +77,7 @@ def server(app, key, port=0, assets=Path(__file__).resolve().parents[1] / "desk"
                 body = json.loads(self.rfile.read(size))
                 if not isinstance(body, dict):
                     return self.reply(400)
-            except (ValueError, RecursionError):
+            except (OSError, ValueError, RecursionError):
                 return self.reply(400)
             with lock:
                 now = time.monotonic()
@@ -94,7 +98,7 @@ def server(app, key, port=0, assets=Path(__file__).resolve().parents[1] / "desk"
                     return self.reply(200)
             try:
                 data = app(body)
-            except (ValueError, KeyError, TypeError):
+            except ValueError:
                 return self.reply(400)
             except Exception:
                 return self.reply(500)
