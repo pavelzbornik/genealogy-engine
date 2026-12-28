@@ -122,7 +122,11 @@ def populate(store, locale, show):
         {"id": "q_barnaby", "title": "x", "public": True, "public_title": "Where did Barnaby go to school?", "person_ids": ["I2"]},
         {"id": "q_ignatz", "title": "x", "public": True, "public_title": "When did Ignatz die?", "person_ids": ["I6"]}])
     append_jsonl(store.log_month_path("2026-01"), {"id": "log_1", "date": "2026-01-01", "text": "Looked for Teodora Vale", "person_ids": ["I1"]})
-    append_jsonl(store.log_month_path("2026-01"), {"id": "log_2", "date": "2026-01-01", "text": "Looked for Ignatz", "person_ids": ["I6"]})
+    append_jsonl(store.log_month_path("2026-01"), {"id": "log_2", "date": "2026-01-01", "text": "Looked for Ignatz", "person_ids": ["I6"],
+                                                  "coverage": [{"collection": "Brookford estates", "pages": "1-4"}]})
+    for i, more in enumerate(({"coverage": [{"collection": "Estate of Barnaby Vale", "pages": "5"}]}, {"result": "Letter of Teodora Vale"},
+                              {"scans": "3, Isolde Wexcombe"}, {"coverage": [{"collection": "Papers", "pages": "7, Odalys Vale"}]})):
+        append_jsonl(store.log_month_path("2026-01"), {"id": f"log_named_{i}", "date": "2026-01-01", "text": "Read the estates", **more})
     for folder in ("crops", "sources"):
         (root / folder).mkdir(exist_ok=True)
         for name in [*RECORDS, "doc_barnaby", "doc_cuthbert"]:

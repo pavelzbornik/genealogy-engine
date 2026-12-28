@@ -108,6 +108,7 @@ test('living people on the live site and in static builds', async (t) => {
       off.set(locale, false);
       const pages = await crawl(base);
       assert.ok(pages['/person/cuthbert-vale/'].startsWith('200'));
+      assert.deepEqual(JSON.parse(pages['/log-index.json'].slice(4)).entries.map((e) => [e.id, e.pages]), [['log_2', 'Brookford estates: 1-4']]);
       const broken = Object.entries(pages).filter(([route, text]) => /^[45]/.test(text) && !/^\/organi[sz]a/.test(route));
       assert.deepEqual(broken.map(([route, text]) => `${route} ${text.slice(0, 60)}`), []);
       // The search page repeats the word that was asked for.

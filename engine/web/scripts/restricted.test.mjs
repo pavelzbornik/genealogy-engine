@@ -1148,6 +1148,18 @@ test('the seat of a hidden organisation and a town above hidden places go too', 
   assert.equal(left(makeDb(t, more))[0].length, 8);
 });
 
+test('a log entry that names a living person in any field leaves the log, one about others stays', (t) => {
+  const coverage = [{ collection: 'Estate of Zork Quill', pages: '1-4' }, { repository: 'Papers of Zork Quill', pages: '1' }, { ref: 'Zork Quill 12', pages: '1' }, { collection: 'Estates', pages: '4, Zork Quill' },
+    { query: 'Zork Quill 1947' }, { control: { query: 'Zork Quill', found: true } }, { gaps: 'the page of Zork Quill' }, { collection: 'Estates\nZork Quill', pages: '2' }];
+  const rows = [...coverage.map((item) => ({ coverage_json: JSON.stringify([{ collection: 'First', pages: '9' }, item]) })), { text: 'About Zork Quill' }, { result: 'Found Zork Quill' }, { scans: 'Zork Quill, 3' }];
+  const quote = (s) => `'${s.replaceAll("'", "''")}'`;
+  const more = rows.map((row, i) => `INSERT INTO search_log(id, ${Object.keys(row).join()}) VALUES ('n${i}', ${Object.values(row).map(quote).join()});`).join('')
+    + `INSERT INTO search_log(id, text, result, scans, coverage_json) VALUES ('ok', 'Read the estates', 'Nothing', '3', '[{"collection":"Estates of Zorkville","pages":"1-4","query":"Carl Quill"}]');`;
+  const shown = (file) => withDb((db) => db.prepare("SELECT id FROM search_log WHERE id = 'ok' OR id GLOB 'n[0-9]*' ORDER BY id").all().map((r) => r.id), file);
+  assert.deepEqual(shown(makeDb(t, more + LIVING_OFF)), ['ok']);
+  assert.equal(shown(makeDb(t, more)).length, rows.length + 1);
+});
+
 test('the living start person gives a neutral tree, no page and no first name on the buttons', (t) => {
   const file = makeDb(t, setPolicy({ show_on_web: false }));
   for (const [name, functions] of Object.entries(CALLS)) {

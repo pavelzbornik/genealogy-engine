@@ -183,6 +183,22 @@ def test_living_people_and_what_names_them_leave_the_index_with_the_setting(tmp_
     assert ws.index() == before
 
 
+def test_a_log_entry_that_names_a_living_person_in_any_field_leaves_the_index(tmp_path):
+    ws = Workspace(tmp_path, True)
+    log = ws.store.log_month_path("2026-04")
+    fields = [{"coverage": [{"collection": "Estate of Zork Quill", "pages": "1-4"}]}, {"coverage": [{"control": {"query": "Zork Quill", "found": True}}]},
+              {"coverage": [{"query": "Zork Quill"}]}, {"coverage": [{"gaps": "Zork Quill torn"}]}, {"result": "Found Zork Quill"}, {"scans": "Zork Quill, 3"}]
+    for i, more in enumerate([*fields, {"coverage": [{"collection": "Zorkville", "pages": "1"}], "result": "Bea Quill"}]):
+        append_jsonl(log, {"id": f"n{i}", "date": "2026-04-01", "text": "Fieldword", **more})
+    ws.save(Zork={"living_override": True})
+    everything = [f"n{i}" for i in range(len(fields) + 1)]
+    assert ws.found("fieldword") == everything
+    show_living(ws, False)
+    assert ws.found("fieldword") == everything[-1:]
+    show_living(ws, True)
+    assert ws.found("fieldword") == everything
+
+
 def test_someone_who_starts_to_count_as_living_leaves_the_index(tmp_path):
     ws = Workspace(tmp_path, False)
     assert ws.found("quill") == ["Bea", "Zork"]
