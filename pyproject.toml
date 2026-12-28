@@ -18,4 +18,4 @@ genealogy-engine = "engine.__main__:main"
 include = ["engine*"]
 
 [tool.setuptools.package-data]
-engine = ["desk/*.css", "desk/*.js", "desk/*.html", "ontology/*.json", "ontology/coverage/*.json", "adapters/*/ontology.json", "adapters/fr/ad38.tsv", "adapters/fr/ad69-73.tsv", "skills/manifest.json", "skills/*/SKILL.md", "skills/genealogy-core/briefs.md", "skills/genealogy-core/stalled-lines.md", "skills/genealogy-core/substitute-records.md", "skills/genealogy-places/directories.md", "skills/genealogy-fs/fs-status-check.js", "skills/genealogy-fs/status-check.md"]
+engine = ["desk/*.css", "desk/*.js", "desk/*.html", "ontology/*.json", "ontology/coverage/*.json", "adapters/*/ontology.json", "adapters/fr/ad38.tsv", "adapters/fr/ad69-73.tsv", "skills/manifest.json", "skills/*/SKILL.md", "skills/genealogy-core/briefs.md", "skills/genealogy-core/stalled-lines.md", "skills/genealogy-core/substitute-records.md", "skills/genealogy-core/war-records.md", "skills/archives-at/sources.md", "skills/archives-de/sources.md", "skills/genealogy-places/directories.md", "skills/genealogy-fs/fs-status-check.js", "skills/genealogy-fs/status-check.md"]

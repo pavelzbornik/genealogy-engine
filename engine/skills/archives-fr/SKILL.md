@@ -179,6 +179,8 @@ python -I -X utf8 -m engine record media work/scans/<dir>/<scan.jpg> <record_id>
 A CAPTCHA or anti-bot check may be solved through the `trawl` MCP server within the limits in `genealogy-core/trawl.md`; otherwise ask the user. A block page ("Attack detected", "Your request has been blocked") is a refusal, not a check: stop and record it as above, and never retry it on the same layer. For a public page, only the user can open another layer, as "Choosing an access layer" in `genealogy-core/trawl.md` says; ticketed portals (Arkothèque) follow the steps above.
 
 ## 4. Military Records (*Registres matricules* & *Mémoire des hommes*)
+For Red Cross prisoner cards (1914-1918) and the Arolsen Archives, see [War records](../genealogy-core/war-records.md).
+
 Calculate the conscription class (*classe de recrutement* = `birth_year + 20`, with WWI early-mobilization notes) and get direct *Mémoire des hommes* + *FranceArchives* links:
 ```bash
 python -I -X utf8 -m engine fr military Dupont 1896 --given Jean --dept 69

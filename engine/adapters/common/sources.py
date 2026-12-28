@@ -672,6 +672,123 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         ),
         note="NÖ Landesarchiv (Lower Austria) viewer: robots.txt disallows /php/ and /pics/; browser only.",
     ),
+    Source(
+        name="genteam",
+        automated_browser=False,
+        hosts=("genteam.at", "genteam.eu"),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "GenTeam's terms forbid automated reading of its databases and passing records or access codes to others, and "
+            "every search needs a personal account. Have the user search in their own browser and tell you the hits "
+            "(archives-at, sources.md). Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="GenTeam (Austrian name indexes): user's browser only (terms forbid automated reading; personal account).",
+    ),
+    Source(
+        name="matriken-tirol",
+        hosts=("matriken.tirol.gv.at",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "The robots.txt of Matriken Tirol Online (matriken.tirol.gv.at) disallows all but its start, parish and "
+            "search result pages, and the scans open only after the reader accepts the terms of use. Have the user open "
+            "the book in a normal browser (archives-at, sources.md). Do not work around this (another User-Agent, tool "
+            "or headers)."
+        ),
+        note="Matriken Tirol Online (church registers): robots.txt closes the viewer; browser only, terms accepted by the user.",
+    ),
+    Source(
+        name="friedhoefe-wien",
+        hosts=("friedhoefewien.at",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="Friedhöfe Wien burial search: robots.txt allows everything, no terms on automated use found (Dec 2026); "
+             "single-name searches only.",
+    ),
+    Source(
+        name="ikg-wien",
+        hosts=("ikg-wien.at",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="IKG Wien archive and registry office: information pages only; the user sends the enquiry.",
+    ),
+    Source(
+        name="online-ofb",
+        hosts=("online-ofb.de",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="CompGen Online-Ortsfamilienbücher: robots.txt bars some crawlers by name, no terms on automated use found "
+             "(Dec 2026); single family and village lookups only.",
+    ),
+    Source(
+        name="compgen-meta",
+        hosts=("meta.genealogy.net",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="CompGen meta-search: one search queries many volunteer databases at once, so single names only.",
+    ),
+    Source(
+        name="compgen-des",
+        hosts=("des.genealogy.net",),
+        request_gap=10.0,
+        image_gap=10.0,
+        script_paths=re.compile(r"/(?!search/suggest(?:/|$))"),
+        ban_message=(
+            "The robots.txt of des.genealogy.net disallows /search/suggest/. Search with the project's own form, such as "
+            "/ou1wk/search. Do not work around this."
+        ),
+        note="CompGen data entry system (Austro-Hungarian casualty lists and other indexes): single-name searches only.",
+    ),
+    Source(
+        name="bremen-passenger-lists",
+        hosts=("public-juling.de", "passagierlisten.de"),   # passagierlisten.de points to public-juling.de
+        request_gap=10.0,
+        image_gap=10.0,
+        note="Bremen passenger lists database (CC BY 4.0, no robots.txt): single-name searches only.",
+    ),
+    Source(
+        name="poznan-project",
+        automated_browser=False,
+        hosts=("poznan-project.psnc.pl",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "The Poznan Project's pages prohibit automated scraping or extraction of its data, sharing exports and "
+            "commercial use. Have the user search in their own browser and tell you the hits (archives-de, sources.md). "
+            "Do not work around this (another User-Agent, tool or headers)."
+        ),
+        note="Poznan Project marriage index: user's browser only (automated extraction prohibited).",
+    ),
+    Source(
+        name="basia",
+        hosts=("basia.famula.pl",),
+        request_gap=10.0,   # robots.txt: Crawl-delay: 10
+        image_gap=10.0,
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "BaSIA's robots.txt disallows its search, record and scan pages, and its terms forbid mass automated "
+            "download. Have the user search in a normal browser (archives-de, sources.md). Do not work around this "
+            "(another User-Agent, tool or headers)."
+        ),
+        note="BaSIA archival index (Greater Poland): robots.txt closes the search to tools; browser only.",
+    ),
+    Source(
+        name="icrc-1914-1918",
+        hosts=("grandeguerre.icrc.org",),
+        request_gap=10.0,
+        image_gap=10.0,
+        note="ICRC prisoner cards 1914-1918: files for personal use only; the terms forbid putting the content in any other "
+             "database, so cite and link a card and keep its image out of the tree.",
+    ),
+    Source(
+        name="arolsen-inquiry",
+        automated_browser=False,
+        hosts=("arolsenarchives.my.site.com",),
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "The Arolsen Archives inquiry form sends a request in the user's name, so only the user fills it in and sends "
+            "it. Draft the answers for them (genealogy-core, war-records.md; genealogy-requests)."
+        ),
+        note="Arolsen Archives inquiry form: the user sends it.",
+    ),
 )
 
 SOURCES: Dict[str, Source] = {src.name: src for src in _SOURCE_LIST}

@@ -52,6 +52,22 @@ def test_country_archive_skills_sync_from_project_adapters(tmp_path: Path):
         assert f"## {name_in_directory}" in directory_sections
 
 
+def test_country_guides_link_their_shared_and_detailed_source_files(tmp_path: Path):
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({"adapters": ["cz", "at", "de", "it", "fr"]}), encoding="utf-8")
+    sync_skills(str(tmp_path))
+    skills = tmp_path / ".agents" / "skills"
+    assert (skills / "genealogy-core" / "war-records.md").is_file()
+    for country in ("cz", "at", "de", "it", "fr"):
+        assert "genealogy-core/war-records.md" in (skills / f"archives-{country}" / "SKILL.md").read_text(encoding="utf-8"), country
+    for country in ("at", "de"):
+        assert (skills / f"archives-{country}" / "sources.md").is_file()
+        assert "(sources.md)" in (skills / f"archives-{country}" / "SKILL.md").read_text(encoding="utf-8"), country
+    packaged = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    for name in ("genealogy-core/war-records.md", "archives-at/sources.md", "archives-de/sources.md"):
+        assert f'"skills/{name}"' in packaged, name
+
+
 def test_init_workspace_installs_matching_skills_and_claude_pointers(tmp_path: Path):
     ws = tmp_path / "famille-martin"
     res = init_workspace(

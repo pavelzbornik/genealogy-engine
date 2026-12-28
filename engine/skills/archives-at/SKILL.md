@@ -7,9 +7,11 @@ description: "Austrian genealogy research. Use for Matricula parish registers, h
 
 1. Identify locality, historical parish, denomination, and year; for former Austria-Hungary, find the present location and search that country's archives with historical spellings. If missing from the home parish, run `engine nearby-parishes --person <id> --kind <B|M|D> --with-gov` before guessing neighbors.
 2. Matricula's [terms](https://data.matricula-online.eu/de/nutzungsbedingungen/) prohibit automated retrieval of images and metadata. Ask before using each tool (`engine page layers matricula-online.eu`, `genealogy-core/trawl.md`). Use `script` for `matricula_img.py` from the workspace root. Browse by diocese and parish. Pick the *Taufbuch* (baptisms), *Trauungsbuch* (marriages), or *Sterbebuch* (deaths) covering that year. Look for a *Namensregister* or index in a separate volume or at the end of the book. Check the original entry for the house number and parents. [Matricula Online](https://data.matricula-online.eu/en/)
-3. If the parish books are missing online, check with the parish or diocesan archive. For a civil register entry, identify the responsible *Standesamt* and read its access and request instructions. [Austria's public service portal](https://www.oesterreich.gv.at/)
+3. If the parish books are missing online, check with the parish or diocesan archive. The state registers begin on 1 August 1938 for marriages and 1 January 1939 for births and deaths, but on 1 October 1895 in Burgenland. For a civil register entry, identify the responsible *Standesamt* and read its access and request instructions. [Austria's public service portal](https://www.oesterreich.gv.at/)
 4. Search the Austrian State Archives' *Kriegsarchiv* for military records, using the regiment, rank, recruiting district, and service period when known. Search ANNO for obituaries or notices with historical place and surname variants. [Austrian State Archives](https://www.oesta.gv.at/) · [ANNO](https://anno.onb.ac.at/)
+   Service records of men whose home right lay outside today's Austria stayed in the successor states. [War records](../genealogy-core/war-records.md)
 5. *NÖ Landesarchiv* (`noela.findbuch.net`): `robots.txt` disallows its catalogue and scans; no scripts. Ask the user to open records in their own browser.
+6. For Tyrol, Vienna burials, Jewish registers in Vienna and the GenTeam name indexes, see [More Austrian sources](sources.md).
 
 ## Geneanet indexes and trees
 

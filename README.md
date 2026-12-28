@@ -114,6 +114,8 @@ The guides work on their own or with an AI agent. Each explains how to find a re
 
 [Czechia](engine/skills/archives-cz/SKILL.md) · [Austria](engine/skills/archives-at/SKILL.md) · [Germany](engine/skills/archives-de/SKILL.md) · [Italy](engine/skills/archives-it/SKILL.md) · [France](engine/skills/archives-fr/SKILL.md)
 
+All five link a shared guide to [war records](engine/skills/genealogy-core/war-records.md): Austro-Hungarian casualty lists, Red Cross prisoner cards from 1914 to 1918, and the Arolsen Archives.
+
 The engine also has [archive tools](docs/archive-access.md) for Czech, French and Italian records. See the [Central European archive catalogues](docs/central-europe-archives.md) and [surname research guide](docs/surnames.md) for local searches.
 
 Add the country codes you need (`cz`, `at`, `de`, `it`, `fr`) to `adapters` in your workspace's `project.json`, then run `python -m engine --root ../my-family-tree skills sync`. This installs the guides in `.agents/skills/` and pointers in `.claude/skills/`.

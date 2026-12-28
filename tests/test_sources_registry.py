@@ -52,6 +52,15 @@ FROZEN_LIMITS = {
     "ceskehrbitovy.cz": (5.0, 5.0),
     "pohrebniradce.cz": (10.0, 10.0),
     "matricula-online.eu": (10, 10),
+    "friedhoefewien.at": (10.0, 10.0),
+    "ikg-wien.at": (10.0, 10.0),
+    "online-ofb.de": (10.0, 10.0),
+    "meta.genealogy.net": (10.0, 10.0),
+    "des.genealogy.net": (10.0, 10.0),
+    "public-juling.de": (10.0, 10.0),
+    "passagierlisten.de": (10.0, 10.0),
+    "basia.famula.pl": (10.0, 10.0),
+    "grandeguerre.icrc.org": (10.0, 10.0),
 }
 
 FROZEN_BROWSER_LIMITS = {
@@ -89,6 +98,13 @@ FROZEN_BANNED_PATTERNS = {
     "noela.findbuch.net": r"(?!)",
     "ceskehrbitovy.cz": r"/(?!(?:admin|obce|village|nahledhm)(?:/|$))",
     "tichavzpominka.cz": r"(?!)",
+    "genteam.at": r"(?!)",
+    "genteam.eu": r"(?!)",
+    "matriken.tirol.gv.at": r"(?!)",
+    "des.genealogy.net": r"/(?!search/suggest(?:/|$))",
+    "poznan-project.psnc.pl": r"(?!)",
+    "basia.famula.pl": r"(?!)",
+    "arolsenarchives.my.site.com": r"(?!)",
 }
 
 FROZEN_BAN_TEXT_PATTERNS = {
@@ -302,6 +318,39 @@ def test_noela_is_closed_to_scripts_by_robots_txt():
     assert "robots.txt" in src.ban_message
     assert sources.access_policy(src)[0] == "browser_needs_yes"
     assert sources.source_for("https://www.other.findbuch.net/php/main.php") is None   # other archives, own robots.txt
+
+
+def test_austrian_german_and_war_sources_follow_their_terms_and_robots_txt():
+    from engine.adapters.common import sources
+
+    want = {
+        "https://www.genteam.at/de/": ("genteam", "manual_only", "terms"),
+        "https://matriken.tirol.gv.at/view/1": ("matriken-tirol", "browser_needs_yes", "robots.txt"),
+        "https://poznan-project.psnc.pl/search.php": ("poznan-project", "manual_only", "prohibit"),
+        "https://www.basia.famula.pl/en/": ("basia", "browser_needs_yes", "robots.txt"),
+        "https://arolsenarchives.my.site.com/guest/s/": ("arolsen-inquiry", "manual_only", "user"),
+    }
+    for url, (name, policy, reason) in want.items():
+        src = sources.source_for(url)
+        assert src is not None and src.name == name, url
+        assert sources.access_policy(src)[0] == policy, name
+        assert reason in src.ban_message, name
+    for url, name in {
+        "https://www.friedhoefewien.at/verstorbenensuche": "friedhoefe-wien",
+        "https://www.ikg-wien.at/service-archiv": "ikg-wien",
+        "https://www.online-ofb.de/": "online-ofb",
+        "https://meta.genealogy.net/": "compgen-meta",
+        "https://des.genealogy.net/ou1wk/search": "compgen-des",
+        "https://www.passagierlisten.de/": "bremen-passenger-lists",
+        "https://grandeguerre.icrc.org/en/File/Search": "icrc-1914-1918",
+    }.items():
+        src = sources.source_for(url)
+        assert src is not None and src.name == name, url
+        assert sources.access_policy(src)[0] == "scripts_allowed", name
+    # the other hosts of these organisations keep their own rules
+    assert sources.source_for("https://gov.genealogy.net/").name == "gov-genealogy"
+    assert sources.source_for("https://collections.arolsen-archives.org/") is None
+    assert sources.source_for("https://www.tirol.gv.at/") is None
 
 
 def test_group_members():

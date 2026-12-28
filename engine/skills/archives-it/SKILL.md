@@ -24,6 +24,7 @@ Start with the exact *comune*, province, approximate year, and any *frazione* (h
 
 - For periods without civil books, ask the parish or diocesan archive for *battesimi*, *matrimoni*, *morti*, or *stati delle anime* (household registers). Use BeWeb to identify an ecclesiastical archive or institution, then check its own holdings and contact details. [BeWeb](https://beweb.chiesacattolica.it/)
 - Look for *liste di leva* (conscription lists) and *ruoli matricolari* (service registers) in the state archive. Search by municipality and birth class. The Archivio di Stato di Trento provides a concrete example of a separate index for service registers. [Trento military register database](https://archiviodistatotrento.cultura.gov.it/Ruoli_matricolari/)
+- For men from Trentino, South Tyrol, Trieste or Gorizia who served Austria-Hungary, and for prisoners of both world wars, see [War records](../genealogy-core/war-records.md).
 - For Trentino, search the province's *Nati in Trentino* index of parish births for 1815–1923. Use the result to identify the parish and seek the register entry. For former Habsburg localities such as Trentino and South Tyrol, use historical Italian and German place names and check which authority kept the books in the event year. [Nati in Trentino](https://www.natitrentino.mondotrentino.net/) · [Archivio di Stato di Trento](https://archiviodistatotrento.cultura.gov.it/) · [Matricula Online](https://data.matricula-online.eu/en/)
 
 ## Valle d'Aosta, Bergamo, and Matricula coverage
