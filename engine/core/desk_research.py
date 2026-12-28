@@ -284,7 +284,7 @@ class Research:
                                           *(s.get("name") or s["id"] for s in sources)]).casefold()
 
     def detail(self, item_id):
-        if item_id not in self.items:
+        if not isinstance(item_id, str) or item_id not in self.items:
             raise ValueError("Unknown question")
         return self._details[item_id]
 

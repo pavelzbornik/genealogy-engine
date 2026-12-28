@@ -257,15 +257,16 @@ class Desk:
             self.stale = True
             try:
                 self._refresh()
-            except (ValueError, sqlite3.Error, OSError, RuntimeError):
+            except (ValueError, KeyError, TypeError, sqlite3.Error, OSError, RuntimeError):
                 return {"error": "refreshFailed"}
             op = "home"
             scope = {}
-        state = self.queue.state()
+        state = self.queue.state(history_after=0 if op == "queue" else self.seen_revision)
         if state["revision"] != self.seen_revision:
             if any(e["action"] in ("assess", "withdraw", "result") and e["revision"] > self.seen_revision
                    for e in state["history"]):
                 self.stale = True
+            self.seen_revision = state["revision"]
         if op in OPERATIONS:
             try:
                 state = self._write(op, args)

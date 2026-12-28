@@ -158,15 +158,16 @@ class DeskQueue:
                         "item_id TEXT, event TEXT)")
 
     @staticmethod
-    def _state(con):
+    def _state(con, history_after=0):
         revision, tasks, undo = con.execute("SELECT revision, tasks, undo FROM queue WHERE id=1").fetchone()
-        history = [json.loads(row[0]) for row in con.execute("SELECT event FROM history ORDER BY revision")]
+        history = [json.loads(row[0]) for row in con.execute(
+            "SELECT event FROM history WHERE revision > ? ORDER BY revision", (history_after,))]
         return dict(revision=revision, tasks=json.loads(tasks), history=history, can_undo=undo is not None)
 
-    def state(self):
+    def state(self, history_after=0):
         with closing(sqlite3.connect(self.path)) as con, con:
             con.execute("BEGIN")
-            return self._state(con)
+            return self._state(con, history_after)
 
     def assessments(self):
         """Return the last assessment per question unless the last action withdrew it."""

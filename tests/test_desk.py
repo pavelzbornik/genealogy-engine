@@ -131,12 +131,13 @@ def test_restricted_script_paths_stay_unassessed(monkeypatch):
     assert check_access("https://" + archive.hosts[0] + "/")
 
 
-def test_refresh_failure_retains_queue_and_snapshot(family, monkeypatch):
+@pytest.mark.parametrize("error", [ValueError, KeyError, TypeError])
+def test_refresh_failure_retains_queue_and_snapshot(family, monkeypatch, error):
     app = Desk(family, default_db_path(family))
     before = app({"op": "home"})
 
     def fail():
-        raise ValueError("unavailable")
+        raise error("unavailable")
 
     monkeypatch.setattr(app, "_refresh", fail)
     assert app({"op": "refresh"}) == {"error": "refreshFailed"}
@@ -154,6 +155,7 @@ def test_inspections_follow_selected_people(family):
     assert app({"op": "questions", "filters": {"unassigned": "yes"}})["page"]["rows"][0]["id"] == "u"
     assert app({"op": "question", "value": "q"})["task"] is None
     for payload in [{"op": "home", "sort": "bad"}, {"op": "quality", "kind": "bad"},
+                    {"op": "add", "item_id": [], "revision": 0},
                     {"op": "add", "item_id": "u", "instruction": "No assessment", "revision": 0}]:
         with pytest.raises(ValueError):
             app(payload)
@@ -261,6 +263,30 @@ def test_claim_cannot_supply_a_newer_revision_than_its_checks(family, monkeypatc
     with pytest.raises(QueueConflict):
         change(family, db, "claim", {"session": "agent", "revision": 3})
     assert read(app.queue)["tasks"][0]["status"] == "queued"
+
+
+def test_overview_skips_seen_history_and_detects_new_assessments(family, monkeypatch):
+    assess(family)
+    app = Desk(family, default_db_path(family))
+    decoded = []
+    loads = json.loads
+
+    def track(data, *args, **kwargs):
+        row = loads(data, *args, **kwargs)
+        if isinstance(row, dict) and "action" in row:
+            decoded.append(row["revision"])
+        return row
+
+    monkeypatch.setattr(json, "loads", track)
+    assert not app({"op": "home"})["stale"]
+    assert decoded == []
+    assess(family)
+    assert app({"op": "home"})["stale"]
+    decoded.clear()
+    assert app({"op": "home"})["stale"]
+    assert decoded == []
+    assert app({"op": "queue"})["history"]["total"] == 2
+    assert not app({"op": "refresh"})["stale"]
 
 
 def test_empty_scope_and_history_page(family):
