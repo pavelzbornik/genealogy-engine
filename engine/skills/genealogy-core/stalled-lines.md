@@ -13,6 +13,7 @@ A line stalls when the obvious searches for a parent, a baptism or a marriage ca
 - Read the FamilySearch sources attached to the person, the spouse, the parents and the children before you scan a range of years. `coverage --step 2` lists the people still to read, as far as the FamilySearch snapshots show. When it says step 2 is unknown, nothing has been tracked, so look at the person's sources yourself.
 - Run `report person <ID>` and `log coverage --person <ID>` to see which records are cited and which searches were logged.
 - An attached source is a pointer. Open the image before you cite it as `doc`, and check that it concerns this person.
+- When you read only another researcher's notes or tree, log it with `checked: "compiled"` and the outcome `limited`, or `found` when it gave a lead. It never proves that a record is missing, so the register still has to be read.
 
 ## 3. Look at the pages next to a match
 
@@ -45,7 +46,7 @@ When the home village stays unknown, run `nearby-parishes --person <ID>`.
 3. Date a few images spread over the book and interpolate. If image 20 is from 1802 and image 120 from 1822, the book runs at about 5 images a year and 1811 starts near image 65. Open that image, read its date and correct the estimate.
 4. Check that the book runs in one sequence. Some restart for each village, for each kind of act or for late entries. Then estimate within one section.
 5. Read the target years in order and note each image you could not read.
-6. Log the exact range: the volume in `volume_id`, the images in `scans`, and the years and unreadable images in the text. Use `limited` when images in the target years are missing, unreadable or unread. "Searched the 1810s" tells the next session nothing.
+6. Log the exact range: the volume in `volume_id` and the images in `scans`. In the `coverage` item, give the `years`, the images read in `pages`, the unreadable ones in `gaps`, and what you were looking for in `purpose`, such as `["birth"]`. Use `limited` when images in the target years are missing, unreadable or unread. "Searched the 1810s" tells the next session nothing.
 
 ## 7. Stop after two rounds that settle nothing
 

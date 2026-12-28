@@ -33,7 +33,7 @@ Split several questions by archive with `coverage --by archive` (`coverage.md`).
 
 - Open the image for every reading the answer depends on: names, dates, house numbers, parents. Read it yourself before you look at the helper's reading, then compare. If they differ, mark the reading `uncertain`.
 - Check that each candidate the helper dropped was dropped for a reason in a record.
-- Check `not_found` against the log. The log must name the index or register, the years and the pages.
+- Check `not_found` against the log. The log must name the index or register, the years, the `pages` read and the `purpose` of the search. A `compiled` item means that the helper read only other people's notes.
 - Then run `record apply` yourself. A summary from a helper is not a source, so cite the act.
 
 ## When a helper dies
