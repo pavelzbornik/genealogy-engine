@@ -1007,6 +1007,19 @@ test('an id that holds the id of a living person does not name them', (t) => {
   assert.equal(persons.find((p) => p.full_name === 'Old Moss').slug, 'old-1850', 'a page name stays');
 });
 
+test('a house or place known only through living people goes, one shared with others stays', (t) => {
+  const more = `INSERT INTO places(id, name) VALUES ('p1', 'Moss'), ('p7', 'Zorktown'), ('p8', 'Upper Moss');
+    INSERT INTO addresses(id, place_id, label) VALUES ('home', 'p7', '12'), ('mill', 'p1', '3'), ('empty', 'p8', '4');
+    INSERT INTO events(id, kind, status, place_id, address_id) VALUES ('live_z', 'residence', 'accepted', 'p7', 'home'), ('mill_z', 'residence', 'accepted', 'p1', 'mill'), ('mill_c', 'residence', 'accepted', 'p1', 'mill');
+    INSERT INTO event_participants(event_id, person_id, role, recorded_json) VALUES ('live_z', 'zork', 'resident', '{}'), ('mill_z', 'zork', 'resident', '{}'), ('mill_c', 'I3', 'resident', '{}');
+    INSERT INTO address_events(address_id, event_id) VALUES ('home', 'live_z'), ('mill', 'mill_z'), ('mill', 'mill_c');`;
+  const left = (file) => withDb((db) => ['places', 'addresses'].map((table) => db.prepare(`SELECT id FROM ${table} ORDER BY id`).all().map((r) => r.id)), file);
+  assert.deepEqual(left(makeDb(t, more + LIVING_OFF)), [['p1', 'p8', 'p9'], ['empty', 'mill']]);
+  assert.deepEqual(left(makeDb(t, more)), [['p1', 'p7', 'p8', 'p9'], ['empty', 'home', 'mill']]);
+  // A restriction alone keeps the list of places, as before.
+  assert.deepEqual(left(makeDb(t, `${more} UPDATE persons SET privacy = 'restricted' WHERE id = 'zork'`)), [['p1', 'p7', 'p8', 'p9'], ['empty', 'home', 'mill']]);
+});
+
 test('the living start person gives a neutral tree, no page and no first name on the buttons', (t) => {
   const file = makeDb(t, setPolicy({ show_on_web: false }));
   for (const [name, functions] of Object.entries(CALLS)) {

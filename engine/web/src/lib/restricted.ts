@@ -520,7 +520,9 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     CREATE TEMP TABLE hidden_event(id TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TEMP TABLE hidden_record(id TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TEMP TABLE hidden_item(id TEXT PRIMARY KEY) WITHOUT ROWID;
-    CREATE TEMP TABLE hidden_organization(id TEXT PRIMARY KEY) WITHOUT ROWID;`);
+    CREATE TEMP TABLE hidden_organization(id TEXT PRIMARY KEY) WITHOUT ROWID;
+    CREATE TEMP TABLE hidden_address(id TEXT PRIMARY KEY) WITHOUT ROWID;
+    CREATE TEMP TABLE hidden_place(id TEXT PRIMARY KEY) WITHOUT ROWID;`);
   const addPerson = db.prepare('INSERT INTO hidden_person VALUES (?, ?, ?, ?)');
   for (const [id, madeUp] of alias) addPerson.run(id, madeUp, labelFor(id), living.has(id) ? 1 : 0);
   const addRenamed = db.prepare('INSERT INTO renamed_person VALUES (?, ?)');
@@ -587,15 +589,34 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
       ) INSERT OR IGNORE INTO near_person SELECT id FROM near`);
   }
   if (has('document_persons')) db.exec('INSERT INTO hidden_media SELECT d.document_id FROM main.document_persons d JOIN hidden_person h ON h.id = d.person_id');
+  // An event of nobody the site shows.
+  const gone = `(e.id IN (SELECT id FROM hidden_event) OR EXISTS (SELECT 1 FROM main.event_participants ep JOIN hidden_person h ON h.id = ep.person_id WHERE ep.event_id = e.id)
+    AND NOT EXISTS (SELECT 1 FROM main.event_participants ep WHERE ep.event_id = e.id AND ep.person_id NOT IN (SELECT id FROM hidden_person)))`;
   // An organisation known only through the person goes too: its page would say that someone was left out.
   if (has('organizations') && columns('events').includes('organization_id') && has('event_participants')) {
-    const gone = `(e.id IN (SELECT id FROM hidden_event) OR EXISTS (SELECT 1 FROM main.event_participants ep JOIN hidden_person h ON h.id = ep.person_id WHERE ep.event_id = e.id)
-      AND NOT EXISTS (SELECT 1 FROM main.event_participants ep WHERE ep.event_id = e.id AND ep.person_id NOT IN (SELECT id FROM hidden_person)))`;
     const sources = "json_each(CASE WHEN json_valid(o.sources_json) THEN o.sources_json ELSE '[]' END) j";
     db.exec(`INSERT INTO hidden_organization SELECT o.id FROM main.organizations o
       WHERE (EXISTS (SELECT 1 FROM main.events e WHERE e.organization_id = o.id AND ${gone}) OR EXISTS (SELECT 1 FROM ${sources} WHERE j.value IN (SELECT id FROM named_record)))
         AND NOT EXISTS (SELECT 1 FROM main.events e WHERE e.organization_id = o.id AND e.status <> 'superseded' AND NOT ${gone})
         AND NOT EXISTS (SELECT 1 FROM ${sources} WHERE j.value NOT IN (SELECT id FROM named_record))`);
+  }
+
+  // So does a house or place known only through living people: it is likely where they live now.
+  if (living.size && has('addresses') && has('address_events') && has('event_participants') && columns('events').includes('address_id')) {
+    const at = '(e.address_id = a.id OR e.id IN (SELECT event_id FROM main.address_events WHERE address_id = a.id))';
+    db.exec(`INSERT INTO hidden_address SELECT a.id FROM main.addresses a
+      WHERE EXISTS (SELECT 1 FROM main.events e WHERE ${at} AND ${gone})
+        AND NOT EXISTS (SELECT 1 FROM main.events e WHERE ${at} AND e.status <> 'superseded' AND NOT ${gone})
+        ${columns('organizations').includes('seat_address_id') ? 'AND NOT EXISTS (SELECT 1 FROM main.organizations o WHERE o.seat_address_id = a.id AND o.id NOT IN (SELECT id FROM hidden_organization))' : ''}`);
+  }
+  if (living.size && has('places') && has('addresses') && has('event_participants') && has('person_computed') && columns('events').includes('place_id')) {
+    db.exec(`WITH lived(place, hidden) AS (
+        SELECT birth_place_id, person_id IN (SELECT id FROM hidden_person) FROM main.person_computed UNION SELECT death_place_id, person_id IN (SELECT id FROM hidden_person) FROM main.person_computed
+        UNION SELECT e.place_id, ${gone} FROM main.events e WHERE e.status <> 'superseded' OR ${gone}
+        UNION SELECT place_id, id IN (SELECT id FROM hidden_address) FROM main.addresses
+        ${columns('organizations').includes('seat_place_id') ? 'UNION SELECT seat_place_id, id IN (SELECT id FROM hidden_organization) FROM main.organizations' : ''})
+      INSERT INTO hidden_place SELECT pl.id FROM main.places pl JOIN lived ON lived.place = pl.id
+        WHERE NOT EXISTS (SELECT 1 FROM main.places below WHERE below.parent_place_id = pl.id) GROUP BY pl.id HAVING min(lived.hidden)`);
   }
 
   const isHidden = (column: string) => `t.${column} IN (SELECT id FROM hidden_person)`;
@@ -651,7 +672,10 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     records: { set: { id: (c) => `t.${c}`, private: (c) => `t.${c}`, volume_id: (c) => `t.${c}`, kind: (c) => `t.${c}`, title: blank(blankRecord, "''"), summary: blank(blankRecord, "''"), extra_json: blank(blankRecord, "'{}'"),
       source_file: (c) => `t.${c}`, record_private: (c) => `t.${c}` }, others: blank(blankRecord), keep: 't.id NOT IN (SELECT id FROM hidden_record)' },
     person_records: { keep: `NOT ${isHidden('person_id')} AND t.record_id NOT IN (SELECT id FROM hidden_record)` },
-    address_events: { keep: 't.event_id NOT IN (SELECT id FROM hidden_event)' },
+    address_events: { keep: 't.event_id NOT IN (SELECT id FROM hidden_event) AND t.address_id NOT IN (SELECT id FROM hidden_address)' },
+    addresses: { keep: 't.id NOT IN (SELECT id FROM hidden_address)' },
+    places: { keep: 't.id NOT IN (SELECT id FROM hidden_place)' },
+    place_jurisdictions: { keep: 't.place_id NOT IN (SELECT id FROM hidden_place)' },
     branches: { set: { founder_ids_json: text, extra_json: routes } },
     derived_branches: { set: { slug: text, root_person_id: id, attach_person_id: id, name: blank(isHidden('root_person_id'), label('root_person_id')), auto_slug: text, parent_slug: text, married_in_json: text, entry_id: id } },
     derived_branch_members: { set: { person_id: id, parent_id: id, branch_slug: text } }, // the sync stores an estimated year for a protected person

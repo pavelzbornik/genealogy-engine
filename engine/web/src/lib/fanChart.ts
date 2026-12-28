@@ -526,7 +526,8 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
 
   // Poster mode (full title, legend, footer). On the website the pop-up shows the years that have no room.
   const posterSigns = [signs, leftOutNote(yearsLeftOut.size, cfg.locale)].filter(Boolean).join(' · ');
-  const rootName = (byK.get(1)?.name || 'Root').split(' ')[0];
+  const root = byK.get(1);
+  const rootName = root && !root.href ? root.name : (root?.name || 'Root').split(' ')[0]; // a hidden person's label stays whole
   const subText = tpl(dict.fan.posterSubtitle, {
     known: knownCount,
     gens: maxGen + 1,

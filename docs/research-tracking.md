@@ -94,6 +94,8 @@ npm run test:privacy
 
 `npm test` runs the fast web tests. The separate privacy test creates a fictional family in a temporary directory, starts the local SSR server, and builds the static site twice. It queries Pagefind in Chromium before and after withdrawing both questions, checks that the independent note survives, and confirms the CLI can still find the working titles. It needs no family workspace and publishes nothing.
 
+The same command runs `scripts/livingPrivacy.mjs`. It builds the site of a fictional family with living people, live and static, with `living_policy.show_on_web` off and on. It reads every page and file, the Pagefind index included, and fails when a name, date, place or address of a living person appears while the setting is off.
+
 ## The coverage worklist
 
 `coverage` lists every deceased person of the connected family with the steps still to do: 1 find the FamilySearch ID, 2 read the attached sources and hints, 3 read a census, 4 find the baptism, 5 no lead yet.
