@@ -469,23 +469,31 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
   // eva-brook-son. Numbers name nobody, and a namesake's address may hold their own name.
   const wordsOf = (name: unknown) => String(name ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const naming = new Set<string>();
-  const nameOf = db.prepare('SELECT slug, full_name FROM main.persons WHERE id = ?');
+  const nameOf = db.prepare(`SELECT ${['slug', 'full_name', 'given_name', 'surname', 'maiden_surname'].filter((c) => personColumns.includes(c)).join(', ')} FROM main.persons WHERE id = ?`);
   for (const id of everyLiving) {
     if (id.length >= 5 && !/^\p{L}{0,2}\d+$/u.test(id)) naming.add(wordsOf(id).join('-'));
-    const page = wordsOf(nameOf.get(id)?.slug); // one word without a year is too common
-    if (page.length > 1 || YEAR.test(page[0] ?? '')) naming.add(page.join('-'));
+    const p = nameOf.get(id)!;
+    const surnames = [p.surname, p.maiden_surname].filter(Boolean);
+    for (const name of [p.slug, p.full_name, ...(p.given_name ? surnames.flatMap((surname) => [`${p.given_name} ${surname}`, `${surname} ${p.given_name}`]) : [])]) {
+      const parts = wordsOf(name); // one word without a year is too common
+      if (parts.length > 1 || YEAR.test(parts[0] ?? '')) naming.add(parts.join('-'));
+    }
   }
   naming.delete('');
-  const embedding = naming.size ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...naming].sort((a, b) => b.length - a.length).map((name) => name + (/\p{Nd}$/u.test(name) ? '(?!\\p{Nd})' : '(?![\\p{L}\\p{N}])')).join('|')})`, 'gu') : null;
+  // By first word: one pattern of thousands of names is slow. A name that ends in a year may be followed by letters.
+  const byFirst = new Map<string, string[][]>();
+  for (const parts of [...naming].map((name) => name.split('-'))) byFirst.set(parts[0], [...(byFirst.get(parts[0]) ?? []), parts]);
+  const singles = [...naming].filter((name) => !name.includes('-') && /\p{Nd}$/u.test(name));
+  const same = (word: string | undefined, part: string, last: boolean) => word === part || Boolean(last && word && /\p{Nd}$/u.test(part) && word.startsWith(part) && !/^\p{Nd}/u.test(word.slice(part.length)));
   const exposes = (name: unknown, ownName: unknown) => {
-    const found = embedding && wordsOf(name).join('-').match(embedding);
-    if (!found) return false;
-    const own = new Set(wordsOf(ownName));
-    return found.some((part) => !part.split('-').every((word) => own.has(word)));
+    const found = wordsOf(name);
+    let own: Set<string> | undefined;
+    return found.some((word, i) => [...(byFirst.get(word) ?? []), ...singles.filter((single) => word.startsWith(single)).map((single) => [single])]
+      .some((parts) => parts.every((part, j) => same(found[i + j], part, j === parts.length - 1)) && !parts.every((part) => (own ??= new Set(wordsOf(ownName))).has(part))));
   };
   const exposing = new Set<string>(); // ids, page names and old ids
   const inUse = new Set<string>(); // the others, already judged with their owner's name
-  if (embedding) {
+  if (naming.size) {
     for (const r of db.prepare(`SELECT id, slug, full_name FROM main.persons${oldIds ? ' UNION ALL SELECT l.person_id, l.legacy_id, p.full_name FROM main.person_legacy_ids l JOIN main.persons p ON p.id = l.person_id' : ''}`).all()) {
       if (hidden.has(String(r.id))) continue;
       for (const name of [r.id, r.slug]) if (name) (exposes(name, r.full_name) ? exposing : inUse).add(String(name));
@@ -643,16 +651,21 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
         ${seats ? 'AND NOT EXISTS (SELECT 1 FROM main.organizations o WHERE o.seat_address_id = a.id AND o.id NOT IN (SELECT id FROM hidden_organization))' : ''}`);
   }
   if (everyLiving.length && has('places') && has('addresses') && has('event_participants') && has('person_computed') && columns('events').includes('place_id')) {
-    // Again and again, because a place above hidden places can go only after them.
-    const add = db.prepare(`WITH lived(place, hidden) AS (
+    // `direct`: who or what is at a place. `up`: from a place to the one above it and to its parish seat, in circles too.
+    // A place goes when hidden people lead to it, and nothing that stays is there or refers to it.
+    db.exec(`WITH RECURSIVE direct(place, hidden) AS (
         SELECT birth_place_id, person_id IN (SELECT id FROM hidden_person) FROM main.person_computed UNION SELECT death_place_id, person_id IN (SELECT id FROM hidden_person) FROM main.person_computed
         UNION SELECT e.place_id, ${gone} FROM main.events e WHERE e.status <> 'superseded' OR ${gone}
         UNION SELECT place_id, id IN (SELECT id FROM hidden_address) FROM main.addresses
-        ${columns('organizations').includes('seat_place_id') ? 'UNION SELECT seat_place_id, id IN (SELECT id FROM hidden_organization) FROM main.organizations' : ''}
-        ${has('place_jurisdictions') ? 'UNION SELECT seat_place_id, place_id IN (SELECT id FROM hidden_place) FROM main.place_jurisdictions' : ''}
-        UNION SELECT parent_place_id, id IN (SELECT id FROM hidden_place) FROM main.places)
-      INSERT OR IGNORE INTO hidden_place SELECT pl.id FROM main.places pl JOIN lived ON lived.place = pl.id GROUP BY pl.id HAVING min(lived.hidden)`);
-    while (add.run().changes) { /* until nothing is left to hide */ }
+        ${columns('organizations').includes('seat_place_id') ? 'UNION SELECT seat_place_id, id IN (SELECT id FROM hidden_organization) FROM main.organizations' : ''}),
+      up(place, above) AS (SELECT id, parent_place_id FROM main.places
+        ${has('place_jurisdictions') ? 'UNION SELECT place_id, seat_place_id FROM main.place_jurisdictions' : ''}),
+      reached(id) AS (SELECT place FROM direct WHERE hidden AND place IS NOT NULL
+        UNION SELECT up.above FROM reached JOIN up ON up.place = reached.id WHERE up.above IS NOT NULL),
+      stays(id) AS (SELECT place FROM direct WHERE NOT hidden AND place IS NOT NULL
+        UNION SELECT id FROM main.places WHERE id NOT IN (SELECT id FROM reached)
+        UNION SELECT up.above FROM stays JOIN up ON up.place = stays.id WHERE up.above IS NOT NULL)
+      INSERT INTO hidden_place SELECT id FROM main.places WHERE id IN (SELECT id FROM reached) AND id NOT IN (SELECT id FROM stays)`);
   }
 
   // The sync places living people of a lineage at an estimate. A drawing from an older sync gives their year away.

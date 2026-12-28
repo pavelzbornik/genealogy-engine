@@ -1093,6 +1093,21 @@ test('an old address that only a map, tree, list or link still holds is checked 
   assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 's'").get().body, file), 'Ned, Ned, [Eva](/person/eva-brook-1850/), [Hill](/place/eva-brook-hill/)');
 });
 
+test('the full name of a living person in an address counts, also when id and page name are different', (t) => {
+  const people = [['I50', 'eva-brook-1990', 'Eva Brook', 1], ['I51', 'eva-brook-son', 'Ned Moss', 0], ['I52', 'brook-eva-aunt', 'Tilda Moss', 0], ['I53', 'eva-brook-1850', 'Eva Brook', 0], ['I54', 'eva-moss', 'Eva Moss', 0], ['I55', 'eva-brook-1990b', 'Eva Brook', 0], ['I56', 'eva-brook-19901', 'Eva Brook', 0]];
+  const file = makeDb(t, people.map(([id, slug, name, living]) => `INSERT INTO persons(id, slug, given_name, surname, full_name) VALUES ('${id}', '${slug}', '${name.split(' ')[0]}', '${name.split(' ')[1]}', '${name}'); INSERT INTO person_computed(person_id, in_main_component, is_living) VALUES ('${id}', 1, ${living});`).join('') + LIVING_OFF);
+  const slugs = Object.fromEntries(dump(file).persons.map((p) => [p.id, p.slug]));
+  assert.deepEqual([slugs.I51, slugs.I52, slugs.I53, slugs.I54, slugs.I55, slugs.I56], [null, null, 'eva-brook-1850', 'eva-moss', null, 'eva-brook-19901']);
+});
+
+test('places that are their own parish seat or refer to each other can go too', (t) => {
+  const file = makeDb(t, `INSERT INTO places(id, name, parent_place_id) VALUES ('own', 'Own', NULL), ('above', 'Above', NULL), ('below', 'Below', 'above'), ('unused', 'Unused', NULL), ('kept', 'Kept', NULL), ('keeper', 'Keeper', 'kept');
+    INSERT INTO place_jurisdictions(place_id, kind, name, seat_place_id) VALUES ('own', 'parish', 'P', 'own'), ('above', 'parish', 'P', 'below'), ('unused', 'parish', 'P', 'unused'), ('keeper', 'parish', 'P', 'keeper');
+    INSERT INTO events(id, kind, status, place_id) VALUES ('b1', 'birth', 'accepted', 'own'), ('b2', 'residence', 'accepted', 'below'), ('b3', 'residence', 'accepted', 'kept'), ('b4', 'residence', 'accepted', 'keeper');
+    INSERT INTO event_participants(event_id, person_id, role, recorded_json) VALUES ('b1', 'zork', 'principal', '{}'), ('b2', 'zork', 'resident', '{}'), ('b3', 'zork', 'resident', '{}'), ('b4', 'I3', 'resident', '{}'); ${LIVING_OFF}`);
+  assert.deepEqual(withDb((db) => db.prepare('SELECT id FROM places ORDER BY id').all().map((r) => r.id), file), ['keeper', 'kept', 'p9', 'unused']);
+});
+
 test('the seat of a hidden organisation and a town above hidden places go too', (t) => {
   const more = `INSERT INTO places(id, name, parent_place_id) VALUES ('county', 'County', NULL), ('town', 'Town', 'county'), ('quarter', 'Quarter', 'town'), ('seat', 'Seat', NULL), ('shire', 'Shire', NULL), ('vale', 'Vale', 'shire'), ('hill', 'Hill', 'shire');
     INSERT INTO events(id, kind, status, place_id) VALUES ('b1', 'birth', 'accepted', 'town'), ('b2', 'residence', 'accepted', 'quarter'), ('b3', 'residence', 'accepted', 'vale');
