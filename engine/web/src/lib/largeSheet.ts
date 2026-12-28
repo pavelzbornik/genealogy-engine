@@ -3,7 +3,7 @@
  *  Living relatives are left out, whatever the site shows. The page says so on every sheet, so it tells nothing about
  *  this family. Restricted people and events are gone already: the data comes through `withDb`. */
 import type { Dictionary, Locale } from '../i18n/types.ts';
-import { withYearWord, yearText } from './yearText.ts';
+import { yearText, yearWord } from './yearText.ts';
 
 export interface SheetRow { label: string; lines: string[] }
 export interface SheetEvent { date: string; text: string; extra: boolean }
@@ -16,14 +16,19 @@ export interface LargeSheet {
   life: SheetEvent[];
 }
 
+// 1910-05-00 and 1910-00-00 are how some sources write a month or a year alone.
+const KNOWN_DATE = /^(\d{4})(?:-(?!00)(\d{2})(?:-(?!00)(\d{2})|-00)?|-00(?:-00)?)?$/;
+const isFullDate = (iso: string | null | undefined): boolean => Boolean(KNOWN_DATE.exec(iso ?? '')?.[3]);
+
 /** A date in words: "19 March 1897", "19. března 1897", "19 mars 1897". */
 export function longDate(iso: string | null | undefined, year: number | null | undefined, locale: Locale): string {
-  const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(iso ?? '');
+  const m = KNOWN_DATE.exec(iso ?? '');
   if (!m) return year != null ? String(year) : '';
   if (!m[2]) return m[1];
   const at = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3] ?? 1)));
   const name = { en: 'en-GB', cs: 'cs-CZ', fr: 'fr-FR' }[locale] ?? 'en-GB';
-  return new Intl.DateTimeFormat(name, { ...(m[3] ? { day: 'numeric' } : {}), month: 'long', year: 'numeric', timeZone: 'UTC' }).format(at);
+  return new Intl.DateTimeFormat(name, { ...(m[3] ? { day: 'numeric' } : {}), month: 'long', year: 'numeric', timeZone: 'UTC' }).format(at)
+    .replace(/^1 /, locale === 'fr' ? '1er ' : '1 ');
 }
 
 /** The age at death: exact between two full dates, "68 or 69" between two years, nothing for a rough one. */
@@ -33,7 +38,7 @@ export function ageAtDeath(birth: SheetSource | undefined, death: SheetSource | 
   const [b, d] = [birth!.date_iso ?? '', death!.date_iso ?? ''];
   const years = death!.year! - birth!.year!;
   if (years < 0) return [];
-  if (b.length === 10 && d.length === 10) return [years - (d.slice(5) < b.slice(5) ? 1 : 0)];
+  if (isFullDate(b) && isFullDate(d)) return [years - (d.slice(5) < b.slice(5) ? 1 : 0)];
   return years === 0 ? [0] : [years - 1, years];
 }
 
@@ -67,8 +72,18 @@ export function largeSheet(data: any, t: Dictionary, isHidden: (id: string) => b
     family.push({ label: wed?.year ? fill(w.marriedIn, { who: label, year: yearText([wed.year, wed.precision, wed.year_end], locale) }) : label, lines: [withYears(partner)] });
   }
 
-  const date = (ev: SheetSource) => (ev.precision === 'range' && ev.year != null ? yearText([ev.year, 'range', ev.year_end], locale)
-    : withYearWord(longDate(ev.date_iso, ev.year, locale), ev.precision, locale));
+  const date = (ev: SheetSource): string => {
+    if (ev.precision === 'range' && ev.year != null) return yearText([ev.year, 'range', ev.year_end], locale);
+    const word = yearWord(ev.precision, locale);
+    const words = longDate(ev.date_iso, ev.year, locale);
+    if (!word || !words) return words;
+    // After "před" a Czech month name would need another form, a number does not.
+    const plain = locale === 'cs' ? words.replace(/^(?:(\d+)\. )?\p{L}+ (\d{4})$/u, () => {
+      const [, y, m, d] = KNOWN_DATE.exec(ev.date_iso!)!;
+      return d ? `${Number(d)}. ${Number(m)}. ${y}` : `${Number(m)}/${y}`;
+    }) : words;
+    return `${word}\u00a0${plain}`;
+  };
   const first = (kind: string) => events.find((ev) => ev.kind === kind);
   const place = (ev: SheetSource) => ev.place_name ?? '';
   const say = (ev: SheetSource): string => {
@@ -80,7 +95,7 @@ export function largeSheet(data: any, t: Dictionary, isHidden: (id: string) => b
       text = place(ev) ? `${verb} in ${place(ev)}` : verb!;
     } else {
       const what = ev.kind === 'occupation' ? ev.occupation || ev.detail || '' : (t.eventKinds as Record<string, string>)[ev.kind] ?? ev.kind;
-      text = [partner ? `${what}: ${partner.full_name}` : what, ev.organization_name, place(ev)].filter(Boolean).join(', ');
+      text = [partner ? `${what}${locale === 'fr' ? '\u00a0' : ''}: ${partner.full_name}` : what, ev.organization_name, place(ev)].filter(Boolean).join(', ');
       text = text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
     }
     if (ev.kind !== 'death') return text;

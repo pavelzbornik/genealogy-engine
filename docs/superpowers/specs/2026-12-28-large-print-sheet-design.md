@@ -23,7 +23,7 @@ Brief: someone who reads with difficulty holds one sheet, recognises the person 
 1. **The whole photo.** The mock crops the picture around the face. That needs face marks, which come with "Faces on photos". Until then the sheet prints the whole photo.
 2. **Life events in plain nouns in Czech and French:** "Narození, Thornwick", "Naissance, Thornwick". Czech would have to decline names and places, and French would need articles. English reads as in the mock.
 3. **Event text comes from fields.** "Baptised by the vicar, E. Lisle" becomes "Baptised in Thornwick".
-4. **The Czech question does not name the person:** "Na co si vzpomínáte?"
+4. **The Czech and French questions do not name the person:** "Na co si vzpomínáte?", "Quels souvenirs avez-vous de cette personne ?" The name would need another form or an elision.
 5. **One more sentence at the foot:** "Living relatives are not listed on this sheet."
 
 ## Content

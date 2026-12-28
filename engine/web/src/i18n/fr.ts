@@ -804,7 +804,7 @@ export const fr: Dictionary = {
     more: 'et {n} de plus',
     aged: 'âge : {a}',
     agedOr: 'âge : {a} ou {b}',
-    question: 'Quels souvenirs avez-vous de {name} ?',
+    question: 'Quels souvenirs avez-vous de cette personne ?',
     who: 'Qui vous l’a raconté, et quand ?',
     giveBack: 'Merci de rendre cette feuille à la famille, ou de nous la lire au téléphone.',
     sendTo: 'Merci de rendre cette feuille à la famille, ou d’écrire à {email}.',

@@ -785,6 +785,15 @@ const CALLS = {
   },
 };
 
+test('a site that shows living people gives them no large-print sheet, and no photo with them to others', (t) => {
+  // Bea (I2) lives. d8 shows Carl alone, d9 Carl with her; only a site that hides her drops d9 altogether.
+  const file = makeDb(t, "UPDATE person_computed SET is_living = (person_id = 'I2'); DELETE FROM documents; DELETE FROM document_persons; INSERT INTO documents(id,caption,person_ids_json) VALUES ('d8','Carl','[\"I3\"]'),('d9','Carl and Bea','[\"I3\",\"I2\"]'); INSERT INTO document_persons(document_id,person_id) VALUES ('d8','I3'),('d9','I3'),('d9','I2')");
+  const slugs = JSON.stringify(lib.db.listSheetSlugs(file));
+  assert.ok(slugs.includes('anna') && slugs.includes('carl') && !slugs.includes('bea'), slugs);
+  assert.ok(JSON.stringify(listStaticSlugs(file)).includes('bea'), 'her profile stays');
+  assert.deepEqual(getPersonProfile('I3', file).documents.map((d) => [d.id, d.with_living]), [['d8', false], ['d9', true]]);
+});
+
 test('someone without computed data counts as living for the large-print sheet, also on a site that shows living people', (t) => {
   const file = makeDb(t, "DELETE FROM person_computed WHERE person_id = 'I2'");
   assert.equal(getPersonProfile('I2', file).person.is_living, true);                                     // so the page answers 404

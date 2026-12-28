@@ -17,7 +17,7 @@ const NAMES = /teodora|barnaby|odalys|florizel|wexcombe|isolde|zanfordham|yelver
 const YEARS = /\b(1988|1959|1985|2015|2016|2019)\b/;
 const LIVING_PAGES = ['/person/teodora-vale-1988/', '/person/I1/', '/person/OLDTEODORA/', '/person/barnaby-vale-1959/', '/relative/odalys_vale/',
   '/relative/florizel-wexcombe/', '/relative/isolde-wexcombe/', '/osoba/teodora-vale-1988/', '/personne/barnaby-vale-1959/',
-  '/record/rec_teodora/', '/record/rec_wedding/', '/house/zanfordham-41/', '/place/zanfordham/', '/organization/teodora/', '/organization/org_teodora/'];
+  '/person/teodora-vale-1988/sheet/', '/relative/florizel-wexcombe/sheet/', '/record/rec_teodora/', '/record/rec_wedding/', '/house/zanfordham-41/', '/place/zanfordham/', '/organization/teodora/', '/organization/org_teodora/'];
 const LIVING_MEDIA = ['rec_teodora', 'rec_barnaby', 'rec_wedding', 'rec_census', 'doc_barnaby'].flatMap((id) => [`/img/${id}.jpg`, `/sources/${id}.jpg`]);
 const LISTS = ['/', '/ancestors/', '/overview/', '/family-tree/', '/family-tree.json', '/fan/', '/fan-poster.svg', '/tree.ged', '/log/', '/log-index.json',
   '/news/', '/stories/', '/highlights/', '/map/', '/calendar/', '/places/', '/houses/', '/records/', '/research/', '/lineages/', '/organizations/', '/book/', '/search/',
@@ -89,6 +89,13 @@ test('living people on the live site and in static builds', async (t) => {
     assert.match(files['person/teodora-vale-1988/index.html'], /Teodora Vale[\s\S]*1988[\s\S]*Zanfordham/);
     assert.ok(Object.entries(files).some(([name, text]) => name.endsWith('.pf_fragment') && text.includes('Teodora')));
     assert.ok('img/rec_teodora.jpg' in files);
+    // The large-print sheet leaves living people out here too: they have none, and those of others don't name them.
+    for (const page of ['person/teodora-vale-1988', 'person/barnaby-vale-1959', 'relative/florizel-wexcombe']) {
+      assert.ok(!(`${page}/sheet/index.html` in files) && !files[`${page}/index.html`].includes('/sheet/"'), page);
+    }
+    assert.match(files['person/cuthbert-vale/index.html'], /href="\/person\/cuthbert-vale\/sheet\/"/);
+    assert.match(files['person/cuthbert-vale/sheet/index.html'], /Cuthbert Vale[\s\S]*Philippa Marrowby/);
+    for (const [name, text] of Object.entries(files)) if (name.endsWith('/sheet/index.html')) assert.equal(leak(text), undefined, name);
     assert.ok(!Object.values(files).some((text) => text.includes('"name":"Living person"')));
   });
 
@@ -136,6 +143,7 @@ test('living people on the live site and in static builds', async (t) => {
     off.set('en', true);
     const pages = await crawl(base);
     for (const page of ['/person/teodora-vale-1988/', '/person/barnaby-vale-1959/', '/relative/odalys_vale/', '/record/rec_teodora/', '/house/zanfordham-41/', '/place/zanfordham/']) assert.ok(pages[page].startsWith('200'), page);
+    for (const page of ['/person/teodora-vale-1988/', '/relative/odalys_vale/']) assert.equal((await fetch(`${base}${page}sheet/`)).status, 404, page);
     assert.ok(pages['/search/?q=Barnaby'].includes('/person/barnaby-vale-1959/'));
     assert.ok(!pages['/family-tree.json'].includes('"name":"Living person"'));
   });

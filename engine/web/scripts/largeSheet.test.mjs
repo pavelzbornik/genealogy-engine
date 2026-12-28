@@ -36,6 +36,8 @@ test('Czech and French use nouns, so no name or place needs another form', () =>
   assert.deepEqual(make('cs').life.filter((e) => !e.extra).map((e) => [e.date, e.text]), [['19. března 1897', 'Narození, Thornwick'], ['11. dubna 1897', 'Křest, Thornwick'],
     ['1924', 'Sňatek: Ada Brightwell, Thornwick'], ['1966', 'Úmrtí, Thornwick, věk: 68 nebo 69']]);
   assert.equal(make('fr').life[0].date, '19 mars 1897');
+  assert.equal(longDate('1822-01-01', 1822, 'fr'), '1er janvier 1822');
+  assert.ok(make('fr').life.some((e) => e.text === 'Mariage\u00a0: Ada Brightwell, Thornwick'));
   assert.equal(make('cs').subtitle, '1897–1966, wheelwright (Thornwick)');
 });
 
@@ -60,6 +62,17 @@ test('dates and ages say how sure they are', () => {
   assert.deepEqual([ageAtDeath(b, d), ageAtDeath(b, event('d', 'death', '1966-03-19')), ageAtDeath(b, event('d', 'death', '1966'))], [[68], [69], [68, 69]]);
   assert.deepEqual([ageAtDeath({ ...b, precision: 'approx' }, d), ageAtDeath(undefined, d)], [[], []]);
   assert.match(make('en', { events: [event('e', 'birth', '1897', 'X', { precision: 'approx' })] }).life[0].date, /^about\s1897$/);
+});
+
+test('a rough month or day keeps its word, in a form that fits the language', () => {
+  const at = (locale, date, precision) => make(locale, { events: [event('e', 'birth', date, 'X', { precision })] }).life[0].date.replace('\u00a0', ' ');
+  assert.deepEqual([at('en', '1897-03', 'before'), at('en', '1897-03', 'after'), at('en', '1897-03-19', 'approx')], ['before March 1897', 'after March 1897', 'about 19 March 1897']);
+  assert.deepEqual([at('fr', '1897-03', 'before'), at('cs', '1897-03', 'before'), at('cs', '1897-03-19', 'before')], ['avant mars 1897', 'před 3/1897', 'před 19. 3. 1897']);
+});
+
+test('a month or day written as zero is unknown', () => {
+  assert.deepEqual([longDate('1910-00-00', 1910, 'en'), longDate('1910-05-00', 1910, 'en')], ['1910', 'May 1910']);
+  assert.deepEqual(ageAtDeath(event('b', 'birth', '1840-00-00'), event('d', 'death', '1910-05-02')), [69, 70]);
 });
 
 test('headings follow the recorded sex', () => {
