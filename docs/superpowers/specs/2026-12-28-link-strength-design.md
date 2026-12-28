@@ -38,9 +38,11 @@ Brief: a relative should see at a glance which step is weak and what depends on 
 | `mh` | dotted | from another tree |
 | none, or only `unk` | dotted | no source |
 | `fam` or none between two living people | solid grey | none |
+| `fam` between the root person, their parents and their grandparents | solid grey | none |
 
+- The last row was added on 2026-12-28, after the approval. In two real trees nearly every ancestor stood behind such a link, so dashing it would have hidden the steps that are really weak. The user chose to count it as known. A link there with no source at all stays uncertain unless both people are living.
 - When father and mother have the same strength, one label stands on their shared line. Otherwise each branch has its own line and label.
-- A card is dashed, with an italic name on the web, when no route of sound steps leads to that person from the person the chart starts at. `report weak-links` counts the same way, so an ancestor with a second, documented route keeps a solid card.
+- A card is dashed, with an italic name on the web, when no route of solid lines leads to that person from the person the chart starts at. An ancestor with a second, documented route therefore keeps a solid card, as in `report weak-links`. The report still lists family knowledge about the grandparents as weak, so a chart can show fewer uncertain people than the report.
 - The line above an uncertain person still shows its own strength. A documented step behind a probable one is solid and leads to a dashed card.
 - The legend lists only what the chart contains. The coloured underline and its legend go away. The poster's left bar keeps the lineage colours.
 - On the phone, each pair of parents has a heading with the strength as a word, as in the mock. If the two differ, each card carries its own word.
@@ -88,8 +90,8 @@ Nobody creates or edits anything here, so there is no lifecycle table.
 ## Done when
 
 - On an invented family with one probable link, the poster and the web chart show that link dashed with its label, every card behind it dashed, and all other cards solid.
-- The strengths and counts equal those of `report weak-links` for the same family, and the line ends equal those of `report line-ends`.
-- Tests cover every row of the line table, every reason, parents of different strength, a repeated ancestor with one sound route, and a chart that starts from someone outside the direct line.
+- The strengths equal those of `report weak-links` for the same family. The counts do too, apart from family knowledge about the root person's parents and grandparents. The line ends equal those of `report line-ends`.
+- Tests cover every row of the line table, every reason, parents of different strength, a repeated ancestor with one sound route, family knowledge in the first two generations and behind them, and a chart that starts from someone outside the direct line.
 - A restricted parent, a living parent and a restricted birth leave no name, ID, reason or search years in the page or in a shared poster.
 - The person page reads correctly in black and white, by keyboard and at 390 px width, in all three languages.
 - `built-*.png` stand beside the mocks, and `docs/couple-chart.md` and `docs/research-tracking.md` describe the lines and reasons.
