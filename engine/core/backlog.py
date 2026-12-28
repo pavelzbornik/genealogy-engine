@@ -1,7 +1,7 @@
 """Unified prioritized agent work queue (`engine report backlog`).
 
 Combines findings from the reasoner, quality audit, handoff report (overdue
-requests and active research threads), disputed vital events, legacy backfill
+requests and active research threads), doubtful parent links, disputed vital events, legacy backfill
 records, and FamilySearch sync gaps (strictly non-living persons) into five
 priority tiers (P0..P4) with JSON snapshot/diff support.
 """
@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .audit import run_audit
 from .fs_bridge import fs_id_duplicates
 from .reasoner import run_reasoner
-from .reports import handoff_report
+from .reports import handoff_report, link_text, weak_links_report
 
 TIERS: Tuple[str, ...] = ("P0", "P1", "P2", "P3", "P4")
 
@@ -136,6 +136,31 @@ def build_backlog(
 
     # 3. Handoff: waiting requests (>30d) and active threads with next_step -> P2
     handoff = handoff_report(con, root, today=today)
+
+    # Doubtful parent links on the direct line -> P1. Those without any evidence can be many, so they are one P2 item.
+    try:
+        weak = weak_links_report(con)
+    except ValueError:   # no root person, so no direct line
+        weak = {"links": [], "no_evidence": []}
+    for link in weak["links"]:
+        behind = link["ancestors_behind"]
+        depend = "1 ancestor depends on it" if behind == 1 else f"{behind} ancestors depend on it"
+        add(
+            "P1",
+            "weak_parent_link",
+            f"weak_link:{link['relationship_id']}",
+            f"Weak parent link ({link['confidence']}), {depend}: {link_text(link)}",
+            refs=[link["child"]["id"], link["parent"]["id"], link["relationship_id"]],
+        )
+    if weak["no_evidence"]:
+        add(
+            "P2",
+            "weak_parent_link",
+            "weak_link:no_evidence",
+            f"Parent links on the direct line without evidence: {len(weak['no_evidence'])}",
+            count=len(weak["no_evidence"]),
+            refs=[link["relationship_id"] for link in weak["no_evidence"][:20]],
+        )
 
     # 4. Disputed vital events -> P1
     disp_rows = con.execute(

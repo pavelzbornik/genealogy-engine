@@ -33,6 +33,8 @@ It walks up from the root person and lists each accepted father or mother link w
 
 The text shows 20 links per list, or as many as `--limit` says. `--json` gives all of them without `--limit`, and the totals always cover everything. Like the other working reports, this one can name living people, so don't publish its output.
 
+`report backlog` has each doubtful link as a P1 item of kind `weak_parent_link`. The links without evidence are one P2 item with their count.
+
 ## Research items and sources
 
 Save `{"id":"Q1","title":"Find the mill register","extra":{"sources":[{"id":"S1"}]}}` in `work/item.json`. These commands create the archive and question, then preview a correction:

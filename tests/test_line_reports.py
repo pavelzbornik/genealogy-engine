@@ -13,6 +13,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from engine.__main__ import main
+from engine.core.backlog import build_backlog, diff_backlog
 from engine.core.db import SCHEMA_SQL, _recompute_derived
 from engine.core.ontology import load_ontology
 from engine.core.reports import format_weak_links, weak_links_report
@@ -239,3 +240,28 @@ def test_text_shows_twenty_by_default_and_json_shows_all(workspace, capsys):
     assert '... and 8 more' in capsys.readouterr().out
     assert run(ws, 'weak-links', '--json') == 0
     assert len(json.loads(capsys.readouterr().out)['links']) == 28
+
+
+def test_backlog_lists_each_ranked_link_and_groups_those_without_evidence(workspace):
+    ws, con = workspace
+    data = build_backlog(con, str(ws), today='2026-12-28')
+    items = [x for x in data['items'] if x['kind'] == 'weak_parent_link']
+    assert [(x['tier'], x['key'], x['count']) for x in items] == [
+        ('P1', 'weak_link:rel_karl_josef', 1), ('P1', 'weak_link:rel_jane_ida', 1),
+        ('P1', 'weak_link:rel_matej_vit', 1), ('P2', 'weak_link:no_evidence', 1)]
+    assert items[0]['summary'] == ('Weak parent link (prob), 4 ancestors depend on it: '
+                                   'Karl Alder (K4, p_karl) -> father Josef Alder (K8, p_josef)')
+    assert items[0]['refs'] == ['p_karl', 'p_josef', 'rel_karl_josef']
+    assert items[3]['refs'] == ['rel_tom_marie']
+    p1_kinds = [x['kind'] for x in data['items'] if x['tier'] == 'P1']
+    assert p1_kinds[0] == 'weak_parent_link'
+
+    con.execute("UPDATE relationship_evidence SET confidence='doc' WHERE relationship_id='rel_karl_josef'")
+    after = build_backlog(con, str(ws), today='2026-12-28')
+    assert 'weak_link:rel_karl_josef' in diff_backlog(data, after)['resolved_keys']
+
+
+def test_backlog_without_a_root_leaves_the_kind_out(workspace):
+    ws, con = workspace
+    con.execute("UPDATE _meta SET value='{}' WHERE key='project_json'")
+    assert not [x for x in build_backlog(con, str(ws), today='2026-12-28')['items'] if x['kind'] == 'weak_parent_link']
