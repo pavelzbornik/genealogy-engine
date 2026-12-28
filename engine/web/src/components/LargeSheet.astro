@@ -33,7 +33,7 @@ const question = w.question.replace('{name}', data.person.given_name.split(' ')[
       <div class:list={['top', { alone: !sheet.photo }]}>
         {sheet.photo && (
           <figure>
-            <img src={sheet.photo.src} alt={sheet.photo.caption || sheet.name} />
+            <img src={sheet.photo.src} alt={sheet.name} />
             {sheet.photo.caption && <figcaption>{sheet.photo.caption}</figcaption>}
           </figure>
         )}
@@ -42,7 +42,7 @@ const question = w.question.replace('{name}', data.person.given_name.split(' ')[
             <h2>{heading.family}</h2>
             <dl>
               {sheet.family.map((row) => <><dt>{row.label}</dt>{row.lines.map((line) => <dd>{line}</dd>)}</>)}
-              {sheet.children.length > 0 && <><dt>{w.children}</dt><dd><ul id="children">{sheet.children.map((c) => <li>{c}</li>)}</ul></dd></>}
+              {sheet.children.length > 0 && <><dt>{w.children}</dt><dd><ul id="children" role="list">{sheet.children.map((c) => <li>{c}</li>)}</ul></dd></>}
             </dl>
           </section>
         )}
@@ -50,7 +50,7 @@ const question = w.question.replace('{name}', data.person.given_name.split(' ')[
       {sheet.life.length > 0 && (
         <section class="life">
           <h2>{heading.life}</h2>
-          {sheet.life.map((ev) => <p class:list={[{ extra: ev.extra }]}><span>{ev.date}</span><b>{ev.text}</b></p>)}
+          <ul role="list">{sheet.life.map((ev) => <li class:list={[{ extra: ev.extra }]}><span>{ev.date}</span><b>{ev.text}</b></li>)}</ul>
         </section>
       )}
       <section class="ask">
@@ -80,7 +80,7 @@ const question = w.question.replace('{name}', data.person.given_name.split(' ')[
           }
         }
         // Someone with many marriages: the oldest facts stay, the rest is on the web page.
-        const facts = [...sheet.querySelectorAll('.life p')];
+        const facts = [...sheet.querySelectorAll('.life li')];
         while (tooLong() && facts.length > 2) facts.splice(facts.length - 2, 1)[0].remove();
         const family = [...sheet.querySelectorAll('.top dt')].filter((dt) => dt.nextElementSibling?.querySelector('ul') === null);
         while (tooLong() && family.length > 3) { const dt = family.pop()!; dt.nextElementSibling?.remove(); dt.remove(); }
@@ -123,7 +123,8 @@ const question = w.question.replace('{name}', data.person.given_name.split(' ')[
   dd ul.two { columns: 2; column-gap: 5mm; }
   dd li { break-inside: avoid; }
   .life { margin: 5mm 0 0; border-top: 0.4mm solid #3b2e22; padding-top: 3.5mm; }
-  .life p { margin: 0 0 1.4mm; display: grid; grid-template-columns: 50mm minmax(0, 1fr); gap: 3mm; }
+  .life ul { list-style: none; margin: 0; padding: 0; }
+  .life li { margin: 0 0 1.4mm; display: grid; grid-template-columns: 50mm minmax(0, 1fr); gap: 3mm; }
   .ask { margin-top: auto; padding-top: 4mm; }
   .ask::before { content: ''; display: block; border-top: 0.4mm solid #3b2e22; margin-bottom: 4mm; }
   .rule { border-bottom: 0.3mm solid #8a7660; height: 10.5mm; }
@@ -132,7 +133,7 @@ const question = w.question.replace('{name}', data.person.given_name.split(' ')[
     .sheet:not(.measure) { width: auto; height: auto; padding: 1.2rem 1rem; font-size: 1.2rem; }
     .sheet:not(.measure) h1 { font-size: 2.1rem; }
     .sheet:not(.measure) .top { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
-    .sheet:not(.measure) .life p { grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 0.7rem; }
+    .sheet:not(.measure) .life li { grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 0.7rem; }
     .sheet:not(.measure) .ask { margin-top: 1.5rem; }
   }
   @media print { html { background: #fff; } .bar { display: none; } .sheet { margin: 0; width: 210mm; height: 297mm; } }
