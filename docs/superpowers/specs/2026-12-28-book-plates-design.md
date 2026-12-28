@@ -10,6 +10,10 @@ The user chose this first step on 2026-12-28 from the mock of the full version. 
 
 ![Book plates, first step](2026-12-28-book-plates/mock.png)
 
+The built plates, A4 on the left and the phone edition on the right:
+
+![Built plates](2026-12-28-book-plates/built.png)
+
 Source: [mock.html](2026-12-28-book-plates/mock.html). Tier: low, because the plate keeps its place, type and caption.
 
 Brief: a reader finds the entry on the scan at once and reads its text under it.
