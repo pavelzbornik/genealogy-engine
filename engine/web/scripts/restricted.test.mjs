@@ -785,6 +785,14 @@ const CALLS = {
   },
 };
 
+test('someone without computed data counts as living for the large-print sheet, also on a site that shows living people', (t) => {
+  const file = makeDb(t, "DELETE FROM person_computed WHERE person_id = 'I2'");
+  assert.equal(getPersonProfile('I2', file).person.is_living, true);                                     // so the page answers 404
+  assert.equal(getPersonProfile('I1', file).parents.find((x) => x.person.id === 'I2').person.is_living, true);
+  assert.ok(!JSON.stringify(lib.db.listSheetSlugs(file)).includes('bea'));
+  assert.equal(getPersonProfile('I3', file).person.is_living, false);
+});
+
 test('every function that reads the database for the site is listed here', () => {
   const dir = new URL('../src/lib/', import.meta.url);
   const reading = {};

@@ -1338,7 +1338,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       sex: String(row.sex || 'U'),
       is_direct_ancestor: Boolean(row.is_direct_ancestor),
       primary_kekule: row.primary_kekule != null ? Number(row.primary_kekule) : null,
-      is_living: Boolean(row.is_living),
+      is_living: row.is_living == null || Boolean(row.is_living), // nothing known counts as living, as in the books
       derived_status: String(row.derived_status || 'unk'),
       birth_year: row.birth_year != null ? Number(row.birth_year) : null,
       death_year: row.death_year != null ? Number(row.death_year) : null,
@@ -1847,7 +1847,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         primary_kekule: primaryKekule,
         all_kekules: allKekules,
         is_blood: Boolean(pRow.is_blood),
-        is_living: Boolean(pRow.is_living),
+        is_living: personIsLiving,
         derived_status: String(pRow.derived_status || 'unk'),
         has_vital_register_doc: hasVitalRegisterDoc,
         birth_year: pRow.birth_year != null ? Number(pRow.birth_year) : isoDateYear(pRow.birth_date),
