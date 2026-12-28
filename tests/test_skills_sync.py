@@ -137,3 +137,12 @@ def test_stalled_line_guides_are_packaged_synced_and_linked(tmp_path: Path):
         assert (core / name).is_file()
     assert "`stalled-lines.md`" in (core / "SKILL.md").read_text(encoding="utf-8")
     assert "`substitute-records.md`" in (core / "stalled-lines.md").read_text(encoding="utf-8")
+
+
+def test_helper_brief_guide_is_packaged_synced_and_linked(tmp_path: Path):
+    assert '"skills/genealogy-core/briefs.md"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    (tmp_path / "project.json").write_text(json.dumps({"adapters": ["global"]}), encoding="utf-8")
+    sync_skills(str(tmp_path))
+    core = tmp_path / ".agents" / "skills" / "genealogy-core"
+    assert (core / "briefs.md").is_file()
+    assert "`briefs.md`" in (core / "coverage.md").read_text(encoding="utf-8")
