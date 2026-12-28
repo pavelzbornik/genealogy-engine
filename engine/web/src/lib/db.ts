@@ -1236,6 +1236,11 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     // Own events make up the person's life; linked events are other people's records naming them
     const events = mergeSameDayEvents(allEvents.filter((e) => isOwnRole(e.role)));
     const linkedEvents = allEvents.filter((e) => !isOwnRole(e.role));
+    // Whom each own marriage was with, by event id
+    const weddings: Record<string, string[]> = {};
+    for (const r of db.prepare(`SELECT o.event_id, o.person_id FROM event_participants s JOIN events e ON e.id = s.event_id AND e.kind = 'marriage'
+      JOIN event_participants o ON o.event_id = s.event_id AND o.person_id <> s.person_id AND o.role IN ('groom', 'bride', 'principal')
+      WHERE s.person_id = ? AND s.role IN ('groom', 'bride', 'principal')`).all(pid)) (weddings[String(r.event_id)] ??= []).push(String(r.person_id));
 
     // Deduplicated occupations across both explicit `occupation` events and participant roles
     const occupations: string[] = [];
@@ -1550,7 +1555,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
 
     // Family documents (dokumenty.json -> documents)
     const docRows = db.prepare(`
-      SELECT d.id, d.caption
+      SELECT d.id, d.caption, EXISTS (SELECT 1 FROM document_persons o LEFT JOIN person_computed oc ON oc.person_id = o.person_id
+        WHERE o.document_id = d.id AND coalesce(oc.is_living, 1) <> 0) AS with_living
       FROM document_persons dp
       JOIN documents d ON d.id = dp.document_id
       WHERE dp.person_id = ?
@@ -1559,6 +1565,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     const documents = docRows.map((d) => ({
       id: String(d.id),
       caption: String(d.caption || ''),
+      with_living: Boolean(d.with_living),
+      has_img: Boolean(mediaFile(mediaRoot, 'crops', `${d.id}.jpg`)),
       img: `/img/${d.id}.jpg`,
       full: mediaFile(mediaRoot, 'sources', `${d.id}.jpg`) ? `/sources/${d.id}.jpg` : `/img/${d.id}.jpg`,
     }));
@@ -1857,6 +1865,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       pedigree,
       mapPoints,
       documents,
+      weddings,
       events,
       linkedEvents,
       occupations,
@@ -3230,6 +3239,18 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
     return out;
   }, dbPath);
 }
+
+/** Whose large-print sheet exists: everyone with a page who is not living. */
+export function listSheetSlugs(dbPath?: string): { ancestors: string[]; relatives: string[] } {
+  return withDb((db) => {
+    const slugs = (where: string) => db.prepare(`SELECT COALESCE(p.slug, p.id) AS slug FROM persons p JOIN person_computed pc ON pc.person_id = p.id
+      WHERE pc.is_living = 0 AND ${where} ORDER BY p.id`).all().map((r) => String(r.slug)).filter((slug) => !isRestrictedId(slug));
+    return { ancestors: slugs('pc.is_direct_ancestor = 1'), relatives: slugs('pc.in_main_component = 1 AND pc.is_direct_ancestor = 0') };
+  }, dbPath);
+}
+
+/** Whether an id stands for someone the site hides. */
+export const isHiddenPerson = (id: string): boolean => isRestrictedId(id);
 
 export function listStaticSlugs(dbPath?: string) {
   return withDb((db) => {

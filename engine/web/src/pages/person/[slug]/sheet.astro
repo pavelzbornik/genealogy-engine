@@ -1,0 +1,15 @@
+---
+import LargeSheet from '../../../components/LargeSheet.astro';
+import { getPersonProfile, listSheetSlugs } from '../../../lib/db.ts';
+
+export function getStaticPaths() {
+  return listSheetSlugs().ancestors.map((slug) => ({ params: { slug } }));
+}
+
+const data = getPersonProfile(String(Astro.params.slug || ''));
+// Living people have no sheet, also on a site that shows them.
+if (!data || data.person.is_living) {
+  return new Response('Person not found', { status: 404 });
+}
+---
+<LargeSheet data={data} />

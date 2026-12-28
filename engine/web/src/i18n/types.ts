@@ -710,4 +710,31 @@ export interface Dictionary {
     badgeBroad: string;
     badgeGeneral: string;
   };
+  sheet: {
+    link: string;
+    title: string;
+    back: string;
+    print: string;
+    family: string;
+    familyHis: string;
+    familyHer: string;
+    life: string;
+    lifeHis: string;
+    lifeHer: string;
+    father: string;
+    mother: string;
+    husband: string;
+    wife: string;
+    partner: string;
+    marriedIn: string;
+    children: string;
+    more: string;
+    aged: string;
+    agedOr: string;
+    question: string;
+    who: string;
+    giveBack: string;
+    sendTo: string;
+    livingNote: string;
+  };
 }

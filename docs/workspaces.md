@@ -163,6 +163,15 @@ IDs of records and documents become source IDs and file names. When one holds a 
 
 If anyone has a restriction, even a full GEDCOM export leaves out data. Back up the workspace's own data files to keep a complete copy. The private key for page addresses needs a separate backup.
 
+## Large-print sheets
+
+Each profile of someone who is not living has a link "Print a large sheet". It opens a page made for paper: photo, family, life, and three lines for what a relative remembers. The browser prints it or saves it as a PDF, always on one A4 page.
+
+- The text is 16 pt, the notes are 12 pt, and neither ever shrinks. When there is too much, the page leaves out other events first, then sets the children in two columns, makes the photo smaller, shortens the list of children, and last drops later facts.
+- Living relatives are left out, also on a site that shows them, and the sheet says so. A photo that is linked to a living person is not used. Read its caption before you print, because the site can't judge what you write.
+- The photo is the first one linked to the person in `documents.json`.
+- With a contact address in `project.json` (`site.contact.email`), the sheet asks to write there. Otherwise it asks to give the sheet back to the family.
+
 ## Living-person policy (`living_policy`)
 
 `living_policy` in `project.json` sets who counts as living and what the website, its search, GEDCOM exports and books show of them:

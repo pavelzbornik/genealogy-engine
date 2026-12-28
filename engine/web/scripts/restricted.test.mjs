@@ -763,6 +763,7 @@ const CALLS = {
     listOrganizations: (f) => lib.db.listOrganizations(f), getOrganizationPage: (f) => ['o_both', 'o_zork_only', 'o_zork_source'].map((o) => lib.db.getOrganizationPage(o, f)),
     listAddresses: (f) => lib.db.listAddresses(50, f), listPlaces: (f) => lib.db.listPlaces(f).map((p) => ({ ...p, id: 0, slug: 0, page_url: 0, url: 0 })), listRecords: (f) => lib.db.listRecords(50, 0, f),
     listVisibleRecordsForPage: (f) => lib.db.listVisibleRecordsForPage(f), searchFts: null, // the index: tests/test_restricted_search.py
+    listSheetSlugs: (f) => lib.db.listSheetSlugs(f), isHiddenPerson: null,
     listStaticSlugs: (f) => { const s = lib.db.listStaticSlugs(f); delete s.places; return s; },
   },
   familyMapData: { getFamilyMapPayload: (f) => lib.familyMapData.getFamilyMapPayload(false, f) },

@@ -1,0 +1,139 @@
+---
+// One person on one A4 page in large print: photo, family, life and lines to write on. A page of its own, without the
+// site's menu. The type never shrinks; when there is too much, the script below leaves things out in a fixed order.
+import { getProjectConfig, isHiddenPerson } from '../lib/db.ts';
+import { largeSheet, sheetHeadings } from '../lib/largeSheet.ts';
+import { getDictionary } from '../i18n/index.ts';
+
+const { data } = Astro.props;
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const w = t.sheet;
+const sheet = largeSheet(data, t, isHiddenPerson);
+const heading = sheetHeadings(t, data.person.sex);
+const email = cfg.site?.contact?.email;
+const question = w.question.replace('{name}', data.person.given_name.split(' ')[0] || sheet.name);
+---
+<!doctype html>
+<html lang={t.locale}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>{sheet.name} · {w.title}</title>
+  </head>
+  <body>
+    <div class="bar">
+      <a href={data.person.profile_url}>← {w.back}</a>
+      <button type="button" id="print">{w.print}</button>
+    </div>
+    <main class="sheet" id="sheet" data-more={w.more}>
+      <h1>{sheet.name}</h1>
+      {sheet.subtitle && <p class="sub">{sheet.subtitle}</p>}
+      <div class:list={['top', { alone: !sheet.photo }]}>
+        {sheet.photo && (
+          <figure>
+            <img src={sheet.photo.src} alt={sheet.photo.caption || sheet.name} />
+            {sheet.photo.caption && <figcaption>{sheet.photo.caption}</figcaption>}
+          </figure>
+        )}
+        {(sheet.family.length > 0 || sheet.children.length > 0) && (
+          <section>
+            <h2>{heading.family}</h2>
+            <dl>
+              {sheet.family.map((row) => <><dt>{row.label}</dt>{row.lines.map((line) => <dd>{line}</dd>)}</>)}
+              {sheet.children.length > 0 && <><dt>{w.children}</dt><dd><ul id="children">{sheet.children.map((c) => <li>{c}</li>)}</ul></dd></>}
+            </dl>
+          </section>
+        )}
+      </div>
+      {sheet.life.length > 0 && (
+        <section class="life">
+          <h2>{heading.life}</h2>
+          {sheet.life.map((ev) => <p class:list={[{ extra: ev.extra }]}><span>{ev.date}</span><b>{ev.text}</b></p>)}
+        </section>
+      )}
+      <section class="ask">
+        <h2>{question}</h2>
+        <div class="rule"></div><div class="rule"></div><div class="rule"></div>
+        <p class="foot">{w.who} {email ? w.sendTo.replace('{email}', email) : w.giveBack} {w.livingNote}</p>
+      </section>
+    </main>
+    <script>
+      // The page must be one A4 sheet, so the print layout is measured, also on a phone that shows another one.
+      const sheet = document.querySelector<HTMLElement>('#sheet')!;
+      const children = document.querySelector<HTMLElement>('#children');
+      const tooLong = () => sheet.scrollHeight > sheet.clientHeight + 1;
+      function fit() {
+        sheet.classList.add('measure');
+        const extras = [...sheet.querySelectorAll('.extra')];
+        while (tooLong() && extras.length) extras.pop()!.remove();
+        if (tooLong()) children?.classList.add('two');
+        for (const size of ['medium', 'small']) if (tooLong()) sheet.dataset.photo = size;
+        if (tooLong() && children) {
+          const rows = [...children.children];
+          const more = document.createElement('li');
+          children.append(more);
+          for (let hidden = 1; tooLong() && rows.length > 1; hidden += 1) {
+            rows.pop()!.remove();
+            more.textContent = sheet.dataset.more!.replace('{n}', String(hidden));
+          }
+        }
+        // Someone with many marriages: the oldest facts stay, the rest is on the web page.
+        const facts = [...sheet.querySelectorAll('.life p')];
+        while (tooLong() && facts.length > 2) facts.splice(facts.length - 2, 1)[0].remove();
+        const family = [...sheet.querySelectorAll('.top dt')].filter((dt) => dt.nextElementSibling?.querySelector('ul') === null);
+        while (tooLong() && family.length > 3) { const dt = family.pop()!; dt.nextElementSibling?.remove(); dt.remove(); }
+        sheet.classList.remove('measure');
+      }
+      Promise.all([document.fonts.ready, ...[...document.images].map((img) => img.decode().catch(() => img.closest('figure')?.remove()))]).then(() => {
+        if (!document.images.length) document.querySelector('.top')?.classList.add('alone');
+        fit();
+        document.documentElement.dataset.ready = 'yes';
+      });
+      document.querySelector('#print')!.addEventListener('click', () => window.print());
+    </script>
+  </body>
+</html>
+
+<style is:global>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html { background: #ddd7cd; -webkit-text-size-adjust: 100%; }
+  body { margin: 0; }
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; max-width: 210mm; margin: 0 auto; padding: 0.8rem 1rem; font: 1.05rem/1.4 system-ui, 'DejaVu Sans', sans-serif; }
+  .bar a { color: #5f3b17; padding: 0.5rem 0; }
+  .bar button { font: inherit; font-weight: 600; min-height: 44px; padding: 0.4rem 1.4rem; border: 0; border-radius: 8px; background: #3b2e22; color: #fbf3e6; cursor: pointer; }
+  .bar :focus-visible { outline: 3px solid #8a5a2b; outline-offset: 2px; }
+  .sheet { margin: 0 auto 1.5rem; width: 210mm; height: 297mm; padding: 15mm 16mm 12mm; background: #fff; color: #1c1917; font: 16pt/1.35 Georgia, 'Liberation Serif', 'Times New Roman', serif; display: flex; flex-direction: column; overflow: hidden; overflow-wrap: break-word; }
+  .sheet h1 { font: 400 36pt/1.08 inherit; font-family: inherit; font-size: 36pt; font-weight: 400; line-height: 1.08; margin: 0; color: #3b2e22; }
+  .sub { font-size: 18pt; margin: 2mm 0 0; color: #4d4238; }
+  .top { display: grid; grid-template-columns: 82mm minmax(0, 1fr); gap: 8mm; align-items: start; margin-top: 6mm; }
+  .top.alone { grid-template-columns: minmax(0, 1fr); }
+  figure { margin: 0; }
+  figure img { display: block; max-width: 100%; max-height: 92mm; border-radius: 2mm; }
+  [data-photo='medium'] figure img { max-height: 66mm; }
+  [data-photo='small'] figure img { max-height: 44mm; }
+  figcaption { font-size: 12pt; line-height: 1.35; margin: 1.5mm 0 0; color: #4d4238; }
+  .sheet h2 { font: 400 21pt/1.2 Georgia, 'Liberation Serif', 'Times New Roman', serif; margin: 0 0 1.5mm; color: #7a3d14; }
+  dl { margin: 0; }
+  dt { font-size: 13pt; line-height: 1.25; color: #4d4238; }
+  dd { margin: 0 0 2.4mm; font-weight: 700; line-height: 1.28; }
+  dd ul { list-style: none; margin: 0; padding: 0; }
+  dd ul.two { columns: 2; column-gap: 5mm; }
+  dd li { break-inside: avoid; }
+  .life { margin: 5mm 0 0; border-top: 0.4mm solid #3b2e22; padding-top: 3.5mm; }
+  .life p { margin: 0 0 1.4mm; display: grid; grid-template-columns: 50mm minmax(0, 1fr); gap: 3mm; }
+  .ask { margin-top: auto; padding-top: 4mm; }
+  .ask::before { content: ''; display: block; border-top: 0.4mm solid #3b2e22; margin-bottom: 4mm; }
+  .rule { border-bottom: 0.3mm solid #8a7660; height: 10.5mm; }
+  .foot { font-size: 12pt; line-height: 1.35; margin: 4mm 0 0; color: #4d4238; }
+  @media screen and (max-width: 840px) {
+    .sheet:not(.measure) { width: auto; height: auto; padding: 1.2rem 1rem; font-size: 1.2rem; }
+    .sheet:not(.measure) h1 { font-size: 2.1rem; }
+    .sheet:not(.measure) .top { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
+    .sheet:not(.measure) .life p { grid-template-columns: minmax(0, 1fr); gap: 0; margin-bottom: 0.7rem; }
+    .sheet:not(.measure) .ask { margin-top: 1.5rem; }
+  }
+  @media print { html { background: #fff; } .bar { display: none; } .sheet { margin: 0; width: 210mm; height: 297mm; } }
+</style>

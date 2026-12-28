@@ -10,6 +10,10 @@ The user approved this mock on 2026-12-28. The left part is today's print.
 
 ![Large-print sheet](2026-12-28-large-print-sheet/mock.png)
 
+The built sheet, printed from Chrome with the same family, a very full one, and the same in Czech:
+
+![Built sheets](2026-12-28-large-print-sheet/built.png)
+
 Source: [mock.html](2026-12-28-large-print-sheet/mock.html). Tier: low, one page in the site's own type and colours.
 
 Brief: someone who reads with difficulty holds one sheet, recognises the person and writes down what they remember.
@@ -17,7 +21,7 @@ Brief: someone who reads with difficulty holds one sheet, recognises the person 
 ### What differs from the mock
 
 1. **The whole photo.** The mock crops the picture around the face. That needs face marks, which come with "Faces on photos". Until then the sheet prints the whole photo.
-2. **Life events in plain nouns in Czech:** "Narození, Thornwick". Stored names and places can't be declined safely. English and French read as in the mock where the grammar allows it.
+2. **Life events in plain nouns in Czech and French:** "Narození, Thornwick", "Naissance, Thornwick". Czech would have to decline names and places, and French would need articles. English reads as in the mock.
 3. **Event text comes from fields.** "Baptised by the vicar, E. Lisle" becomes "Baptised in Thornwick".
 4. **The Czech question does not name the person:** "Na co si vzpomínáte?"
 5. **One more sentence at the foot:** "Living relatives are not listed on this sheet."
@@ -34,7 +38,7 @@ Headings follow the recorded sex, "His family" or "Her family", and read "Family
 
 ## One page, always
 
-Body text is 16 pt and notes are 12 pt. The type never shrinks. When the content is too long, the sheet leaves out other events first, then sets children in two columns, then makes the photo smaller, and last shortens the list of children with "and 4 more".
+Body text is 16 pt and notes are 12 pt. The type never shrinks. When the content is too long, the sheet leaves out other events first, then sets children in two columns, then makes the photo smaller, and last shortens the list of children with "and 4 more". For someone with many marriages, later facts go after that.
 
 The page shows the sheet as it will print, with a "Print" button and a link back. Neither is printed. On a phone the sheet reads as one column.
 
