@@ -19,12 +19,13 @@ export function scanMarks(json: unknown, personOf: (id: string) => MarkPerson & 
   });
 }
 
-const words = (text: string): string[] => text.normalize('NFC').toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+// "…" stands for what nobody could read and "(?)" for an uncertain word. Both say something, so they count as words.
+const words = (text: string): string[] => text.normalize('NFC').replaceAll('...', '…').toLocaleLowerCase().match(/[\p{L}\p{N}]+|…|\(\?\)/gu) ?? [];
 
-/** Whether the readings hold every word of the transcription, so that printing both would say the same twice. */
+/** Whether the readings hold everything the transcription says, so that printing both would say the same twice. */
 export function marksCover(marks: ScanMark[], transcription: string): boolean {
   const left = new Map<string, number>();
-  for (const word of marks.flatMap((m) => words(m.text))) left.set(word, (left.get(word) ?? 0) + 1);
+  for (const word of marks.flatMap((m) => words(m.uncertain ? `${m.text} (?)` : m.text))) left.set(word, (left.get(word) ?? 0) + 1);
   return words(transcription).every((word) => { const n = left.get(word) ?? 0; left.set(word, n - 1); return n > 0; });
 }
 

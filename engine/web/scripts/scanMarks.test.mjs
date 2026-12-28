@@ -25,6 +25,13 @@ test('the readings replace the transcription only when they hold all of its word
   assert.equal(marksCover(marks, 'April 11th Thomas, wheelwright'), false);
 });
 
+test('a passage nobody could read, or an uncertain word, keeps the transcription unless the readings say so too', () => {
+  const read = (...marks) => scanMarks(JSON.stringify(marks), nobody);
+  const plain = read(mark('m1', 'Thomas'), mark('m2', 'Hollis'));
+  for (const text of ['Thomas […] Hollis', 'Thomas [...] Hollis', 'Thomas … Hollis', 'Thomas Hollis (?)']) assert.equal(marksCover(plain, text), false, text);
+  assert.equal(marksCover(read(mark('m1', 'Thomas [...]'), mark('m2', 'Hollis', { uncertain: true })), 'Thomas […] Hollis (?)'), true);
+});
+
 const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
 
 function record(t, { show = false, sql = '' } = {}) {
