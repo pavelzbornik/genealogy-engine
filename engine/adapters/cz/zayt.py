@@ -34,10 +34,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-_COMMON_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
-for _p in (os.path.dirname(os.path.abspath(__file__)), _COMMON_DIR):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+_sys_path = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _sys_path)   # even if it is on the path already: a workspace's forwarder puts the engine's folders first
+_common = os.path.normpath(os.path.join(_sys_path, "..", "common"))
+if _common not in sys.path:
+    sys.path.append(_common)   # run in place in the engine; last, so a workspace's tools/slusne.py still comes first
 import slusne as brake  # noqa: E402 - the brake, imported by its old file name (issue #17)
 
 for _s in (sys.stdout, sys.stderr):   # UTF-8 output on Windows too without -X utf8

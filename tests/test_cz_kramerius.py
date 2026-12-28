@@ -53,12 +53,12 @@ def test_kramerius_default_includes_private_and_public_only_filters():
     kr = importlib.import_module("kramerius")
 
     params_default = kr.build_search_params('text_ocr:"Jan Novak"')
-    assert params_default["q"] == 'text_ocr:"Jan Novak" AND fedora.model:page'
+    assert params_default["q"] == '(text_ocr:"Jan Novak") AND fedora.model:page'
     assert params_default["rows"] == "30"
     assert "dostupnost:public" not in params_default["q"]
 
     params_public = kr.build_search_params('text_ocr:"Jan Novak"', rows="15", public_only=True)
-    assert params_public["q"] == 'text_ocr:"Jan Novak" AND fedora.model:page AND dostupnost:public'
+    assert params_public["q"] == '(text_ocr:"Jan Novak") AND fedora.model:page AND dostupnost:public'
     assert params_public["rows"] == "15"
 
 
