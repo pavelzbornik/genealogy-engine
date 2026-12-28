@@ -429,6 +429,27 @@ def _render_surname_spread(sp: SurnameProfile, theme: ThemeAdapter, t: Dict[str,
     )
 
 
+PLATE_COLUMN_MM = 174.0  # A4 with 18 mm margins
+PLATE_MAX_MM = 78.0
+PLATE_MAX_MOBILE_MM = 54.0
+PLATE_STRIP_DIM = "2050x820>"  # 300 ppi across the column
+PLATE_WHOLE_SHARE = 0.85  # a box this large only frames the picture
+PLATE_KEEP_CHARS = 900  # a longer text may run on to the next page
+
+
+def _plate_size(plate: ArchivalPlate) -> Optional[Tuple[int, int]]:
+    from .gedcom_package import check_image
+
+    info = check_image(plate.crop_path, profile="local")
+    return (info["width"], info["height"]) if info.get("width") and info.get("height") else None
+
+
+def _mark_html(box: Sequence[float]) -> str:
+    left, top, right, bottom = (v * 100 for v in box)
+    return (f'<i class="plate-mark" style="left:{left:.4g}%;top:{top:.4g}%;'
+            f'width:{right - left:.4g}%;height:{bottom - top:.4g}%"></i>')
+
+
 def _render_plates_gallery(
     plates: Sequence[ArchivalPlate],
     t: Dict[str, str],
@@ -439,11 +460,16 @@ def _render_plates_gallery(
 ) -> str:
     if not plates:
         return ""
-    max_dim = "1200x820>" if profile == "print" else "760x540>"
+    default_dim = "1200x820>" if profile == "print" else "760x540>"
     qual = 82 if profile == "print" else 72
     cards: List[str] = []
+    first_long = False
     for pl in plates:
-        uri = _prepare_image_uri(pl.crop_path, thumb_dir, max_dim=max_dim, quality=qual)
+        size = _plate_size(pl) if pl.boxes or pl.text else None
+        ratio = size[0] / size[1] if size else 0.0
+        # A strip as wide as the page needs more pixels than a whole register page 78 mm high.
+        strip = profile == "print" and ratio > PLATE_COLUMN_MM / PLATE_MAX_MM
+        uri = _prepare_image_uri(pl.crop_path, thumb_dir, max_dim=PLATE_STRIP_DIM if strip else default_dim, quality=qual)
         if not uri:
             continue
         link_html = (
@@ -452,19 +478,29 @@ def _render_plates_gallery(
             else ""
         )
         src_ref = f" · R {pl.source_no}" if pl.source_no else ""
+        long = len(pl.text) > PLATE_KEEP_CHARS
+        first_long = first_long or long and not cards
+        picture = f'<img class="art-plate" src="{_esc(uri)}" alt="{_esc(pl.title)}"/>'
+        marks = [_mark_html(b) for b in pl.boxes if (b[2] - b[0]) * (b[3] - b[1]) < PLATE_WHOLE_SHARE] if size else []
+        if marks:
+            # The marks are placed in percent, so their frame must be exactly as large as the picture.
+            tallest = PLATE_MAX_MOBILE_MM if profile == "mobile" else PLATE_MAX_MM
+            width = min(tallest * ratio, size[0] / 96 * 25.4)
+            picture = f'<div class="plate-frame" style="max-width:{width:.1f}mm">{picture}{"".join(marks)}</div>'
         cards.append(
-            '<figure class="plate-fig">'
-            f'<img class="art-plate" src="{_esc(uri)}" alt="{_esc(pl.title)}"/>'
+            f'<figure class="plate-fig{" plate-long" if long else ""}">{picture}'
             f'<figcaption class="plate-cap">'
             f'<div class="plate-tag">{_esc(t["plate_label"])} {pl.plate_no} · {_esc(pl.title)}</div>'
             + (f'<div class="plate-sum">{_esc(pl.summary)}</div>' if pl.summary else "")
+            + (f'<div class="plate-text"><b>{_esc(t["plate_" + pl.text_kind])}</b>{_esc(pl.text)}</div>' if pl.text else "")
             + f'<div class="plate-meta">{_esc(pl.date_str)}{(" · " + _esc(pl.volume)) if pl.volume else ""}{src_ref}{link_html}</div>'
             f"</figcaption></figure>"
         )
     if not cards:
         return ""
     if not inline:
-        cards[0] = f'<div class="gallery-start"><div class="kicker">{_esc(t["plates_heading"])}</div>{cards[0]}</div>'
+        start = "gallery-start" + (" plate-long" if first_long else "")
+        cards[0] = f'<div class="{start}"><div class="kicker">{_esc(t["plates_heading"])}</div>{cards[0]}</div>'
     return '<section class="plates-section">' + "".join(cards) + "</section>"
 
 
@@ -1006,9 +1042,16 @@ def _build_css(theme: ThemeAdapter, profile: str, duplex: bool, model: BookModel
   .gallery-start, .plate-fig {{ break-inside: avoid; }}
   .plate-fig {{ margin: 0 0 6mm; }}
   .art-plate {{ width: auto; height: auto; max-width: 100%; max-height: {"54mm" if is_mobile else "78mm"}; margin: auto; display: block; }}
+  .plate-frame {{ position: relative; margin: auto; }}
+  .plate-frame .art-plate {{ width: 100%; max-height: none; }}
+  .plate-mark {{ position: absolute; box-sizing: border-box; border: 1.1pt solid var(--accent); outline: 0.6pt solid #FBF9F5; }}
+  .plate-long {{ break-inside: auto; }}
+  .plate-long > .kicker, .plate-long > img, .plate-long > .plate-frame, .plate-long .plate-tag, .plate-long .plate-sum {{ break-after: avoid; }}
   .plate-cap {{ line-height: 1.35; overflow-wrap: anywhere; margin-top: 6px; padding-left: 8px; border-left: 1.5pt solid var(--gold); }}
   .plate-tag {{ font-family: var(--sans); font-size: 7.5pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }}
   .plate-sum {{ font-size: 8.5pt; margin: 2px 0; }}
+  .plate-text {{ font-size: 9.5pt; margin: 1.2mm 0; white-space: pre-line; orphans: 3; widows: 3; }}
+  .plate-text b {{ display: block; break-after: avoid; font-family: var(--sans); font-size: 7.2pt; color: var(--ink-soft); }}
   .plate-meta {{ font-family: var(--sans); font-size: 7.2pt; color: var(--ink-soft); }}
 
   /* Act III: Biographical Register, Questions, Sources, Index */
@@ -1682,6 +1725,7 @@ def export_book(
             "left_out_ancestors": model.left_out_ancestors,
             "restricted_events": model.restricted_event_count,
             "living_records": model.living_records,
+            "plates_without_text": model.plates_without_text,
             "clearance": "passed" if model.rendition == "shared" else "not_checked",
             "needs_owner_review": ["stories", "images"],
         },
