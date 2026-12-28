@@ -23,7 +23,7 @@ from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
 from .marks import readable_marks
 
-SCHEMA_VERSION = "1.3.38"
+SCHEMA_VERSION = "1.3.39"
 MAX_KEKULE = 2 ** 18
 
 SCHEMA_SQL = """
