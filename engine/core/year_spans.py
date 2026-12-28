@@ -21,10 +21,15 @@ def _patterns():
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ontology", "year_spans.json")
     with open(path, encoding="utf-8") as f:
         words = json.load(f)
-    joins, fillers = ("|".join(re.escape(w) for w in sorted(words[key], key=len, reverse=True)) for key in ("joins", "fillers"))
-    between = re.compile(rf"(?:[-./][0-9]{{1,2}}){{0,2}}\)?\s*(?:[-–—]+|\.{{2,}}|…|(?:{joins})(?![^\W\d_]))"
-                         rf"(?:\s*(?:(?:{fillers})(?![^\W\d_])|[0-9]{{1,2}})[-./]?){{0,6}}\s*")
-    short = re.compile(rf"\s*[-–—/]\s*([0-9]{{2}})(?![0-9]|\s*[-./]?\s*(?:[0-9]|(?:{fillers})(?![^\W\d_])))")
+
+    def one_of(*lists):
+        return "(?:" + "|".join(re.escape(w) for w in sorted((w for key in lists for w in words[key]), key=len, reverse=True)) + r")(?![^\W\d_])"
+
+    between = re.compile(rf"(?:[-./][0-9]{{1,2}}){{0,2}}\)?\s*(?:[-–—]+|\.{{2,}}|…|{one_of('joins')})"
+                         rf"(?:\s*(?:{one_of('months', 'roman_months', 'others')}|[0-9]{{1,2}})[-./]?){{0,6}}\s*")
+    # A Roman number is a month only before a year: "v" is also Czech for "in".
+    day_of = rf"(?:[0-9]|(?:(?:of|de)\s+)?{one_of('months')}|{one_of('roman_months')}\.?\s*[0-9]{{4}})"
+    short = re.compile(rf"\s*[-–—/]\s*([0-9]{{2}})(?![0-9]|[^\W\d_]|\s*(?:[-./]\s*)?{day_of})")
     return between, short
 
 

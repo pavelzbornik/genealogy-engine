@@ -19,3 +19,8 @@ def test_years(text, spans):
 
 def test_nothing_given():
     assert parse_year_spans(None) == []
+
+
+def test_a_long_run_of_spaces_takes_no_time():
+    """With a pattern that tries every way to divide the spaces, this would run for minutes."""
+    assert parse_year_spans("1900-31" + " " * 200_000 + "X") == [(1900, 1931)]

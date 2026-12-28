@@ -5,11 +5,12 @@ import words from '../../../ontology/year_spans.json' with { type: 'json' };
 export interface Years { from: number; to: number }
 
 const YEAR = /(?<!\d)(?:1\d{3}|20\d{2})(?!\d)/g;
-const oneOf = (list: string[]) => [...list].sort((a, b) => b.length - a.length).join('|');
-const FILLER = `(?:${oneOf(words.fillers)})(?!\\p{L})`;
-const BETWEEN = new RegExp(`^(?:[-./]\\d{1,2}){0,2}\\)?\\s*(?:[-–—]+|\\.{2,}|…|(?:${oneOf(words.joins)})(?!\\p{L}))(?:\\s*(?:${FILLER}|\\d{1,2})[-./]?){0,6}\\s*$`, 'u');
+const oneOf = (...list: string[]) => `(?:${list.sort((a, b) => b.length - a.length).join('|')})(?!\\p{L})`;
+const BETWEEN = new RegExp(`^(?:[-./]\\d{1,2}){0,2}\\)?\\s*(?:[-–—]+|\\.{2,}|…|${oneOf(...words.joins)})(?:\\s*(?:${oneOf(...words.months, ...words.roman_months, ...words.others)}|\\d{1,2})[-./]?){0,6}\\s*$`, 'u');
+// A Roman number is a month only before a year: "v" is also Czech for "in".
+const DAY_OF = `(?:\\d|(?:(?:of|de)\\s+)?${oneOf(...words.months)}|${oneOf(...words.roman_months)}\\.?\\s*\\d{4})`;
 /** The "70" of 1865-70, which is not the day of a second date. */
-const SHORT = new RegExp(`^\\s*[-–—/]\\s*(\\d{2})(?!\\d|\\s*[-./]?\\s*(?:\\d|${FILLER}))`, 'u');
+const SHORT = new RegExp(`^\\s*[-–—/]\\s*(\\d{2})(?!\\d|\\p{L}|\\s*(?:[-./]\\s*)?${DAY_OF})`, 'u');
 
 /** Lower case without accents, but a French "à" stays: a Czech "a" means "and". */
 const fold = (text: string) => text.normalize('NFC').toLowerCase().replaceAll('’', "'").replaceAll('à', '\0').normalize('NFD').replace(/\p{Mn}/gu, '').replaceAll('\0', 'à');

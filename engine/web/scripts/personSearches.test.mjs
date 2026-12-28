@@ -17,6 +17,7 @@ test('years are read as in the engine (core/year_spans.py), on the same examples
   assert.ok(shared.length > 30);
   for (const [text, spans] of shared) assert.deepEqual(yearSpans(text).map((s) => [s.from, s.to]), spans, text);
   assert.deepEqual(yearSpans(undefined), []);
+  assert.deepEqual(yearSpans(`1900-31${' '.repeat(200_000)}X`), [{ from: 1900, to: 1931 }], 'and in no time');
 });
 
 test('ranges that overlap or follow each other are one bar and one text, those apart are not', () => {

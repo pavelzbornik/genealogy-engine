@@ -1,13 +1,12 @@
 {
-  "about": "Words that join two years into a range, and words that may stand between the join and the second year. Lower case, without accents except for the French \"à\", because a Czech \"a\" means \"and\". Read by engine/core/year_spans.py and engine/web/src/lib/yearSpans.ts.",
+  "about": "Words that join two years into a range, and words (months and others) that may stand between the join and the second year. Lower case, without accents except for the French \"à\", because a Czech \"a\" means \"and\". Read by engine/core/year_spans.py and engine/web/src/lib/yearSpans.ts.",
   "joins": ["az", "az do", "do", "to", "until", "till", "through", "à", "au", "jusqu'à", "jusqu'au", "jusque", "bis", "bis zum"],
-  "fillers": [
-    "leden", "ledna", "lednu", "unor", "unora", "unoru", "brezen", "brezna", "breznu", "duben", "dubna", "dubnu", "kveten", "kvetna", "kvetnu", "cerven", "cervna", "cervnu", "cervenec", "cervence", "cervenci",
-    "srpen", "srpna", "srpnu", "zari", "rijen", "rijna", "rijnu", "listopad", "listopadu", "prosinec", "prosince", "prosinci",
-    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
-    "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
-    "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre", "janv", "fevr", "avr", "juil",
-    "januar", "janner", "februar", "marz", "juni", "juli", "oktober", "dezember", "okt", "dez",
-    "c", "ca", "cca", "circa", "about", "asi", "kolem", "vers", "environ", "um", "etwa", "roku", "rok", "the", "of", "de", "le", "st", "nd", "rd", "th", "er"
-  ]
+  "months": [
+    "leden", "ledna", "lednu", "unor", "unora", "unoru", "brezen", "brezna", "breznu", "duben", "dubna", "dubnu", "kveten", "kvetna", "kvetnu", "cerven", "cervna", "cervnu", "cervenec", "cervence", "cervenci", "srpen", "srpna", "srpnu",
+    "zari", "rijen", "rijna", "rijnu", "listopad", "listopadu", "prosinec", "prosince", "prosinci", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "jan", "feb", "mar",
+    "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre", "janv", "fevr", "avr",
+    "juil", "januar", "janner", "februar", "marz", "juni", "juli", "oktober", "dezember", "okt", "dez"
+  ],
+  "roman_months": ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"],
+  "others": ["c", "ca", "cca", "circa", "about", "asi", "kolem", "vers", "environ", "um", "etwa", "roku", "rok", "the", "of", "de", "le", "st", "nd", "rd", "th", "er"]
 }
