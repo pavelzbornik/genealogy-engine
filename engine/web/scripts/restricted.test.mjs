@@ -1213,6 +1213,38 @@ test('a log entry that names a living person in any field leaves the log, one ab
   assert.equal(shown(makeDb(t, more + source)).length, rows.length + 6);
 });
 
+const SPELLINGS = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/name_spellings.json', import.meta.url), 'utf8'));
+const text = (value) => (value === null ? 'NULL' : `'${String(value).replaceAll("'", "''")}'`);
+const spelledPeople = SPELLINGS.people.map((p) => `INSERT INTO persons(id, slug, full_name, privacy) VALUES (${[p.id, p.slug, p.full_name].map(text).join()}, 'restricted');`).join('');
+
+test('every spelling of a name takes a log entry, a side card and a finished map out, as in tests/test_restricted_search.py', (t) => {
+  const all = ['hidden', 'shown'].flatMap((group) => SPELLINGS[group].map(([what, words], i) => ({ group, what, words, id: `${group}_${i}` })));
+  const sql = all.map(({ id, words }) => `INSERT INTO search_log(id, text) VALUES ('${id}', ${text(words)}); INSERT INTO search_log(id, text, coverage_json) VALUES ('${id}_c', 'Read', ${text(JSON.stringify([{ collection: words }]))});
+    INSERT INTO persons(id, full_name, extra_json) VALUES ('of_${id}', 'Someone Else', ${text(JSON.stringify({ side_notes: [{ name: 'Card', text: words }] }))});
+    INSERT INTO branches(id, extra_json) VALUES ('${id}', ${text(JSON.stringify({ map: { summary: 'Map', points: [{ label: words }] } }))});`).join('');
+  const seen = withDb((db) => Object.fromEntries(all.map(({ id }) => [id, {
+    log: db.prepare('SELECT 1 FROM search_log WHERE id = ?').get(id) !== undefined, coverage: db.prepare('SELECT 1 FROM search_log WHERE id = ?').get(`${id}_c`) !== undefined,
+    card: JSON.parse(db.prepare('SELECT extra_json FROM persons WHERE id = ?').get(`of_${id}`).extra_json).side_notes.length === 1,
+    map: 'map' in JSON.parse(db.prepare('SELECT extra_json FROM branches WHERE id = ?').get(id).extra_json) }])), makeDb(t, spelledPeople + sql));
+  const wrong = all.flatMap(({ id, group, what }) => Object.entries(seen[id]).filter(([, stays]) => stays === (group === 'hidden')).map(([where]) => `${group}, ${what}, in the ${where}`));
+  assert.deepEqual(wrong, []);
+});
+
+test('a name at the start of a line or in quotes takes the side card and the finished map out', (t) => {
+  for (const words of ['Heirs:\nZork Quill', 'Heirs:\r\n\tZork Quill', 'the "Zork Quill" mill', '\u00a0Zork Quill']) {
+    const extra = { side_notes: [{ name: 'Mill', text: words }, { name: 'Song', text: 'Carl sang.' }] };
+    const now = dump(makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; UPDATE persons SET extra_json=${text(JSON.stringify(extra))} WHERE id='I2'; UPDATE branches SET extra_json=${text(JSON.stringify({ map: { points: [], summary: words } }))}`));
+    assert.deepEqual(JSON.parse(now.persons.find((p) => p.id === 'I2').extra_json).side_notes.map((c) => c.name), ['Song'], words);
+    assert.equal(JSON.parse(now.branches[0].extra_json).map, undefined, words);
+  }
+});
+
+test('an old tree finds a marked person by name however it is spelled', (t) => {
+  const tree = [{ name: 'ZORK\u00a0 QUILL', years: '1947', spouses: [], children: [{ name: 'Zork Quillson', years: '1980', spouses: [], children: [] }] }];
+  const [node] = JSON.parse(dump(makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; UPDATE branches SET extra_json=${text(JSON.stringify({ tree }))}`)).branches[0].extra_json).tree;
+  assert.deepEqual([node.name, node.years, node.children[0].name], ['Private person', '', 'Zork Quillson']);
+});
+
 test('the living start person gives a neutral tree, no page and no first name on the buttons', (t) => {
   const file = makeDb(t, setPolicy({ show_on_web: false }));
   for (const [name, functions] of Object.entries(CALLS)) {

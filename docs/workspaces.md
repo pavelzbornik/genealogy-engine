@@ -211,6 +211,13 @@ With `show_on_web` off, everyone who counts as living keeps their place in the a
 
 The site can't judge what you write. Stories, news, notes, transcriptions, captions, titles of volumes, place and house histories, and the site's name, introduction and contact in `project.json` appear as they are, so take names of living people out by hand. A link to a living person's page becomes plain text. To find the texts that name one person, run `person privacy <id> restricted --dry-run`, which changes nothing, and read `mentions`. A picture that belongs to no record or document is not checked either.
 
+Three kinds of text are checked for names: research log entries, side cards on profiles, and finished maps and trees of older branches. An entry, card or map that has the full name of a hidden person is left out, and a node of an old tree becomes the placeholder. Capitals, accents and spacing don't matter: `PETRA  MOSS`, a name broken over two lines and `Zofia Sverakova` for Žofia Švéráková all count. An ID or page name counts only as it is written, because an ID can be an ordinary word.
+
+The check has limits:
+
+- It finds whole names only. It misses a reversed name (`Moss Petra`), another case ending in Czech (`Petry Mossové`), a nickname, a first name or surname alone, and another kind of apostrophe or hyphen.
+- It can't tell namesakes apart. A log entry, card or map about someone deceased goes when a hidden person has the same full name, also when only accents differ, such as Jana Hora and Jana Hořá. The deceased person's own page stays.
+
 A visitor can still see that there is a living person at that place in the tree, and what relatives' own pages say about themselves. The [page addresses](#page-addresses-of-hidden-people) of families with a living parent change, and a server that cannot write needs one build with write access first. While someone is hidden, the first page after each change of the data can take a few seconds.
 
 To see what visitors see, set `show_on_web`, run `sync` and open the site. A static site changes with the next deploy, and an earlier deploy keeps the pages it had. To hide a single person on a site that shows living people, use the mark below.

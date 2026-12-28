@@ -1,0 +1,197 @@
+{
+ "about": "Spellings of a hidden person's name in a text, and texts that mean someone else. tests/test_restricted_search.py and engine/web/scripts/restricted.test.mjs both check them, so that the search index and the site hide the same. All people are made up.",
+ "people": [
+  {
+   "id": "I77",
+   "slug": "petra-moss-1990",
+   "full_name": "Petra Moss"
+  },
+  {
+   "id": "p_2",
+   "slug": "zofia-sverakova",
+   "full_name": "\u017dofia  \u0160v\u00e9r\u00e1kov\u00e1"
+  },
+  {
+   "id": "p_3",
+   "slug": null,
+   "full_name": "Pawe\u0142 Wei\u00dfkopf"
+  },
+  {
+   "id": "anna",
+   "slug": null,
+   "full_name": "Rosalind\u00a0Quennerby"
+  }
+ ],
+ "hidden": [
+  [
+   "as stored",
+   "Asked Petra Moss."
+  ],
+  [
+   "capitals",
+   "ASKED PETRA MOSS"
+  ],
+  [
+   "small letters",
+   "petra moss"
+  ],
+  [
+   "two spaces",
+   "Petra  Moss"
+  ],
+  [
+   "a line break",
+   "Petra\nMoss"
+  ],
+  [
+   "a Windows line break and an indent",
+   "Petra\r\n   Moss"
+  ],
+  [
+   "a tab",
+   "Petra\tMoss"
+  ],
+  [
+   "a no-break space",
+   "Petra\u00a0Moss"
+  ],
+  [
+   "a narrow no-break space",
+   "PETRA\u202fMOSS"
+  ],
+  [
+   "a zero-width space",
+   "Petra\u200bMoss"
+  ],
+  [
+   "a soft hyphen",
+   "Pe\u00adtra Moss"
+  ],
+  [
+   "at the start of a line",
+   "List:\nPetra Moss\nothers"
+  ],
+  [
+   "in brackets",
+   "(PETRA MOSS)"
+  ],
+  [
+   "with a possessive",
+   "Petra Moss's letter"
+  ],
+  [
+   "accents as stored",
+   "\u017dofia \u0160v\u00e9r\u00e1kov\u00e1"
+  ],
+  [
+   "without accents",
+   "Zofia Sverakova"
+  ],
+  [
+   "capitals with accents",
+   "\u017dOFIA \u0160V\u00c9R\u00c1KOV\u00c1"
+  ],
+  [
+   "accents coded separately",
+   "Z\u030cofia S\u030cve\u0301ra\u0301kova\u0301"
+  ],
+  [
+   "Polish l and German sharp s",
+   "Pawel Weisskopf"
+  ],
+  [
+   "sharp s in capitals",
+   "PAWE\u0141 WEISSKOPF"
+  ],
+  [
+   "a name stored with a no-break space",
+   "Rosalind Quennerby"
+  ],
+  [
+   "a bare id",
+   "see I77"
+  ],
+  [
+   "a page name",
+   "petra-moss-1990"
+  ],
+  [
+   "an id that is a word",
+   "file anna"
+  ]
+ ],
+ "shown": [
+  [
+   "a longer surname",
+   "Petra Mossov\u00e1"
+  ],
+  [
+   "a longer first name",
+   "Kpetra Moss"
+  ],
+  [
+   "a double surname",
+   "Petra Moss-Vale"
+  ],
+  [
+   "joined with an underscore",
+   "petra moss_vale"
+  ],
+  [
+   "a number behind",
+   "Petra Moss2"
+  ],
+  [
+   "a longer id",
+   "I770"
+  ],
+  [
+   "an id inside another",
+   "XI77"
+  ],
+  [
+   "an id in small letters is no id",
+   "row i77"
+  ],
+  [
+   "an id that is a word, as a first name",
+   "Anna Brook"
+  ],
+  [
+   "the names apart",
+   "Petra met Moss"
+  ],
+  [
+   "with a comma",
+   "Petra, Moss"
+  ],
+  [
+   "reversed",
+   "Moss Petra"
+  ],
+  [
+   "another case ending",
+   "Pet\u0159e Mossov\u00e9"
+  ],
+  [
+   "the first name alone",
+   "Petra"
+  ],
+  [
+   "the surname alone",
+   "MOSS"
+  ],
+  [
+   "a different first name",
+   "Peter Moss"
+  ],
+  [
+   "a longer page name",
+   "petra-moss-1990-son"
+  ],
+  [
+   "nobody",
+   "Read the register."
+  ]
+ ]
+}
