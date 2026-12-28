@@ -175,7 +175,7 @@ def _discard(deploy_id: str, token: str) -> None:
 # Paths relative to web/. Preserve the sibling imports without copying the rest of the engine or workspace.
 _BUILD_INPUTS = (
     "src", "gate", "scripts", "package.json", "package-lock.json", "tsconfig.json", "astro.config.mjs", "netlify.toml",
-    "../ontology/glossary.json", "../ontology/year_words.json",
+    "../ontology/glossary.json", "../ontology/year_spans.json", "../ontology/year_words.json",
 )
 
 
