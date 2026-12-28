@@ -34,6 +34,7 @@ def site(tmp_path, monkeypatch):
                     "WHERE key='project_json'")
     printer = Printer()
     monkeypatch.setattr(library, "_layout", lambda: printer)
+    monkeypatch.setattr(library, "_render_posters", lambda work: [])
     monkeypatch.setattr(library, "_previews", lambda dest: (3, []))
     monkeypatch.setattr(library, "_renderer", lambda: "renderer 1")
     monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})

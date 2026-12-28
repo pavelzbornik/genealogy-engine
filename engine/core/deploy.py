@@ -212,8 +212,15 @@ def _build_library(root: Path, source: Path, stage: Path) -> List[str]:
     return _bundle_books(stage, project)
 
 
+def _files(item: dict) -> List[str]:
+    """The files of a volume or a poster in the book catalog."""
+    return [item["file"], *(item["images"] if "images" in item else (item["image"], item["list"]))]
+
+
 def _bundle_books(stage: Path, project: dict) -> List[str]:
     """Copy only assets listed in the freshly rendered catalog, never its working files."""
+    from .book_library import POSTER_SIZES
+
     library = stage / "books"
     out = stage / "dist-static"
     page = (out / "book/index.html").read_text(encoding="utf-8")
@@ -228,13 +235,21 @@ def _bundle_books(stage: Path, project: dict) -> List[str]:
     volumes = catalog.get("volumes", [])
     if [(v["slug"], v["edition"]) for v in volumes] != [(s, e) for s in targets for e in editions]:
         raise DeployError("The book catalog does not match the site's families and editions.")
+    # A tree may have too many names for a small sheet, so a poster may be missing, but never be one too many.
+    posters = catalog.get("posters", [])
+    choices = [(p["slug"], p["edition"], p["size"]) for p in posters]
+    if len(set(choices)) != len(choices) or any(
+            slug is None or slug not in targets or edition not in editions or size not in POSTER_SIZES
+            for slug, edition, size in choices):
+        raise DeployError("The posters do not match the site's families and editions.")
     dest = out / "books" / generation
     paths = []
-    for volume in volumes:
-        if not volume["images"]:
+    book, poster = r"[0-9]+(?:\.pdf|-[0-9]+\.jpg)", r"p[0-9]+(?:\.pdf|\.jpg|-list\.pdf)"
+    for item, pattern in [*((v, book) for v in volumes), *((p, poster) for p in posters)]:
+        if pattern == book and not item["images"]:
             raise DeployError("Missing book preview.")
-        for name in [volume["file"], *volume["images"]]:
-            if not re.fullmatch(r"[0-9]+(?:\.pdf|-[0-9]+\.jpg)", name) or f"{generation}/{name}" not in page:
+        for name in _files(item):
+            if not re.fullmatch(pattern, name) or f"{generation}/{name}" not in page:
                 raise DeployError("Invalid book asset or missing library link.")
             src = library / generation / name
             if not src.is_file() or not src.stat().st_size:
@@ -250,10 +265,7 @@ def _bundle_books(stage: Path, project: dict) -> List[str]:
 def _book_redirects(stage: Path, work: Path, history: Path) -> list:
     """Resolve old downloads by family and edition, as the SSR book endpoint does. Only the
     files just copied by _bundle_books can be targets. No family names go into the rules."""
-    from .book_library import KEEP_LINKS
-
-    def volumes(data):
-        return {str(i): [v["slug"], v["edition"]] for i, v in enumerate(data["volumes"])}
+    from .book_library import KEEP_LINKS, links
 
     current = read_json(stage / "books/catalog.json")
     if not current:
@@ -267,8 +279,10 @@ def _book_redirects(stage: Path, work: Path, history: Path) -> list:
         raise ValueError("Invalid book catalog or link history.")
     previous = dict(local.get("previous", {}))
     if local.get("id"):
-        previous[local["id"]] = volumes(local)
+        previous[local["id"]] = links(local)
     previous.update(saved)
+    kinds = links(current)
+    files = {Path(item["file"]).stem: _files(item) for item in [*current["volumes"], *current.get("posters", [])]}
     lines = []
     for old, entries in previous.items():
         if not re.fullmatch("[0-9a-f]{32}", old) or not isinstance(entries, dict):
@@ -276,18 +290,17 @@ def _book_redirects(stage: Path, work: Path, history: Path) -> list:
         if old == generation:
             continue
         for number, family in entries.items():
-            if not re.fullmatch("[0-9]+", number) or not isinstance(family, list) or len(family) != 2:
+            if not re.fullmatch("p?[0-9]+", number) or not isinstance(family, list) or len(family) != 2:
                 raise ValueError("Invalid book volume in link history.")
-            matches = [v for v in current["volumes"] if [v["slug"], v["edition"]] == family]
+            matches = [now for now, kind in kinds.items() if kind == family]
             if len(matches) != 1:
                 continue
-            volume = matches[0]
-            for name in [volume["file"], *volume["images"]]:
-                suffix = name.lstrip("0123456789")
+            for name in files[matches[0]]:
+                suffix = name.removeprefix(matches[0])
                 lines.append(f"/books/{old}/{number}{suffix} /books/{generation}/{name} 302\n")
     with (stage / "dist-static/_redirects").open("a", encoding="utf-8", newline="\n") as out:
         out.writelines(lines)
-    return [*saved, [generation, volumes(current)]][-KEEP_LINKS:]
+    return [*saved, [generation, kinds]][-KEEP_LINKS:]
 
 
 def deploy_netlify(root, web_dir, prod: bool = True, message: Optional[str] = None, **options) -> int:
