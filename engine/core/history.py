@@ -82,19 +82,27 @@ def name_mentions(text, index):
     return found
 
 
-# What a search actually covered. `checked` says how far the search got; `access` says how the source can be reached.
+# What a search actually covered. `checked` says what was read: the register's pages, an index, only a catalog, or only
+# other researchers' notes and trees (`compiled`). `access` says how the source can be reached.
 # Outcome `not_found` is a negative search of records, so it needs at least one index or register read.
-COVERAGE_CHECKED = frozenset({'catalog', 'index', 'register'})
+COVERAGE_CHECKED = frozenset({'catalog', 'compiled', 'index', 'register'})
 COVERAGE_ACCESS = frozenset({'script', 'browser', 'on_request', 'blocked'})
+# What the search was for. A baptism counts as birth and a burial as death. Nothing fills this in from free text.
+COVERAGE_PURPOSES = ('birth', 'marriage', 'death', 'parents', 'other')
 # From `pages` on: what was read, and whether the search worked and was read to the end.
 COVERAGE_FIELDS = ('repository', 'collection', 'ref', 'years', 'checked', 'access', 'url', 'note',
-                   'pages', 'query', 'control', 'results', 'result_limit', 'rows_reviewed', 'gaps')
+                   'purpose', 'pages', 'query', 'control', 'results', 'result_limit', 'rows_reviewed', 'gaps')
 # Top-level fields a person may give a log entry. `log fix` changes only some of them.
 LOG_FIELDS = frozenset({'id', 'kind', 'same_attempt', 'date', 'text', 'title', 'volume_id', 'scans', 'result', 'outcome',
                         'persons', 'person_ids', 'record_ids', 'coverage', 'census', 'matches_complete'})
 
 
 def _check_search_details(item):
+    if 'purpose' in item:
+        purpose = item['purpose']
+        if (not isinstance(purpose, list) or not purpose or not all(isinstance(p, str) for p in purpose)
+                or not set(purpose) <= set(COVERAGE_PURPOSES) or len(set(purpose)) != len(purpose)):
+            raise ValueError('coverage purpose must be a list with each of these at most once: ' + ', '.join(COVERAGE_PURPOSES))
     for key in ('pages', 'query', 'gaps'):
         if key in item and not (isinstance(item[key], str) and item[key].strip()):
             raise ValueError(f'coverage {key} must be nonblank text')
@@ -143,7 +151,8 @@ def search_detail_lines(item):
         counts.append(f'limit {limit}')
     if counts:
         search.append(', '.join(counts))
-    return ['; '.join(part) for part in (read, search) if part]
+    purpose = ['purpose: ' + ', '.join(item['purpose'])] if item.get('purpose') else []
+    return ['; '.join(part) for part in (purpose, read, search) if part]
 
 
 def validate_coverage(entry):
@@ -165,7 +174,7 @@ def validate_coverage(entry):
         _check_search_details(item)
     if entry.get('outcome') == 'not_found' and not any(c['checked'] in ('index', 'register') for c in coverage):
         raise ValueError('outcome not_found needs a coverage item checked as index or register; '
-                         'a catalog-only search is limited')
+                         'a search of catalogs or other researchers\' work alone is limited')
     for item in coverage if entry.get('outcome') == 'not_found' else ():
         problem = _incomplete_search(item)
         if problem:
