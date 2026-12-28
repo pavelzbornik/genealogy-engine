@@ -462,7 +462,8 @@ def _render(job, press=None):
         (pages, images), checks = _previews(dest), result.get("proof_checks")
     volume = dict(slug=target, edition=edition, file=dest.name, images=images, pages=pages,
                   size=dest.stat().st_size, years=result["years"], direct=result["direct"], proof_checks=checks)
-    return {**volume, "sources": result["images"], "maps": maps,
+    restored = [r["id"] for r in result["privacy"]["living_records"] if r.get("overrides") == "left_out"]
+    return {**volume, "sources": result["images"], "maps": maps, "restored": restored,
             "print": {"key": press and press.key, "sha256": sha256(dest.read_bytes()).hexdigest()}}
 
 
@@ -654,6 +655,9 @@ def publish(root, db_path, jobs=2, force=False):
                 groups, posted = list(books), list(drawn)
         posters = [poster for group in posted for poster in group]
         volumes = [volume for group in groups for volume in group]
+        for rid in sorted({rid for volume in volumes for rid in volume.pop("restored", ())}):
+            print(f"Printed {rid}, a record about a living person, because book.records.{rid}.publication asks for it.",
+                  file=sys.stderr)
         _keep_maps(pictures, maps, {name for volume in volumes for name in volume.pop("maps", ())})
         shutil.rmtree(pictures, ignore_errors=True)
         images = {path for volume in volumes for path in volume.pop("sources")}

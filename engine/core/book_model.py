@@ -1176,11 +1176,12 @@ def build_book_model(
         origins[line["slug"]] = origin
     origins.update(book_cfg.get("origins", {}))
     record_rules = living_record_rules(con)
-    kept_records: Dict[str, Tuple[str, ...]] = {}  # the owner chose to print them all the same
+    kept_records: Dict[str, Tuple[str, Tuple[str, ...]]] = {}  # printed by the owner's choice: treatment without it, people
     for rid, options in book_cfg.get("records", {}).items():
         rule = record_rules.get(rid)
         if rule and options.get("publication") in ("both", edition) and not (shared and rule.treatment == "left_out"):
-            kept_records[rid] = record_rules.pop(rid).living
+            del record_rules[rid]
+            kept_records[rid] = (rule.treatment, rule.living)
     places = {row["id"]: dict(row, maps_json=_maps_without(row["maps_json"], record_rules))
               for row in con.execute("SELECT id,name,lat,lon,maps_json FROM places")}
     seen_maps: Set[str] = set()
@@ -2384,8 +2385,8 @@ def build_book_model(
     living_records = [
         {"id": rid, "treatment": rule.treatment, "reason": "subject" if rule.treatment == "left_out" else "mentioned",
          "people": list(rule.living)} for rid, rule in record_rules.items() if ruled_people.get(rid) and in_this_book(rid)]
-    living_records += [{"id": rid, "treatment": "kept", "reason": "owner_choice", "people": list(people)}
-                       for rid, people in kept_records.items() if ruled_people.get(rid) and in_this_book(rid)]
+    living_records += [{"id": rid, "treatment": "kept", "reason": "owner_choice", "overrides": kept_records[rid][0], "people": list(people)}
+                       for rid, (_, people) in kept_records.items() if ruled_people.get(rid) and in_this_book(rid)]
     living_records += [{"id": rid, "treatment": "link_dropped", "reason": "same_page", "people": []}
                        for rid in dropped_links - kept_records.keys() if rid in scoped_rec_ids]
     living_records.sort(key=lambda r: r["id"])

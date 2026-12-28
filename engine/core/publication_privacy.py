@@ -97,7 +97,8 @@ _BIRTH_ACTS = frozenset({"birth", "baptism", "legitimation"})
 _COUPLE_ACTS = frozenset({"marriage", "banns", "divorce"})
 _DEATH_ACTS = frozenset({"death", "burial", "succession", "gravestone"})  # they are about someone who is dead
 _HOUSEHOLDS = frozenset({"census", "residence"})
-_FAMILIES = (_BIRTH_ACTS, _COUPLE_ACTS, _DEATH_ACTS, _HOUSEHOLDS)
+# Kinds of events that are one act. A divorce is written on a marriage act later, so it is an act of its own.
+_ONE_ACT = (_BIRTH_ACTS, frozenset({"marriage", "banns"}), frozenset({"divorce"}), _DEATH_ACTS, _HOUSEHOLDS)
 _NAMED_ROLES = frozenset({"father", "mother", "godparent", "witness", "midwife", "heir", "mentioned"})
 _ACTING_ROLES = frozenset({"principal", "groom", "bride", "household_head", "deceased"})
 _SUBJECT, _MENTIONED, _UNKNOWN = "subject", "mentioned", "unknown"
@@ -110,17 +111,26 @@ class RecordRule(NamedTuple):
     living: Tuple[str, ...]
 
 
-def _event_part(record_kind: str, role: str, event_kind: str) -> Tuple[int, str]:
-    """(how much the link says, the person's part in the record) for a participant of an event that cites the record."""
+def _own_event(record_kind: str, event_kind: str) -> bool:
+    """Whether the event is what the record was written for, and not a marginal note or a fact beside it."""
+    act = next((kinds for kinds in _ONE_ACT if record_kind in kinds), None)
+    return act is None or event_kind in act
+
+
+def _event_part(record_kind: str, role: str, event_kind: str, clear: bool) -> Tuple[int, str]:
+    """(how much the link says, the person's part in the record) for a participant of an event that cites the record.
+    `clear` means that the record's own event has its subjects, so nobody else can be one."""
     if role in _NAMED_ROLES:
         return 0, _MENTIONED
     if role not in _ACTING_ROLES | {"child", "spouse", "resident"}:
         return 0, _UNKNOWN
-    own_event = event_kind == record_kind or not any(record_kind in f for f in _FAMILIES) or any(
-        record_kind in f and event_kind in f for f in _FAMILIES)
+    own_event = _own_event(record_kind, event_kind)
     if record_kind in _DEATH_ACTS:
         # Whoever is alive is not the person who died, unless the tree says so.
         return 0, _SUBJECT if own_event and role in _ACTING_ROLES else _MENTIONED
+    if not own_event:
+        # A marriage in the margin of a birth act, or the trade of a father at a baptism.
+        return (0, _MENTIONED) if clear else (1, _UNKNOWN)
     if role == "child":
         return 0, (_SUBJECT if record_kind in _BIRTH_ACTS else
                    _MENTIONED if record_kind in _HOUSEHOLDS | _COUPLE_ACTS else _UNKNOWN)
@@ -129,8 +139,7 @@ def _event_part(record_kind: str, role: str, event_kind: str) -> Tuple[int, str]
                    _MENTIONED if record_kind in _BIRTH_ACTS | _HOUSEHOLDS else _UNKNOWN)
     if role == "resident":
         return 0, _MENTIONED if record_kind in _HOUSEHOLDS else _SUBJECT
-    # The trade of a father at a baptism is an event of his own, but the entry is not about him.
-    return (0, _SUBJECT) if own_event else (1, _UNKNOWN)
+    return 0, _SUBJECT
 
 
 def _relative_part(record_kind: str, end: str) -> str:
@@ -144,12 +153,12 @@ def _relative_part(record_kind: str, end: str) -> str:
     return _SUBJECT if record_kind in _COUPLE_ACTS else _MENTIONED if record_kind in _BIRTH_ACTS else _UNKNOWN
 
 
-def _part(record_kind: str, links: Iterable[Tuple[str, str, str]]) -> str:
+def _part(record_kind: str, links: Iterable[Tuple[str, str, str]], clear: bool) -> str:
     """One answer from all links of a person: any link that makes them the subject wins, then the clearest link."""
     ranked = []
     for via, role, event_kind in links:
         if via == "event":
-            ranked.append(_event_part(record_kind, role, event_kind or record_kind))
+            ranked.append(_event_part(record_kind, role, event_kind or record_kind, clear))
         elif via == "relationship":
             ranked.append((2, _relative_part(record_kind, role)))
         else:  # linked by hand: the stored role is always "mentioned", so it says nothing
@@ -195,11 +204,16 @@ def living_record_rules(con: Any) -> Dict[str, RecordRule]:
         if rid in kinds and (rid, pid) not in officiants and role != "officiant":
             links.setdefault(rid, {}).setdefault(pid, set()).add((via, role, event_kind))
 
-    for rid, pid, role, kind in con.execute(
-            f"SELECT ee.record_id, ep.person_id, ep.role, e.kind FROM event_evidence ee JOIN events e ON e.id = ee.event_id "
+    main: Dict[str, Set[str]] = {}  # the subjects of each act's own accepted event
+    for rid, pid, role, kind, status in con.execute(
+            f"SELECT ee.record_id, ep.person_id, ep.role, e.kind, e.status FROM event_evidence ee JOIN events e ON e.id = ee.event_id "
             f"JOIN event_participants ep ON ep.event_id = e.id WHERE ee.record_id IN ({involved})"):
         known.add((rid, pid, "event"))
-        link(rid, pid, "event", role or "", str(kind or "").lower())
+        kind = str(kind or "").lower()
+        link(rid, pid, "event", role or "", kind)
+        if rid in kinds and status == "accepted" and _own_event(kinds[rid], kind) \
+                and _event_part(kinds[rid], role or "", kind, False)[1] == _SUBJECT:
+            main.setdefault(rid, set()).add(pid)
     # `person_records` stores the parent's role for both ends of a parent link, so the ends come from the link itself.
     for rid, kind, first, second in con.execute(
             f"SELECT re.record_id, r.kind, r.from_person_id, r.to_person_id FROM relationship_evidence re "
@@ -216,7 +230,10 @@ def living_record_rules(con: Any) -> Dict[str, RecordRule]:
     rules = {}
     for rid, people in links.items():
         kind = kinds[rid]
-        parts = {pid: _part(kind, found) for pid, found in people.items()}
+        # A household can have several heads or principals, so there an unclear part stays unclear.
+        needed = 1 if kind in _BIRTH_ACTS else 2 if kind in _COUPLE_ACTS else None
+        clear = needed is not None and len(main.get(rid, ())) >= needed
+        parts = {pid: _part(kind, found, clear) for pid, found in people.items()}
         shown = tuple(sorted(pid for pid in parts if pid in living))
         if not shown:
             continue

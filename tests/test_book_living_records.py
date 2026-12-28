@@ -267,7 +267,7 @@ def test_the_owner_can_keep_a_record(ws, value):
     kept = next(p for c in model.chapters for p in c.archival_plates if p.record_id == "r2")
     assert kept.summary == SUMMARY
     assert kept.url == ""  # the living person's own entry is on the same page
-    assert {"id": "r2", "treatment": "kept", "reason": "owner_choice", "people": [LIVING]} in model.living_records
+    assert {"id": "r2", "treatment": "kept", "reason": "owner_choice", "overrides": "reduced", "people": [LIVING]} in model.living_records
     result = export_book(ws[1], ws[0], out_path=str(ws[0] / "b.html"), rendition="shared", scope="lineage", target="kovar")
     assert result["privacy"]["clearance"] == "passed"  # rec_new has the same summary as r2, which may be printed
 
@@ -445,3 +445,63 @@ def test_a_quoting_story_passes_and_an_extra_copy_does_not(ws, tmp_path, monkeyp
     monkeypatch.setattr(book, "build_book_model", leaky)
     with pytest.raises(SharedEditionBlocked):
         export_book(ws[1], ws[0], **args)
+
+
+# --- marginal notes ----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind,main,note,expected", [
+    # the birth act of a dead man, with his marriage to a living widow in the margin
+    ("birth", [(FATHER, "principal", "birth")], [(FATHER, "groom", "marriage"), (LIVING, "bride", "marriage")], "reduced"),
+    ("birth", [(FATHER, "principal", "baptism")], [(FATHER, "spouse", "divorce"), (LIVING, "spouse", "divorce")], "reduced"),
+    ("baptism", [(FATHER, "principal", "birth")], [(LIVING, "groom", "marriage")], "reduced"),
+    ("death", [(FATHER, "principal", "death")], [(FATHER, "groom", "marriage"), (LIVING, "bride", "marriage")], "reduced"),
+    ("marriage", [(FATHER, "groom", "marriage"), (OTHER, "bride", "marriage")], [(LIVING, "principal", "legitimation")], "reduced"),
+    ("marriage", [(FATHER, "groom", "marriage"), (OTHER, "bride", "marriage")], [(LIVING, "spouse", "divorce")], "reduced"),
+    # the act is about the living person all the same
+    ("birth", [(LIVING, "principal", "birth")], [(LIVING, "groom", "marriage"), (OTHER, "bride", "marriage")], "left_out"),
+    ("marriage", [(LIVING, "groom", "marriage"), (OTHER, "bride", "marriage")], [(OTHER, "principal", "death")], "left_out"),
+    ("marriage", [(OTHER, "groom", "marriage"), (LIVING, "bride", "marriage")], [], "left_out"),
+    # unclear, so strict: no main event, half a couple, or a note that looks like the act itself
+    ("birth", [], [(FATHER, "groom", "marriage"), (LIVING, "bride", "marriage")], "left_out"),
+    ("birth", [(OTHER, "father", "birth")], [(LIVING, "bride", "marriage")], "left_out"),
+    ("marriage", [(FATHER, "groom", "marriage")], [(LIVING, "spouse", "divorce")], "left_out"),
+    ("marriage", [(FATHER, "groom", "marriage"), (OTHER, "bride", "marriage")], [(LIVING, "bride", "marriage")], "left_out"),
+])
+def test_marginal_notes_only_mention_people(ws, kind, main, note, expected):
+    add(ws, kind, *main, *note)
+    assert treatment(ws) == expected
+    rule = living_record_rules(ws[1])["rec_new"]
+    assert rule.dated == (expected == "reduced")
+
+
+def test_a_disputed_main_event_is_not_clear(ws):
+    add(ws, "birth", (FATHER, "principal", "birth"), (LIVING, "bride", "marriage"))
+    ws[1].execute("UPDATE events SET status='disputed' WHERE id='rec_new-0'")
+    assert treatment(ws) == "left_out"
+
+
+def test_the_publisher_names_a_record_the_owner_restored(ws, monkeypatch, capsys):
+    from engine.core import book_library
+
+    root, con = ws
+    add(ws, "birth", (LIVING, "principal", "birth"), (FATHER, "father", "birth"))
+    add(ws, "death", (LIVING, "witness", "death"), (FATHER, "principal", "death"), rid="r2", url="")
+    choose(ws, "rec_new", "both")
+    class Press:
+        """Writes no real PDF."""
+        key = taken = measure = None
+
+        def __init__(self, *_):
+            pass
+
+        def write(self, markup, pdf):
+            open(pdf, "wb").write(b"%PDF-")
+
+    monkeypatch.setattr(book_library, "_Press", Press)
+    monkeypatch.setattr(book_library, "_previews", lambda dest: (0, []))
+    monkeypatch.setattr(book_library, "_render_posters", lambda work: [])
+    monkeypatch.setattr(book, "proof_checks", lambda *a: None)
+    assert book_library.publish(str(root), root / "work" / "engine.sqlite", jobs=1)
+    err = capsys.readouterr().err
+    assert err.count("Printed rec_new,") == 1 and "book.records.rec_new.publication" in err and "r2" not in err
+    assert "rec_new" not in json.dumps(json.loads((root / "work" / "books" / "catalog.json").read_text())["volumes"])
