@@ -107,6 +107,15 @@ Parts of this repository were adapted or ported from `rodokmen-skill`, including
 - Research helpers for direct-line highlights (`engine/core/ideas.py`) and homonymous-couple disambiguation (`engine/core/cases.py`).
 - Family web views, including the metro-map lineage timeline (`engine/web/src/lib/metroTimeline.ts`) and tree insights (`engine/web/src/lib/insights.ts`).
 
+The engine was also compared with the projects below. They gave ideas for features that are built or in progress. We wrote those features from scratch and copied no code or text.
+
+- [genealogy-research](https://gist.github.com/steveruizok/9741dbc3726334adbc037f7316aa1914), a gist by [Steve Ruiz](https://github.com/steveruizok) with no stated license: a line-end report that names the evidence that would reopen each line, briefs for helper agents, and leads on Prussian and Poznań records.
+- [autoresearch-genealogy](https://github.com/mattprusak/autoresearch-genealogy) by [Matt Prusak](https://github.com/mattprusak) (MIT): a weak-link report that ranks doubtful parent links by the ancestors behind them, a guide for stalled lines, and leads on Austrian and German archives.
+- [genealogy-research](https://github.com/sliday/genealogy-research) by Stas Kulesh and [sliday](https://github.com/sliday) (MIT): limits for long scans of unindexed books, evidence rules for the stalled-line guide, and leads on Austrian and German archives.
+- [ex-ussr-kinship-research](https://github.com/DenisSergeevitch/ex-ussr-kinship-research) by [Denis Shiryaev](https://github.com/DenisSergeevitch) (MIT): search-quality fields in the page log, substitute records for the stalled-line guide, and leads on war records.
+- [A post by Alex Volkov](https://x.com/altryne/status/2135834412248174857): agent briefs with one question and one budget per helper, and checks of adjacent pages.
+- [A prompt by Atticus White](https://x.com/atticoos/article/2135785481103090090): a page log that lists every page checked, and widening a stalled search to godparents and witnesses.
+
 You can check for new upstream archive tools and reference updates with `python -I -X utf8 -m engine upstream check` (tracked in `.upstream_archive_ref`).
 
 ## License
