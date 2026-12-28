@@ -738,6 +738,7 @@ export interface Dictionary {
   };
   steps: {
     doc: string;
+    docShort: string;
     known: string;
     prob: string;
     probShort: string;

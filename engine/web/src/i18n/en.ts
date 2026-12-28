@@ -811,6 +811,7 @@ export const en: Dictionary = {
   },
   steps: {
     doc: 'found in a record',
+    docShort: 'in a record',
     known: 'known to the family',
     prob: 'probable',
     probShort: 'probable',

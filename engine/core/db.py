@@ -887,7 +887,8 @@ def _sync_logs(con, root):
 
 
 def _store_line(con, root):
-    """Refresh `parent_steps` and `line_ends`. Searches and research items that visitors must not see give no reason."""
+    """Refresh `parent_steps` and `line_ends`. Searches and research items that visitors must not see give no reason,
+    and neither does an item that nobody has published."""
     from .reports import chart_steps, line_end_reasons
     from .restricted import hidden_ids
 
@@ -900,7 +901,9 @@ def _store_line(con, root):
     con.executemany("INSERT INTO parent_steps(child_id, parent_id, step) VALUES (?,?,?)",
                     [(child, parent, step) for (child, parent), step in chart_steps(con, start)["links"].items()])
     hidden = hidden_ids(con)
-    quiet = (set(hidden.search_log), set(hidden.research_items)) if hidden else (set(), set())
+    unpublished = {row[0] for row in con.execute(
+        "SELECT id FROM research_items WHERE public_flag <> 1 OR trim(coalesce(public_title, '')) = ''")}
+    quiet = (set(hidden.search_log) if hidden else set(), unpublished | (set(hidden.research_items) if hidden else set()))
     con.executemany("INSERT INTO line_ends(person_id, missing, code, years) VALUES (?,?,?,?)",
                     [(pid, ",".join(end["missing"]), end["code"] or "", end["years"])
                      for pid, end in line_end_reasons(con, root, *quiet).items()])

@@ -108,7 +108,7 @@ Ends without a research item come first, then those with an open item, then thos
 
 The profile page shows both to visitors. Under "Ancestors", the line between a child and a parent is solid, dashed or dotted by the evidence of that link, and people behind an uncertain step have a dashed card. A line that stops gives a short reason, for example "Last search 1838–1846: not found". [How well each step is known](couple-chart.md#how-well-each-step-is-known) explains the patterns and reasons, which the pedigree poster shares. The next `sync` updates the page.
 
-The page never shows titles, next steps or log texts. A reason that rests on a search or research item the site hides is left out, and so are those of people with a restricted birth. A step to a hidden person is a plain grey line.
+The page never shows titles, next steps or log texts. A research item gives a reason only when it is published with a public title. A reason that rests on a search the site hides is left out, and so are those of people with a restricted birth. A step to a hidden person is a plain grey line.
 
 ## Research items and sources
 

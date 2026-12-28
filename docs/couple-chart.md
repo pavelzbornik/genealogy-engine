@@ -266,7 +266,8 @@ The line between a child and a parent shows the best evidence of that link, not 
 | Line | Meaning |
 |---|---|
 | solid green | found in a record |
-| solid grey | known to the family: both people are living, or the link is family knowledge about the root person's parents or grandparents. Also a line to a hidden or missing person, which claims nothing |
+| thin solid grey | known to the family: both people are living, or the link is family knowledge about the root person's parents or grandparents |
+| solid grey | a line to a hidden or missing person, which claims nothing |
 | dashed | probable |
 | closely dotted | family memory, further back |
 | dotted | from another tree |

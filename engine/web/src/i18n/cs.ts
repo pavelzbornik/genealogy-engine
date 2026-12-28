@@ -811,6 +811,7 @@ export const cs: Dictionary = {
   },
   steps: {
     doc: 'doloženo záznamem',
+    docShort: 'doloženo',
     known: 'známo v rodině',
     prob: 'pravděpodobné',
     probShort: 'pravděp.',

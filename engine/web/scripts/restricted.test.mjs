@@ -811,12 +811,14 @@ for (const [who, label, change] of [
     const file = makeDb(t, `${change}; UPDATE person_computed SET all_kekules_json = json_array(primary_kekule)`);
     const { pedigree, pedigreeSummary } = getPersonProfile('I1', file);
     // zork's own link is only probable, his line stops and he has a logged search: none of it may show.
-    assert.deepEqual([pedigree[2].full_name, pedigree[2].years, pedigree[2].step, pedigree[2].end], [label, '', 'hidden-weak', null]);
+    assert.deepEqual([pedigree[2].full_name, pedigree[2].years, pedigree[2].step, pedigree[2].end], [label, '', 'hidden', null]);
+    assert.equal(pedigree[2].uncertain, false);
     assert.equal(pedigree[2].url || null, null);
     assert.deepEqual([pedigree[3].full_name, pedigree[3].step], ['Bea Moss', 'doc']);
     assert.deepEqual([pedigree[4].full_name, pedigree[4].step, pedigree[4].uncertain], ['Carl Quill', 'hidden', true]);
-    assert.equal(pedigreeSummary.weakest, null);
-    assert.doesNotMatch(plain({ pedigree, pedigreeSummary }), /zork|1947|I77|prob/i);
+    // Bea and Carl. Carl stands behind the hidden step, the hidden parent is not counted at all.
+    assert.deepEqual(pedigreeSummary, { ancestors: 2, uncertain: 1, weakest: null });
+    assert.doesNotMatch(plain({ pedigree, pedigreeSummary }), /zork|1947|I77|prob|weak"/i);
   });
 }
 

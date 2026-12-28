@@ -14,7 +14,7 @@ import { anyHidden, isRestrictedId, releaseCopy, restrictedMediaIds, showsLiving
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
-import { pedigreeSteps, weakestStep, type LineEnd, type Step } from './pedigreeSteps.ts';
+import { pedigreeSteps, publicStep, weakestStep, type LineEnd, type Step } from './pedigreeSteps.ts';
 import { foldSearchLetters } from './searchLetters.js';
 import {
   eventTimelineYear,
@@ -1684,8 +1684,8 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
             full_name: String(r.full_name),
             years: personYears(r, cfg.locale),
             url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
-            step: (slot > 1 && steps.up.get(String(child?.id))?.find((s) => s.parent === String(r.id))?.step) || 'hidden',
-            uncertain: steps.uncertain.has(String(r.id)),
+            step: publicStep((slot > 1 && steps.up.get(String(child?.id))?.find((s) => s.parent === String(r.id))?.step) || 'hidden'),
+            uncertain: steps.uncertain.has(String(r.id)) && !isRestrictedId(r.id),
             end: steps.ends.get(String(r.id)) ?? null,
           };
         }
@@ -1697,11 +1697,13 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
           return (role as 'father' | 'mother') ?? null;
         });
         const name = weak && db.prepare('SELECT full_name FROM persons WHERE id = ?').get(weak.child)?.full_name;
+        // Hidden people are not counted: a number that moves with them would tell how sure their link is.
+        const shown = (ids: Iterable<string>) => [...ids].filter((id) => !isRestrictedId(id));
         pedigreeSummary = {
-          ancestors: steps.ancestors.size,
-          uncertain: steps.uncertain.size,
+          ancestors: shown(steps.ancestors).length,
+          uncertain: shown(steps.uncertain).length,
           weakest: weak && name ? { name: String(name), who: weak.roles.length === 1 ? weak.roles[0] : 'parents', step: weak.step,
-            behind: weak.behind.size, beyond: [...weak.behind].filter((id) => !drawn.has(id)).length } : null,
+            behind: shown(weak.behind).length, beyond: shown(weak.behind).filter((id) => !drawn.has(id)).length } : null,
         };
       }
 

@@ -179,11 +179,13 @@ th { font-weight: 600; color: #5a4632; background: #f6f0e6; }
 .steps-card.uncertain { background: var(--bg); border-style: dashed; border-color: #a0660c; }
 .steps-card.uncertain b { font-style: italic; font-weight: 600; }
 .steps-why strong { display: block; font-weight: 600; color: var(--ink); }
+a.steps-card:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 a.steps-card:hover { border-color: var(--accent); color: var(--ink); }
 .steps-joint { position: relative; }
 .steps-joint svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .step { fill: none; stroke: #8a8278; stroke-width: 3; vector-effect: non-scaling-stroke; }
 .step-doc { stroke: var(--doc); }
+.step-known { stroke-width: 1.5; }
 .step-prob { stroke: #a0660c; stroke-dasharray: 8 5; }
 .step-fam { stroke: #3e6488; stroke-dasharray: 3 4; }
 .step-mh { stroke: #7a5410; stroke-dasharray: 3 8; }

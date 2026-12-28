@@ -811,6 +811,7 @@ export const fr: Dictionary = {
   },
   steps: {
     doc: 'trouvé dans un acte',
+    docShort: 'dans un acte',
     known: 'connu de la famille',
     prob: 'probable',
     probShort: 'probable',

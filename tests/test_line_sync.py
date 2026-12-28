@@ -55,15 +55,19 @@ def test_sync_stores_the_steps_and_ends_of_the_direct_line(ws):
         assert {pid for pid, *_ in read(db, "line_ends")} == set(line_end_reasons(con, root))
 
 
-def test_a_new_search_or_item_changes_the_reason_at_the_next_sync(ws):
+@pytest.mark.parametrize("more,reason", [
+    ({"public": True, "public_title": "Who were Josiah's parents?"}, ("in_progress", "")),
+    ({}, ("not_found", "1838\u20131846")), ({"public": False, "public_title": "Who?"}, ("not_found", "1838\u20131846")),
+    ({"public": True, "public_title": " "}, ("not_found", "1838\u20131846"))])
+def test_a_new_search_or_published_item_changes_the_reason_at_the_next_sync(ws, more, reason):
     root, db = ws
     search(root, db, "l1", "josi")
     assert ("josi", "father,mother", "not_found", "1838\u20131846") in read(db, "line_ends")
     folder = Path(root) / "data" / "research"
     folder.mkdir(exist_ok=True)
-    write_json_atomic(str(folder / "items.json"), {"Q": {"id": "Q", "title": "x", "status": "probiha", "person_ids": ["josi"]}})
+    write_json_atomic(str(folder / "items.json"), {"Q": {"id": "Q", "title": "x", "status": "probiha", "person_ids": ["josi"], **more}})
     sync_db(root, db_path=db)
-    assert ("josi", "father,mother", "in_progress", "") in read(db, "line_ends")
+    assert ("josi", "father,mother", *reason) in read(db, "line_ends")
 
 
 def test_a_search_that_visitors_must_not_see_gives_no_reason(ws):

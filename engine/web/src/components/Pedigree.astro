@@ -16,7 +16,9 @@ const parentsOf = (slot: number) => [2 * slot, 2 * slot + 1].filter((s) => pedig
 const stepWord = (step: Step) => (WORDED.has(step) || step === 'doc' || step === 'known' ? w[step as 'doc'] : '');
 // On a line there is room for about ten letters; the legend has the long form.
 const lineWord = (step: Step) => (step === 'mh' ? w.mhShort : step === 'prob' ? w.probShort : w[step as 'fam']);
-const chipClass = (step: Step) => (step === 'known' ? 'st-src' : step === 'none' ? 'st-unk' : `st-${step}`);
+// On a phone the word stands beside a name, so it is short; screen readers and the legend get the long form.
+const phoneWord = (step: Step) => (step === 'doc' ? w.docShort : stepWord(step));
+const chipClass = (step: Step) => (step === 'known' ? 'st-src' : step === 'none' ? 'st-strom' : `st-${step}`);
 
 const reason = (end: any): string => {
   if (!end?.code) return '';
@@ -88,7 +90,7 @@ const shownLevels = levels.map(([label, children]) => [label, children.filter((s
       const { end } = pedigree[slot];
       // One missing parent leaves its own place empty, two leave the whole span beside the child.
       const at = end.missing.length === 2 ? place(slot, 2 * generation(slot) + 3) : place(2 * slot + (end.missing[0] === 'mother' ? 1 : 0), 2 * generation(slot) + 3);
-      return <p class:list={['steps-end', { one: end.missing.length === 1 }]} style={at}><b>{endTitle(end)}</b>{reason(end)}</p>;
+      return <p class:list={['steps-end', { one: end.missing.length === 1 }]} style={at}><span class="sr-only">{pedigree[slot].full_name}: </span><b>{endTitle(end)}</b>{reason(end)}</p>;
     })}
   </div>
 </div>
@@ -106,7 +108,7 @@ const shownLevels = levels.map(([label, children]) => [label, children.filter((s
             <h4>
               <span>{fill(w.parentsOf, { name: nd.full_name })}</span>
               {parents.length === 0 ? <span class="chip">{w.stopsShort}</span>
-                : equal && stepWord(pedigree[parents[0]].step) && <span class={`chip ${chipClass(pedigree[parents[0]].step)}`}>{stepWord(pedigree[parents[0]].step)}</span>}
+                : equal && stepWord(pedigree[parents[0]].step) && <span class={`chip ${chipClass(pedigree[parents[0]].step)}`}>{phoneWord(pedigree[parents[0]].step)}</span>}
             </h4>
             {parents.length > 0 && (
               <div class="steps-two">
@@ -116,7 +118,7 @@ const shownLevels = levels.map(([label, children]) => [label, children.filter((s
                   return (
                     <Tag class:list={['steps-card', { uncertain: p.uncertain }]} href={p.url}>
                       <b>{p.full_name}</b>{p.years && <span>{p.years}</span>}
-                      {!equal && stepWord(p.step) && <span class={`chip ${chipClass(p.step)}`}>{stepWord(p.step)}</span>}
+                      {!equal && stepWord(p.step) && <span class={`chip ${chipClass(p.step)}`}>{phoneWord(p.step)}</span>}
                       {p.uncertain && <span class="sr-only">, {w.behind}</span>}
                       {s > 7 && p.end && <span class="steps-why"><strong>{endTitle(p.end)}</strong> {reason(p.end)}</span>}
                     </Tag>

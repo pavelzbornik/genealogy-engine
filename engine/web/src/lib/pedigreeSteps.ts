@@ -2,8 +2,8 @@
  *
  *  The strengths and the reasons come from the sync (`parent_steps` and `line_ends`, made by engine/core/reports.py).
  *  This only reads them and follows them upward from one person. Hidden people have a made-up id by then, and a step
- *  that touches one is `hidden`: it claims nothing. `hidden-weak` also claims nothing, but whoever stands behind it is
- *  uncertain like behind any other weak step. */
+ *  that touches one is `hidden`: it claims nothing. `hidden-weak` only serves to find who stands behind it, because they
+ *  are uncertain like behind any other weak step. It must not reach the page: `publicStep` makes the two the same. */
 import type { DatabaseSync } from 'node:sqlite';
 
 export type Step = 'doc' | 'known' | 'prob' | 'fam' | 'mh' | 'none' | 'hidden' | 'hidden-weak';
@@ -21,6 +21,8 @@ export interface PedigreeSteps {
 const CERTAIN = new Set<Step>(['doc', 'known', 'hidden']);
 /** Steps that a word names on the page. The others are certain or claim nothing. */
 export const WORDED = new Set<Step>(['prob', 'fam', 'mh', 'none']);
+
+export const publicStep = (step: Step): Step => (step === 'hidden-weak' ? 'hidden' : step);
 
 export function above(steps: Pick<PedigreeSteps, 'up'>, start: string, follow: (step: Step) => boolean = () => true): Set<string> {
   const seen = new Set<string>([start]);
