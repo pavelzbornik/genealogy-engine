@@ -34,6 +34,7 @@ Brief: a relative finds a face, reads the name, and can tell the family about a 
 2. **The sentence "If number 1 is Frederick, he is John's brother" is left out.** An uncertain person appears in the list with "?" and not in the family diagram.
 3. **Names stand as the tree stores them,** without "born Brightwell" unless that is the stored form.
 4. **"Tell us who this is" opens the visitor's own mail program** with the photo and the number filled in. It appears only when the site's settings have a contact address.
+5. **Small changes while building.** The caption is the title. A line above the list says to whom "wife" or "father" refers. "Open the picture" leads to the bare photo, which the thumbnail did before. The button to write to us stands in the row of its face. On a phone the chosen name also stands right under the photo. The sentences carry the numbers of the faces and replace the diagram wherever it would be too small to read. Its order follows the faces, so a wife can stand on the left.
 
 ## A mark on a photo
 

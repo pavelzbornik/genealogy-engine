@@ -23,10 +23,13 @@ const mail = (f: Face) => `mailto:${email}?subject=${encodeURIComponent(fill(w.m
 const place = ([l, top, r, b]: number[]) => `left:${l * 100}%;top:${top * 100}%;width:${(r - l) * 100}%;height:${(b - top) * 100}%`;
 const byNumber = new Map(photo.faces.map((f) => [f.n, f]));
 const list = new Intl.ListFormat(t.locale, { type: 'conjunction' });
-const names = (all: number[]) => list.format(all.map((n) => `${byNumber.get(n)!.short} (${n})`));
+// Text with the names as separate parts, so that they can stand out without any markup in the data.
+type Part = string | { name: string; n: number };
+const names = (all: number[]): Part[] => list.formatToParts(all.map(String)).map((p) => (p.type === 'element' ? { name: byNumber.get(Number(p.value))!.short, n: Number(p.value) } : p.value));
+const say = (tpl: string, vals: Record<string, Part[]>): Part[] => tpl.split(/\{(\w+)\}/).flatMap((part, i): Part[] => (i % 2 ? vals[part] ?? [] : [part]));
 const sentences = photo.family ? [
-  ...photo.family.parents.map((p) => fill(p.parents.length > 1 ? w.parentsOf : w.parentOf, { parents: names(p.parents), children: names(p.children) })),
-  ...photo.family.couples.map((c) => fill(w.couple, { both: names(c) })),
+  ...photo.family.parents.map((p) => say(p.parents.length > 1 ? w.parentsOf : w.parentOf, { parents: names(p.parents), children: names(p.children) })),
+  ...photo.family.couples.map((c) => say(w.couple, { both: names(c) })),
 ] : [];
 const drawing = photo.family?.drawing;
 // Only certain, named people can be where a visitor came from.
@@ -45,6 +48,8 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
           ))}
         </div>
       </div>
+      {/* A phone shows the photo and the list far apart, so the chosen face is named here too. */}
+      <p class="chosen" id="chosen" aria-hidden="true" hidden><span class="no"></span><span><b></b><span class="more"></span></span></p>
       <p class="small"><a href={photo.full} target="_blank" rel="noopener">{w.openPicture}</a></p>
     </div>
     <section aria-labelledby="who-h">
@@ -58,7 +63,7 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
               <b>{f.url ? <a href={f.url}>{label(f)}</a> : label(f)}</b>
               <span class="more">{f.years}<span data-relation></span></span>
               {f.note && <span class="more">{f.note}</span>}
-              {ask(f) && <a class="tell" href={mail(f)}>{w.tell}<span class="sr-only"> ({w.number} {f.n})</span></a>}
+              {ask(f) && <a class="btn tell" href={mail(f)}>{w.tell}<span class="sr-only"> ({w.number} {f.n})</span></a>}
             </div>
           </li>
         ))}
@@ -66,7 +71,7 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
     </section>
   </div>
   {sentences.length > 0 && (
-    <section>
+    <section class="together">
       <h2>{w.together}</h2>
       {drawing && (
         <div class="kin" aria-hidden="true">
@@ -82,7 +87,7 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
           </svg>
         </div>
       )}
-      <ul class:list={['said', { drawn: drawing }]}>{sentences.map((s) => <li>{s}</li>)}</ul>
+      <ul class:list={['said', { drawn: drawing }]}>{sentences.map((s) => <li>{s.map((part) => (typeof part === 'string' ? part : <><b>{part.name}</b> ({part.n})</>))}</li>)}</ul>
     </section>
   )}
 </Base>
@@ -95,6 +100,12 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
 
   function choose(mark: string) {
     for (const e of document.querySelectorAll<HTMLElement>('[data-mark]')) e.classList.toggle('on', e.dataset.mark === mark);
+    const row = rows.find((e) => e.dataset.mark === mark)!;
+    const line = document.querySelector<HTMLElement>('#chosen')!;
+    line.hidden = false;
+    line.querySelector('.no')!.textContent = faces.find((f) => f.dataset.mark === mark)!.textContent;
+    line.querySelector('b')!.textContent = row.querySelector('b')!.textContent;
+    line.querySelector('.more')!.textContent = row.querySelector('.more')!.textContent;
     for (const f of faces) { f.tabIndex = f.dataset.mark === mark ? 0 : -1; f.setAttribute('aria-pressed', String(f.dataset.mark === mark)); }
   }
   for (const e of [...faces, ...rows]) {
@@ -115,9 +126,8 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
   function arrive() {
     const mark = decodeURIComponent(location.hash.slice(1));
     if (!faces.some((f) => f.dataset.mark === mark)) return;
-    choose(mark);
     const start = data('starts')[mark];
-    if (!start) return;
+    if (!start) { choose(mark); return; }
     const from = document.querySelector<HTMLElement>('#from')!;
     if (start.url) {
       from.querySelector('a')!.href = start.url;
@@ -133,6 +143,7 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
     const to = document.querySelector<HTMLElement>('#relations-to')!;
     to.querySelector('b')!.textContent = start.name;
     to.hidden = Object.keys(relations).length === 0;
+    choose(mark);
   }
   arrive();
   addEventListener('hashchange', arrive);
@@ -155,7 +166,8 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
   .no { width: 28px; height: 28px; border-radius: 14px; background: #3b2e22; color: #fbf3e6; font-weight: 700; text-align: center; line-height: 28px; }
   ol b { display: block; font-size: 1.05rem; }
   .more { display: block; color: var(--muted); font-size: 0.92rem; }
-  .tell { display: flex; align-items: center; justify-content: center; min-height: 44px; margin-top: 0.5rem; padding: 0 1rem; border-radius: 8px; background: #3b2e22; color: #fbf3e6; font-weight: 600; text-decoration: none; }
+  .tell { display: flex; align-items: center; justify-content: center; min-height: 44px; }
+  .chosen { display: none; }
   .kin { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; }
   .kin svg { display: block; width: 100%; margin: auto; font-family: var(--sans); }
   .kin path { fill: none; stroke: #3f7d4a; stroke-width: 3; }
@@ -165,10 +177,16 @@ const starts = Object.fromEntries(photo.faces.filter((f) => f.state === 'person'
   .kin .name { font-size: 16px; font-weight: 600; fill: #2b2620; }
   .said { padding-left: 1.2rem; font-size: 1.05rem; }
   .said li { margin: 0.4rem 0; }
-  @media (max-width: 760px) {
+  @media (max-width: 900px) {
     .photo { grid-template-columns: minmax(0, 1fr); }
-    .face i { bottom: -20px; min-width: 24px; height: 24px; line-height: 24px; font-size: 0.85rem; }
-    .kin { display: none; }
+    .face i { bottom: -25px; min-width: 24px; height: 24px; line-height: 24px; font-size: 0.85rem; }
+    .chosen:not([hidden]) { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0.6rem; margin: 0.8rem 0 0; padding: 0.6rem; background: #fff4dc; border-radius: 8px; min-height: 3rem; }
   }
-  @media (min-width: 761px) { .said.drawn { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+  /* Below its own size the drawing would be too small to read, so the sentences stand there. */
+  .together { container-type: inline-size; }
+  .kin { display: none; }
+  @container (min-width: 800px) {
+    .kin { display: block; }
+    .said.drawn { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
 </style>

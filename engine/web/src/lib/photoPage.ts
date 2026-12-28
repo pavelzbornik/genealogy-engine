@@ -162,7 +162,7 @@ export function draw(parents: Parents[], couples: Array<[number, number]>): Draw
   function middle(of: number[]): number { return of.reduce((sum, p) => sum + x.get(p)! + W / 2, 0) / of.length; }
   const y = (me: number) => 2 + row.get(me)! * ROW;
   const width = left - GAP * 2 + 4;
-  if (width > 4.5 * (W + GAP)) return null;
+  if (width > 4 * (W + GAP)) return null;    // wider ones would shrink below a readable size
   for (const key of x.keys()) x.set(key, x.get(key)! + 2);
   const lines = new Set<string>();
   for (const [a, others] of partners) for (const b of others) if (x.get(a)! < x.get(b)!) lines.add(`M${x.get(a)! + W} ${y(a) + H / 2}H${x.get(b)}`);
