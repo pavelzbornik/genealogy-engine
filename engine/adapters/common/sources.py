@@ -716,6 +716,11 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         hosts=("online-ofb.de",),
         request_gap=10.0,
         image_gap=10.0,
+        script_paths=re.compile(r"/(?!superduperdoku(?:/|$))"),
+        ban_message=(
+            "The robots.txt of online-ofb.de disallows /superduperdoku/. Look up single families in the village books "
+            "instead. Do not work around this."
+        ),
         note="CompGen Online-Ortsfamilienbücher: robots.txt bars some crawlers by name, no terms on automated use found "
              "(Dec 2026); single family and village lookups only.",
     ),

@@ -101,6 +101,7 @@ FROZEN_BANNED_PATTERNS = {
     "genteam.at": r"(?!)",
     "genteam.eu": r"(?!)",
     "matriken.tirol.gv.at": r"(?!)",
+    "online-ofb.de": r"/(?!superduperdoku(?:/|$))",
     "des.genealogy.net": r"/(?!search/suggest(?:/|$))",
     "poznan-project.psnc.pl": r"(?!)",
     "basia.famula.pl": r"(?!)",

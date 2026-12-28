@@ -15,7 +15,7 @@ Two men with the same name and birth year are common in these files. Link a hit 
 
 - **Holds.** An index of the printed *Verlustlisten*, 709 lists and 11 supplements with nearly 37,000 pages, made by CompGen volunteers. In October 2021, 2.6 million entries were done and fewer than 87,000 were left. [CompGen report](https://www.compgen.de/2021/10/verlustlisten-oesterreich-ungarn-auf-der-zielgrade/)
 - **Search.** By surname, given name, home place (*Heimatort*), district, birth year, unit and status. Leave the birth year out at first and try the German, Czech, Italian or Hungarian spelling of the name and the place. [Search form](https://des.genealogy.net/ou1wk/search)
-- **Proves.** That the army printed this name with this unit and status. *Status* says dead, wounded, missing or captured, so a hit is not a death. *Heimatort* is the place of home right, which can differ from the birthplace. Use `prob` until the printed page is read, and find the death in a register.
+- **Proves.** That the army printed this name with this unit and status. *Status* says dead, wounded, missing or captured, so a hit is not a death. *Heimatort* is the home place, so don't record it as the birthplace. Use `prob` until the printed page is read, and find the death in a register.
 - **Cite.** Verlustliste Österreich-Ungarn, issue number (*Ausgabe*), date and page as the entry gives them, with the address of the index.
 
 ## Service records of the Austro-Hungarian army
