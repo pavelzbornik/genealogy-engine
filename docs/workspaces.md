@@ -69,27 +69,56 @@ The output's `fidelity` key, also saved to `data/gedcom-import.json`, counts wha
 
 Masking a person does not change what others wrote about them. `web` and `private` therefore check every text they write: person notes, the part of a name in parentheses, event details and roles, dates that could not be read, places, addresses, organisations, volumes, and the title, date text, scan, summary, translation and link of each record. When a text names someone the profile withholds, the command writes no file, lists the entries and exits with status 2. In Python, `export_gedcom` raises `SharedEditionBlocked`, as the [shared book](book-export.md#proof-and-shared-renditions) does. A file from an earlier export stays as it is, so check or delete it.
 
-```text
-person I4, notes: names I9 (review code 3f0c8a51be27)
-record rec_12, title: names I9 (review code 90d41c7aa6e3; same name as I2)
-```
-
-The line gives the entry to edit and the ID of the withheld person. Remove or reword the text and export again.
-
-The second line may be about I2, a published person with the same name. If you have read the text and it does not mean the withheld person, add its code to `project.json`:
+The answer starts with counts and shows the ten people with the most findings:
 
 ```json
-"gedcom_reviewed_texts": ["90d41c7aa6e3"]
+{
+  "clearance": "blocked",
+  "summary": {"findings": 41, "texts": 12, "withheld_people": 3, "only_given_name_and_birth_year": 2,
+              "older_than_the_person": 310, "reviewed": 0},
+  "fields": {"person notes": 33, "record summary": 8},
+  "people": [{"id": "I9", "findings": 30, "texts": 4, "same_name_as": ["I2"], "for_example": "person I4, notes"}]
+}
 ```
 
-A code belongs to one text and one withheld person. After an edit to the text the export asks again. It also asks again when another field written beside the text, such as the date after a title, says more about the person.
+`for_example` names an entry to edit, and `people` the withheld person. Up to 20 findings are also listed one by one under `problems`. Remove or reword the texts and export again.
+
+#### Reviewing the findings
+
+`same_name_as` lists published people with the same full name. A text about them is not a leak, but only a reader can tell. Get every finding in a file:
+
+```bash
+python -I -X utf8 -m engine export gedcom -o tree.ged --findings work/findings.json
+```
+
+The file groups the findings by withheld person and shows each text once with all the entries that contain it. It holds names of living people, so keep it private and out of version control. The command does not replace an existing file without `--overwrite`, because the file may hold your marks.
+
+Set `"reviewed": true` on a text that means somebody else, or on a person when that is true for all the texts listed there. Then store the marks:
+
+```bash
+python -I -X utf8 -m engine export gedcom --mark-reviewed work/findings.json
+```
+
+They go to `data/gedcom-review.json` as codes without names or texts. A code covers one text in one place and one withheld person. A mark on a person is stored as the codes of the texts it showed. After an edit the export asks about that text again, and it asks about new texts and about the same words in another entry. It also asks again when another field written beside the text, such as the date after a title, says more about the person. To take all decisions back, delete the file. Codes under `gedcom_reviewed_texts` in `project.json` still count.
+
+#### What the check finds
 
 The check ignores case, accents and punctuation. It finds:
 
 - the given name with the surname or maiden name, in either order, also with one word between them. With the surname first that needs a comma, as in "Novák, Ing. Pavel";
 - the full name and the recorded `name_variants`;
-- the first given name within 40 characters of the birth year;
+- the first given name within 40 characters of the birth year. It skips a given name inside the full name of a published person, unless the words between can state a birth;
 - in a workspace with the `cs` locale, common Czech case endings, such as "Pavla Nováka".
+
+A register entry from before a person's earliest possible birth cannot mean them, so the export does not ask about it. `older_than_the_person` counts these cases. This needs all of the following:
+
+- The record is an official entry such as a baptism, a marriage or a census. It is not a photo, a letter, an interview, an index or a source cited from an import, and its volume is not a family document or tree.
+- Its date gives a latest year. "After 1850" does not, nor does a year without the original date text.
+- The person's own birth events and the estimate from their family give an earliest year, and no event or record names them before it.
+- The text has no year from the person's lifetime. A marginal note can be a century younger than the entry.
+- For a title or summary, which are written today, the entry itself has the name. Either the transcription contains it as often, or a linked person who is published has it.
+
+The date of an event or a person does not count for notes and event details, because those are written later. A marginal note without a year, or a title that repeats the name of an old namesake but means the living person, gets through.
 
 It cannot find a given name on its own, a nickname that is not in `name_variants`, a description such as "his eldest grandson", a misspelling, or a name inside a picture. It does not check a published person's own name outside parentheses. Read the notes yourself before you give a file away.
 

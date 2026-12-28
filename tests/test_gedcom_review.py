@@ -1,0 +1,268 @@
+"""The redacted GEDCOM export on large trees: texts older than a withheld person, a grouped report and its review.
+
+All people and places here are invented.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+for entry in (str(ROOT), str(ROOT / "tests")):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
+
+import large_tree  # noqa: E402
+from engine.core.db import connect_db  # noqa: E402
+from engine.core.export_gedcom import export_gedcom  # noqa: E402
+from engine.core.gedcom_review import mark_reviewed, reviewed_codes, write_findings  # noqa: E402
+from engine.core.publication_privacy import SharedEditionBlocked  # noqa: E402
+from test_engine_bridges import CLI, _seed_family  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def seeded(tmp_path_factory):
+    return _seed_family(tmp_path_factory.mktemp("seed"))[1]
+
+
+@pytest.fixture
+def con(seeded, tmp_path):
+    """I1 Pavel Novák, born 1987, lives. I2 Jan Novák is dead, and his baptism of 1955 cites rec_bapt_jan. For these
+    tests the record is a parish entry of 1850 about D1, an older Pavel Novák."""
+    con = connect_db(shutil.copy(seeded, tmp_path / "engine.sqlite"), read_only=False)
+    con.execute("UPDATE records SET date_iso='1850-05-03', year=1850, date_text='3. 5. 1850', title='Baptism', kind='baptism' "
+                "WHERE id='rec_bapt_jan'")
+    con.execute("INSERT INTO persons(id, given_name, surname, full_name, source_file) VALUES ('D1', 'Pavel', 'Novák', 'Pavel Novák', 't')")
+    con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, birth_year) VALUES ('D1', 1, 0, 1850)")
+    con.execute("INSERT INTO person_records(person_id, record_id, via, confidence) VALUES ('D1', 'rec_bapt_jan', 'test', 'doc')")
+    yield con
+    con.close()
+
+
+def _review(con, **kwargs):
+    """The report of a refused export, or None when it went through."""
+    try:
+        export_gedcom(con, privacy=kwargs.pop("privacy", "web"), today_year=2026, **kwargs)
+    except SharedEditionBlocked as exc:
+        return exc.review
+    return None
+
+
+def _entries(review):
+    return sorted({entry for person in review["people"] for case in person["cases"] for entry in case["entries"]})
+
+
+def _record(con, **values):
+    for column, value in values.items():
+        con.execute(f"UPDATE records SET {column}=? WHERE id='rec_bapt_jan'", (value,))
+
+
+@pytest.mark.parametrize("values", [
+    {"title": "Baptism of Pavel Novák"},
+    {"translation_text": "Baptised: Pavel Novák, son of a miller."},
+    {"summary": "Baptism of Pavel Novák"},                                    # linked to the dead namesake
+    {"title": "Baptism of Pavel Novák", "date_text": "about 1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "1850-1880"},
+])
+def test_an_old_register_entry_cannot_mean_someone_born_later(con, values):
+    _record(con, **values)
+    assert _review(con) is None
+
+
+@pytest.mark.parametrize("values", [
+    # The entry may be too young, or its date does not say how young it is.
+    {"title": "Baptism of Pavel Novák", "date_text": "1850-1990"},
+    {"title": "Baptism of Pavel Novák", "date_text": "register 1850-1990"},
+    {"title": "Baptism of Pavel Novák", "date_text": "after 1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "", "date_iso": "1850"},
+    {"title": "Baptism of Pavel Novák", "date_text": "", "date_iso": ""},
+    {"title": "Baptism of Pavel Novák", "date_text": "3. 5. 1987", "date_iso": "1987-05-03"},
+    # A later year in the text: a marginal note, or a remark of today.
+    {"translation_text": "Baptised: Jan. In the margin: 1999 extract for Pavel Novák."},
+    {"title": "Baptism, photographed in 2020 by Pavel Novák"},
+    {"summary": "Baptism of Pavel Novák, read in 2020"},
+    # The date of these is not the date of what is written.
+    {"title": "Portrait from the album of Pavel Novák", "kind": "family_document"},
+    {"title": "Memories of Pavel Novák", "kind": "interview"},
+    {"title": "Tree of Pavel Novák", "extraction_state": "cited"},
+    {"url": "https://example.org/album/Pavel-Novák"},
+    {"scan": "copy of Pavel Novák"},
+    # The second mention is one too many for the one namesake in the record.
+    {"summary": "Baptism of Pavel Novák, copied by Pavel Novák"},
+])
+def test_in_doubt_the_finding_stays(con, values):
+    _record(con, **values)
+    review = _review(con)
+    assert review and [p["id"] for p in review["people"]] == ["I1"]
+
+
+@pytest.mark.parametrize("field", ["title", "summary"])
+def test_a_title_or_summary_needs_the_name_in_the_record_itself(con, field):
+    con.execute("DELETE FROM person_records WHERE person_id='D1'")
+    _record(con, **{field: "Baptism, copied by Pavel Novák"})
+    assert _entries(_review(con)) == [f"record rec_bapt_jan, {field}"]
+    _record(con, **{field: "Baptism of Pavel Novák"}, orig_text="baptizatus est Paulus")
+    assert _review(con)
+    _record(con, orig_text="pokřtěn Pavel Novák")
+    assert _review(con) is None
+    _record(con, orig_text="pokřtěn Jan; 1999 výpis pro: Pavel Novák")
+    assert _review(con)
+
+
+def test_a_private_family_volume_dates_nothing(con):
+    _record(con, title="Baptism of Pavel Novák")
+    con.execute("UPDATE volumes SET extra_json='{\"kind\": \"family_document\"}'")
+    assert _review(con)
+
+
+@pytest.mark.parametrize("sql", [
+    "UPDATE events SET precision='before' WHERE id='ev_pavel_b'",
+    "UPDATE events SET precision='unknown' WHERE id='ev_pavel_b'",
+    "UPDATE person_computed SET est_birth_min=NULL WHERE person_id='I1'",                        # impossible or no window
+    "INSERT INTO events(id, kind, status, year, precision, source_file) VALUES ('ev_b2', 'birth', 'disputed', 1840, 'year', 't')",
+    "INSERT INTO events(id, kind, status, year, precision, source_file) VALUES ('ev_b2', 'residence', 'accepted', 1845, 'year', 't')",
+])
+def test_without_a_firm_earliest_birth_nobody_is_ruled_out(con, sql):
+    _record(con, title="Baptism of Pavel Novák")
+    assert _review(con) is None
+    con.execute(sql)
+    con.execute("INSERT INTO event_participants(event_id, person_id, role, source_file) "
+                "SELECT id, 'I1', 'principal', 't' FROM events WHERE id='ev_b2'")
+    assert _review(con)
+
+
+def test_a_person_without_a_birth_goes_by_the_estimate(con):
+    con.execute("DELETE FROM event_participants WHERE event_id='ev_pavel_b'")
+    con.execute("UPDATE person_computed SET birth_year=NULL, est_birth_min=1901 WHERE person_id='I1'")
+    _record(con, title="Baptism of Pavel Novák")
+    assert _review(con) is None
+    _record(con, date_text="3. 5. 1902", date_iso="1902-05-03")
+    assert _review(con)
+
+
+def test_notes_and_events_are_not_dated_by_their_person(con):
+    con.execute("UPDATE persons SET notes='Pavel Novák has the farm' WHERE id='D1'")
+    assert _entries(_review(con)) == ["person D1, notes"]
+
+
+def _same_note(con, *people):
+    for pid in people:
+        con.execute("UPDATE persons SET notes='Son of Pavel Novák the elder.' WHERE id=?", (pid,))
+
+
+def test_the_report_groups_equal_texts_under_the_person(con):
+    _same_note(con, "I2", "I3")
+    con.execute("UPDATE places SET name='Pavel Novák farm' WHERE id='pl_lhota'")
+    _record(con, title="Baptism of Pavel Novák")
+    review = _review(con)
+    assert review["summary"] == {"findings": 3, "texts": 2, "withheld_people": 1, "older_than_the_person": 1, "reviewed": 0,
+                                 "only_given_name_and_birth_year": 0}
+    assert review["fields"] == {"person notes": 2, "place name": 1}
+    [person] = review["people"]
+    assert (person["id"], person["name"], person["findings"], person["same_name_as"]) == ("I1", "Pavel Novák", 3, ["D1"])
+    assert [(c["text"], c["entries"]) for c in person["cases"]] == [
+        ("Son of Pavel Novák the elder.", ["person I2, notes", "person I3, notes"]),
+        ("Pavel Novák farm", ["place pl_lhota, name"])]
+
+
+def test_one_decision_covers_the_texts_it_showed_and_no_later_one(con, tmp_path):
+    _same_note(con, "I2", "I3")
+    path = tmp_path / "findings.json"
+    write_findings(path, _review(con))
+    report = json.loads(path.read_text(encoding="utf-8"))
+    assert mark_reviewed(tmp_path, path) == 0  # nothing is marked yet
+    report["people"][0]["reviewed"] = True
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert mark_reviewed(tmp_path, path) == 2
+    codes = reviewed_codes(tmp_path)
+    assert _review(con, reviewed=codes) is None
+    stored = (tmp_path / "data" / "gedcom-review.json").read_text(encoding="utf-8")
+    assert "Pavel" not in stored and "I1" not in stored
+
+    # An edit, the same words about another person, and a new text are each asked about.
+    con.execute("UPDATE persons SET notes='Son of Pavel Novák the elder. Pavel Novák has the farm.' WHERE id='I2'")
+    _same_note(con, "D1")
+    review = _review(con, reviewed=codes)
+    assert _entries(review) == ["person D1, notes", "person I2, notes"] and review["summary"]["reviewed"] == 1
+
+
+def test_a_single_text_can_be_marked(con, tmp_path):
+    _same_note(con, "I2")
+    con.execute("UPDATE persons SET notes='Pavel Novák has the farm' WHERE id='I3'")
+    path = tmp_path / "findings.json"
+    write_findings(path, _review(con))
+    report = json.loads(path.read_text(encoding="utf-8"))
+    next(c for c in report["people"][0]["cases"] if "elder" in c["text"])["reviewed"] = True
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert mark_reviewed(tmp_path, path) == 1
+    assert _entries(_review(con, reviewed=reviewed_codes(tmp_path))) == ["person I3, notes"]
+
+
+@pytest.mark.parametrize("content", ["no json", "[]", '{"people": [{"reviewed": "yes", "cases": []}]}',
+                                     '{"people": [{"cases": [{"reviewed": true, "codes": ["x"]}]}]}'])
+def test_a_file_that_is_no_report_is_refused(tmp_path, content):
+    path = tmp_path / "findings.json"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError):
+        mark_reviewed(tmp_path, path)
+    assert not (tmp_path / "data").exists()
+
+
+def test_a_large_tree_gets_a_short_answer_and_keeps_every_real_mention(seeded, tmp_path):
+    con = connect_db(shutil.copy(seeded, tmp_path / "engine.sqlite"), read_only=False)
+    try:
+        large_tree.build(con)
+        review = _review(con)
+    finally:
+        con.close()
+    left = {(entry, person["id"]) for person in review["people"] for case in person["cases"] for entry in case["entries"]}
+    assert set(large_tree.PLANTED) <= left
+    summary = review["summary"]
+    in_records = sum(entry.startswith("record") for entry, _ in left)
+    assert summary["older_than_the_person"] > 10 * in_records > 0
+    # Before texts were dated, and other people's names set aside, this tree had 12,909 findings about 260 people.
+    assert summary["findings"] < 1_500 and summary["withheld_people"] < 60
+    # Only people without an earliest birth keep findings in the plain old records.
+    planted = {entry for entry, _ in large_tree.PLANTED}
+    assert {pid for entry, pid in left if entry.startswith("record") and entry not in planted} \
+        <= {f"L{n}" for n in range(0, large_tree.LIVING, 12)}
+
+
+def test_cli_answers_in_short_and_takes_the_review(tmp_path):
+    root, _ = _seed_family(tmp_path)
+    names = [("Pavel", "Novák")] + [(f"Given{c}", "Moss") for c in "abcdefghijklmnopqrstuvwxyz"]
+    people = {f"X{n}": {"id": f"X{n}", "given_name": g, "surname": s, "full_name": f"{g} {s}", "sex": "M", "living_override": True}
+              for n, (g, s) in enumerate(names) if n}
+    shard = next(p for p in (Path(root) / "data" / "persons").rglob("*.json") if '"I2"' in p.read_text(encoding="utf-8"))
+    data = json.loads(shard.read_text(encoding="utf-8"))
+    data["I2"]["notes"] = ", ".join(f"{g} {s}" for g, s in names)
+    shard.write_text(json.dumps({**data, **people}), encoding="utf-8")
+    out, findings = tmp_path / "tree.ged", tmp_path / "findings.json"
+
+    def run(*args):
+        return subprocess.run(CLI + ["--root", root, "export", "gedcom", *args], capture_output=True, text=True, encoding="utf-8")
+
+    first = run("-o", str(out), "--findings", str(findings))
+    answer = json.loads(first.stdout)
+    assert first.returncode == 2 and not out.exists()
+    assert answer["summary"]["withheld_people"] == 27 and len(answer["people"]) == 10 and answer["more_people"] == 17
+    assert "Moss" not in first.stdout and "problems" not in answer and len(first.stdout.splitlines()) < 120
+    report = json.loads(findings.read_text(encoding="utf-8"))
+    assert len(report["people"]) == 27
+
+    again = run("-o", str(out), "--findings", str(findings))  # it may hold marks already
+    assert again.returncode == 2 and "exists" in again.stderr and not out.exists()
+    for person in report["people"]:
+        person["reviewed"] = True
+    findings.write_text(json.dumps(report), encoding="utf-8")
+    marked = run("--mark-reviewed", str(findings))
+    assert marked.returncode == 0 and "27" in marked.stdout
+    assert run("-o", str(out)).returncode == 0 and "Moss" in out.read_text(encoding="utf-8")
+    # The connector takes the same decisions.
+    from engine.core.publication_selection import open_source
+    assert "refused" not in open_source(root, tmp_path / "work")

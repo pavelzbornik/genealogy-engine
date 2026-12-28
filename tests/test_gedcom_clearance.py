@@ -37,6 +37,8 @@ def seeded(tmp_path_factory):
 @pytest.fixture
 def con(seeded, tmp_path):
     con = connect_db(shutil.copy(seeded, tmp_path / "engine.sqlite"), read_only=False)
+    # The date of a letter does not date its title, so tests/test_gedcom_review.py alone deals with dates.
+    con.execute("UPDATE records SET kind='correspondence'")
     yield con
     con.close()
 
@@ -294,6 +296,30 @@ def test_placeholders_are_not_names(con):
     assert "Žijící osoba, N. N." in export_gedcom(con, privacy="web")
 
 
+@pytest.mark.parametrize("text,found", [
+    ("Podle rodokmenu z roku 1987 byl otcem Pavel Dvořák", False),
+    ("Dvořák Pavel byl svědkem, opis 1987", False),
+    ("Křest Pavla Dvořáka, sn. 1987", False),
+    # A married or changed name may be unknown to the tree, so a year that can be a birth year still counts.
+    ("Pavel Dvořák *1987", True),
+    ("Pavel Dvořák (1987)", True),
+    ("Pavel Dvořák, narozen v Lhotě 1987", True),
+    ("Pavel Dvořák, 12. května 1987", True),
+    ("Podle rodokmenu z roku 1987 byl otcem Pavel", True),
+    ("Podle rodokmenu z roku 1987 byl otcem Pavel Neznal", True),  # no such person in the tree
+    ("V roce 1987 byl otcem Pavel Dvořák a bratrem Pavel", True),
+])
+def test_a_given_name_inside_a_published_name_is_that_person(con, text, found):
+    con.execute("INSERT INTO persons(id, given_name, surname, full_name, source_file) "
+                "VALUES ('D2', 'Pavel', 'Dvořák', 'Pavel Dvořák', 't')")
+    con.execute("INSERT INTO person_computed(person_id, in_main_component, is_living, death_year) VALUES ('D2', 1, 0, 1930)")
+    con.execute("UPDATE persons SET notes=? WHERE id='I2'", (text,))
+    if found:
+        assert _problems(con)
+    else:
+        assert text in export_gedcom(con, privacy="web")
+
+
 def test_a_month_in_a_date_is_not_a_given_name(con):
     con.execute("UPDATE persons SET given_name='Jan', full_name='Jan Starý', surname='Starý' WHERE id='I1'")
     con.execute("UPDATE person_computed SET birth_year=1955 WHERE person_id='I1'")
@@ -330,7 +356,7 @@ def test_cli_refuses_with_status_2_and_writes_no_file(tmp_path):
     report = json.loads(run.stdout)
     assert run.returncode == 2 and not out.exists()
     assert report["clearance"] == "blocked" and report["problems"][0].startswith("person I2, notes: names I1 ")
-    assert "gedcom_reviewed_texts" in report["next"]
+    assert "--findings" in report["next"]
     # Without --out the GEDCOM goes to stdout, so the report must not end up in the redirected file.
     run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
     assert run.returncode == 2 and run.stdout == "" and json.loads(run.stderr)["clearance"] == "blocked"
@@ -341,7 +367,7 @@ def test_the_connector_refuses_such_a_workspace(tmp_path, monkeypatch):
     from engine.core.publication_selection import open_source
     from test_publication import _workspace
 
-    def blocked(con):
+    def blocked(con, **kwargs):
         raise SharedEditionBlocked(["person I2, notes: names I1"])
     monkeypatch.setattr(module, "export_gedcom", blocked)
     source = open_source(_workspace(tmp_path), tmp_path / "work")
