@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { foldName, nameFinder, textsIn } from './nameSpelling.ts';
 
 // Random and kept for the running process, so links between two queries agree and nobody can work out the real id.
 const madeUp = new Map<string, string>();
@@ -131,10 +132,13 @@ interface Who {
   exposes: (name: unknown, ownName?: unknown) => boolean;
   /** The full name of someone, by id. */
   nameOf: (id: unknown) => unknown;
+  /** A name as it is stored for a marked person, when it is theirs in another spelling. */
+  stored: (name: unknown) => unknown;
   record: (id: unknown) => boolean;
-  tells: (text: string) => boolean;
-  /** Whether a text names a hidden person or one with a restricted birth or death. */
-  concerns: (text: string) => boolean;
+  /** Whether a decoded JSON value names a hidden person. */
+  tells: (value: unknown) => boolean;
+  /** Whether a decoded JSON value names a hidden person or one with a restricted birth or death. */
+  concerns: (value: unknown) => boolean;
   /** An id, page name or old id that belongs to someone else. */
   isOther: (name: unknown) => boolean;
 }
@@ -156,7 +160,7 @@ function withoutPeople(value: any, who: Who): any {
   if (!value || typeof value !== 'object') return value;
   const names = [value.id, lastPart(value.href), value.slug];
   // An old tree can hold an outdated page name. The full name decides only when nothing else says who it is.
-  if (value.name && !names.some(who.isOther)) names.push(value.name);
+  if (value.name && !names.some(who.isOther)) names.push(who.stored(value.name));
   const name = names.find(who.is);
   if (name !== undefined) {
     return { id: who.is(name), name: who.label(name), years: '', birth: ['', ''], death: ['', ''], href: null, records: [], living: false,
@@ -187,7 +191,7 @@ function withoutFacts(raw: unknown, id: unknown, who: Who): unknown {
   for (const key of ['side_notes', 'side_text']) {
     if (!Array.isArray(data[key])) continue;
     data[key] = data[key].filter((card: any) => ![card?.anchor_id, ...(card?.linked ?? []), ...Object.keys(card?.matches ?? {})].some(who.is)
-      && !(card?.records ?? []).some(who.record) && !who.tells(JSON.stringify(card)));
+      && !(card?.records ?? []).some(who.record) && !who.tells(card));
   }
   return JSON.stringify(data);
 }
@@ -203,7 +207,7 @@ function withoutRoutes(raw: unknown, hidden: Set<string>, noYear: Set<string>, w
   // A finished map gives names, years and places in words, so it goes with any marked person of the branch.
   const marked = (name: unknown) => who.is(name) !== undefined || ['birth', 'death'].some((kind) => who.kinds(name)?.has(kind));
   const members = [...(Array.isArray(data?.member_slugs) ? data.member_slugs : []), ...Object.entries(data?.person_map ?? {}).flat()];
-  if (data?.map && (members.some(marked) || who.concerns(JSON.stringify([data.map, data.tree])))) delete data.map;
+  if (data?.map && (members.some(marked) || who.concerns([data.map, data.tree]))) delete data.map;
   if (data?.member_slugs) data.member_slugs = others(data.member_slugs);
   if (Array.isArray(data?.lineages)) for (const line of data.lineages) if (line?.surname_line) line.surname_line = others(line.surname_line);
   if (data?.tree) data.tree = withoutPeople(data.tree, who);
@@ -444,6 +448,8 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     }
   }
   const known = new Map<string, string>(); // any name of a marked person -> id
+  // Ids and page names count as they are, because folded they could be anybody's first name. A full name counts in any spelling.
+  const fullNames = new Map<string, string>(); // of marked people, folded -> as it is stored
   const oldIds = db.prepare("SELECT 1 FROM main.sqlite_master WHERE name = 'person_legacy_ids'").get() ? db.prepare('SELECT legacy_id FROM main.person_legacy_ids WHERE person_id = ?') : null;
   for (const id of hidden) {
     const p = db.prepare('SELECT slug, full_name FROM main.persons WHERE id = ?').get(id) as { slug: string | null; full_name: string | null };
@@ -455,20 +461,26 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
       if (name === id || !/^(\p{L}+|\d+)$/u.test(name)) calls.add(name);
       else words.add(name);
     }
-    if (p.full_name && p.full_name.trim().includes(' ')) {
-      calls.add(p.full_name);
+    const folded = foldName(p.full_name ?? '');
+    if (p.full_name && folded.includes(' ')) {
+      calls.add(p.full_name); // also as it is written, so that folding never finds less
       known.set(p.full_name, id);
+      fullNames.set(folded, p.full_name);
     }
   }
+  const calledNames = nameFinder(fullNames.keys());
   for (const id of noYear) {
     const { slug, full_name: fullName } = db.prepare('SELECT slug, full_name FROM main.persons WHERE id = ?').get(id) as { slug: string | null; full_name: string | null };
     if (fullName && !known.has(fullName)) known.set(fullName, id);
+    const folded = foldName(fullName ?? '');
+    if (fullName && folded.includes(' ') && !fullNames.has(folded)) fullNames.set(folded, fullName);
     for (const name of [id, slug, ...(oldIds?.all(id).map((r) => String(r.legacy_id)) ?? [])]) {
       if (!name) continue;
       known.set(name, id);
       if (YEAR.test(name)) pages.add(name);
     }
   }
+  const concernedNames = nameFinder(fullNames.keys());
   const kindsOf = new Map<string, Set<string>>();
   for (const [id, kind] of kinds) kindsOf.set(id, (kindsOf.get(id) ?? new Set()).add(kind));
   // An id that holds a restricted year gets a new one everywhere. The person keeps their page.
@@ -535,9 +547,10 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     noYear: (name) => { const id = idOf(name); return id !== undefined && noYear.has(id) && YEAR.test(String(name)); },
     exposes: givesAway,
     nameOf: (id) => nameOf.get(String(id ?? ''))?.full_name,
+    stored: (name) => (known.has(String(name)) ? name : fullNames.get(foldName(String(name))) ?? name),
     record: (id) => namedRecords.has(String(id)),
-    tells: (text) => Boolean(called?.test(text)),
-    concerns: (text) => Boolean(concerned?.test(text)),
+    tells: (value) => [...textsIn(value)].some(callsThem),
+    concerns: (value) => [...textsIn(value)].some((text) => Boolean(concerned?.test(text)) || concernedNames(foldName(text))),
     isOther: (name) => { const key = plainId(name); return key !== '' && everyone.has(key) && idOf(name) === undefined; },
   };
   db.function('without_facts', (extra, id) => withoutFacts(extra, id, who) as string);
@@ -551,9 +564,10 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
   const toPeople = [policy.ancestor_prefix, policy.relative_prefix, '/osoba/', '/pribuzny/', '/personne/', '/parent/', '/person/', '/relative/'].filter((p): p is string => typeof p === 'string' && p.length > 1);
   const toFamily = [...toPeople, policy.line_prefix, '/rod/', '/lignee/', '/lineage/'].filter((p): p is string => typeof p === 'string' && p.length > 1); // a branch can have pages of its people
   const called = calls.size ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:${[...calls].map(escape).join('|')})(?![\\p{L}\\p{N}_-])`, 'u') : null;
-  db.function('names_hidden', { deterministic: true }, (text) => (typeof text === 'string' && called?.test(text) ? 1 : 0));
+  const callsThem = (text: string) => Boolean(called?.test(text)) || calledNames(foldName(text));
+  db.function('names_hidden', { deterministic: true }, (text) => (typeof text === 'string' && callsThem(text) ? 1 : 0));
   // The decoded values of a JSON field: in its text, the "n" of an escaped line break would join the name after it.
-  const callsIn = (value: unknown): boolean => (typeof value === 'string' ? Boolean(called?.test(value))
+  const callsIn = (value: unknown): boolean => (typeof value === 'string' ? callsThem(value)
     : value !== null && typeof value === 'object' && Object.values(value).some(callsIn));
   db.function('names_hidden_in', { deterministic: true }, (json) => (callsIn(JSON.parse(String(json || '[]'))) ? 1 : 0));
   // [text](/person/page-name/) becomes its text. No "[" inside, or a list in a JSON field would lose its bracket.

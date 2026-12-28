@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 from typing import Any, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from .calendars import fold_ascii
@@ -129,20 +130,51 @@ class _Names:
         return False
 
 
-def _called(con, people: Set[str]) -> Optional[_Names]:
+_LETTERS = str.maketrans({"ł": "l", "ø": "o", "ß": "ss", "ς": "σ"})  # no accent to take off, or lost in capitals
+
+
+def _fold_other(char: "re.Match[str]") -> str:
+    kind = unicodedata.category(char.group())
+    return "" if kind[0] == "M" or kind == "Cf" else char.group()
+
+
+def fold_name(text: str) -> str:
+    """A text to compare names in: small letters without accents, one space for any run of spaces and line breaks.
+    `foldName` in engine/web/src/lib/nameSpelling.ts does the same; tests/fixtures/name_spellings.json tests both."""
+    text = unicodedata.normalize("NFKD", text.replace("\u200b", " "))
+    if not text.isascii():
+        text = re.sub(r"[^\x00-\x7f]", _fold_other, text)
+    return " ".join(text.lower().translate(_LETTERS).split())
+
+
+class _Called:
+    """What a text can call hidden people by. Ids and page names count as they are, because folded they could be anybody's
+    first name. A full name counts in any spelling."""
+
+    def __init__(self, exact: Iterable[str], full_names: Iterable[str]):
+        self._exact, self._full = _Names(exact), _Names(full_names)
+
+    def search(self, text: str) -> bool:
+        return self._exact.search(text) or self._full.search(fold_name(text))
+
+
+def _called(con, people: Iterable[str]) -> Optional[_Called]:
     """Finds what a text can call them by: id, page name, old ids and full name. A bare number says too little, and an
     old id or page name that is one ordinary word stands for much else."""
-    names = set(people)
+    names, full_names = set(people), set()
     for pid in people:
         slug, full_name = con.execute("SELECT slug, full_name FROM persons WHERE id = ?", (pid,)).fetchone()
         old = [r[0] for r in con.execute("SELECT legacy_id FROM person_legacy_ids WHERE person_id = ?", (pid,))]
         names.update(n for n in [slug, *old] if n and not n.isalpha() and not n.isdigit())
-        if " " in (full_name or "").strip():
-            names.add(full_name)
-    return _Names(filter(None, names)) if names else None
+        folded = fold_name(full_name or "")
+        if " " in folded:
+            names.add(full_name)    # also as it is written, so that folding never finds less
+            full_names.add(folded)
+    return _Called(filter(None, names), full_names) if names else None
 
 
 def _strings(value: Any) -> Iterable[str]:
+    """Every decoded text in a JSON value. In the JSON text itself an escaped line break would join the next word."""
     if isinstance(value, str):
         yield value
     elif isinstance(value, (list, dict)):
@@ -238,6 +270,47 @@ _TEXTS = (
 MAX_UNSURE = 200
 
 
+def _loaded(raw: Any) -> Any:
+    """A stored JSON value, or None when it is damaged: a report must not stop someone from being hidden."""
+    try:
+        return json.loads(raw or "null")
+    except ValueError:
+        return None
+
+
+def _keys(value: Any) -> Set[str]:
+    """The ids in a list, or the keys of an object. Nothing for a damaged value."""
+    return {str(v) for v in value} if isinstance(value, (list, dict)) else set()
+
+
+def _log_texts(con, after: Restricted) -> Iterable[Tuple[str, str]]:
+    """The log entries that stay, with what the site shows of them. Its own entries, such as those of a merge, it never shows."""
+    from .db import _INTERNAL_LOG_KINDS
+    for lid, kind, coverage, *shown in con.execute(
+            "SELECT l.id, l.kind, l.coverage_json, l.id, l.volume_id, v.title, l.text, l.scans, l.result "
+            "FROM search_log l LEFT JOIN volumes v ON v.id = l.volume_id"):
+        if lid not in after.search_log and kind not in _INTERNAL_LOG_KINDS:
+            yield f"log entry {lid}", " ".join([*filter(None, shown), *_strings(_loaded(coverage))])
+
+
+def _side_cards(con, after: Restricted) -> Iterable[Tuple[str, str]]:
+    """The side cards that stay, by the rule of `withoutFacts` on the site: a card goes with a hidden person or record it
+    refers to, and when it calls a hidden person by name."""
+    called = _called(con, set(after.persons))
+    records = after.records | after.blank_records
+    for pid, extra in con.execute("SELECT id, extra_json FROM persons WHERE instr(extra_json, 'side_') > 0"):
+        data = _loaded(extra)
+        if pid in after.persons or not isinstance(data, dict):
+            continue
+        for card in (c for key in ("side_notes", "side_text") if isinstance(data.get(key), list) for c in data[key]):
+            if not isinstance(card, dict) or records & _keys(card.get("records")):
+                continue
+            refers = {str(card.get("anchor_id"))} | _keys(card.get("linked")) | _keys(card.get("matches"))
+            written = list(_strings(card))
+            if not refers & after.persons and not (called and any(map(called.search, written))):
+                yield f"person {pid}, side card {card.get('name') or ''}".rstrip(), " ".join(written)
+
+
 def restriction_report(con, person_id: str, books_dir: str) -> Dict[str, Any]:
     """What a mark on this person takes off the site, and the texts that may still name them."""
     before, after = restricted_ids(con), restricted_ids(con, also=[person_id])
@@ -256,18 +329,22 @@ def restriction_report(con, person_id: str, books_dir: str) -> Dict[str, Any]:
     whole = re.compile(r"(?<![a-z0-9])(?:%s)(?![a-z0-9])" % "|".join(map(re.escape, sorted(filter(None, sure))))) if any(sure) else None
     found: List[Dict[str, Any]] = []
     maybe: List[Dict[str, Any]] = []
-    for label, sql, table in _TEXTS:
-        gone = getattr(after, table) if table else frozenset()
-        for key, text in con.execute(sql):
-            if key in gone or not text:
-                continue
-            line = flat(text)
-            if whole and whole.search(line):
-                found.append({"in": label.format(key)})
-            elif parts:
-                words = sorted(parts & set(re.findall(r"[a-z]+", line)))
-                if words:
-                    maybe.append({"in": label.format(key), "words": words})
+
+    def texts() -> Iterable[Tuple[str, Any]]:
+        for label, sql, table in _TEXTS:
+            gone = getattr(after, table) if table else frozenset()
+            yield from ((label.format(key), text) for key, text in con.execute(sql) if key not in gone)
+        yield from _log_texts(con, after)
+        yield from _side_cards(con, after)
+
+    for label, text in texts():
+        line = flat(text)
+        if whole and whole.search(line):
+            found.append({"in": label})
+        elif parts:
+            words = sorted(parts & set(re.findall(r"[a-z]+", line)))
+            if words:
+                maybe.append({"in": label, "words": words})
     maybe.sort(key=lambda m: (-len(m["words"]), m["in"]))
     mentions: Dict[str, Any] = {"sure": sorted(found, key=lambda m: m["in"]), "unsure": maybe[:MAX_UNSURE]}
     if len(maybe) > MAX_UNSURE:

@@ -61,6 +61,48 @@ def test_the_answer_says_what_goes_and_what_stays_to_be_edited(ws):
     assert applied["hides"] == res["hides"] and applied["mentions"] == res["mentions"]
 
 
+def test_log_entries_and_side_cards_that_stay_are_listed(ws):
+    from engine.core.storage import append_jsonl
+    month = ws.store.log_month_path("2026-02")
+    whole = {"matches_complete": True}    # so that the sync links nobody by parts of a name
+    append_jsonl(month, {**whole, "id": "l_part", "date": "2026-02-01", "text": "Asked about little zork's mill, the Quill mill"})
+    append_jsonl(month, {**whole, "id": "l_scan", "date": "2026-02-01", "text": "Read", "coverage": [{"collection": "Quill papers", "pages": "1"}]})
+    append_jsonl(month, {**whole, "id": "l_whole", "date": "2026-02-01", "text": "ZORK  QUILL again"})
+    append_jsonl(month, {"id": "l_other", "date": "2026-02-01", "text": "Read the estates"})
+    append_jsonl(month, {"id": "l_internal", "date": "2026-02-01", "kind": "privacy", "text": "Quill"})
+    ws.save(Bea={"side_notes": [{"name": "Mill", "text": "The Quill mill."}, {"name": "Heir", "text": "Went to Z\u00f3rk\nQuill."},
+                                {"name": "Linked", "text": "The Quill heir.", "linked": ["Zork"]}, {"name": "Song", "text": "Bea sang."}],
+                 "side_text": [{"name": "House", "text": "Little zork lived here.", "anchor_id": "Bea"}]},
+            Zork={"side_notes": [{"name": "Own", "text": "Quill quarry"}]})
+    res = setp(ws, dry_run=True)
+    assert res["hides"]["search_log"] == 3, "the whole name takes its entry out"
+    places = {m["in"]: m["words"] for m in res["mentions"]["unsure"]}
+    assert places.pop("story data/news.md", None) is None, "the story is sure"
+    assert places == {"log entry l_part": ["quill", "zork"], "log entry l_scan": ["quill"],
+                      "person Bea, side card Mill": ["quill"], "person Bea, side card House": ["zork"]}
+    assert [m["in"] for m in res["mentions"]["sure"]] == ["story data/news.md"]
+
+
+@pytest.mark.parametrize("extra", [
+    {"side_notes": 7}, {"side_notes": "Quill"}, {"side_text": {"name": "Quill"}}, {"side_notes": [7, None, "Quill", {"name": 5, "text": None}]},
+    {"side_notes": [{"text": "Quill", "linked": 7, "records": "x", "matches": ["Zork"], "anchor_id": {}}]}])
+def test_damaged_side_cards_of_someone_else_do_not_stop_the_mark(ws, extra):
+    ws.save(Bea=extra)
+    assert setp(ws, dry_run=True)["dry_run"] is True
+    assert setp(ws)["privacy"] == "restricted" and person(ws)["privacy"] == "restricted"
+
+
+def test_a_log_entry_is_listed_for_its_id_and_its_volume_too(ws):
+    from engine.core.storage import append_jsonl, write_json_atomic
+    write_json_atomic(ws.store.volumes_path(), {"v": {"title": "Register", "archive": "Archive"}, "quill-register": {"title": "Papers"}})
+    month = ws.store.log_month_path("2026-02")
+    append_jsonl(month, {"id": "l_volume", "date": "2026-02-01", "text": "Read", "volume_id": "quill-register", "matches_complete": True})
+    append_jsonl(month, {"id": "quill-7", "date": "2026-02-01", "text": "Read", "matches_complete": True})
+    ws.save()
+    places = {m["in"]: m["words"] for m in setp(ws, dry_run=True)["mentions"]["unsure"]}
+    assert places["log entry l_volume"] == places["log entry quill-7"] == ["quill"]
+
+
 def test_parts_of_the_name_are_unsure(ws):
     news = Path(ws.store.data_dir) / "news.md"
     news.write_text("# News\n\n- The Quill family and little Zork moved.\n", encoding="utf-8")

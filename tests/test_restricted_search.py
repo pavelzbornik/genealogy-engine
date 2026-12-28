@@ -120,6 +120,29 @@ def test_a_log_line_that_only_spells_the_person_out_leaves_too(ws):
     assert ws.found("logword") == ["l_b", "t_other", "t_word"]
 
 
+SPELLINGS = json.loads((ROOT / "tests/fixtures/name_spellings.json").read_text(encoding="utf-8"))
+
+
+def test_every_spelling_of_a_name_takes_the_log_entry_out(ws):
+    """The same list as in engine/web/scripts/restricted.test.mjs."""
+    for person in SPELLINGS["people"]:
+        path = ws.store.person_shard_path(person["id"])
+        shard = json.loads(Path(path).read_text(encoding="utf-8")) if Path(path).is_file() else {}
+        write_json_atomic(path, {**shard, person["id"]: {**person, "sex": "U", "living_override": False, "privacy": "restricted"}})
+    log = ws.store.log_month_path("2026-05")
+    for group in ("hidden", "shown"):
+        for i, (_, text) in enumerate(SPELLINGS[group]):
+            append_jsonl(log, {"id": f"{group}_{i}", "date": "2026-05-01", "text": text, "matches_complete": True})
+            append_jsonl(log, {"id": f"{group}_c{i}", "date": "2026-05-01", "text": "Read", "coverage": [{"collection": text, "pages": "1"}]})
+    sync_db(str(ws.store.root), db_path=ws.db)
+    with closing(sqlite3.connect(ws.db)) as con:
+        con.row_factory = sqlite3.Row
+        gone = hidden_ids(con).search_log
+    wrong = [f"{group}, {what}, in the {'coverage' if c else 'text'}" for group in ("hidden", "shown")
+             for i, (what, _) in enumerate(SPELLINGS[group]) for c in ("", "c") if (f"{group}_{c}{i}" in gone) != (group == "hidden")]
+    assert wrong == []
+
+
 def test_names_are_found_like_one_pattern_of_all_names_would():
     from engine.core.restricted import _Names
     names = ["Zork", "Zork Quill", "@I9@", "a-b", "zork.quill", "Éva Quill", "I7", "²x", "-dash"]
