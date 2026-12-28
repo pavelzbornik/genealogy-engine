@@ -2264,6 +2264,29 @@ def _sanitize_fts_query(folded: str) -> str:
     return " ".join(out)
 
 
+_ELISION_RE = re.compile(r"^(?:qu|[cdjlmnst])['’](?=\w)")
+# Words too common to find an entry by, folded as `_fold_search(...).lower()` leaves them.
+_COMMON_WORDS = frozenset(
+    "a about an and are as at by did do for from had has have in is it of on or that the their to was we were what "
+    "when where which who with "
+    "au aux avec ce ces dans de des du elle en est et il la le les leur ou où par pour qui sa ses son sur un une "
+    "aby ale asi co do i je jeho její jen k ke kde kdo na nebo o od po pro při s se si u v ve z za ze že "
+    "am auf aus bei das dem den der die ein eine einer im ist mit oder und vom von war wer wo zu zum zur "
+    "al che con da dei del della di e gli il nel nella per una uno "
+    "ad cum et ex".split())
+
+
+def _any_word_query(folded: str) -> str:
+    """The query's words joined by OR, without the common ones; empty when fewer than two words were asked for.
+    Phrases, dates and IDs stay whole."""
+    tokens = _FTS_TOKEN_RE.findall(folded)
+    words = [_ELISION_RE.sub("", tok).strip(".,;:!?()") for tok in tokens]
+    words = [w for w in words if re.search(r"\w", w) and w not in _COMMON_WORDS]
+    if len(tokens) < 2:
+        return ""
+    return " OR ".join(dict.fromkeys(_sanitize_fts_query(w) for w in words))
+
+
 def _original_snippet(snippet, body, original):
     # Locate FTS5's window, then carry its highlight markers over the original letters.
     if original:
@@ -2284,7 +2307,9 @@ def _original_snippet(snippet, body, original):
 
 
 def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
-    """Diacritic-insensitive fulltext search across persons, records, log, stories, and research."""
+    """Diacritic-insensitive fulltext search across persons, records, log, stories, and research.
+
+    When no entry has every word, entries with any of them are returned instead, each marked `match: any_word`."""
     folded = _fold_search(query).lower().strip()
     if not folded:
         return []
@@ -2301,18 +2326,21 @@ def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] =
            FROM search_fts WHERE search_fts MATCH ?
            ORDER BY rank LIMIT ?"""
     )
+    def rows(match: str) -> List[sqlite3.Row]:
+        if entity_type:
+            return con.execute(sql_typed, (match, entity_type, limit)).fetchall()
+        return con.execute(sql_all, (match, limit)).fetchall()
+
     try:
-        if entity_type:
-            rows = con.execute(sql_typed, (safe_query, entity_type, limit)).fetchall()
-        else:
-            rows = con.execute(sql_all, (safe_query, limit)).fetchall()
+        results = [dict(r) for r in rows(safe_query)]
     except sqlite3.OperationalError:
-        fallback = '"' + folded.replace('"', '""') + '"'
-        if entity_type:
-            rows = con.execute(sql_typed, (fallback, entity_type, limit)).fetchall()
-        else:
-            rows = con.execute(sql_all, (fallback, limit)).fetchall()
-    results = [dict(r) for r in rows]
+        results = [dict(r) for r in rows('"' + folded.replace('"', '""') + '"')]
+    if not results:
+        any_word = _any_word_query(folded)
+        try:
+            results = [dict(r, match="any_word") for r in rows(any_word)] if any_word else []
+        except sqlite3.OperationalError:
+            pass
     for hit in results:
         hit["snippet"] = _original_snippet(hit["snippet"], hit.pop("body"), hit.pop("original"))
     person_ids = [r["entity_id"] for r in results if r.get("entity_type") == "person"]
