@@ -788,4 +788,36 @@ export interface Dictionary {
     atArchive: string;
     wholeEntry: string;
   };
+  searches: {
+    heading: string;
+    lead: string;
+    birth: string;
+    marriage: string;
+    death: string;
+    parents: string;
+    other: string;
+    bandBirth: string;
+    bandMarriage: string;
+    bandDeath: string;
+    found: string;
+    notThere: string;
+    notInIndex: string;
+    unsure: string;
+    seeLog: string;
+    compiled: string;
+    catalog: string;
+    waiting: string;
+    readDetail: string;
+    partlyDetail: string;
+    gapsDetail: string;
+    indexDetail: string;
+    indexToo: string;
+    asked: string;
+    keyRead: string;
+    keyPartly: string;
+    keyIndex: string;
+    keyNotes: string;
+    one: string;
+    all: string;
+  };
 }

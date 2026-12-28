@@ -1,0 +1,92 @@
+---
+// "What we checked": the sources searched for a person, with a bar for the years. The words beside a bar say the same.
+import { formatIsoDate, getDictionary, getRoutes } from '../i18n/index.ts';
+import { getProjectConfig } from '../lib/db.ts';
+import type { PersonSearches, Reading, SearchGroup, SearchLine } from '../lib/personSearches.ts';
+
+const { searches, name, fullName }: { searches: PersonSearches; name: string; fullName: string } = Astro.props;
+const cfg = getProjectConfig();
+const t = getDictionary(cfg.locale);
+const w = t.searches;
+const fill = (tpl: string, vals: Record<string, unknown>) => tpl.replace(/\{(\w+)\}/g, (_, k) => String(vals[k] ?? ''));
+const years = (s: { from: number; to: number }) => (s.from === s.to ? String(s.from) : `${s.from}–${s.to}`);
+const at = (g: SearchGroup, from: number, to = from) => {
+  const { from: a, to: z } = g.axis!;
+  return `left:${((from - a) / (z - a)) * 100}%;width:${((to - from) / (z - a)) * 100}%`;
+};
+const bandText = { birth: w.bandBirth, parents: w.bandBirth, marriage: w.bandMarriage, death: w.bandDeath, other: '' };
+const how = (g: SearchGroup, l: SearchLine, r: Reading) => {
+  if (r === 'read') return w.readDetail;
+  if (r === 'partly') return l.gaps ? w.gapsDetail : w.partlyDetail;
+  if (r !== 'index') return '';
+  return g.lines.some((o) => o.source === l.source && (o.readings.includes('read') || o.readings.includes('partly'))) ? w.indexToo : w.indexDetail;
+};
+const detail = (g: SearchGroup, l: SearchLine) => {
+  if (l.result === 'waiting') return l.asked ? fill(w.asked, { date: formatIsoDate(l.asked, t.locale) }) : '';
+  const span = [...new Set(l.spans.map(years)), ...l.yearsText].join(', ');
+  return [span, ...l.readings.map((r) => how(g, l, r))].filter(Boolean).join(' · ');
+};
+const keys: Array<[Reading, string]> = [['read', w.keyRead], ['partly', w.keyPartly], ['index', w.keyIndex], ['notes', w.keyNotes]];
+const drawn = new Set(searches.groups.flatMap((g) => g.lines.flatMap((l) => l.spans.map((s) => s.reading))));
+const alone = searches.groups.length === 1 && searches.groups[0].kind === 'other';
+---
+<section class="checked" aria-labelledby="checked-h">
+  <h2 id="checked-h">{w.heading}</h2>
+  {drawn.has('read') && <p class="muted">{w.lead}</p>}
+  {searches.groups.map((g) => (
+    <>
+      {!alone && <h3 id={`checked-${g.kind}`}>{w[g.kind]}</h3>}
+      {g.band && <p class="small muted">{fill(bandText[g.kind], { years: years(g.band) })}</p>}
+      {g.axis && (
+        <div class="row axis" aria-hidden="true"><div class="scale">{g.axis.ticks.map((y) => <span style={at(g, y)}><i>{y}</i></span>)}</div></div>
+      )}
+      <ul role="list">
+        {g.lines.map((l) => (
+          <li class="row">
+            <div><b>{l.source}</b>{l.place && <span class="sub">{l.place}</span>}</div>
+            {l.spans.length > 0 && g.axis && (
+              <div class="bar" aria-hidden="true">
+                {l.spans.map((s) => <u class={s.reading} style={at(g, s.from, s.to + 1)}></u>)}
+                {g.band && <span class="band" style={at(g, g.band.from, g.band.to + 1)}></span>}
+              </div>
+            )}
+            <div class="res"><b>{w[l.result]}</b><span class="sub">{detail(g, l)}</span></div>
+          </li>
+        ))}
+      </ul>
+    </>
+  ))}
+  {drawn.size > 0 && <p class="key" aria-hidden="true">{keys.filter(([k]) => drawn.has(k)).map(([k, label]) => <span><u class={k}></u>{label}</span>)}</p>}
+  <p class="small"><a href={`${getRoutes(cfg.locale).log}#osoba=${encodeURIComponent(fullName)}`}>{fill(searches.total === 1 ? w.one : w.all, { n: searches.total, name })}</a></p>
+</section>
+
+<style>
+  h3 { font-size: 1.1rem; margin: 1.4rem 0 0.2rem; scroll-margin-top: 5rem; }
+  p { margin: 0.2rem 0 0.6rem; }
+  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .row { display: grid; grid-template-columns: 15rem minmax(0, 1fr) 15rem; gap: 0.45rem 1.2rem; align-items: center; }
+  li { padding: 0.7rem 0; border-bottom: 1px solid var(--line); break-inside: avoid; overflow-wrap: anywhere; }
+  li b, .sub { display: block; }
+  .sub { color: var(--muted); font-size: 0.88rem; }
+  .res { grid-column: 3; }
+  .axis { padding: 0.4rem 0; color: var(--muted); font-size: 0.85rem; }
+  .scale { grid-column: 2; position: relative; height: 1.3rem; }
+  .scale span { position: absolute; }
+  .scale i { position: absolute; transform: translateX(-50%); font-style: normal; }
+  .bar { position: relative; height: 26px; background: #f0e9dd; border-radius: 3px; print-color-adjust: exact; }
+  .band { position: absolute; top: -12px; bottom: -12px; box-sizing: border-box; min-width: 5px; background: #ffd60044; border: solid #b07a1e; border-width: 0 1.5px; print-color-adjust: exact; }
+  u { box-sizing: border-box; border-radius: 3px; text-decoration: none; print-color-adjust: exact; }
+  .bar u { position: absolute; top: 0; bottom: 0; min-width: 5px; }
+  .read { background: #6f5236; }
+  .partly { background: repeating-linear-gradient(45deg, #6f5236 0 4px, #d9c7a4 4px 8px); }
+  .index { background: #cdb48c; }
+  .notes { background: #fff; border: 2px dotted #6f5236; }
+  .key { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin: 0.8rem 0; color: var(--muted); font-size: 0.9rem; }
+  .key span { display: flex; align-items: center; gap: 0.45rem; }
+  .key u { width: 26px; height: 14px; }
+  @media (max-width: 760px) {
+    .row { grid-template-columns: minmax(0, 1fr); }
+    .res, .scale { grid-column: 1; }
+    .band { top: -4px; bottom: -4px; }
+  }
+</style>

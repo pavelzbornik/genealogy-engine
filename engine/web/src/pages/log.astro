@@ -164,6 +164,9 @@ const logI18n = JSON.stringify({
       form.querySelector('input')!.focus();
     });
     more.addEventListener('click', () => showMore(true));
+    // A profile links here with the person to look for.
+    const wanted = new URLSearchParams(location.hash.slice(1)).get('osoba');
+    if (wanted) form.querySelector<HTMLInputElement>('[name="osoba"]')!.value = wanted;
     apply();
   }
 

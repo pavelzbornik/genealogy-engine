@@ -16,6 +16,14 @@ Source: [mock.html](2026-12-28-what-we-checked/mock.html). Tier: low, one new se
 
 Brief: a relative sees in a few seconds where the family has looked for this person, and where not.
 
+### As built
+
+![Built, desktop](2026-12-28-what-we-checked/built-desktop.png)
+
+![Built, phone](2026-12-28-what-we-checked/built-phone.png)
+
+![Built, entries without a purpose](2026-12-28-what-we-checked/built-no-purpose.png)
+
 ### What differs from the mocks
 
 1. **Place, decided by the user.** The section comes near the end, after the register entries and before the person's research section. In "What we're missing" at the top, the lines for birth, marriage and death get a short link down to it.

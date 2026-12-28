@@ -1,0 +1,132 @@
+// "What we checked" on a profile: which searches count, how they are drawn, and what stays private.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { getPersonProfile } from '../src/lib/db.ts';
+import { groupSearches, yearSpans } from '../src/lib/personSearches.ts';
+
+const facts = { birth: { from: 1867, to: 1870 }, marriage: null, death: { from: 1929, to: 1929 }, hidden: [] };
+const item = (collection, years, checked, more = {}) => ({ repository: 'Marsh Record Office', collection, years, checked, purpose: ['birth'], ...more });
+const entry = (outcome, ...coverage) => ({ outcome, coverage });
+
+test('years: ranges, else single years, else nothing', () => {
+  assert.deepEqual(yearSpans('1861–1879, 1885-1880'), [{ from: 1861, to: 1879 }, { from: 1880, to: 1885 }]);
+  assert.deepEqual(yearSpans('about 1868'), [{ from: 1868, to: 1868 }]);
+  assert.deepEqual([yearSpans('mid 19th century'), yearSpans(undefined)], [[], []]);
+});
+
+test('each way of reading has its own bar and its own words', () => {
+  const { groups, total } = groupSearches([
+    entry('not_found', item('Dunholt baptisms', '1861-1879', 'register')),
+    entry('limited', item('Saltmere baptisms', '1865-1870', 'register', { gaps: 'Six pages' })),
+    entry('not_found', item('Pellam baptisms', '1860-1875', 'index')),
+    entry('limited', item('Notes of a neighbour', '1850-1900', 'compiled')),
+    entry('limited', item('Holdings list', 'mid 19th century', 'catalog')),
+    entry('found', item('Chapel births', '1868', 'register')),
+  ], [], facts);
+  assert.equal(total, 6);
+  assert.deepEqual(groups.map((g) => g.kind), ['birth']);
+  assert.deepEqual(groups[0].lines.map((l) => [l.source, l.readings.join(), l.result]), [
+    ['Dunholt baptisms', 'read', 'notThere'], ['Saltmere baptisms', 'partly', 'unsure'], ['Pellam baptisms', 'index', 'notInIndex'],
+    ['Notes of a neighbour', 'notes', 'compiled'], ['Holdings list', 'notes', 'catalog'], ['Chapel births', 'read', 'found']]);
+  assert.deepEqual(groups[0].lines[4], { source: 'Holdings list', place: 'Marsh Record Office', spans: [], yearsText: ['mid 19th century'], readings: ['notes'], gaps: false, result: 'catalog', asked: '' });
+  assert.deepEqual(groups[0].lines.map((l) => l.gaps), [false, true, false, false, false, false]);
+  assert.deepEqual(groups[0].band, facts.birth);
+  const { from, to, ticks } = groups[0].axis;
+  assert.ok(from < 1850 && to > 1900 && ticks.length >= 3 && ticks.length <= 7 && ticks.every((y) => y >= from && y <= to));
+});
+
+test('searches of the same source share a line, and different ways of reading it do not', () => {
+  const { groups } = groupSearches([
+    entry('not_found', item('Dunholt', '1861-1865', 'register')), entry('not_found', item('Dunholt', '1866-1870', 'register')),
+    entry('limited', item('Dunholt', '1871-1872', 'register')), entry('not_found', item('Dunholt', '1861-1880', 'index')),
+  ], [], facts);
+  assert.deepEqual(groups[0].lines.map((l) => [l.readings, l.spans.map((s) => `${s.from}-${s.to} ${s.reading}`), l.result]), [
+    [['read', 'partly'], ['1861-1865 read', '1866-1870 read', '1871-1872 partly'], 'seeLog'], [['index'], ['1861-1880 index'], 'notInIndex']]);
+});
+
+test('an entry with several sources says which had it only when none did', () => {
+  const two = [item('A', '1860', 'register'), item('B', '1861', 'index')];
+  assert.deepEqual(groupSearches([entry('found', ...two)], [], facts).groups[0].lines.map((l) => l.result), ['seeLog', 'seeLog']);
+  assert.deepEqual(groupSearches([entry('not_found', ...two)], [], facts).groups[0].lines.map((l) => l.result), ['notThere', 'notInIndex']);
+  assert.equal(groupSearches([entry('found_elsewhere', two[0])], [], facts).groups[0].lines[0].result, 'seeLog');
+});
+
+test('old entries stand under other searches without a band, and one without coverage only counts', () => {
+  const old = item('Dunholt', '1861-1879', 'register', { purpose: undefined });
+  const found = groupSearches([entry('not_found', old), entry('not_found')], [], facts);
+  assert.equal(found.total, 2);
+  assert.deepEqual(found.groups.map((g) => [g.kind, g.band, g.lines.length]), [['other', null, 1]]);
+  assert.equal(groupSearches([entry('not_found')], [], facts), null);
+});
+
+test('groups in order, parents with the birth years, marriage without a year without a band', () => {
+  const { groups } = groupSearches([entry('not_found', item('A', '1860-1869', 'register', { purpose: ['parents', 'death', 'marriage', 'birth'] }))], [{ source: 'Chapel archive', asked: '2026-11-15' }], facts);
+  assert.deepEqual(groups.map((g) => [g.kind, g.band]), [['birth', facts.birth], ['marriage', null], ['death', facts.death], ['parents', facts.birth], ['other', null]]);
+  assert.deepEqual(groups[4].lines.map((l) => [l.source, l.result, l.asked, l.spans]), [['Chapel archive', 'waiting', '2026-11-15', []]]);
+});
+
+test('a hidden birth takes its groups, its band and the searches without a purpose', () => {
+  const entries = [entry('not_found', item('A', '1860', 'register')), entry('not_found', item('B', '1861', 'register', { purpose: ['parents'] })),
+    entry('not_found', item('C', '1862', 'register', { purpose: undefined })), entry('not_found', item('D', '1929', 'register', { purpose: ['death'] })), entry('not_found')];
+  const found = groupSearches(entries, [{ source: 'E', asked: '' }], { ...facts, birth: null, hidden: ['birth', 'baptism'] });
+  assert.deepEqual([found.total, found.groups.map((g) => g.kind), found.groups[0].lines.map((l) => l.source)], [1, ['death'], ['D']]);
+});
+
+const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
+
+function site(t, { show = false, sql = '' } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-checked-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'test.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA synchronous=OFF;${schema}
+    INSERT INTO persons(id,slug,full_name) VALUES ('jo','josiah','Josiah Fenn'),('al','petra','Petra Moss'),('un','otto','Otto Reed'),('wa','walter','Walter Fenn');
+    INSERT INTO person_computed(person_id,in_main_component,is_direct_ancestor,is_living,birth_year,death_year) VALUES ('jo',1,1,0,1868,1929),('al',1,0,1,1990,NULL),('wa',1,1,0,1899,1961);
+    INSERT INTO research_sources(id,name) VALUES ('s1','Chapel archive'),('s2','Private cellar');
+    INSERT INTO research_items(id,title,public_title,public_flag,status,extra_json) VALUES ('q1','x','Where was he born?',1,'ceka','{"sources":[{"id":"s1"}]}'),('q2','x',NULL,0,'ceka','{"sources":[{"id":"s1"}]}');
+    INSERT INTO research_item_persons(item_id,person_id) VALUES ('q1','jo'),('q2','jo');
+    INSERT INTO research_requests(id,source_id) VALUES ('r1','s1'),('r2','s2'),('r3','s1'),('r4','s1');
+    INSERT INTO research_events(id,kind,event_date,request_id,text,item_ids_json) VALUES ('e1','odeslani','2026-11-15','r1','Secret wording','["q1"]'),('e2','odeslani','2026-11-16','r2','x','["q1"]'),
+      ('e3','odeslani','2026-11-17','r3','x','["q1"]'),('e4','odpoved','2026-11-20','r3','x','["q1"]'),('e5','odeslani','2026-11-18','r4','x','["q2"]');`);
+  const log = (id, people, coverage, more = {}) => {
+    db.prepare('INSERT INTO search_log(id,log_date,outcome,text,coverage_json,kind) VALUES (?,?,?,?,?,?)').run(id, '2026-01-01', 'not_found', 'Secret wording', JSON.stringify(coverage), more.kind ?? '');
+    for (const [pid, role, how] of people) db.prepare('INSERT INTO search_log_persons(log_id,person_id,role,how) VALUES (?,?,?,?)').run(id, pid, role, how);
+  };
+  const one = (collection) => [{ ...item(collection, '1861-1879', 'register'), query: 'Secret query', control: { query: 'Secret control', found: true }, gaps: undefined, note: 'Secret note', pages: '1-9' }];
+  log('l1', [['jo', 'searched', 'id'], ['wa', 'mentioned', 'id']], one('Dunholt baptisms'));
+  log('l2', [['jo', 'searched', 'name']], one('By name only'));
+  log('l3', [['jo', 'mentioned', 'id']], one('Only mentioned'));
+  log('l4', [['jo', 'searched', 'id'], ['al', 'mentioned', 'id']], one('With someone living'));
+  log('l5', [['jo', 'searched', 'id'], ['un', 'mentioned', 'name']], one('With someone unknown'));
+  log('l6', [['jo', 'searched', 'id']], one('A merge'), { kind: 'merge' });
+  log('l7', [['al', 'searched', 'id']], one('About someone living'));
+  db.prepare('INSERT INTO _meta VALUES (?,?)').run('project_json', JSON.stringify({ locale: 'en', name: 'T', root_person_id: 'jo', living_policy: { show_on_web: show } }));
+  if (sql) db.exec(sql);
+  db.close();
+  return file;
+}
+
+for (const show of [false, true]) {
+  test(`a profile shows only searches for this person, without texts of the log or a living person (show_on_web ${show})`, (t) => {
+    const file = site(t, { show });
+    const { searches } = getPersonProfile('josiah', file);
+    assert.equal(searches.total, 1);
+    assert.deepEqual(searches.groups.map((g) => [g.kind, g.lines.map((l) => l.source)]), [['birth', ['Dunholt baptisms']], ['other', ['Chapel archive']]]);
+    assert.deepEqual(searches.groups[0].band, { from: 1868, to: 1868 });
+    assert.equal(searches.groups[1].lines[0].asked, '2026-11-15');
+    assert.doesNotMatch(JSON.stringify(searches), /Secret|living|unknown|cellar/i);
+    assert.equal(getPersonProfile('petra', file)?.searches ?? null, null);
+    assert.equal(getPersonProfile('otto', file)?.searches ?? null, null);
+  });
+}
+
+test('a restricted birth, a restricted person and a search that names one', (t) => {
+  const birth = getPersonProfile('josiah', site(t, { sql: `UPDATE persons SET extra_json = '{"restricted_events":["baptism"]}' WHERE id = 'jo'` }));
+  assert.equal(birth.searches, null);
+  const named = getPersonProfile('josiah', site(t, { sql: "UPDATE persons SET privacy = 'restricted' WHERE id = 'wa'" }));
+  assert.deepEqual(named.searches.groups.map((g) => g.kind), ['other']);
+});

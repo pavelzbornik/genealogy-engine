@@ -16,6 +16,7 @@ import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
 import { pedigreeSteps, publicStep, weakestStep, type LineEnd, type Step } from './pedigreeSteps.ts';
 import { marksOfRecord } from './scanMarks.ts';
+import { personSearches } from './personSearches.ts';
 import { foldSearchLetters } from './searchLetters.js';
 import {
   eventTimelineYear,
@@ -26,6 +27,7 @@ import {
   formatElectionPartyTitle,
   isoDateYear,
   isSingleElectionEvent,
+  isUsefulBirthWindow,
   personRelationLabel,
 } from './personLabels.ts';
 
@@ -1737,6 +1739,15 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       })
       : [];
 
+    const yearsOf = (from: number | null, to = from) => (from != null && to != null ? { from, to } : null);
+    const weddings = allEvents.filter((e) => e.kind === 'marriage' && e.status === 'accepted' && e.year != null && ['groom', 'bride', 'principal'].includes(e.role)).map((e) => Number(e.year));
+    const likelyBirth = isUsefulBirthWindow(num(pRow.est_birth_min), num(pRow.est_birth_max)) ? yearsOf(num(pRow.est_birth_min), num(pRow.est_birth_max)) : null;
+    const searches = personSearches(db, pid, {
+      birth: yearsOf(num(pRow.birth_year)) ?? likelyBirth,
+      marriage: weddings.length ? yearsOf(Math.min(...weddings), Math.max(...weddings)) : null,
+      death: yearsOf(num(pRow.death_year)),
+    }, PUBLIC_LOG_KINDS);
+
     // Migration copies a card to each relative's side_text without its linked IDs.
     // Recover them from the anchor. Any one of those relatives can own the question.
     type RawSide = { name: string; text: string; st?: string; records?: string[]; kind?: string; linked?: string[]; anchor_id?: string };
@@ -1909,6 +1920,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       godparents,
       researchItems,
       gaps,
+      searches,
       openQuestions,
     };
   }, dbPath);

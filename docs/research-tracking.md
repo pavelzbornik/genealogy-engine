@@ -202,7 +202,7 @@ These optional fields say what the search was for, what was read and whether the
 
 Entries without a `purpose` stay valid and are never given one from their text. Add it with `log fix` when you know it.
 
-`log coverage` prints these fields under each source. The website's log shows only the collection and its pages, because a query, a control or a gap can name people. `report volume --scan` reads the entry's own `scans` and `volume_id`, so set those too when the search read one catalogued volume.
+`log coverage` prints these fields under each source. The website's log shows only the collection and its pages, because a query, a control or a gap can name people. The profile of a person who has died shows a section "What we checked" with the source, repository, years, way of reading and result of each search that has them in `persons` with the role `searched` and an ID. It leaves out a search that also names someone living. A request that waits for an answer appears there when its question is public and lists the source. `report volume --scan` reads the entry's own `scans` and `volume_id`, so set those too when the search read one catalogued volume.
 
 ## Correcting search logs
 
