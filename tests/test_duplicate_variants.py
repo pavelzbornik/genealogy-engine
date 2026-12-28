@@ -140,3 +140,20 @@ def test_linked_people_and_people_outside_the_main_tree_are_skipped():
 def test_same_spelling_is_reported_once_and_as_before():
     con = _db([("a", "Jan", "Bramwell", "M", 1801, None), ("b", "Jan", "Bramwell", "M", 1801, None)])
     assert [f.message for f in check_duplicates(con)] == ["Possible duplicate persons: a / b"]
+
+
+@pytest.mark.parametrize("second_name", ["Jacob", "Jakub"])
+def test_parents_rule_out_the_same_spelling_too_unless_an_exact_date_is_shared(second_name):
+    fathers = [("f", "Josef", "Bramwell", "M", None, None), ("g", "Tomáš", "Bramwell", "M", None, None)]
+    links = [("f", "a"), ("g", "b")]
+
+    def pair(death_a, death_b, parents=links):
+        return _pairs(_db([("a", "Jacob", "Bramwell", "M", 1801, death_a),
+                           ("b", second_name, "Bramwell", "M", 1801, death_b)] + fathers, parents))
+
+    assert pair(None, None) == []
+    assert pair(None, None, [("f", "a")]) == [["a", "b"]]
+    assert pair(None, None, [("f", "a"), ("f", "b")]) == [["a", "b"]]
+    # one of the fathers may be wrong
+    assert pair("1850-03-04", "1850-03-04") == [["a", "b"]]
+    assert pair(("before", "1850-03-04"), ("before", "1850-03-04")) == []

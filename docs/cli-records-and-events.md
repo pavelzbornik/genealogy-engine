@@ -132,7 +132,9 @@ Commit the workspace first. Check the IDs and files in the preview, then omit `-
 
 `audit --section duplicates` lists pairs that may be one person, and `report backlog` ranks those with a direct ancestor first. A pair with the same given name and surname, ignoring accents, needs a birth or death year at most 3 years apart, or the same full date.
 
-A pair is also listed as "spelled differently" when the names match by the adapters' spelling rules: `Jacob` and `Jakub`, `Wrabetz` and `Vrabec`, `Maria Anna` and `Anna Maria`, or a surname that matches the other person's maiden surname. These pairs must agree on more. Two known sexes must be the same. No other known year may be more than 3 years apart, unless an exact date is the same. A date that is only a bound or a range (`BEF 1900`) counts neither for nor against a pair. Two known fathers, or two known mothers, must have at least one given name in common; adoptive parents are not compared.
+Two known fathers, or two known mothers, must have at least one given name in common, unless both people have the same exact date of birth or death. Adoptive parents are not compared.
+
+A pair is also listed as "spelled differently" when the names match by the adapters' spelling rules: `Jacob` and `Jakub`, `Wrabetz` and `Vrabec`, `Maria Anna` and `Anna Maria`, or a surname that matches the other person's maiden surname. These pairs must agree on more. Two known sexes must be the same. No other known year may be more than 3 years apart, unless an exact date is the same. A date that is only a bound or a range (`BEF 1900`) counts neither for nor against a pair.
 
 Each pair is a lead to check in the records. The engine never merges people by itself.
 

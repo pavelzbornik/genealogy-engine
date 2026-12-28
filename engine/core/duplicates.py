@@ -1,6 +1,7 @@
-"""Possible duplicate persons whose names are spelled differently (`Jacob` and `Jakub`, `Wrabetz` and `Vrabec`).
+"""What the duplicates audit compares beyond equal names: the parents, and names that are spelled differently
+(`Jacob` and `Jakub`, `Wrabetz` and `Vrabec`).
 
-Names match by the adapters' folding rules in `consistency`. Those rules are loose, so a pair also needs a birth or
+Differently spelled names match by the adapters' folding rules in `consistency`. Those rules are loose, so a pair also needs a birth or
 death year in common and nothing that tells the two apart: not their sex, their other year, or their parents' names.
 """
 from __future__ import annotations
@@ -57,69 +58,81 @@ class _Names:
                    for s in _reading_words(b, "given", self.ont) for x in r for y in s)
 
 
+def _same_exact_date(a: Any, b: Any) -> bool:
+    return any(a[k + "_date"] and len(a[k + "_date"]) == 10 and a[k + "_date"] == b[k + "_date"]
+               and a[k + "_precision"] == b[k + "_precision"] == "exact" for k in ("birth", "death"))
+
+
 def _years_agree(a: Any, b: Any) -> bool:
-    """One close year with no other year apart, or the same exact date of birth or death."""
-    if any(a[k + "_date"] and len(a[k + "_date"]) == 10 and a[k + "_date"] == b[k + "_date"]
-           and a[k + "_precision"] == b[k + "_precision"] == "exact" for k in ("birth", "death")):
-        return True
+    """One close year with no other year apart."""
     gaps = [abs(a[k] - b[k]) for k in ("birth_year", "death_year") if a[k] is not None and b[k] is not None]
     return bool(gaps) and max(gaps) <= YEAR_WINDOW
 
 
-def _parents_differ(a: Dict[str, Set[str]], b: Dict[str, Set[str]], given: Dict[str, str], names: _Names) -> bool:
-    """Whether both have a known father, or both a known mother, whose given names have no word in common."""
-    for role in ("father", "mother"):
-        known = [(p, q) for p in a.get(role, ()) for q in b.get(role, ()) if given[p] and given[q]]
-        if known and not any(p == q or names.share_given_word(given[p], given[q]) for p, q in known):
-            return True
-    return False
+class DuplicateCheck:
+    """The persons, dates and parents that both passes of the duplicates audit compare."""
 
+    def __init__(self, con, ont: Ontology) -> None:
+        columns = ("id", "given", "surname", "maiden", "sex", "birth_year", "death_year", "birth_date", "death_date",
+                   "birth_precision", "death_precision")
+        self.rows = {r[0]: dict(zip(columns, r)) for r in con.execute(
+            "SELECT p.id, p.given_name, p.surname, p.maiden_surname, p.sex, c.birth_year, c.death_year, c.birth_date, "
+            "c.death_date, c.birth_precision, c.death_precision FROM persons p "
+            "LEFT JOIN person_computed c ON c.person_id = p.id ORDER BY p.id")}
+        for r in self.rows.values():
+            if _is_placeholder_name_part(r["given"]):
+                r["given"] = ""
+            for kind in ("birth", "death"):
+                if r[kind + "_precision"] in _BOUNDS:
+                    r[kind + "_year"] = None
+        self.names = _Names(ont)
+        self.parents: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
+        for parent, child, role in con.execute("SELECT from_person_id, to_person_id, role FROM relationships "
+                                               "WHERE kind = 'parent_child' AND status = 'accepted'"):
+            if parent in self.rows:
+                self.parents[child, role].add(parent)
 
-def spelling_variants(con, ont: Ontology, allowed: Optional[AbstractSet[str]] = None,
-                      skip: AbstractSet[FrozenSet[str]] = frozenset()) -> List[Tuple[str, str]]:
-    """Pairs of person ids, in id order, that may be one person under two spellings. `allowed` limits the persons
-    (None: all); pairs in `skip` are left out."""
-    columns = ("id", "given", "surname", "maiden", "sex", "birth_year", "death_year", "birth_date", "death_date",
-               "birth_precision", "death_precision")
-    rows = [dict(zip(columns, r)) for r in con.execute(
-        "SELECT p.id, p.given_name, p.surname, p.maiden_surname, p.sex, c.birth_year, c.death_year, c.birth_date, "
-        "c.death_date, c.birth_precision, c.death_precision FROM persons p LEFT JOIN person_computed c ON c.person_id = p.id ORDER BY p.id")]
-    for r in rows:
-        for kind in ("birth", "death"):
-            if r[kind + "_precision"] in _BOUNDS:
-                r[kind + "_year"] = None
-    names = _Names(ont)
-    given = {r["id"]: "" if _is_placeholder_name_part(r["given"]) else r["given"] for r in rows}
-    parents: Dict[str, Dict[str, Set[str]]] = defaultdict(lambda: defaultdict(set))
-    for parent, child, role in con.execute("SELECT from_person_id, to_person_id, role FROM relationships "
-                                           "WHERE kind = 'parent_child' AND status = 'accepted'"):
-        if parent in given:
-            parents[child][role].add(parent)
+    def parents_differ(self, a_id: str, b_id: str) -> bool:
+        """Whether both have a known father, or both a known mother, whose given names have no word in common. The
+        same exact date of birth or death outweighs that: one of the parents may be wrong."""
+        if _same_exact_date(self.rows[a_id], self.rows[b_id]):
+            return False
+        for role in ("father", "mother"):
+            known = [(p, q, self.rows[p]["given"], self.rows[q]["given"])
+                     for p in self.parents.get((a_id, role), ()) for q in self.parents.get((b_id, role), ())]
+            known = [k for k in known if k[2] and k[3]]
+            if known and not any(p == q or self.names.share_given_word(x, y) for p, q, x, y in known):
+                return True
+        return False
 
-    people = []
-    by_year: Dict[Tuple[str, int], List[int]] = defaultdict(list)
-    for r in rows:
-        if (allowed is not None and r["id"] not in allowed) or not given[r["id"]]:
-            continue
-        r["stems"] = names.surname(r["surname"], r["maiden"])
-        if not r["stems"]:
-            continue
-        for key in ("birth_year", "death_year"):
-            if r[key] is not None:
-                by_year[key, r[key]].append(len(people))
-        people.append(r)
+    def spelling_variants(self, allowed: Optional[AbstractSet[str]] = None,
+                          skip: AbstractSet[FrozenSet[str]] = frozenset()) -> List[Tuple[str, str]]:
+        """Pairs of person ids, in id order, that may be one person under two spellings. `allowed` limits the
+        persons (None: all); pairs in `skip` are left out."""
+        people = []
+        by_year: Dict[Tuple[str, int], List[int]] = defaultdict(list)
+        for r in self.rows.values():
+            if (allowed is not None and r["id"] not in allowed) or not r["given"]:
+                continue
+            stems = self.names.surname(r["surname"], r["maiden"])
+            if not stems:
+                continue
+            for key in ("birth_year", "death_year"):
+                if r[key] is not None:
+                    by_year[key, r[key]].append(len(people))
+            people.append((r, stems))
 
-    pairs = []
-    for i, a in enumerate(people):
-        near = {j for key in ("birth_year", "death_year") if a[key] is not None
-                for year in range(a[key] - YEAR_WINDOW, a[key] + YEAR_WINDOW + 1)
-                for j in by_year.get((key, year), ()) if j > i}
-        for j in sorted(near):
-            b = people[j]
-            if ({a["sex"], b["sex"]} != {"M", "F"} and _years_agree(a, b)
-                    and names.surname_match(a["stems"], b["stems"])
-                    and names.given_match(given[a["id"]], given[b["id"]])
-                    and frozenset((a["id"], b["id"])) not in skip
-                    and not _parents_differ(parents.get(a["id"], {}), parents.get(b["id"], {}), given, names)):
-                pairs.append((a["id"], b["id"]))
-    return pairs
+        pairs = []
+        for i, (a, a_stems) in enumerate(people):
+            near = {j for key in ("birth_year", "death_year") if a[key] is not None
+                    for year in range(a[key] - YEAR_WINDOW, a[key] + YEAR_WINDOW + 1)
+                    for j in by_year.get((key, year), ()) if j > i}
+            for j in sorted(near):
+                b, b_stems = people[j]
+                if ({a["sex"], b["sex"]} != {"M", "F"} and (_years_agree(a, b) or _same_exact_date(a, b))
+                        and self.names.surname_match(a_stems, b_stems)
+                        and self.names.given_match(a["given"], b["given"])
+                        and frozenset((a["id"], b["id"])) not in skip
+                        and not self.parents_differ(a["id"], b["id"])):
+                    pairs.append((a["id"], b["id"]))
+        return pairs
