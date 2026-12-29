@@ -250,6 +250,14 @@ def test_a_website_that_cannot_run_is_a_failure_not_a_skip(tree, capsys):
     assert "npm ci" in capsys.readouterr().out
 
 
+def test_workers_change_a_focused_run_and_never_the_gate(tree, monkeypatch):
+    ran = []
+    monkeypatch.setattr(select_tests, "run", lambda command, cwd: ran.append(command) or 0)
+    select_tests.execute(tree[0], select_tests.Choice(tests={"tests/test_leaf.py"}), workers=2)
+    select_tests.execute(tree[0], select_tests.Choice(full=True), workers=2)
+    assert ran[0][-3:] == ["-n", "2", "tests/test_leaf.py"] and ran[1] == select_tests.GATE
+
+
 def test_the_full_check_is_the_documented_gate():
     gate = " ".join(select_tests.GATE)
     assert f"`{gate}`" in (ROOT / "AGENTS.md").read_text(encoding="utf-8")
