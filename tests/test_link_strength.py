@@ -1,9 +1,12 @@
 """Link strength and line ends on the ancestor charts. All people are invented."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 import sys
+from importlib.util import resolve_name
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +20,28 @@ from test_line_reports import FAMILY, LIVING, add_log, build, mark_unnamed, reco
 @pytest.fixture
 def family():
     return build(FAMILY, LIVING)
+
+
+@pytest.mark.parametrize("module,forbidden", [
+    ("reports", {"couple_chart"}),
+    ("ancestry", {"reports"}),
+    ("db", {"reports"}),
+    ("ancestry_query", {"reports", "couple_chart", "ancestry"}),
+    ("ancestry_visibility", {"reports", "couple_chart", "ancestry"}),
+    ("query_values", {"reports", "couple_chart"}),
+])
+def test_ancestry_read_dependencies(module, forbidden):
+    """Include local imports, such as the ones in sync and chart marking."""
+    source = Path(ROOT, "engine", "core", module + ".py").read_text(encoding="utf-8")
+    imports = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imports.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = resolve_name("." * node.level + (node.module or ""), "engine.core")
+            imports.add(base)
+            imports.update(f"{base}.{alias.name}" for alias in node.names)
+    assert not imports.intersection("engine.core." + name for name in forbidden)
 
 
 # Steps and who stands behind an uncertain one --------------------------------------------------------------------
@@ -173,6 +198,21 @@ from engine.core.pedigree_layout import CHART_WORDS, layout_pedigree  # noqa: E4
 from test_descendant_chart import _assert_clean, joined  # noqa: E402
 
 GREEN, OCHRE = "#2F6A3B", "#94600F"
+
+
+def test_shared_pedigree_exercises_every_step_and_reason_and_the_poster_can_word_them():
+    from engine.core.ancestry_query import LineEndCode, _LINK_STRENGTH
+
+    fixture = json.loads(Path(ROOT, "tests", "fixtures", "pedigree.json").read_text(encoding="utf-8"))
+    steps = {step for _, _, step in fixture["parent_steps"]}
+    codes = {code for _, _, code, _ in fixture["line_ends"] if code}
+    assert steps == set(_LINK_STRENGTH) | {"known"}
+    assert codes == {reason.value for reason in LineEndCode}
+    keys = steps | (codes - {"unnamed"}) | {"unnamed_both", "unnamed_father", "unnamed_mother"}
+    for locale in ("en", "cs", "fr"):
+        for key in keys:
+            assert CHART_WORDS[locale][key].strip(), (locale, key)
+        assert "{years}" in CHART_WORDS[locale]["not_found_years"]
 
 
 def draw(con, root, start="p_nora", layout="poster", locale="en", audience="private", generations=None):

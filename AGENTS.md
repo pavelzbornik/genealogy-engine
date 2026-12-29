@@ -4,9 +4,13 @@ Write code, docs, tests, commit messages and PRs in English. This repository is 
 
 ## Gate
 
+See [where to change an engine command](docs/architecture.md) and [which tests to run while editing](docs/testing.md).
+
 Run `uvx --from pytest --with pytest-xdist pytest -q -n 4` before you push. There is no CI. `-n 4` runs the tests in four processes, so keep every test independent of the others: its own temporary folder, a free port, no shared files. If `/tmp` runs out of quota, set `TMPDIR=~/.cache/<dir>` and add `--basetemp ~/.cache/<dir>/bt -p no:cacheprovider`.
 
 A change that touches only `README.md`, `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md` or files under `docs/` needs only the tests that read them: `uvx --from pytest pytest -q tests/test_docs_lint.py tests/test_cli_lifecycle.py tests/test_engine_extract.py`. Check its links and images too. Files under `engine/skills/` ship with the engine and need the full gate.
+
+For changes to the website or its inputs, including the SQLite schema, sync and visibility rules, also run `npm test` and `npm run test:privacy` in `engine/web`. Run both if the impact is unclear. Use Node 22.12 or newer, install dependencies with `npm ci` and install Chromium with `npx playwright install chromium`. The tests use `python3` to sync invented families. Report missing prerequisites or skipped privacy tests as unverified. The full Python gate still applies.
 
 ## Merging a PR
 

@@ -20,8 +20,9 @@ import datetime
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Set
 
+from .ancestry_visibility import hidden_events
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
-from .couple_chart import (_EVIDENCE, AUDIENCES, Card, _hidden_events, _Tree, _years, chart_strings,
+from .couple_chart import (_EVIDENCE, AUDIENCES, Card, _Tree, _years, chart_strings,
                            walk_ancestors)
 from .publication_privacy import is_restricted, is_withheld
 
@@ -132,7 +133,7 @@ def build_ancestry(con, person: str, generations: Optional[int] = None, locale: 
         card.person_id = r["id"]
         card.name = _print_name(r["full_name"]) or t["unknown_name"]
         card.years = _years(r, t)
-        no_birth, no_death = _hidden_events(r)
+        no_birth, no_death = hidden_events(r)
         card.place = str((None if no_birth else r["birth_place"]) or (None if no_death else r["death_place"]) or "")
         card.evidence = _EVIDENCE.get(r["derived_status"] or "", "unverified")
         return card
@@ -177,7 +178,7 @@ def mark_steps(con, chart: AncestorChart, workspace_root: str) -> None:
     A step that touches a hidden person is `hidden` and claims nothing; so does an adoptive parent's. Ends stand at the
     person when both parents are missing, and at the empty place when one is. A shared chart gets none: a reason at one
     end and none at the next would point to a hidden parent."""
-    from .reports import chart_steps, line_end_reasons
+    from .ancestry_query import chart_steps, line_end_reasons
 
     tree = _Tree(con)
     # Everyone restricted, not only those this chart came across: a route can pass one further back.

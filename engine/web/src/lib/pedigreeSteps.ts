@@ -1,6 +1,6 @@
 /** How well each step of a person's pedigree is known, for the profile.
  *
- *  The strengths and the reasons come from the sync (`parent_steps` and `line_ends`, made by engine/core/reports.py).
+ *  The strengths and the reasons come from the sync (`parent_steps` and `line_ends`, computed by engine/core/ancestry_query.py).
  *  This only reads them and follows them upward from one person. Hidden people have a made-up id by then, and a step
  *  that touches one is `hidden`: it claims nothing. `hidden-weak` only serves to find who stands behind it, because they
  *  are uncertain like behind any other weak step. It must not reach the page: `publicStep` makes the two the same. */

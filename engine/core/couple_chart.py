@@ -22,12 +22,12 @@ a withheld partner has no shared rendition.
 from __future__ import annotations
 
 import datetime
-import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from .ancestry_visibility import hidden_events as _hidden_events, unnamed_visible as _unnamed_visible
 from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
 from .publication_privacy import is_restricted, is_withheld, restricted_events
 from .year_text import life_years, written_year
@@ -229,16 +229,6 @@ class CoupleChart:
         return replace(self, ancestors=cards, generations=min(generations, self.generations))
 
 
-_BIRTH_EVENTS = frozenset({"birth", "baptism", "christening"})
-_DEATH_EVENTS = frozenset({"death", "burial"})
-
-
-def _hidden_events(p: Dict[str, Any]) -> Tuple[bool, bool]:
-    """(birth hidden, death hidden) for events the source restricted. Such an event reads as unknown."""
-    kinds = restricted_events(p)
-    return bool(kinds & _BIRTH_EVENTS), bool(kinds & _DEATH_EVENTS)
-
-
 def _years(p: Dict[str, Any], t: Dict[str, str]) -> str:
     """The recorded years. The earliest possible birth is not among them: in print it reads as the year of birth."""
     no_birth, no_death = _hidden_events(p)
@@ -377,25 +367,6 @@ def _union(con: sqlite3.Connection, a: str, b: str, locale: Optional[str] = None
         WHERE e.kind = 'marriage' AND e.status = 'accepted' ORDER BY e.year LIMIT 1""".format(roles=_MARRYING_ROLES),
                       (a, b)).fetchone()
     return (written_year(row[0], row[2], row[3], locale), row[1] or "") if row else (None, "")
-
-
-def _unnamed_visible(row: Dict[str, Any], role: str, today: int) -> Optional[bool]:
-    """None when the person carries no unnamed-parent flag for `role`, else whether the flag may be shown."""
-    try:
-        flags = json.loads(row.get("extra_json") or "{}").get("unnamed_parents") or {}
-    except ValueError:
-        return None
-    flag = flags.get(role)
-    if not isinstance(flag, dict):
-        return None
-    if flag.get("public") is True:
-        return True
-    if row.get("is_living"):
-        return False
-    born = None if _hidden_events(row)[0] else row.get("birth_year")   # a restricted birth reads as unknown
-    if born:
-        return int(born) <= today - 100
-    return int(row.get("primary_kekule") or 0) >= 16
 
 
 def _parent_path(tree: _Tree, start: str, goal: str) -> Optional[List[str]]:

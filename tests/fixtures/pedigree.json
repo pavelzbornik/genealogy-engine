@@ -1,0 +1,30 @@
+{
+  "parent_steps": [
+    ["lea", "ben", "doc"],
+    ["lea", "cara", "known"],
+    ["ben", "dean", "prob"],
+    ["cara", "dean", "doc"],
+    ["ben", "iris", "mh"],
+    ["iris", "jill", "doc"],
+    ["dean", "evan", "fam"],
+    ["dean", "faye", "none"],
+    ["evan", "gus", "doc"],
+    ["gus", "hank", "doc"],
+    ["hank", "kate", "doc"],
+    ["kate", "luz", "doc"],
+    ["luz", "max", "doc"],
+    ["max", "nell", "doc"]
+  ],
+  "line_ends": [
+    ["cara", "mother", "no_search", ""],
+    ["evan", "mother", "unnamed", ""],
+    ["faye", "father,mother", "", ""],
+    ["gus", "mother", "waiting", ""],
+    ["hank", "father", "in_progress", ""],
+    ["jill", "father,mother", "", ""],
+    ["kate", "father", "exhausted", ""],
+    ["luz", "mother", "not_found", "1742–1748"],
+    ["max", "father", "searched", ""],
+    ["nell", "father,mother", "to_check", ""]
+  ]
+}
