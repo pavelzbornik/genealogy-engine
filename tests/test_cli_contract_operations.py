@@ -34,7 +34,7 @@ RESPONSES = {
     "downloads list": "0 --json [path, name, size, mtime, mtime_iso, ext], 2 missing directory",
     "downloads ingest": "0 JSON mode, dry_run, count, ingested, 2 invalid plan",
     "deploy netlify": "0 text, 1 deploy error or delegated exit code",
-    "upstream check": "0 JSON repo, since, latest, up_to_date, watched_changes, ignored_changes_count, optional commits",
+    "upstream check": "0 JSON repo, since, latest, up_to_date, watched_changes, ignored_changes_count, optional commits. 1 I/O failure, 2 timeout",
     "hook install": "0 JSON hook, command, installed, guards, 2 refused",
     "hook uninstall": "0 JSON hook, removed, 2 refused",
     "hook check": "0 --json ok, errors, checked_files, elapsed_s, 1 findings, 2 refused",

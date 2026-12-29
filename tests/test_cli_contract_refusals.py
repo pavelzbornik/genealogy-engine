@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cli_contract import run_cli
 from engine import __main__ as cli
 from engine.core import import_gedcom, scaffold
 
@@ -55,8 +56,6 @@ def test_unrelated_filesystem_errors_propagate(tmp_path, monkeypatch):
 @pytest.mark.parametrize("route,writer", [("record apply", "apply_record_bundle"), ("log add", "append_search_log")])
 @pytest.mark.parametrize("payload", [None, "{", "[]", "null", '"string"', "42", "false"])
 def test_bad_input_never_reaches_writer(tmp_path, monkeypatch, capsys, route, writer, payload):
-    from cli_contract import run_cli
-
     root = tmp_path / "workspace"
     root.mkdir()
     path = tmp_path / "entry.json"
@@ -69,3 +68,41 @@ def test_bad_input_never_reaches_writer(tmp_path, monkeypatch, capsys, route, wr
     assert path.name in err and "Traceback" not in err
     assert not list(root.iterdir())
     write.assert_not_called()
+
+
+def test_existing_export_target(tmp_path, capsys):
+    (tmp_path / "engine").mkdir()
+    target = tmp_path / "existing"
+    target.mkdir()
+    original = target / "keep"
+    original.write_bytes(b"untouched")
+    assert run_cli(tmp_path, ["export", "engine-package", str(target)], 2) == ""
+    assert target.name in capsys.readouterr().err and original.read_bytes() == b"untouched"
+
+
+def test_uninitialized_import(tmp_path, capsys):
+    path = tmp_path / "family.ged"
+    path.write_text("0 HEAD\n0 @I1@ INDI\n1 NAME Rose /Fern/\n0 TRLR\n", encoding="utf-8")
+    assert run_cli(tmp_path, ["import", "gedcom", str(path), "--merge"], 2) == ""
+    assert "project.json" in capsys.readouterr().err and list(tmp_path.iterdir()) == [path]
+
+
+def test_invalid_birth_window(tmp_path, capsys):
+    assert run_cli(tmp_path, ["it", "window", "--age", "20", "--on", "1900-02-31"], 2) == ""
+    assert "--on" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv,operation", [
+    (["fr", "iiif", "https://example.invalid/manifest"], "engine.adapters.fr.fetch_manifest"),
+    (["it", "iiif", "https://example.invalid/manifest"], "engine.adapters.fr.iiif.fetch_manifest"),
+    (["it", "inventory", "https://example.invalid/list", "Fern"], "engine.adapters.it.fetch_document"),
+    (["upstream", "check"], "engine.upstream._github_json"),
+])
+def test_io_errors_are_private(tmp_path, monkeypatch, capsys, argv, operation):
+    failure = Mock(side_effect=[OSError("private request"), TimeoutError("private request")])
+    monkeypatch.setattr(operation, failure)
+    for code in (1, 2):
+        assert run_cli(tmp_path, argv, code) == ""
+        err = capsys.readouterr().err
+        assert err and "private request" not in err and "Traceback" not in err
+    assert failure.call_count == 2

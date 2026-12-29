@@ -106,7 +106,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `export chart hourglass` | `<person>` `!--out/-o str` `--continue` `--descendants int` `--generations int` `--layout str{a0,a1,a2,a3,page,poster,spread}="poster"` `--locale str{cs,en,fr}` `--name-living` `--no-link-panel sets false (default true)` `--no-sync` `--preview` `--scope str{ancestors,descendants}` `--shared` `--theme str="heirloom"` `--variant str` `--with str` | 0 JSON report_version 1, kind, layout, path, print, warnings. 2 unsupported report or error, no file |
 | `export chart lifelines` | `<person>` `!--out/-o str` `--continue` `--descendants int` `--generations int` `--layout str{a0,a1,a2,a3,page,poster,spread}="poster"` `--locale str{cs,en,fr}` `--name-living` `--no-link-panel sets false (default true)` `--no-sync` `--preview` `--scope str{ancestors,descendants}` `--shared` `--theme str="heirloom"` `--variant str` `--with str` | 0 JSON report_version 1, kind, layout, path, print, warnings. 2 unsupported report or error, no file |
 | `export chart pedigree` | `<person>` `!--out/-o str` `--continue` `--descendants int` `--generations int` `--layout str{a0,a1,a2,a3,page,poster,spread}="poster"` `--locale str{cs,en,fr}` `--name-living` `--no-link-panel sets false (default true)` `--no-sync` `--preview` `--scope str{ancestors,descendants}` `--shared` `--theme str="heirloom"` `--variant str` `--with str` | 0 JSON report_version 1, kind, layout, path, print, warnings. 2 unsupported report or error, no file |
-| `export engine-package` | `<target_dir>` `--overwrite` | 0 JSON target_dir, copied_engine_files, copied_test_files, privacy_leaks |
+| `export engine-package` | `<target_dir>` `--overwrite` | 0 JSON target_dir, copied_engine_files, copied_test_files, privacy_leaks. 2 target exists without --overwrite |
 | `export gedcom` | `--all` `--bundle str{dir,zip}` `--findings str` `--full-res` `--house-in-place` `--mark-reviewed str` `--no-redact` `--out/-o str` `--overwrite` `--profile str{full,private,web}` `--root str` | 0 GEDCOM or file message. 2 blocked JSON clearance, summary, people, next on stderr (stdout with --out) |
 | `extraction eval` | `--json` `--list` | 0 --json verified_records and checks, --list [id, kind, verified]. 2 no verified records |
 | `fr arko collect` | `<downloads_json>` `<dest>` `!--prefix str` `!--views str` `--status str` `--ticket str` | 0 JSON copied[], missing[], optional size_mismatch[]. 1 incomplete, 2 invalid |
@@ -127,7 +127,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `fr geneabank status` |  | 0 JSON exists, row_count, fetched_at, db_path. 1 bad cache |
 | `fr geneanet-diff` | `<gedcom_path>` `--json` `--surname str` `--tolerance int=2` | 0 Markdown or --json gedcom_individuals, matched_count, new_candidates[] |
 | `fr geocode` | `--dry-run` | 0 JSON dry_run, updated[], failed[], counts |
-| `fr iiif` | `<manifest_url>` `--delay float=3.0` `--end int` `--out str` `--start int=1` `--volume-id str` | 0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[] |
+| `fr iiif` | `<manifest_url>` `--delay float=3.0` `--end int` `--out str` `--start int=1` `--volume-id str` | 0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. 1 I/O failure, 2 timeout |
 | `fr insee clear` | `--confirm` | 0 JSON cleared. 1 missing confirmation or invalid cache |
 | `fr insee import` | `<files>+` `--period str` `--replace` | 0 JSON count, files[], skipped. 1 invalid data |
 | `fr insee match` | `!--tree sets true` | 0 JSON array of people with candidates[]. 1 missing index or tree |
@@ -150,7 +150,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `hook install` | `--force` `--subfolder` | 0 JSON hook, command, installed, guards, 2 refused |
 | `hook uninstall` |  | 0 JSON hook, removed, 2 refused |
 | `ideas` | `--json` | 0 --json categories of suggestions |
-| `import gedcom` | `<gedcom_path>` `--approve-media str…=[]` `--confidence str{fam,mh,prob}="mh"` `--merge` `--no-auto-lineages` `--root-person str` | 0 JSON workspace, root_person_id, counts, privacy_warnings, reasoner, fidelity. 2 missing or invalid input |
+| `import gedcom` | `<gedcom_path>` `--approve-media str…=[]` `--confidence str{fam,mh,prob}="mh"` `--merge` `--no-auto-lineages` `--root-person str` | 0 JSON workspace, root_person_id, counts, privacy_warnings, reasoner, fidelity. 2 missing or invalid input or uninitialized workspace |
 | `init` | `<target_dir>` `!--id str` `!--name str` `--locale str{cs,en,fr}="fr"` `--overwrite` `--root-birth-year int` `--root-name str="Probant"` `--root-sex str{F,M,U}="U"` | 0 JSON root, project_id, locale, root_person_id, adapters, skills, merge_drivers, sync. 2 already initialized |
 | `invites add` | `<name>` | 0 text, 1 invalid invite data |
 | `invites list` |  | 0 text, 1 invalid invite data |
@@ -161,17 +161,17 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `it emigration` | `--destination str` `--district str` `--from int` `--place str` `--port str` `--surname str` `--to int` | 0 JSON sources[], steps[], capture, gaps[]. 1 invalid query |
 | `it explain` | `<text>` | 0 JSON original, terms[] |
 | `it holdings` | `<place>` `--depth int=2` `--json` `--match str` `--max-nodes int=60` | 0 text or --json matches[], fonds[], coverage[], truncated |
-| `it iiif` | `<manifest_url>` `--archive str="Portale Antenati"` `--delay float=3.0` `--end int` `--out str` `--start int=1` `--volume-id str` | 0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[] |
+| `it iiif` | `<manifest_url>` `--archive str="Portale Antenati"` `--delay float=3.0` `--end int` `--out str` `--start int=1` `--volume-id str` | 0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. 1 I/O failure, 2 timeout |
 | `it index match` | `<path>` `--limit int=100` `--person str…=[]` `--surname str` | 0 JSON records[] with candidates[], truncated, path. 1 bad data or limit |
 | `it index search` | `<path>` `--limit int=100` `--surname str` | 0 JSON records[], truncated, path. 1 invalid file or limit |
-| `it inventory` | `<source>` `<terms>+` `--context int=1` `--json` | 0 text or --json source, file, hits[] |
+| `it inventory` | `<source>` `<terms>+` `--context int=1` `--json` | 0 text or --json source, file, hits[]. 1 I/O failure, 2 timeout |
 | `it military` | `--class int` `--district str` `--from int` `--place str` `--to int` | 0 JSON sources[], gaps[], plus people[], uncertain[] for trees. 1 invalid class or period |
 | `it property` | `!--place str` `--district str` `--from int` `--owner str` `--parcel str` `--surname str` `--to int` | 0 JSON sources[], steps[], capture, gaps[]. 1 invalid query |
 | `it residence` | `!--place str` `--district str` `--draft` `--from int` `--household str` `--to int` `--tree` | 0 JSON place, canonical, sources[], gaps[]. 1 invalid period |
 | `it rubrica` | `<source>` `!--letter str` `--json` `--no-render` `--out str` `--zoom float=2.0` | 0 text or --json status, pages[], images[], warnings[]. 1 read failed, 2 invalid |
 | `it sources` | `--district str` `--from int` `--kind str` `--place str` `--to int` | 0 JSON place, canonical, sources[], gaps[]. 1 invalid period |
 | `it succession` | `!--place str` `--district str` `--from int` `--person str` `--surname str` `--to int` `--transcription str` | 0 JSON sources[], steps[], capture, gaps[]. 1 invalid query |
-| `it window` | `--age int` `--given str=""` `--on str` | 0 JSON optional birth_window, given_name_variants. 2 age without date |
+| `it window` | `--age int` `--given str=""` `--on str` | 0 JSON optional birth_window, given_name_variants. 2 missing or invalid date for age |
 | `log add` | `<entry>` `--outcome str{found,found_elsewhere,limited,mixed,not_found,unspecified}` `--person str…=[]` `--same-attempt str` | 0 JSON id file sync. 2 on refusal. |
 | `log cancel` | `<log_id>` `!--reason str` `--dry-run` | 0 JSON id action fields files dry_run. 2 on refusal. |
 | `log coverage` | `--access str{blocked,browser,on_request,script}` `--json` `--person str` | 0, --json [log_id date repository outcome checked access]. |
@@ -316,5 +316,5 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `surname remove` | `<line>` `--dry-run` | 0 JSON lines file changed, plus dry_run on preview or sync or sync_error on write. 2 on refusal. |
 | `surname show` | `<line>?` | 0 JSON [line names provider total origin] or one line's entry. 2 on refusal. |
 | `sync` | `--force` | 0 JSON db_path, changed_files, deleted_files, total_files, full_rebuild |
-| `upstream check` | `--since str` | 0 JSON repo, since, latest, up_to_date, watched_changes, ignored_changes_count, optional commits |
+| `upstream check` | `--since str` | 0 JSON repo, since, latest, up_to_date, watched_changes, ignored_changes_count, optional commits. 1 I/O failure, 2 timeout |
 | `web-check` | `<base_url>` `--compare str` `--concurrency int=8` `--insecure` `--json` `--max-pages int=2000` `--seed str…` | 0 --json broken_count, broken, visited_paths or comparison counts and lists. 1 broken links |

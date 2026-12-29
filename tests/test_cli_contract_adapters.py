@@ -48,9 +48,9 @@ RESPONSES = {
     "fr fsfilm collect": "0 JSON copied[], missing[], truncated[]. 1 incomplete or empty, 2 invalid",
     "it military": "0 JSON sources[], gaps[], plus people[], uncertain[] for trees. 1 invalid class or period",
     "it holdings": "0 text or --json matches[], fonds[], coverage[], truncated",
-    "it inventory": "0 text or --json source, file, hits[]",
+    "it inventory": "0 text or --json source, file, hits[]. 1 I/O failure, 2 timeout",
     "it rubrica": "0 text or --json status, pages[], images[], warnings[]. 1 read failed, 2 invalid",
-    "it window": "0 JSON optional birth_window, given_name_variants. 2 age without date",
+    "it window": "0 JSON optional birth_window, given_name_variants. 2 missing or invalid date for age",
     "nearby-parishes": "0 text or --json anchor, rings[]. 2 invalid year or anchor",
     "spatial bootstrap": "0 JSON dry_run, proposals[], proposal_count, applied_count",
     "spatial geocode": "0 text or --json dry_run, updated[], ambiguous[], unmatched[], failed[]",
@@ -62,7 +62,7 @@ RESPONSES = {
                         "optional emitted_files for report, batch and org_refs. 2 blocked or failed",
 }
 for country in ("fr", "it"):
-    RESPONSES[f"{country} iiif"] = "0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]"
+    RESPONSES[f"{country} iiif"] = "0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. 1 I/O failure, 2 timeout"
 for country in ("cz", "it", "at", "fr"):
     RESPONSES[f"{country} explain"] = "0 JSON original, terms[]"
     for action in ("property", "emigration", "succession"):

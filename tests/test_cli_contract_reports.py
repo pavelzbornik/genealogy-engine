@@ -65,8 +65,8 @@ RESPONSES = {
     "book migrate": "0 JSON stories, project, dry_run and sync on write. 2 invalid plan",
     "export book": "0 JSON scope, persons, chapters, html_path, pdf_path, privacy. 2 blocked JSON or invalid options",
     "export gedcom": "0 GEDCOM or file message. 2 blocked JSON clearance, summary, people, next on stderr (stdout with --out)",
-    "export engine-package": "0 JSON target_dir, copied_engine_files, copied_test_files, privacy_leaks",
-    "import gedcom": "0 JSON workspace, root_person_id, counts, privacy_warnings, reasoner, fidelity. 2 missing or invalid input",
+    "export engine-package": "0 JSON target_dir, copied_engine_files, copied_test_files, privacy_leaks. 2 target exists without --overwrite",
+    "import gedcom": "0 JSON workspace, root_person_id, counts, privacy_warnings, reasoner, fidelity. 2 missing or invalid input or uninitialized workspace",
 }
 RESPONSES["report backlog"] += ". With --diff, tiers, resolved_keys, added_keys"
 

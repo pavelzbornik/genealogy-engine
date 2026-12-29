@@ -50,6 +50,16 @@ unchanged.
 Missing files, malformed JSON and other JSON values such as `[]` produce
 exit 2 and a diagnostic on stderr before the engine calls a writer.
 
+Import a GEDCOM file into an initialized workspace. Export an engine package
+to a fresh directory unless you intend to replace it. Both commands refuse
+invalid destinations with exit 2. `it window --age` needs a valid `--on`
+date. A missing or invalid date also gives exit 2.
+
+Check the exit status before parsing stdout. For `upstream check`,
+`fr iiif`, `it iiif` and `it inventory`, an I/O failure gives exit 1 and
+a timeout gives exit 2. These failures have a diagnostic on stderr and
+no JSON response. A failed download can leave files from earlier requests.
+
 `signin start` writes two JSON lines on success. `publish` accepts a tree
 or the actions `answer`, `approve`, `package` and `mcp`. The last exchanges
 JSON-RPC messages over standard input and output. See
