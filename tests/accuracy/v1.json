@@ -11,6 +11,7 @@
   {"id":"identity-maiden", "input":{"given_name":"Lea", "surname":"Nive", "maiden_surname":"Brume", "death_date":"1899-01-03"}, "expected":["lea"], "language":"fr"},
   {"id":"identity-birth-conflict", "input":{"given_name":"Léa", "surname":"Brume", "birth_date":"1841-02-05", "death_date":"1899-01-03"}, "expected":[], "language":"fr"},
   {"id":"identity-death-conflict", "input":{"given_name":"Léa", "surname":"Brume", "birth_date":"1841-02-04", "death_date":"1910-01-03"}, "expected":[], "language":"fr"},
+  {"id":"identity-death-year-conflict", "input":{"given_name":"Léa", "surname":"Brume", "birth_date":"1841-02-04", "death_year":1910, "existing_death":"1899"}, "expected":[], "language":"fr"},
   {"id":"identity-undated", "input":{"given_name":"Léa", "surname":"Brume", "municipality":"Orivelle"}, "expected":null, "language":"fr"},
 
   {"id":"contradiction-fr-agree", "input":{"text":"Léa Brume, fille de feu Paul Brume et d’Anne Nive.", "lang":"fr"}, "expected":[]},

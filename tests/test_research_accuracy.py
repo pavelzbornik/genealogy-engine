@@ -18,10 +18,10 @@ def test_known_answers():
     assert set(report["metrics"]) == {
         "parent", "identity", "contradiction", "calendar", "name", "recommendation", "confidence",
     }
-    # Keep the error visible until the matcher handles incompatible deaths.
+    assert "identity-death-year-conflict" in report["results"]
     failures = {k: v["actual"] for k, v in report["results"].items() if not v["correct"]}
-    assert failures in ({}, {"identity-death-conflict": ["lea"]})
-    assert report["metrics"]["identity"]["serious_false_links"] == len(failures)
+    assert failures == {}
+    assert report["overall"]["serious_false_links"] == 0
     assert report["metrics"]["parent"]["expected"] >= 4
     assert report["results"]["contradiction-homonyms"]["actual"] == ["different_parents"]
     assert report["results"]["contradiction-same-father"]["actual"] == []

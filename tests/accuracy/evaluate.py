@@ -95,8 +95,11 @@ def records(con, task, data):
 
 def predict(task, data):
     if task == "identity":
+        data = data.copy()
+        death = data.pop("existing_death", "1899-01-03")
         existing = dict(id="lea", first_given="lea", surname_keys={"brume"}, places={"orivelle"},
-                        birth_dates={"1841-02-04"}, birth_years={1841}, death_dates={"1899-01-03"}, death_years={1899})
+                        birth_dates={"1841-02-04"}, birth_years={1841},
+                        death_dates={death} if len(death) == 10 else set(), death_years={int(death[:4])})
         years = {k.replace("_date", "_year"): int(v[:4]) for k, v in data.items() if k.endswith("_date")}
         match = open_data._match_existing_person({**data, **years}, [existing], "FR")
         if not match:

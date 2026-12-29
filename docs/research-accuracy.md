@@ -54,7 +54,7 @@ no single parent choice. A positive answer withheld still counts as a miss.
 | Task | Answer checked |
 | --- | --- |
 | Parent | Connections gaps must return the right child and parent IDs. A pointer, competing candidates or an uncertain reading counts as abstention. These are leads for review, never changes to a tree. |
-| Identity | The French open-data matcher compares each candidate with Léa Brume of Orivelle, born 1841-02-04 and deceased 1899-01-03. A definite match must identify her. A tentative match counts as abstention. |
+| Identity | The French open-data matcher compares each candidate with Léa Brume of Orivelle, born 1841-02-04. Her death record gives 1899-01-03, or just 1899 in the year-only case. A tentative match counts as abstention. |
 | Contradiction | Check parent clauses against accepted links, compare lifespans, flag two conflicting birth years and distinguish namesakes through their fathers' names in the duplicate audit. The first birth is in 1820. |
 | Calendar | Check the original calendar, Gregorian value, precision and range end. The sixth complementary day of Republican year III immediately precedes 1 Vendémiaire IV. |
 | Name | Check the extraction coverage spelling keys and token matcher. Similar spellings alone cannot identify a person. |
@@ -79,3 +79,19 @@ the unreadable date appear under `und`, outside the language average.
 confidence label. It separates label policy from factual correctness. These
 handpicked cases can expose regressions. Their proportions cannot estimate
 real archive accuracy or calibrate probabilities.
+
+## Version 1 comparison
+
+The same 38 cases produced these results. Each revision had 26 expected
+positive answers. The serious links are a subset of the false positives.
+
+| Engine revision | Correct cases | False positives | Missed answers | Abstentions | Serious false links |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `b6694b79` | 33/38 | 4 | 3 | 5 | 2 |
+| `3a1be6ee` | 36/38 | 2 | 0 | 4 | 2 |
+| `eaf00542` | 38/38 | 0 | 0 | 4 | 0 |
+
+The first change resolved `contradiction-cs-marriage`, `confidence-index`
+and `confidence-copy-error`. The last revision stopped matching namesakes
+in `identity-death-conflict` and `identity-death-year-conflict`. Running the
+oldest snapshot against the newest report returned exit 1 with all five IDs.
