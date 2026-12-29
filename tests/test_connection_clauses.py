@@ -164,6 +164,8 @@ def test_parent_slots_and_english_article():
         assert gaps(c, person="ada")[0]["reasons"][0] == "different_parent"
         text(c, "Ada Fern daughter of Unknown Spruce.")
         assert not gaps(c, person="ada")
+        text(c, "Ada Fern daughter of the late Bram Pool and Ella Fern.")
+        assert not gaps(c, person="ada")
 
 
 def test_unassigned_act_without_participation():
@@ -248,6 +250,7 @@ def test_french_pair_repeats_two_links(names):
         "de Max Doe et d'Ella Fern",
         "de Max Doe et d’Ella Fern",
         "d’Ella Fern et de défunt Max Doe",
+        "du sieur Max Doe et de Ella Fern",
     ],
 )
 def test_french_status_and_elision_repeat_linked_parents(phrase):
@@ -272,23 +275,28 @@ def test_uncertain_parent_reading_keeps_the_act_without_a_conflict(reading):
         assert item["observations"][0]["matches"] == [[], []]
 
 
-def test_unresolved_names_keep_stronger_evidence_in_the_same_act():
+@pytest.mark.parametrize("names", [
+    "Max Doe et de Elise Fern", "Max Doe et d'Elise Fern", "Max Doe et d’Elise Fern",
+    "Max Doe et de Ella Bois", "Max Doe et de Ella née Bois", "Max Doe et de Rose Pin", "Rose Pin et de Luc Bois",
+])
+def test_unresolved_names_keep_stronger_evidence_in_the_same_act(names):
     with closing(family()) as c:
         link(c, "max", "ada", "father")
         ready(c)
         weak = "Ada Fern fille de Max Doe et de Ella Fenn"
-        for name in ("Elise Fern", "Ella Bois", "Ella née Bois", "Rose Pin"):
-            strong = f"Ada Fern fille de Max Doe et de {name}"
-            source = f"{weak}. {strong}."
-            text(c, source, "fr")
-            (item,) = gaps(c, person="ada")
-            assert item["reasons"][0] == "different_parent" and not item["candidates"]
-            assert item["record_count"] == 1
-            assert [source[slice(*r["span"])] for r in item["observations"]] == [weak, strong]
+        strong = f"Ada Fern fille de {names}"
+        source = f"{weak}. {strong}."
+        text(c, source, "fr")
+        (item,) = gaps(c, person="ada")
+        assert item["reasons"][0] == "different_parent" and not item["candidates"]
+        assert item["record_count"] == 1
+        assert [source[slice(*r["span"])] for r in item["observations"]] == [weak, strong]
 
 
 def test_single_parent_reading_with_a_linked_given_name():
     with closing(family()) as c:
+        text(c, "Ada Fern fille de Max Doe et ...", "fr")
+        assert gaps(ready(c), person="ada")[0]["observations"][0]["matches"] == [["max"]]
         link(c, "max", "ada", "father")
         ready(c)
         text(c, "Ada Fern fille de Ella Fern et de Max Dae.", "fr")
@@ -313,6 +321,7 @@ def test_elision_preserves_missing_parent_and_original_span():
         assert item["reasons"][0] == "competing_candidates"
         (row,) = item["observations"]
         assert row["span"] == [3, len(clause) + 3] and row["matches"] == [["iris", "other"], []]
+        assert not row["spelling_difference"]
         text(c, "Ada Fern fille de Ella Fern et de vivant Max Doe.", "fr")
         (item,) = gaps(c, person="ada")
         assert item["reasons"][0] == "missing_link" and item["candidates"] == ["max"]

@@ -155,6 +155,7 @@ def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
     matches = []
     linked = []
     readings = []
+    spellings = set()
     conjunction = AND[lang]
     end = pos
     while True:
@@ -168,13 +169,14 @@ def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
         if lang == "cs" and matches:
             pos = _cs_name_start(source, tokens, words, pos, ont)
         if pos == len(words):
-            if matches:
+            if matches and len(known) >= 2:
                 matches.append(set())
                 linked.append(set())
                 readings.append("uncertain_reading")
                 end = pos
             break
         mention, end, bounded = _mention(source, tokens, words, pos, names, lengths, lang)
+        spellings.add(mention)
         initial = any(len(w) < 2 for w in mention)
         hits = set() if initial else names.get(mention, set())
         covered = hits & known.keys() if hits else {
@@ -182,8 +184,11 @@ def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
         }
         linked.append(covered)
         matches.append(set() if covered else hits)
-        if known and not covered and not hits:
-            complete = bounded and not initial and all(tokens[i].group()[0].isupper() for i in (pos, end - 1))
+        if known and not covered and not hits and bounded:
+            given = tokens[pos].group()
+            if lang == "fr" and given.lower().startswith(FR_ELISION):
+                given = given[2:]
+            complete = not initial and given[0].isupper() and tokens[end - 1].group()[0].isupper()
             readings.append(_reading(mention, lang, known, ont, complete))
         if (
             end >= len(words)
@@ -194,14 +199,13 @@ def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
             break
         pos = end + 1
     # At most two names. Each needs a match and the pair needs two distinct links.
-    if all(linked):
-        if len(set().union(*linked)) >= len(matches):
-            return [], end, None
-        return matches, end, "different_parent"
-    # A complete second name beside a linked parent can conflict even without a profile.
-    if "different_parent" in readings or (any(linked) and "unanchored" in readings):
-        return matches, end, "different_parent"
-    return matches, end, "uncertain_reading" if "uncertain_reading" in readings else None
+    if all(linked) and len(set().union(*linked)) >= len(matches):
+        return [], end, None, spellings
+    # Two complete names can contradict both links without identifying either profile.
+    if "different_parent" in readings or sum(map(bool, linked)) + readings.count("unanchored") == 2:
+        return matches, end, "different_parent", spellings
+    reading = "uncertain_reading" if "uncertain_reading" in readings else None
+    return matches, end, reading, spellings
 
 
 def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, ont, discovery):
@@ -259,11 +263,10 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, o
         if discovery:
             for parent in g.parents[pid, "father"] | g.parents[pid, "mother"]:
                 known[parent] = [_tokens(form) for form in g.forms[parent]]
-        parents, end, reading = _parents(source, tokens, words, pos, names, lengths, lang, known, ont)
+        parents, end, reading, spellings = _parents(source, tokens, words, pos, names, lengths, lang, known, ont)
         if not parents:
             continue
         hits = set().union(*parents) - {pid}
-        spellings = {words[j : j + n] for j in range(pos, end) for n in lengths if j + n <= end}
         different = key != _tokens(fold_name(g.names[pid])) or any(
             _tokens(fold_name(g.names[p])) not in spellings for p in hits
         )
