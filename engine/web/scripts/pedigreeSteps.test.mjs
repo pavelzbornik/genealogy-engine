@@ -73,7 +73,8 @@ test('the site reads the synced pedigree and can word every step and reason', (t
     releaseCopy();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  execFileSync('python3', ['-m', 'engine.web.scripts.fixtures.pedigree', root], { cwd: new URL('../../../', import.meta.url) });
+  const codes = execFileSync('python3', ['-m', 'engine.web.scripts.fixtures.pedigree', root],
+    { cwd: new URL('../../../', import.meta.url), encoding: 'utf8' });
   const expected = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/pedigree.json', import.meta.url), 'utf8'));
   const file = path.join(root, 'engine.sqlite');
   const db = new DatabaseSync(file, { readOnly: true });
@@ -83,8 +84,9 @@ test('the site reads the synced pedigree and can word every step and reason', (t
   assert.deepEqual(links.sort(), expected.parent_steps.sort());
   assert.deepEqual(ends, new Map(expected.line_ends.map(([id, missing, code, years]) => [id, { missing: missing.split(','), code, years }])));
 
-  const keys = new Set(links.map(([, , step]) => step));
-  for (const { code } of ends.values()) if (code) keys.add(code);
+  const reasons = new Set([...ends.values()].map(({ code }) => code).filter(Boolean));
+  assert.deepEqual(reasons, new Set(JSON.parse(codes)), 'the synced family must exercise every reason');
+  const keys = new Set([...reasons, ...links.map(([, , step]) => step)]);
   for (const locale of ['en', 'cs', 'fr']) {
     const { steps } = getDictionary(locale);
     for (const key of [...keys, 'unnamedFather', 'unnamedMother', 'docShort', 'probShort', 'mhShort']) {

@@ -85,7 +85,7 @@ People outside the root person's direct line have no line-end report. A poster t
 
 ## How it is built
 
-- `engine/core/reports.py` stays the only place that decides strength, sound steps and line ends. The code behind `report weak-links` gets an optional start person, so a poster can start from anyone. The reports' output does not change.
+- `engine/core/ancestry_query.py` decides strength, sound steps and line ends. The code behind `report weak-links` gets an optional start person, so a poster can start from anyone. The reports' output does not change.
 - `sync` stores the results in two tables of the derived database: one row per parent link with its strength, and one row per line end with a reason code and years. Workspace files do not change. The site reads these tables and translates the codes.
 - The site's privacy filter gets rules for both tables. A test fails if a hidden person's ID or reason comes through.
 - The poster keeps its minimum type sizes. Marking never costs a generation or more than a quarter of the type size. What does not fit is left out in this order: the words on the lines, the reasons, the legend. The patterns, the dashed cards and the end marks always stay, and the command says what is missing.

@@ -178,7 +178,7 @@ def mark_steps(con, chart: AncestorChart, workspace_root: str) -> None:
     A step that touches a hidden person is `hidden` and claims nothing; so does an adoptive parent's. Ends stand at the
     person when both parents are missing, and at the empty place when one is. A shared chart gets none: a reason at one
     end and none at the next would point to a hidden parent."""
-    from .reports import chart_steps, line_end_reasons
+    from .ancestry_query import chart_steps, line_end_reasons
 
     tree = _Tree(con)
     # Everyone restricted, not only those this chart came across: a route can pass one further back.

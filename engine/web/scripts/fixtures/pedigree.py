@@ -1,7 +1,9 @@
 """An invented family for both sides of the website's pedigree contract."""
+import json
 import sys
 from pathlib import Path
 
+from engine.core.ancestry_query import LineEndCode
 from engine.core.db import sync_db
 from engine.core.storage import CanonicalStore, append_jsonl, write_json_atomic
 
@@ -62,3 +64,4 @@ def sync_family(folder):
 
 if __name__ == "__main__":
     sync_family(Path(sys.argv[1]))
+    print(json.dumps([reason.value for reason in LineEndCode]))

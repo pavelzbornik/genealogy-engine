@@ -524,7 +524,7 @@ CREATE TABLE IF NOT EXISTS person_records (
 );
 CREATE INDEX IF NOT EXISTS idx_pr_rec ON person_records(record_id);
 
--- The direct line for the site's pedigree, from core/reports.py. `step` is how well a parent link is known (doc, known,
+-- The direct line for the site's pedigree, from core/ancestry_query.py. `step` is how well a parent link is known (doc, known,
 -- prob, fam, mh, none). `line_ends` says which parents are missing and, as a code, why the line stops ('' for no reason).
 CREATE TABLE IF NOT EXISTS parent_steps (
     child_id TEXT NOT NULL,
@@ -891,7 +891,7 @@ def _sync_logs(con, root):
 def _store_line(con, root):
     """Refresh `parent_steps` and `line_ends`. Searches and research items that visitors must not see give no reason,
     and neither does an item that nobody has published."""
-    from .reports import chart_steps, line_end_reasons
+    from .ancestry_query import chart_steps, line_end_reasons
     from .restricted import hidden_ids
 
     con.execute("DELETE FROM parent_steps")
