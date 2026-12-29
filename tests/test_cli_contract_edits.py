@@ -145,6 +145,10 @@ RESPONSES["person show"] = "0, --json [id full_name sex external_ids legacy_ids 
 RESPONSES["batch"] = "0 success or 2 failed step, JSON ok dry_run steps message. 2 for invalid input."
 RESPONSES["record media"] = "0 JSON id media blockers dry_run or on save record_id full preview contrast crop. 2 on refusal."
 RESPONSES["record show"] = "0 JSON record or --media id media blockers dry_run. 2 on refusal."
+RESPONSES["record boxes"] = ("0 JSON id and sync result. --clear returns id file changed dry_run, "
+                             "plus log_id and sync result if written. 2 on refusal.")
+for route in ("surname clear-book", "surname clear-stats", "surname remove"):
+    RESPONSES[route] = "0 JSON lines file changed, plus dry_run on preview or sync or sync_error on write. 2 on refusal."
 RESPONSES["surname show"] = "0 JSON [line names provider total origin] or one line's entry. 2 on refusal."
 RESPONSES["surname lookup"] = "0 JSON [name page source status] or --source it name ganino antenati_italiani map. 2 on refusal."
 RESPONSES["person fs-id"] = "0 JSON id, or updated and count for assignments and --batch. 2 on refusal."
@@ -160,22 +164,13 @@ for route in ("research item archive", "research item reopen"):
     RESPONSES[route] = "0 JSON id kind item_ids date recorded_at or preview kind item_ids dry_run files. 2 on refusal."
 
 
-def check(root, route, *args, substitute=None, code=0):
+def check(root, route, *args, code=0):
     """Run the operation, then repeat with a refusal at the same dispatch boundary."""
     operation, keys = CONTRACTS[route]
     prefix = "engine.__main__." if "." not in operation else "engine.core."
     target = ("engine." if operation.startswith("adapters.") else prefix) + operation
     argv = [*route.split(), *args]
-    if substitute is None:
-        result = json_cli(root, argv, code)
-    else:
-        # Destructive operations without a preview stay behind a double. Check
-        # the IDs and reason as well as what reaches the JSON consumer.
-        with patch(target, return_value=substitute, autospec=True) as operation_call:
-            result = json_cli(root, argv, code)
-            operation_call.assert_called_once()
-            positional = tuple(arg for arg in args if not arg.startswith("--"))
-            assert operation_call.call_args.args == (str(Path(root).resolve()), *positional)
+    result = json_cli(root, argv, code)
     if keys.startswith("["):
         assert isinstance(result, list) and result, route
         rows = result
@@ -234,7 +229,7 @@ def test_case(tmp_path):
 
 
 def test_record_and_marks(tmp_path):
-    from engine.core.extraction_coverage import Finding
+    from test_coverage_warnings import _bundle
     from engine.core.layout import folder
 
     root = _workspace(tmp_path)
@@ -243,11 +238,21 @@ def test_record_and_marks(tmp_path):
     assert check(root, "record show", "R")["kind"] == "baptism"
     assert check(root, "record update", "R", '{"summary":"Birth"}', "--dry-run")["changed"] == ["summary"]
     check(root, "record boxes", "R", '{"boxes":[[0,0,1,1]]}')
+    clear = ["record", "boxes", "R", "--clear"]
+    preview = json_cli(root, clear + ["--dry-run"])
+    assert preview["dry_run"] is True and "boxes" in preview["changed"] and "sync" not in preview
+    # Keep destructive writes behind doubles, including the removal log.
+    with patch("engine.core.edits.write_json_atomic") as save, patch(
+        "engine.core.edits._append_removal_log", return_value="L"
+    ):
+        cleared = json_cli(root, clear)
+        assert "boxes" not in save.call_args.args[1]["R"]
+        assert cleared["log_id"] == "L" and cleared["sync"] and cleared["dry_run"] is False
+        assert cleared["file"] == preview["file"] and cleared["changed"] == preview["changed"]
     assert check(root, "record reading", "R", "--confidence", "clear")["reading_confidence"] == "clear"
     assert check(root, "record verify", "R")["extraction_verified"]
-    assert check(root, "record coverage", "R", "--json", substitute=("R", [
-        Finding("age", "45", "orig", 0, 2, "45")
-    ]), code=1)[0]["value"] == "45"
+    findings = check(root, "record coverage", entry(root, _bundle()), "--json", code=1)
+    assert any(item["check"] == "age" and item["value"] == "30 year" for item in findings)
     assert json_cli(root, ["record", "coverage", "R", "--json"]) == []
     media = check(root, "record media", "R")
     assert media == json_cli(root, ["record", "show", "R", "--media"]) and media["media"] == []
@@ -300,7 +305,9 @@ def test_research(tmp_path):
     check(root, "research item reopen", "Q")
     check(root, "research item remove", "Q", "--dry-run")
     request = check(root, "research request set", "R", entry(root, {"source_id": "S", "item_ids": ["Q"]}))
-    check(root, "research request remove", "R", substitute={"removed": request})
+    with patch("engine.core.research.write_json_atomic") as save:
+        assert check(root, "research request remove", "R")["removed"] == request
+        assert "R" not in save.call_args.args[1]
     event = check(root, "research event", entry(root, {"kind": "zalozeni", "item_ids": ["Q"]}))
     fixed = check(root, "research fix", event["id"], entry(root, {"date": "2001-02-03"}))
     assert fixed["corrects"] == event["id"] and fixed["event"]["date"] == "2001-02-03"
@@ -344,7 +351,6 @@ def test_surname(tmp_path):
         names._obec_sheets(), names._dnar_sheets(), lines, names.ORP_MAP
     )):
         check(root, "surname import cz-mvcr", "--obec", "o.xls", "--dnar", "d.xls", "--dry-run")
-    check(root, "surname clear-stats", line, "--dry-run")
     book = str(tmp_path / "dictionary.sqlite")
     pages = [[] for _ in range(299)]
     pages[139], pages[189] = ["Fontanel (spring)."], ["Fontanel 135."]
@@ -355,8 +361,13 @@ def test_surname(tmp_path):
     assert lookup["ganino"]["status"] == lookup["antenati_italiani"]["status"] == "not_loaded"
     assert lookup["map"]["status"] == "link_only"
     assert check(root, "surname import kotik", "--line", line, "--book", book)["evidence"][line]["matches"]
-    check(root, "surname clear-book", line, "--dry-run")
-    check(root, "surname remove", line, "--dry-run")
+    for action in ("clear-stats", "clear-book", "remove"):
+        preview = check(root, "surname " + action, line, "--dry-run")
+        with patch("engine.core.surnames.write_json_atomic") as save:
+            written = json_cli(root, ["surname", action, line])
+            save.assert_called_once()
+            assert written["sync"] and "dry_run" not in written
+            assert written["lines"] == [line] and written["changed"] == preview["changed"]
 
 
 def test_relationship(tmp_path):
@@ -393,7 +404,8 @@ def test_person(tmp_path):
     assert check(root, "person privacy", "P1", "restricted", "--dry-run")["previous"] == "default"
     check(root, "person unnamed-parent", "P1", "mother", "--record", "rec_1")
     check(root, "person link-record", "I1", "rec_1")
-    check(root, "person unlink-record", "I1", "rec_1", substitute={"id": "I1", "record_id": "rec_1", "removed": 1})
+    with patch("engine.core.edits.write_json_atomic"):
+        assert check(root, "person unlink-record", "I1", "rec_1")["removed"] == 1
     _put(root, "P1", side_notes=[{"name": "Mill", "text": "Elm", "linked": []}])
     check(root, "person side-note", "P1", "--old", "Elm", "--new", "Oak", "--reason", "Scan", "--dry-run")
     _put(root, "unused")
@@ -411,15 +423,16 @@ def test_event(tmp_path):
     check(root, "person correct-event", "I1", "ev_b", '{"detail":"Morning"}')
     citation = check(root, "person add-evidence", "I1", "ev_b", '{"record_id":"rec_fam","confidence":"fam"}')
     assert citation["evidence"]["note"] == ""
-    check(root, "person remove-evidence", "I1", "ev_b", "rec_fam", substitute={"id": "ev_b", "removed": "rec_fam"})
+    with patch("engine.core.edits.write_json_atomic"):
+        assert check(root, "person remove-evidence", "I1", "ev_b", "rec_fam")["removed"] == "rec_fam"
     check(root, "person add-participant", "ev_b", '{"new_person":{"id":"P","full_name":"Ian Hill","sex":"M"},"role":"mentioned"}')
     check(root, "person set-occupation", "ev_b", "P", "Baker")
     check(root, "person set-recorded", "ev_b", "P", '{"given":"Jan"}')
     assert check(root, "person set-age", "ev_b", "P", "40")["age_text"] == "40"
     check(root, "person set-role", "ev_b", "P", "father", "--reason", "Baptism")
     removed = {"person_id": "P", "role": "father"}
-    check(root, "person remove-participant", "ev_b", "P", "--reason", "Wrong",
-          substitute={"id": "ev_b", "removed": removed, "warnings": [], "log_id": "L"})
+    with patch("engine.core.edits.write_json_atomic"), patch("engine.core.edits._participant_log", return_value="L"):
+        assert check(root, "person remove-participant", "ev_b", "P", "--reason", "Wrong")["removed"] == removed
 
 
 def test_exceptions(tmp_path):

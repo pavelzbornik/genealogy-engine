@@ -236,7 +236,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `person unnamed-parent` | `<id>` `<role>{father,mother}` `--clear` `--note str` `--public` `--record str` | 0 JSON id role unnamed_parent previous. 2 on refusal. |
 | `publish` | `<input>` `<folder>?` `--choice str` `--decision str` `--dest str` `--edition str{general,personal}="general"` `--focus str` `--generations int` `--host str` `--json` `--language str{cs,en,fr}` `--no-browser` `--profile str{local,publication}="publication"` `--title str` | 0 --json proof report (format, version, verdict, files, decisions, refusals), 1 refused. Answer, approve and package print text (0 success, 1 answer refused, 2 blocked). MCP uses JSON-RPC. |
 | `record apply` | `<bundle>` `--allow-homonym` `--relocate-events` | 0 JSON record_id written_files sync affected_urls warnings. 2 on refusal. |
-| `record boxes` | `<id>` `<entry>?` `--clear` `--dry-run` `--reason str` | 0 JSON id sync. 2 on refusal. |
+| `record boxes` | `<id>` `<entry>?` `--clear` `--dry-run` `--reason str` | 0 JSON id and sync result. --clear returns id file changed dry_run, plus log_id and sync result if written. 2 on refusal. |
 | `record cause` | `<id>` `--clear` `--confidence str{doc,prob}` `--note str` `--original str` `--status str{blank,illegible,no_column,stated}` `--translation str` | 0 JSON id cause_of_death log_id. 2 on refusal. |
 | `record coverage` | `<target>` `--json` | --json [check field text start end value]. 0 clean, 1 findings, 2 error. |
 | `record media` | `<src>?` `<id>` `<crop>?` `--contrast/--kontrast` `--dry-run` `--reason str` `--remove` | 0 JSON id media blockers dry_run or on save record_id full preview contrast crop. 2 on refusal. |
@@ -304,8 +304,8 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `spatial index status` | `--country str` `--index-dir str` `--json` | 0 text or --json country map of provider, built, path. 2 unknown country |
 | `spatial index update` | `!--country str` `--index-dir str` `--json` `--source str` | 0 text or --json country, provider, entry_count, source_name. 2 unknown country |
 | `sql` | `<query>` `--json` `--no-sync` | 0 --json columns, rows. 2 invalid or disallowed query |
-| `surname clear-book` | `<line>` `--dry-run` | 0 JSON lines file changed dry_run. 2 on refusal. |
-| `surname clear-stats` | `<line>` `--dry-run` | 0 JSON lines file changed dry_run. 2 on refusal. |
+| `surname clear-book` | `<line>` `--dry-run` | 0 JSON lines file changed, plus dry_run on preview or sync or sync_error on write. 2 on refusal. |
+| `surname clear-stats` | `<line>` `--dry-run` | 0 JSON lines file changed, plus dry_run on preview or sync or sync_error on write. 2 on refusal. |
 | `surname import cz-mvcr` | `!--dnar str` `!--obec str` `--dry-run` `--line str…=[]` | 0 JSON lines file changed summary. 2 on refusal. |
 | `surname import fr-insee` | `!--dep str` `!--nat str` `--dry-run` `--line str…=[]` | 0 JSON lines file changed summary. 2 on refusal. |
 | `surname import kotik` | `!--line str…` `--book str` `--dry-run` | 0 JSON lines file changed evidence. 2 on refusal. |
@@ -313,7 +313,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `surname lookup` | `<name>` `--book str` `--directory str` `--source str{it,kotik}="kotik"` | 0 JSON [name page source status] or --source it name ganino antenati_italiani map. 2 on refusal. |
 | `surname names` | `<line>` `<names>*=[]` `--clear` `--dry-run` | 0 JSON lines file changed. 2 on refusal. |
 | `surname origin` | `<line>` `--category str` `--clear` `--dry-run` `--meaning str` `--source str…=[]` `--status str{possible,reviewed}` `--text str` | 0 JSON lines file changed. 2 on refusal. |
-| `surname remove` | `<line>` `--dry-run` | 0 JSON lines file changed dry_run. 2 on refusal. |
+| `surname remove` | `<line>` `--dry-run` | 0 JSON lines file changed, plus dry_run on preview or sync or sync_error on write. 2 on refusal. |
 | `surname show` | `<line>?` | 0 JSON [line names provider total origin] or one line's entry. 2 on refusal. |
 | `sync` | `--force` | 0 JSON db_path, changed_files, deleted_files, total_files, full_rebuild |
 | `upstream check` | `--since str` | 0 JSON repo, since, latest, up_to_date, watched_changes, ignored_changes_count, optional commits |
