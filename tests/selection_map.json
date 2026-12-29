@@ -1,4 +1,21 @@
 {
+ "partial": [
+  "tests/test_batch.py",
+  "tests/test_book_branches.py",
+  "tests/test_book_layout.py",
+  "tests/test_book_posters.py",
+  "tests/test_export_book.py",
+  "tests/test_gedcom_fidelity.py",
+  "tests/test_gedcom_images.py",
+  "tests/test_gedcom_privacy.py",
+  "tests/test_it_rubrica.py",
+  "tests/test_layout.py",
+  "tests/test_open_data.py",
+  "tests/test_optional_data_readers.py",
+  "tests/test_publication_contract.py",
+  "tests/test_publication_package.py",
+  "tests/test_reader_compatibility.py"
+ ],
  "recorded": {
   "tests/test_access_cli.py": "6537860f0724",
   "tests/test_access_layers.py": "954cf71a2408",
@@ -227,7 +244,7 @@
   "tests/test_rough_years_charts.py": "db19485f59a6",
   "tests/test_ruian_place_index.py": "974b9790ed09",
   "tests/test_search_any_word.py": "67d7ced54dbe",
-  "tests/test_select_tests.py": "6bc91cb6994f",
+  "tests/test_select_tests.py": "c9704dd1106f",
   "tests/test_sensitive_org_policy.py": "fa3a83de4332",
   "tests/test_set_age.py": "f2e8466849e1",
   "tests/test_signin.py": "f0586f448f4b",

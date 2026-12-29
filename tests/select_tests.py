@@ -33,7 +33,6 @@ GROUPS = {
     "publishing": ("test_publication*.py", "test_book_*.py", "test_export_book.py", "test_gedcom_clearance.py",
                    "test_gedcom_images.py", "test_gedcom_package.py", "test_gedcom_privacy.py"),
 }
-NOT_IN_GROUP = {"test_layout.py", "test_brake_browser_book.py"}   # workspace folders, the request brake
 BROAD = 60   # a file that more test files than this ran selects the gate
 
 
@@ -90,7 +89,7 @@ class _Sources:
         self.text = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8", errors="replace")
                      for path in [*root.glob("tests/*.py"), *root.glob("engine/**/*.py")]
                      if "node_modules" not in path.parts}
-        helpers = [p for p in self.text if p.startswith("tests/") and not _stem(p).startswith("test_") and p not in OWN]
+        helpers = [p for p in self.text if p.startswith("tests/") and p not in OWN]   # tests import from tests too
         words = {p: set(re.findall(r"\w+", text)) for p, text in self.text.items()}
         self.tests = {p for p in self.text if p.startswith("tests/test_")}
         # A test also names what its helpers name, and what their helpers name.
@@ -154,7 +153,7 @@ def select(root, changed, recording):
                 readers = sources.tests_matching(r"engine/web|\bweb/(?:src|scripts)|[\"']web[\"']")
                 add(path, readers | set(runs.get(path, ())) & sources.tests, "website, and tests that use its folder", web=True)
         elif re.fullmatch(r"tests/test_\w+\.py", path):
-            add(path, {path} & sources.tests, "the test itself" if path in sources.tests else "removed test")
+            add(path, {path} & sources.tests | sources.tests_naming([_stem(path)]), "the test and those that import from it")
         elif re.fullmatch(r"tests/(?!conftest)\w+\.py", path):
             users = sources.tests_naming([_stem(path)])
             add(path, users, "tests that use this helper") if users else full(path, "no test names this helper")
@@ -173,10 +172,10 @@ def select(root, changed, recording):
                 callers = sources.callers(path)
                 stems = {_stem(p) for p in {path, *callers} - {"engine/__main__.py"}}
                 moved = {t for caller in callers & drifted if runs.get(caller, "all") != "all" for t in runs[caller]}
-                late = sources.tests_naming(stems) & drifted
+                late = sources.tests_naming(stems) & (drifted | set(recording.get("partial", ())))
                 tests = (set(runs[path]) | sources.tests_naming([_stem(path)]) | moved | late | unrecorded) & sources.tests
-                add(path, tests, "ran it when recorded, name it, or are newer than the map",
-                    path in recording["web"] or sources.web_names(path.removeprefix("engine/")))
+                add(path, tests, "ran it when recorded, name it, or may since the recording",
+                    bool(({path} | callers & drifted) & set(recording["web"])) or sources.web_names(path.removeprefix("engine/")))
         else:
             full(path, "no rule or recording covers it")
     return choice
@@ -248,8 +247,15 @@ def _values(path):
     return {name.id for t in targets for name in ast.walk(t) if isinstance(name, ast.Name)}
 
 
+def recorded_outcome(code, log):
+    """Skipped tests leave a recording partial: it cannot say what they would have run."""
+    if code not in (0, 5):
+        return "failed"
+    return "partial" if re.search(r"\b\d+ skipped\b", log) else "failed" if code else "ok"
+
+
 def build_map(root, data):
-    """Read the coverage in data/<test file stem>/ and data/web/."""
+    """Read the coverage and the pytest log in data/<test file stem>/, and the coverage in data/web/."""
     from coverage import CoverageData
 
     root, data = Path(root).resolve(), Path(data)
@@ -275,7 +281,9 @@ def build_map(root, data):
     tests = sorted(p.relative_to(root).as_posix() for p in root.glob("tests/test_*.py"))
     runs = {name: (lambda t: "all" if len(t) > BROAD else t)(sorted(f"tests/{u}.py" for u in users - {"web"}))
             for name, users in sorted(ran.items()) if users}
-    return {"recorded": {name: digest(root / name) for name in [*tests, *sorted(engine)]}, "runs": runs,
+    logs = {f"tests/{folder.name}.py": folder / "log" for folder in data.iterdir()}
+    partial = [t for t in tests if t in logs and recorded_outcome(0, logs[t].read_text(encoding="utf-8")) == "partial"]
+    return {"partial": partial, "recorded": {name: digest(root / name) for name in [*tests, *sorted(engine)]}, "runs": runs,
             "web": sorted(name for name, users in ran.items() if "web" in users)}
 
 
@@ -297,9 +305,11 @@ def record(root, workers):
 
         def one(test):
             done = subprocess.run([sys.executable, "-m", "coverage", "run", f"--rcfile={rc(test.stem, 'patch = subprocess')}",
-                                   "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)], cwd=root, capture_output=True)
-            print(test.name, "ok" if done.returncode in (0, 5) else "FAILED", flush=True)   # 5: all skipped
-            return done.returncode in (0, 5)
+                                   "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            (folder / test.stem / "log").write_bytes(done.stdout)
+            outcome = recorded_outcome(done.returncode, done.stdout.decode("utf-8", "replace"))
+            print(test.name, outcome, flush=True)
+            return outcome != "failed"
 
         with ThreadPoolExecutor(workers) as pool:
             good = all(list(pool.map(one, sorted((root / "tests").glob("test_*.py")))))
@@ -310,7 +320,9 @@ def record(root, workers):
         if not good:
             print("The map was not written, because a test failed.")
             return 1
-        write_map(root, build_map(root, folder))
+        recording = build_map(root, folder)
+        write_map(root, recording)
+        print(f"Recorded. {len(recording['partial'])} test files skipped something. Install optional libraries to record them fully.")
     return 0
 
 
