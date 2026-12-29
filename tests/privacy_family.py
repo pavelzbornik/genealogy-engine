@@ -17,7 +17,12 @@ from publication_fixture import FIXTURE
 def create(root: Path):
     root.mkdir()
     init_workspace(str(root), project_id="ashwell-privacy-test", name="Ashwell & Corran", locale="en", build_db=False)
-    import_gedcom_to_workspace(str(FIXTURE / "family.ged"), str(root), root_person="Ned Ashwell")
+    # Keep Ned's restricted year unique. The Fennick timeline labels the midpoint of 1895 and 2001.
+    gedcom = root / "ashwell.ged"
+    data = (FIXTURE / "family.ged").read_text(encoding="utf-8")
+    gedcom.write_text(data.replace("2 DATE 1895", "2 DATE 1891"), encoding="utf-8")
+    import_gedcom_to_workspace(str(gedcom), str(root), root_person="Ned Ashwell")
+    gedcom.unlink()
     store = CanonicalStore(str(root))
     project = store.load_project()
     project.pop("site", None)  # No invite gate on the local test site.
@@ -66,8 +71,10 @@ def create(root: Path):
         "id": "log_hidden", "date": "2026-01-03", "text": "Sealedsearch", "person_ids": ["I4"]})
 
     docs = {
-        "mill": {"caption": "Mill gate", "person_ids": ["I1"]},
-        "sealedgroup": {"caption": "Sealedcaption", "person_ids": ["I1", "I4"], "approved_for_book": True},
+        "mill": {"caption": "Mill gate", "person_ids": ["I1"],
+                 "marks": [{"id": "m1", "person_id": "I1", "box": [0.1, 0.1, 0.2, 0.3]}]},
+        "sealedgroup": {"caption": "Sealedcaption", "person_ids": ["I1", "I4"], "approved_for_book": True,
+                        "marks": [{"id": "m1", "person_id": "I1", "box": [0.1, 0.1, 0.2, 0.3]}]},
         "sealedface": {"caption": "Sealedface", "person_ids": ["I2"], "approved_for_book": True,
                        "marks": [{"id": "m1", "person_id": "I8", "box": [0.1, 0.1, 0.2, 0.3]}]},
         "bookonly": {"caption": "Wheelwright portrait", "person_ids": ["I1"], "private": True,

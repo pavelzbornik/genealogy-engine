@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { privacySite, searchPage } from './privacySite.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,41 +52,10 @@ function checkPages(pages, published) {
 test('visitor research across SSR, static pages and Pagefind before and after withdrawal', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'visitor-research-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-  const env = {
-    ...process.env, GENEALOGY_MEDIA_ROOT: root, GENEALOGY_ENGINE_DB: path.join(root, 'engine.sqlite'),
-    GENEALOGY_STATIC_OUT: './dist-static', GENEALOGY_MODE: 'server', HOST: '127.0.0.1', PORT: '0',
-  };
-  const python = (...args) => execFileSync('python3', args, { cwd: '../..', env, encoding: 'utf8' });
+  const { python, build, start, out } = privacySite(t, root, root, path.join(root, 'engine.sqlite'));
   const fixture = state => python('-m', 'engine.web.scripts.fixtures.visitor_research', root, state);
-  // Keep the build stamp, generated gate, server and static output away from the working tree.
-  const web = path.join(root, 'web');
-  fs.mkdirSync(web);
-  for (const name of ['src', 'scripts', 'gate', 'astro.config.mjs', 'package.json', 'tsconfig.json']) {
-    fs.cpSync(name, path.join(web, name), { recursive: true });
-  }
-  fs.symlinkSync(path.resolve('node_modules'), path.join(web, 'node_modules'), 'junction');
-  fs.cpSync('../ontology', path.join(root, 'ontology'), { recursive: true }); // word lists that the site shares with the engine
-  const build = mode => execFileSync('npm', ['run', 'build:' + mode], { cwd: web, env });
   fixture('published');
-  build('ssr');
-  const server = spawn(process.execPath, ['dist/server/entry.mjs'], { cwd: web, env, stdio: ['ignore', 'pipe', 'inherit'] });
-  t.after(async () => {
-    if (server.kill()) await once(server, 'exit');
-  });
-  const base = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('SSR startup timed out')), 15000);
-    server.on('exit', code => {
-      clearTimeout(timer);
-      reject(new Error(`SSR exited with ${code}`));
-    });
-    server.stdout.on('data', chunk => {
-      const url = chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+/);
-      if (url) {
-        clearTimeout(timer);
-        resolve(url[0]);
-      }
-    });
-  });
+  const base = await start();
   async function get(route) {
     const response = await fetch(base + route, { redirect: 'error' });
     assert.equal(response.status, 200, route);
@@ -116,7 +84,6 @@ test('visitor research across SSR, static pages and Pagefind before and after wi
       }
     }
     build('static');
-    const out = path.join(web, 'dist-static');
     const files = {};
     for (const file of fs.readdirSync(out, { recursive: true })) {
       if (file.endsWith('.html')) {
@@ -137,19 +104,6 @@ test('visitor research across SSR, static pages and Pagefind before and after wi
     await checkIndex(browser, out, published);
   }
 });
-
-async function searchPage(browser, out) {
-  // A fresh context reads only this build's files, including its Wasm and index fragments.
-  const page = await browser.newPage();
-  await page.route('**/*', route => {
-    const url = new URL(route.request().url());
-    const file = path.join(out, url.pathname);
-    if (url.origin !== 'http://fixture.test' || !fs.existsSync(file)) return route.abort();
-    return route.fulfill({ path: url.pathname.endsWith('/') ? path.join(file, 'index.html') : file });
-  });
-  await page.goto('http://fixture.test/search/');
-  return page;
-}
 
 test('Pagefind requires every prefix and preserves native and ordinary spellings', async (t) => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'search-prefix-'));

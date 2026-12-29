@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { gunzipSync } from 'node:zlib';
+import { readAll } from './privacySite.mjs';
 
 const LABELS = { en: 'Living person', cs: 'Žijící osoba', fr: 'Personne vivante' };
 // Names, places, ids and addresses of the living, in any kind of file. Teodora's house number is 41.
@@ -38,18 +38,6 @@ async function crawl(base) {
     for (const [, href] of pages[route].matchAll(/href="(\/[^"#]*)/g)) if (!href.startsWith('/_astro/')) queue.push(href.replaceAll('&amp;', '&'));
   }
   return pages;
-}
-
-/** Every file of a static build as text, the packed search index unpacked. */
-function readAll(out) {
-  const files = {};
-  for (const name of fs.readdirSync(out, { recursive: true }).map((f) => f.split(path.sep).join('/'))) {
-    const full = path.join(out, name);
-    if (!fs.statSync(full).isFile()) continue;
-    const raw = fs.readFileSync(full);
-    files[name] = (raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8');
-  }
-  return files;
 }
 
 test('living people on the live site and in static builds', async (t) => {
