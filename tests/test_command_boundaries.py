@@ -28,6 +28,8 @@ def test_top_level_help_order():
 @pytest.mark.parametrize("family, argv, code, message", [
     ("records", ["record", "boxes", "R1"], 2, "Give boxes or use --clear"),
     ("records", ["log", "add", "missing.json"], 2, "File not found: missing.json"),
+    ("research", ["research", "mailto", "missing.txt"], 2, "Cannot read the draft"),
+    ("reports", ["sql", "--no-sync", "SELECT 1"], 2, "unable to open database file"),
 ])
 def test_family_alone(family, argv, code, message, tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -46,6 +48,6 @@ def test_import_direction():
     subprocess.run([sys.executable, "-I", "-c", """
 import sys
 sys.path.insert(0, sys.argv[1])
-from engine.cli import records
+from engine.cli import records, reports, research
 assert 'engine.__main__' not in sys.modules
 """, str(ROOT)], check=True)

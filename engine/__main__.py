@@ -11,7 +11,8 @@ from typing import List, Optional
 from urllib.error import HTTPError, URLError
 
 from . import __version__
-from .cli import records
+from .cli import records, research
+from .cli import reports as report_commands
 from .cli.common import _json_arg
 from .cli.records import _RecordCommandParser, _object_file
 from .adapters.fr import research_cli
@@ -174,129 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--dry-run", action="store_true", help="Rehearse only; write nothing")
     p_batch.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations in deferred edit steps")
 
-    p_case = sub.add_parser("case", help="Homonymous-couple BFS disambiguation cases")
-    case_sub = p_case.add_subparsers(dest="case_cmd", required=True)
-    case_sub.add_parser("list", help="List disambiguation cases")
-    p_case_new = case_sub.add_parser("new", help="Create a new disambiguation case")
-    p_case_new.add_argument("id")
-    p_case_new.add_argument("--subject", required=True)
-    p_case_new.add_argument("--notes", default="")
-    case_sub.add_parser("show", help="Show the full case and all outcomes").add_argument("id")
-    for action, help_text in (
-        ("update", "Patch subject or notes"),
-        ("archive", "Pause the case queue"),
-        ("reopen", "Resume the case queue"),
-        ("remove", "Delete an empty case"),
-        ("update-task", "Patch task candidate_id, layer, description or outcome"),
-        ("reopen-task", "Return a task to the queue and keep its outcome"),
-        ("remove-task", "Remove a task and its outcome"),
-        ("update-record", "Patch attachment summary, houses or people"),
-        ("detach", "Remove one attachment and keep the source record"),
-        ("remove-candidate", "Delete a candidate without records or tasks"),
-    ):
-        edit = case_sub.add_parser(action, help=help_text)
-        edit.add_argument("id")
-        if action == "remove-candidate":
-            edit.add_argument("candidate_id")
-        if action in ("update-record", "detach"):
-            edit.add_argument("target", help="'anchor' or candidate_id")
-            edit.add_argument("record_id")
-            edit.add_argument("--occurrence", type=int, help="1-based match on this target in case show order")
-        if action in ("update-task", "reopen-task", "remove-task"):
-            edit.add_argument("task_id")
-        if action in ("update", "update-record", "update-task"):
-            edit.add_argument("patch", help="JSON object or file")
-        edit.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
-    p_case_cand = case_sub.add_parser("candidate", help="Add or update a candidate couple")
-    p_case_cand.add_argument("id")
-    p_case_cand.add_argument("candidate_id")
-    p_case_cand.add_argument("--label", default=None)
-    p_case_cand.add_argument("--status", choices=("open", "excluded", "confirmed"), default=None)
-    p_case_cand.add_argument("--reason", default=None)
-    p_case_rec = case_sub.add_parser("record", help="Attach a record to anchor or a candidate")
-    p_case_rec.add_argument("id")
-    p_case_rec.add_argument("target", help="'anchor' or candidate_id")
-    p_case_rec.add_argument("record_id")
-    p_case_rec.add_argument("--summary", default="")
-    p_case_rec.add_argument("--house", action="append", default=[])
-    p_case_rec.add_argument("--people", default=None, help="JSON list of {name, role}")
-    p_case_task = case_sub.add_parser("task", help="Add a BFS layer task (1=own, 2=children/godparents/witnesses, 3=parents)")
-    p_case_task.add_argument("id")
-    p_case_task.add_argument("candidate_id")
-    p_case_task.add_argument("--layer", type=int, choices=(1, 2, 3), required=True)
-    p_case_task.add_argument("--desc", required=True)
-    p_case_done = case_sub.add_parser("done", help="Mark a BFS task complete")
-    p_case_done.add_argument("id")
-    p_case_done.add_argument("task_id")
-    p_case_done.add_argument("--outcome")
-    p_case_st = case_sub.add_parser("status", help="Show current BFS layer and next tasks")
-    p_case_st.add_argument("id")
-    p_case_ov = case_sub.add_parser("overlap", help="Score shared houses and people between candidates and anchors")
-    p_case_ov.add_argument("id")
-
-    p_research = sub.add_parser("research", help="Research evidence")
-    research_sub = p_research.add_subparsers(dest="research_cmd", required=True)
-    p_res_add = research_sub.add_parser(
-        "add",
-        help="Add a research item from JSON",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog='JSON shape: {"id": "<ascii_id>", "title": "...", "person_ids": ["..."], "extra": {"sources": [{"id": "..."}]}, "reason": "..."}',
-    )
-    p_res_add.add_argument("entry", help="Path to JSON object")
-    for group, action in (("item", "update"), ("source", "set")):
-        registry = research_sub.add_parser(group, help=f"Inspect and maintain research {group}s")
-        commands = registry.add_subparsers(dest="action", required=True)
-        commands.add_parser("list", help=f"Show all {group}s as JSON")
-        commands.add_parser("show", help=f"Show a {group} by ID").add_argument("id")
-        edit = commands.add_parser(action, help="Patch metadata from JSON" if group == "item"
-                                   else "Create or patch a source from JSON")
-        edit.add_argument("id")
-        edit.add_argument("entry", metavar="PATCH", help="JSON file or object, null clears an optional field")
-        remove = commands.add_parser("remove", help=f"Delete an unused {group}")
-        writes = [remove]
-        if group == "item":
-            writes.append(commands.add_parser("archive", help="Close an item as deferred (odlozeno)"))
-            writes.append(commands.add_parser("reopen", help="Reopen a closed item"))
-        for command in writes:
-            command.add_argument("id")
-        for command in writes + [edit]:
-            command.add_argument("--dry-run", action="store_true", help="Preview without writing")
-    p_res_ev = research_sub.add_parser(
-        "event",
-        help="Append a research event (e.g. dalsi_krok, koncept, odeslani, odpoved, uzavreni)",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog='Example: {"kind": "dalsi_krok", "item_ids": ["A"], "next_step": "Read the index"}\n'
-               + "Kinds: " + ", ".join(sorted(KINDS)),
-    )
-    p_res_ev.add_argument("entry", help="Path to JSON object")
-    p_fix = research_sub.add_parser("fix", help='Append a correction to a research event or cancel it with {"cancel": true}')
-    p_fix.add_argument("event_id")
-    p_fix.add_argument("entry", help='Path to JSON changes or {"cancel": true} in a file')
-    research_sub.add_parser("status", help='Show research progress and pending requests').add_argument("--today", help="Reference date YYYY-MM-DD")
-    p_stale = research_sub.add_parser(
-        "stale", help="List open items whose people gained doc events of the kind the item asks about since it "
-                      "last changed, strongest first (reports only)")
-    p_stale.add_argument("--all", action="store_true",
-                         help="List every newer doc event of every linked person, whatever its kind or role")
-    p_req = research_sub.add_parser("request", help="Create, change or remove an outbound request")
-    req_sub = p_req.add_subparsers(dest="request_cmd", required=True)
-    p_req_set = req_sub.add_parser(
-        "set", help="Create a request or change some fields (null removes a field)",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog='JSON shape: {"source_id": "<source>", "item_ids": ["<item>"], "title": "...", '
-               '"channel": {"kind": "email|data_box|post|web_form|in_person", "address": "<the institution\'s>"}, '
-               '"waits_on": ["<request>"], "note": "..."}',
-    )
-    p_req_set.add_argument("id")
-    p_req_set.add_argument("entry", help="Path to JSON object")
-    req_sub.add_parser("remove", help="Delete a request that has no events and nothing waiting on it").add_argument("id")
-    p_mailto = research_sub.add_parser("mailto", help="Turn a request draft into links that open a filled-in email")
-    p_mailto.add_argument("draft", help="Draft file: To:, Cc:, Subject: lines, a blank line, then the letter")
-    p_mailto.add_argument("--request", help="Take the recipient from this request's email channel")
-    p_mailto.add_argument("--gmail", action="store_true",
-                          help="Also give a Gmail compose link (for desktop browsers; on a phone use the mailto: link)")
-    p_mailto.add_argument("--outlook", action="store_true",
-                          help="Also give an Outlook on the web compose link (for desktop browsers)")
+    research.register(sub)
 
     p_relationship = sub.add_parser("relationship", help="Manage parent_child and couple relationships and citations")
     relationship_sub = p_relationship.add_subparsers(dest="relationship_cmd", required=True)
@@ -740,51 +619,7 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Add to the existing people, relationships and events instead of replacing them. "
                                 "Refused when an ID is already in use; keeps the root person")
 
-    # coverage (pokryti)
-    p_cov = sub.add_parser(
-        "coverage", help="Prioritized research worklist over connected family",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            "Census years per person: scitani_ctena (read), census_searched ([year, place, log_id], logged with\n"
-            "outcome not_found or found_elsewhere, see `log add --help`), census_not_online ([year, place], the\n"
-            "place has \"census_not_online\": true or a list of years, or a census volume for it has\n"
-            "\"online\": false, or the census year's name lists are lost), and scitani_chybi ([year, place], still\n"
-            "missing). Which years apply follows the country of the person's place in that year\n"
-            "(engine/ontology/census_years.json: US federal years, Sardinian censuses in Savoy before 1861); with no\n"
-            "known place the workspace's list applies. Only scitani_chybi counts toward\n"
-            "step 3. census_houses_read ([year, place, [houses]]) lists houses already read for a missing year, from census\n"
-            "records whose title names a house and from logged house checks. Places are shown under their place catalogue\n"
-            "name; --place also matches any alias.\n\n"
-            "FamilySearch snapshots (step 2) come from the work folder's fs_sync/, and in a Git worktree also\n"
-            "from the main checkout's (read only; stderr names the folders). With none, \"snapshots\": {\"step_2\":\n"
-            "\"unknown\"} and by_step 2 is null.\n\n"
-            "--by archive counts each person once, under the archive of one place (row key place_id). The archive is\n"
-            "the portal with most volumes catalogued for that place (other_archives has the rest), else that of its\n"
-            "parish. Places without one are listed by country and region, or under \"unknown\". `source` is the name\n"
-            "`access status` uses.\n\n"
-            "Keys of every --json queue row (null when there is no value):\n"
-            + "".join(f"  {key:<19} {text}\n" for key, text in ROW_KEYS.items())
-        ),
-    )
-    p_cov.add_argument("-n", "--limit", type=int, default=None,
-                       help="Max queue rows to return (default 30), or max archives with --by (default all)")
-    p_cov.add_argument("--out", default=None, help="Write full JSON snapshot to file")
-    p_cov.add_argument("--json", action="store_true", help="Print the complete JSON snapshot")
-    p_cov.add_argument("--markdown", "--md", dest="markdown", action="store_true", help="Render filtered worklist as Markdown")
-    p_cov.add_argument("--surname", "--prijmeni", dest="surname", default=None, help="Filter by surname substring")
-    p_cov.add_argument("--step", "--krok", dest="step", type=int, choices=(1, 2, 3, 4, 5), default=None, help="Filter by step number (1..5)")
-    p_cov.add_argument("--place", "--obec", dest="place", action="append", default=None,
-                       help="Filter by place substring; a catalogue place matches under any of its names. Repeat it for "
-                            "several places in one call (place_totals counts the rows of each)")
-    p_cov.add_argument("--by", choices=["archive"], default=None,
-                       help="Group the filtered worklist: people per archive, their places and lowest ancestor number")
-    p_cov.add_argument("--diff", dest="diff_snapshot", default=None, help="Compare against a previous JSON snapshot (alias for `rozdil <file>`)")
-    p_cov.add_argument("--snapshots", default=None, help="Glob for FamilySearch snapshots (relative to workspace root)")
-    p_cov.add_argument("operation", nargs="?", choices=["rozdil"], help="Compare against a previous snapshot")
-    p_cov.add_argument("snapshot", nargs="?", help="Previous JSON snapshot for rozdil")
-
-    p_ideas = sub.add_parser("ideas", help="Suggest highlights (fun facts) from the direct line to verify and write up")
-    p_ideas.add_argument("--json", action="store_true", help="Print every suggestion as JSON")
+    report_commands.register_coverage(sub)
 
     p_inv = sub.add_parser("invites", help="Personal invite links to the family website (Netlify gate)")
     inv_sub = p_inv.add_subparsers(dest="inv_cmd", required=True)
@@ -1257,48 +1092,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sk_check.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON lint report")
 
     connections_cli.register(sub)
-    p_report = sub.add_parser('report', help='Read-only reports')
-    report_sub = p_report.add_subparsers(dest='report_cmd', required=True)
-    for name in ('person', 'record', 'volume', 'log', 'place', 'line', 'missing', 'status', 'conflicts', 'missing-parents',
-                 'uncertain', 'handoff', 'backlog', 'branches', 'weak-links',
-                 'line-ends'):
-        p = report_sub.add_parser(name)
-        p.add_argument('--json', action='store_true')
-        p.add_argument('--no-sync', action='store_true')
-        if name in ('person', 'record', 'branches', 'handoff', 'backlog'):
-            p.add_argument('--connections', action='store_true', help='Suggest follow-up Connections queries')
-        if name == 'log':
-            p.add_argument('refs', nargs='*')
-            p.add_argument('--last', type=int)
-            p.add_argument('--full', action='store_true')
-        elif name in ('person', 'record', 'volume', 'place', 'line'):
-            p.add_argument('query')
-            if name == 'volume':
-                p.add_argument('--scan', help='Also check offline whether this scan was already read: its records, '
-                                              'log entries and working files under pracovni/')
-        elif name == 'uncertain':
-            p.add_argument('--review', choices=('none', 'needs_review', 'council', 'reviewed'), default=None)
-            p.add_argument('--confidence', choices=('clear', 'uncertain', 'illegible'), default=None)
-            p.add_argument('--direct-only', action='store_true', help='Only records linked to direct ancestors')
-            p.add_argument('--detect', action='store_true', help='Also detect unflagged records with uncertain wording')
-        elif name == 'handoff':
-            p.add_argument('--today', help='Reference date YYYY-MM-DD for overdue requests')
-        elif name == 'branches':
-            p.add_argument('lineage', nargs='?', help='Only this lineage (slug)')
-        elif name == 'weak-links':
-            p.add_argument('-n', '--limit', type=int, default=None,
-                           help='Max links per list (default: 20 as text, all with --json)')
-        elif name == 'backlog':
-            p.add_argument('--tier', choices=backlog_mod.TIERS, default=None, help='Show only one priority tier (P0..P4)')
-            p.add_argument('--kind', default=None, help='Filter to one backlog item kind (e.g. fs_missing_direct_ancestor)')
-            p.add_argument('-n', '--limit', type=int, default=10, help='Max items to print per tier (default 10)')
-            p.add_argument('--out', default=None, help='Write full JSON backlog snapshot to file')
-            p.add_argument('--diff', default=None, help='Compare against a previous JSON backlog snapshot')
-            p.add_argument('--today', help='Reference date YYYY-MM-DD for overdue requests')
-    p_sql = sub.add_parser('sql', help='Run a read-only SQL query')
-    p_sql.add_argument('query')
-    p_sql.add_argument('--json', action='store_true')
-    p_sql.add_argument('--no-sync', action='store_true')
+    report_commands.register(sub)
 
     # nearby-parishes
     p_near = sub.add_parser(
@@ -1497,95 +1291,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(INVALID if str(exc) == INVALID else UNAVAILABLE, file=sys.stderr)
             return 2
 
-    if args.cmd in ('report', 'sql'):
-        try:
-            if not args.no_sync:
-                sync_db(root, db_path=db_path)
-            if args.cmd == 'sql':
-                result = reports.run_readonly_sql(db_path, args.query)
-            else:
-                con = connect_db(db_path, read_only=True)
-                try:
-                    functions = {'person': reports.person_report, 'record': reports.record_report,
-                                 'volume': reports.volume_report, 'place': reports.place_report,
-                                 'line': reports.line_report, 'missing': reports.missing_report,
-                                 'status': reports.status_report, 'conflicts': reports.date_conflicts_report,
-                                 'missing-parents': reports.missing_parents_report}
-                    if args.report_cmd == 'handoff':
-                        result = reports.handoff_report(con, root, today=args.today)
-                        if args.connections:
-                            connections_cli.hints(con, args, result)
-                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
-                              else reports.format_handoff(result), end='\n' if args.json else '')
-                        return 0
-                    if args.report_cmd == 'branches':
-                        result = reports.branches_report(con, args.lineage)
-                        if args.connections:
-                            connections_cli.hints(con, args, result)
-                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
-                              else reports.format_branches(result))
-                        return 0
-                    if args.report_cmd == 'weak-links':
-                        limit = 20 if args.limit is None and not args.json else args.limit
-                        result = reports.weak_links_report(con, limit=limit)
-                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
-                              else reports.format_weak_links(result))
-                        return 0
-                    if args.report_cmd == 'line-ends':
-                        result = reports.line_ends_report(con, root)
-                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
-                              else reports.format_line_ends(result))
-                        return 0
-                    if args.report_cmd == 'backlog':
-                        result = backlog_mod.build_backlog(con, root, today=args.today, connections=args.connections)
-                        if args.out:
-                            os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-                            with open(args.out, 'w', encoding='utf-8') as fh:
-                                json.dump(result, fh, ensure_ascii=False, indent=2)
-                                fh.write('\n')
-                        locale = CanonicalStore(root).load_project().get('locale') or 'en'
-                        if args.diff:
-                            prev = read_json(args.diff)
-                            diff_res = backlog_mod.diff_backlog(prev, result)
-                            print(json.dumps(diff_res, ensure_ascii=False, indent=2) if args.json
-                                  else backlog_mod.format_backlog_diff(diff_res, locale=locale))
-                            return 0
-                        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
-                              else backlog_mod.format_backlog(
-                                  result,
-                                  tier=args.tier,
-                                  kind=args.kind,
-                                  limit=args.limit,
-                                  locale=locale,
-                              ))
-                        return 0
-                    if args.report_cmd == 'log':
-                        result = reports.log_report(con, args.refs, args.last, args.full)
-                    elif args.report_cmd == 'uncertain':
-                        result = reports.uncertain_readings_report(
-                            con,
-                            review=args.review,
-                            confidence=args.confidence,
-                            direct_only=args.direct_only,
-                            detect=args.detect,
-                        )
-                    elif args.report_cmd == 'volume':
-                        result = reports.volume_report(con, args.query, scan=args.scan, root=root)
-                    elif args.report_cmd in ('person', 'record', 'place', 'line'):
-                        result = functions[args.report_cmd](con, args.query)
-                        if getattr(args, 'connections', False):
-                            connections_cli.hints(con, args, result)
-                    else:
-                        result = functions[args.report_cmd](con)
-                finally:
-                    con.close()
-            locale = CanonicalStore(root).load_project().get('locale') or 'cs'
-            print(json.dumps(result, ensure_ascii=False, indent=2) if args.json
-                  else reports.format_report(result, locale=locale))
-            return 0
-        except (sqlite3.Error, ValueError, OSError) as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
+    if args.cmd in ("report", "sql", "coverage", "ideas"):
+        return report_commands.run(args, root, db_path, parser, sync_db=sync_db,
+                                   connect_db=connect_db, run_reasoner=run_reasoner)
 
     if args.cmd == "book":
         from .core.book_metadata import migrate_book
@@ -1756,52 +1464,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
             set_boxes=set_boxes, apply_record_bundle=apply_record_bundle, append_search_log=append_search_log,
         )
 
-    if args.cmd == "case":
-        from .core import cases as cases_mod
-        try:
-            if args.case_cmd == "list":
-                res = {"cases": cases_mod.list_cases(root)}
-            elif args.case_cmd == "new":
-                res = cases_mod.create_case(root, args.id, subject=args.subject, notes=args.notes)
-            elif args.case_cmd == "show":
-                res = cases_mod.show_case(root, args.id)
-            elif args.case_cmd in ("update", "archive", "reopen", "remove"):
-                patch = _json_arg(args.patch) if args.case_cmd == "update" else None
-                res = cases_mod.change_case(root, args.id, args.case_cmd, patch, args.dry_run)
-            elif args.case_cmd == "remove-candidate":
-                res = cases_mod.remove_candidate(root, args.id, args.candidate_id, args.dry_run)
-            elif args.case_cmd == "candidate":
-                res = cases_mod.add_candidate(
-                    root, args.id, args.candidate_id, label=args.label, status=args.status, reason=args.reason
-                )
-            elif args.case_cmd in ("update-record", "detach"):
-                patch = _json_arg(args.patch) if args.case_cmd == "update-record" else None
-                res = cases_mod.change_record(root, args.id, args.target, args.record_id, args.case_cmd,
-                                             args.occurrence, patch, args.dry_run)
-            elif args.case_cmd == "record":
-                people = json.loads(args.people) if args.people else []
-                res = cases_mod.add_record(
-                    root, args.id, target=args.target, record_id=args.record_id,
-                    summary=args.summary, houses=args.house or [], people=people
-                )
-            elif args.case_cmd == "task":
-                res = cases_mod.add_task(root, args.id, args.candidate_id, layer=args.layer, description=args.desc)
-            elif args.case_cmd in ("update-task", "reopen-task", "remove-task"):
-                patch = _json_arg(args.patch) if args.case_cmd == "update-task" else None
-                res = cases_mod.change_task(root, args.id, args.task_id, args.case_cmd, patch, args.dry_run)
-            elif args.case_cmd == "done":
-                res = cases_mod.complete_task(root, args.id, args.task_id, outcome=args.outcome)
-            elif args.case_cmd == "status":
-                res = cases_mod.case_status(root, args.id)
-            elif args.case_cmd == "overlap":
-                res = cases_mod.case_overlap(root, args.id)
-            else:
-                raise ValueError(f"Unknown case subcommand: {args.case_cmd}")
-        except (ValueError, json.JSONDecodeError) as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
+    if args.cmd in ("case", "research"):
+        return research.run(
+            args, root, db_path, parser, research_status=research_status, add_item=add_item,
+            inspect_research=inspect_research, edit_research=edit_research, set_request=set_request,
+            remove_request=remove_request, build_links=build_links, write_event=write_event,
+        )
 
     if args.cmd == "batch":
         from .core.batch import ManifestError, run_manifest
@@ -1815,50 +1483,6 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if not res["ok"]:
             print(res["message"], file=sys.stderr)
         return 0 if res["ok"] else 2
-
-    if args.cmd == "research":
-        try:
-            if args.research_cmd == "status":
-                res = research_status(root, args.today)
-            elif args.research_cmd == "stale":
-                from .core.research import stale_items
-                res = stale_items(root, broad=args.all)
-            elif args.research_cmd == "add":
-                res = add_item(root, read_json(args.entry), db_path=db_path)
-            elif args.research_cmd in ("item", "source"):
-                if args.action in ("list", "show"):
-                    res = inspect_research(root, args.research_cmd, getattr(args, "id", None))
-                elif args.action in ("archive", "reopen"):
-                    from .core.research import change_item_status
-                    res = change_item_status(root, args.id, args.action, dry_run=args.dry_run, db_path=db_path)
-                else:
-                    remove = args.action == "remove"
-                    res = edit_research(root, args.research_cmd, args.id, None if remove else _json_arg(args.entry),
-                                        remove=remove, dry_run=args.dry_run, db_path=db_path)
-            elif args.research_cmd == "request":
-                if args.request_cmd == "set":
-                    res = set_request(root, args.id, read_json(args.entry), db_path=db_path)
-                else:
-                    res = remove_request(root, args.id, db_path=db_path)
-            elif args.research_cmd == "mailto":
-                try:
-                    with open(args.draft, encoding="utf-8-sig") as fh:
-                        draft = parse_draft(fh.read())
-                except OSError as exc:
-                    raise ValueError("Cannot read the draft: %s" % exc)
-                if args.request:
-                    if draft["to"]:
-                        raise ValueError("The draft has a To: line and --request names a recipient; keep one")
-                    draft["to"] = parse_addresses(request_email(root, args.request))
-                res = {"links": build_links(draft, web=[k for k in ("gmail", "outlook") if getattr(args, k)])}
-            else:
-                res = write_event(root, read_json(args.entry),
-                                  target=args.event_id if args.research_cmd == "fix" else None, db_path=db_path)
-        except ValueError as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
-        print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
 
     if args.cmd == "relationship":
         try:
@@ -2384,66 +2008,6 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "export" and args.exp_cmd == "chart":
         return charts_cli.run(args, root, db_path)
-
-    if args.cmd == "coverage":
-        if bool(args.operation) != bool(args.snapshot):
-            parser.error("coverage rozdil requires a snapshot path")
-        diff_path = args.diff_snapshot or args.snapshot
-        limit = 30 if args.limit is None and not args.by else args.limit
-        if args.by and diff_path:
-            parser.error("--by cannot be combined with a snapshot comparison")
-        base_cov = None
-        if diff_path:
-            with open(diff_path, encoding="utf-8") as f:
-                base_cov = json.load(f)
-        if args.out and isinstance(base_cov, list):
-            parser.error("--out cannot be combined with a legacy list baseline")
-        sync_db(root, db_path=db_path)
-        con = connect_db(db_path, read_only=False)
-        try:
-            run_reasoner(con, write_results=True, only_main_component=True)
-            full_cov = build_coverage(con, limit=None, root=root, snapshots=args.snapshots,
-                                      legacy_before=base_cov if isinstance(base_cov, list) else None)
-            catalogue = PlaceCatalogue.from_db(con)
-            filtered = [] if diff_path else filter_coverage_queue(
-                full_cov["queue"], surname=args.surname, step=args.step, place=args.place, places=catalogue)
-            if args.by:
-                from .core.coverage_archives import format_archives, group_by_archive
-                grouped = {"summary": full_cov["summary"], "snapshots": full_cov["snapshots"],
-                           "queue_total": len(filtered), "archives": group_by_archive(con, root, filtered)}
-        finally:
-            con.close()
-        if args.out:
-            os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-            with open(args.out, "w", encoding="utf-8", newline="\n") as f:
-                json.dump(full_cov, f, ensure_ascii=False, indent=2)
-        if diff_path:
-            print(json.dumps(diff_coverage(base_cov, full_cov), ensure_ascii=False, indent=2))
-        elif args.by:
-            print(json.dumps(grouped, ensure_ascii=False, indent=2) + "\n" if args.json and not args.markdown
-                  else format_archives(grouped, markdown=args.markdown, limit=limit), end="")
-        else:
-            shown = dict(full_cov)
-            shown["queue_total"] = len(filtered)
-            if len(args.place or ()) > 1:
-                shown["place_totals"] = {q: len(filter_coverage_queue(filtered, place=q, places=catalogue))
-                                         for q in args.place}
-            shown["queue"] = filtered if args.json else filtered[:limit]
-            if args.markdown:
-                print(format_coverage_markdown(dict(full_cov, queue=filtered), limit=limit), end="")
-            else:
-                print(json.dumps(shown, ensure_ascii=False, indent=2))
-        return 0
-
-    if args.cmd == "ideas":
-        sync_db(root, db_path=db_path)
-        con = connect_db(db_path, read_only=True)
-        try:
-            found = collect_ideas(con, CanonicalStore(root).load_project())
-        finally:
-            con.close()
-        print(json.dumps(found, ensure_ascii=False, indent=2) if args.json else format_ideas(found), end="" if not args.json else "\n")
-        return 0
 
     if args.cmd == "invites":
         import datetime
