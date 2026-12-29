@@ -21,8 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP = "tests/selection_map.json"
-PYTEST = ["uvx", "--from", "pytest", "--with", "pytest-xdist", "pytest", "-q", "-n", "4"]
-GATE = PYTEST
+PYTEST = ["uvx", "--from", "pytest", "--with", "pytest-xdist", "pytest", "-q", "-n"]
+GATE = [*PYTEST, "4"]
 WEB = (["npm", "test"], ["npm", "run", "test:privacy"])
 DOC_TESTS = ("tests/test_docs_lint.py", "tests/test_cli_lifecycle.py", "tests/test_engine_extract.py")
 DOCS = {"README.md", "AGENTS.md", "CLAUDE.md", "PRODUCT.md"}
@@ -204,13 +204,13 @@ def web_problem(root):
     return None
 
 
-def execute(root, choice):
+def execute(root, choice, workers=4):
     """Run every part, also after a failure. A part that cannot run is a failure."""
     failed = 0
     if choice.full:
         failed |= run(GATE, root) != 0
     elif choice.tests:
-        failed |= run([*PYTEST, *sorted(choice.tests)], root) != 0
+        failed |= run([*PYTEST, str(workers), *sorted(choice.tests)], root) != 0
     if choice.web:
         problem = web_problem(root)
         if problem:
@@ -324,10 +324,11 @@ def main(argv=None, root=ROOT):
     parser.add_argument("what", choices=["changed", *GROUPS, "web", "full", "record"])
     parser.add_argument("--base", default="origin/main", help="branch to compare with (default: origin/main)")
     parser.add_argument("--explain", action="store_true", help="show the selection and the reasons, run nothing")
-    parser.add_argument("--workers", type=int, default=2, help="test files recorded at once (default: 2)")
+    parser.add_argument("--workers", type=int,
+                        help="processes for a focused run (default: 4) or a recording (default: 2), never for the gate")
     args = parser.parse_args(argv)
     if args.what == "record":
-        return record(Path(root), args.workers)
+        return record(Path(root), args.workers or 2)
     if args.what == "changed":
         choice = select(root, changed_paths(root, args.base), load_map(root))
     elif args.what in GROUPS:
@@ -342,7 +343,7 @@ def main(argv=None, root=ROOT):
     if not (choice.full or choice.tests or choice.web):
         print("No changes, so no tests were selected.")
         return 0
-    return execute(root, choice)
+    return execute(root, choice, args.workers or 4)
 
 
 if __name__ == "__main__":
