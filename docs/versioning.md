@@ -66,8 +66,8 @@ the same. Track these separately from the engine version.
 * Both engine versions use workspace schema 1. No folder migration is
   required. The optional switch to English names now stops before it
   overwrites parish data or a recovery copy.
-* The [GEDCOM decoder](../tests/test_gedcom_images.py) rejects truncated
-  PNGs even after WeasyPrint changes Pillow's settings.
+* The GEDCOM decoder [rejects truncated PNGs](../tests/test_gedcom_images.py)
+  even after WeasyPrint changes Pillow's settings.
 * The chart command now registers its arguments in a separate module.
   [Skill tests](../tests/test_skill_commands.py) check command examples
   against the parser.
@@ -81,8 +81,8 @@ the same. Track these separately from the engine version.
 
 ## 1.0 readiness checklist
 
-These checks passed for the 0.2.0 development milestone. Repeat them on
-the commit proposed for release.
+The gate and wheel checks passed on `cea05dd8` during 0.2.0 development.
+The skipped tests passed separately with their optional dependencies.
 
 - [x] [Version tests](../tests/test_engine_version.py) cover a workspace-free
   invocation, both build configurations, a changed source version and an
@@ -125,5 +125,5 @@ the commit proposed for release.
    with `engine.__version__` and both version commands. Check that the test
    still covers the oldest and newest supported Python versions.
 4. Record the tested commit, compatibility results and any migration steps.
-   For 1.0, close every checklist item first. Obtain maintainer approval
+   For 1.0, repeat the checklist on that commit. Obtain maintainer approval
    before tagging or publishing.
