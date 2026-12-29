@@ -1,5 +1,4 @@
 """Readers and failed syncs must keep a complete SQLite projection."""
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -115,9 +114,7 @@ def test_open_reader_and_writer_share_the_same_wal(tmp_path):
         assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
 
 
-def test_competing_sync_reads_manifest_after_writer_commits(tmp_path, monkeypatch):
-    root, path = _seed_family(tmp_path)
-    _rename(root)
+def _observe_writer(monkeypatch):
     started = Event()
     original = db.connect_db
 
@@ -126,11 +123,18 @@ def test_competing_sync_reads_manifest_after_writer_commits(tmp_path, monkeypatc
         con.set_trace_callback(lambda sql: started.set() if sql == "BEGIN IMMEDIATE" else None)
         return con
 
-    with ThreadPoolExecutor(max_workers=1) as pool, closing(original(path)) as writer:
+    monkeypatch.setattr(db, "connect_db", observe)
+    return started
+
+
+def test_competing_sync_reads_manifest_after_writer_commits(tmp_path, monkeypatch):
+    root, path = _seed_family(tmp_path)
+    _rename(root)
+    with ThreadPoolExecutor(max_workers=1) as pool, closing(db.connect_db(path)) as writer:
         writer.execute("BEGIN IMMEDIATE")
-        monkeypatch.setattr(db, "connect_db", observe)
+        started = _observe_writer(monkeypatch)
         sync = pool.submit(db.sync_db, root, path)
-        assert started.wait(3)
+        assert started.wait(10)
         writer.execute("UPDATE _meta SET value='old' WHERE key='schema_version'")
         writer.commit()
         assert sync.result(timeout=10)["full_rebuild"]
@@ -175,15 +179,19 @@ def test_competing_syncs_apply_a_change_once(tmp_path, monkeypatch):
         original(con, ont)
 
     monkeypatch.setattr(db, "_recompute_derived", pause)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool, closing(db.connect_db(path, read_only=True)) as reader:
+        generation = reader.execute("PRAGMA user_version").fetchone()[0]
         first = pool.submit(db.sync_db, root, path, force=True)
         try:
             assert loading.wait(10)
+            started = _observe_writer(monkeypatch)
             other = pool.submit(db.sync_db, root, path)
+            assert started.wait(10)
         finally:
             release.set()
         assert first.result(timeout=10)["full_rebuild"]
         assert other.result(timeout=10)["changed_files"] == 0
+        assert reader.execute("PRAGMA user_version").fetchone()[0] == generation + 1
 
 
 def test_force_recovers_a_missing_manifest(tmp_path):

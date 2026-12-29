@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { getPersonProfile, isPrivateRecordMedia, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
-import { releaseCopy } from '../src/lib/restricted.ts';
+import { copyInUse, releaseCopy } from '../src/lib/restricted.ts';
 
 const setup = `
 import sys
@@ -122,4 +123,19 @@ test('a restrictive commit invalidates a warm filtered copy even with identical 
   assert.equal(visible(file), 'Barnaby Vale');
   python(restrict + 'db.sync_db(root)');
   assert.equal(visible(file), undefined);
+});
+
+test('a sync warning committed before VACUUM prevents use of the copy', (t) => {
+  const { file } = fixture(t);
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (target, ...args) => {
+    write(target, ...args);
+    if (!path.basename(target).startsWith('.filtered-')) return;
+    // The outer read transaction already checked the previous generation.
+    const writer = new DatabaseSync(file);
+    try { writer.exec('PRAGMA user_version = -1'); } finally { writer.close(); }
+  });
+  assert.throws(() => visible(file), /sync/i);
+  assert.equal(copyInUse(), false);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter(f => f.startsWith('.filtered-')), []);
 });

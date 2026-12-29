@@ -2290,10 +2290,11 @@ def _sync_transaction(con, store, force, refresh):
                 raise
             dirty = True
 
+        # Another sync may have finished while BEGIN IMMEDIATE waited.
+        if not (dirty or force or refresh) and generation >= 0:
+            yield None
+            return
         if check_only:
-            if not dirty and generation >= 0:
-                yield None
-                return
             con.rollback()
             check_only = False
             continue
