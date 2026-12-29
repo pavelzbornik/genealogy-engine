@@ -116,3 +116,77 @@ def test_repeated_birth_events_and_parent_not_a_resident():
         result = compare(ready(c))
         assert "lifespan" in result[1]["conflicts"]
         assert "household" in result[1]["unknowns"]
+
+
+@pytest.mark.parametrize(
+    "role,kind,year,precision,end,expected",
+    [
+        ("father", "birth", 1812, "year", None, "conflicts"),
+        ("father", "baptism", 1812, "year", None, "unknowns"),
+        ("father", "birth", 1812, "approx", None, "unknowns"),
+        ("father", "birth", 1812, "before", None, "unknowns"),
+        ("father", "birth", 1812, "after", None, "conflicts"),
+        ("father", "birth", 1790, "range", 1800, "compatible"),
+        ("father", "birth", 1808, "year", None, "conflicts"),
+        ("mother", "birth", 1808, "year", None, "compatible"),
+        ("mother", "birth", 1764, "year", None, "compatible"),
+        ("mother", "birth", 1763, "year", None, "conflicts"),
+        ("father", "burial", 1819, "year", None, "unknowns"),
+        ("mother", "burial", 1819, "year", None, "conflicts"),
+        ("father", "burial", 1818, "year", None, "conflicts"),
+    ],
+)
+def test_parent_age_evidence(role, kind, year, precision, end, expected):
+    with closing(family()) as c:
+        act(c, "born", "other", kind="birth", year=1820)
+        act(c, "parent", "max", kind=kind, year=year)
+        c.execute("UPDATE events SET precision=?, year_end=? WHERE id='parent'", (precision, end))
+        item = compare(ready(c), "other", ("max", "bram"), role=role)[1]
+        assert "lifespan" in item[expected]
+
+
+def test_baptism_is_an_upper_bound_even_with_a_computed_birth_year():
+    with closing(family()) as c:
+        act(c, "baptized", "other", year=1820)
+        act(c, "parent", "max", kind="birth", year=1790)
+        ready(c)
+        assert c.execute("SELECT birth_year FROM person_computed WHERE person_id='other'").fetchone()[0] == 1820
+        assert "lifespan" in compare(c, "other", ("max", "bram"), role="father")[1]["unknowns"]
+        act(c, "born", "other", kind="birth", year=1815)
+        assert "lifespan" in compare(ready(c), "other", ("max", "bram"), role="father")[1]["compatible"]
+        c.execute("UPDATE records SET private=1 WHERE id='r_born'")
+        assert "lifespan" in compare(c, "other", ("max", "bram"), role="father")[1]["unknowns"]
+
+
+@pytest.mark.parametrize("kind", ["death", "burial"])
+def test_check_respects_subject_lifetime(kind):
+    with closing(family()) as c:
+        act(c, "born", "other", kind="birth", year=1820)
+        act(c, "parent", "max", year=1812)
+        act(c, "end", "other", kind=kind, year=1820)
+
+        def check():
+            return compare(ready(c), "other", ("max", "bram"), role="father")[1]["next_check"]
+
+        assert check()["record_id"] in {"r_born", "r_end"}
+        c.execute("UPDATE events SET year=1840, precision='range', year_end=1843 WHERE id='end'")
+        assert check()["to_year"] == 1843
+        c.execute("UPDATE events SET precision='after' WHERE id='end'")
+        assert check()["to_year"] == 1865
+        c.execute("UPDATE events SET precision='year' WHERE id='end'")
+        c.execute("UPDATE records SET record_private=1 WHERE id='r_end'")
+        assert check()["to_year"] == 1865
+
+
+def test_early_burial_with_imprecise_birth_and_delayed_baptism():
+    with closing(family()) as c:
+        act(c, "born", "other", kind="birth", year=1820)
+        act(c, "end", "other", kind="burial", year=1822)
+        c.execute("UPDATE events SET precision='approx' WHERE id='born'")
+        check = compare(ready(c), "other", ("bram", "max"), role="mother")[0]["next_check"]
+        assert check["record_id"] in {"r_born", "r_end"}
+        c.execute("UPDATE events SET precision='year' WHERE id='born'")
+        c.execute("UPDATE events SET year=1850 WHERE id='end'")
+        act(c, "baptized", "other", year=1840)
+        check = compare(ready(c), "other", ("bram", "max"), role="mother")[0]["next_check"]
+        assert (check["from_year"], check["to_year"]) == (1832, 1850)
