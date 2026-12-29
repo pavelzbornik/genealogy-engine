@@ -3,13 +3,22 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from test_record_apply_checks import _baptism, _workspace
 
-from engine.__main__ import main
+from engine.__main__ import build_parser, main
 from engine.core.db import default_db_path
 from engine.core.edits import upsert_registry
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 from engine.core.writer import apply_record_bundle
+
+
+@pytest.fixture(autouse=True)
+def _record_parser(monkeypatch):
+    """Build once per test. Each main() call still parses its own arguments."""
+    parser = build_parser()
+    monkeypatch.setattr("engine.__main__.build_parser", lambda: parser)
 
 
 def _seed(tmp_path):
