@@ -1,0 +1,46 @@
+[
+  {"id":"parent-it", "input":{"text":"Léa Brume, figlia di Paul Brume e Anne Nive.", "lang":"it"}, "expected":["child:anne", "child:paul"]},
+  {"id":"parent-de", "input":{"text":"Léa Brume, Tochter des Paul Brume.", "lang":"de"}, "expected":["child:paul"]},
+  {"id":"parent-la", "input":{"text":"Léa Brume filia Anne Nive.", "lang":"la"}, "expected":["child:anne"]},
+  {"id":"parent-fr-witness", "input":{"text":"Léa Brume, témoin Paul Brume.", "lang":"fr"}, "expected":[]},
+  {"id":"parent-fr-unclear", "input":{"text":"Léa Brume, fille de Paul Brume.", "reading":"uncertain", "lang":"fr"}, "expected":null},
+  {"id":"parent-fr-namesakes", "input":{"text":"Léa Brume, fille de Paul Brume.", "names":{"child":"Léa Brume", "paul":"Paul Brume", "other":"Paul Brume"}, "lang":"fr"}, "expected":null},
+  {"id":"parent-cs", "input":{"text":"Eva Borová dcera Marie Polní.", "names":{"child":"Eva Borová", "marie":"Marie Polní"}, "lang":"cs"}, "expected":["child:marie"]},
+
+  {"id":"identity-birth", "input":{"given_name":"Léa", "surname":"BRUME", "birth_date":"1841-02-04"}, "expected":["lea"], "language":"fr"},
+  {"id":"identity-maiden", "input":{"given_name":"Lea", "surname":"Nive", "maiden_surname":"Brume", "death_date":"1899-01-03"}, "expected":["lea"], "language":"fr"},
+  {"id":"identity-birth-conflict", "input":{"given_name":"Léa", "surname":"Brume", "birth_date":"1841-02-05", "death_date":"1899-01-03"}, "expected":[], "language":"fr"},
+  {"id":"identity-death-conflict", "input":{"given_name":"Léa", "surname":"Brume", "birth_date":"1841-02-04", "death_date":"1910-01-03"}, "expected":[], "language":"fr"},
+  {"id":"identity-death-year-conflict", "input":{"given_name":"Léa", "surname":"Brume", "birth_date":"1841-02-04", "death_year":1910, "existing_death":"1899"}, "expected":[], "language":"fr"},
+  {"id":"identity-undated", "input":{"given_name":"Léa", "surname":"Brume", "municipality":"Orivelle"}, "expected":null, "language":"fr"},
+
+  {"id":"contradiction-fr-agree", "input":{"text":"Léa Brume, fille de feu Paul Brume et d’Anne Nive.", "lang":"fr"}, "expected":[]},
+  {"id":"contradiction-fr-mother", "input":{"text":"Léa Brume, fille de Paul Brume et de Rose Silex.", "lang":"fr"}, "expected":["different_parent"]},
+  {"id":"contradiction-cs-marriage", "input":{"text":"Petr Novák syn Jakuba Nováka a jeho manželky Anny rozené Dvořákové s Kateřinou dcerou Josefa.", "names":{"child":"Petr Novák", "paul":"Jakub Novák", "anne":"Alžběta Dvořáková"}, "groom":true, "lang":"cs"}, "expected":["different_parent"]},
+  {"id":"contradiction-early-burial", "input":{"role":"father", "event":"burial", "year":1810}, "expected":["lifespan"]},
+  {"id":"contradiction-adult", "input":{"role":"father", "event":"birth", "year":1790}, "expected":[]},
+  {"id":"contradiction-registers", "input":{"second_birth":1840}, "expected":["birth_year"]},
+  {"id":"contradiction-register-copy", "input":{"second_birth":1820}, "expected":[]},
+  {"id":"contradiction-homonyms", "input":{"second_father":"Marc Brume"}, "expected":["different_parents"]},
+  {"id":"contradiction-same-father", "input":{"second_father":"Paul Brume"}, "expected":[]},
+
+  {"id":"calendar-republican", "input":"9 thermidor an II", "expected":["republican:1794-07-27:exact"], "language":"fr"},
+  {"id":"calendar-leap", "input":"6 sansculottides an III", "expected":["republican:1795-09-22:exact"], "language":"fr"},
+  {"id":"calendar-cs", "input":"před 14. října 1838", "expected":["gregorian:1838-10-14:before"], "language":"cs"},
+  {"id":"calendar-de", "input":"zwischen 1814 und 1817", "expected":["gregorian:1814:range:1817"], "language":"de"},
+  {"id":"calendar-unknown", "input":"?", "expected":null, "language":"und"},
+
+  {"id":"name-latin", "input":["Josephus", "Josef"], "expected":["match"], "language":"la"},
+  {"id":"name-czech", "input":["Nowák", "Novak"], "expected":["match"], "language":"cs"},
+  {"id":"name-distinct", "input":["Václav", "Valentin"], "expected":[], "language":"cs"},
+  {"id":"name-french", "input":["Émilie", "Emilie"], "expected":["match"], "language":"fr"},
+
+  {"id":"recommendation-burial", "input":{"role":"father", "event":"burial", "year":1810}, "expected":["burial:verify_lifespan:second"]},
+  {"id":"recommendation-marriage", "input":{"role":"father", "event":"birth", "year":1790}, "expected":["marriage:check_named_parents:search"]},
+  {"id":"recommendation-birth", "input":{"role":"identity", "event":"death", "year":1876, "names":{"child":"Léa Brume","paul":"Lea Brume","anne":"Anne Nive"}}, "expected":["birth:check_named_parents:first"]},
+
+  {"id":"confidence-original", "input":{"kind":"baptism", "claim":"anne"}, "mother":"anne", "expected":["doc"]},
+  {"id":"confidence-index", "input":{"kind":"index", "claim":"anne"}, "mother":"anne", "expected":["prob"]},
+  {"id":"confidence-copy-error", "input":{"kind":"index", "claim":"rose"}, "mother":"anne", "expected":["prob"]},
+  {"id":"confidence-family", "input":{"kind":"baptism", "claim":"rose", "confidence":"fam"}, "mother":"anne", "expected":["fam"]}
+]
