@@ -274,6 +274,7 @@ python -I -X utf8 -m engine --root ./my-family-tree registry remove documents do
 
 - Use `registry list <kind>` and `registry show <kind> <id>` for volumes, places, addresses, and documents. Register linked entries first, including volumes named in jurisdictions and people named in documents.
 - Preview `registry upsert <kind> <id> patch.json --dry-run`. Objects merge recursively, arrays replace the old array, and JSON `null` stays null. To delete fields, use `registry upsert <kind> <id> '{}' --unset extra.note --unset url`. Both document layouts keep their original shape.
+- `registry upsert` checks every reference on a new entry. On an edit it looks up only IDs new to that entry for that type of reference. You can keep an outdated volume ID when you reorder a list or add a jurisdiction. If you remove the ID and add it back in a later edit, it must exist.
 - Use `registry remove <kind> <id> --reason "Duplicate" --dry-run` to find references. Resolve them before removing the entry. Historical removal logs keep their old volume IDs.
 
 ### Exceptions

@@ -6,7 +6,7 @@ import glob
 import os
 import re
 import urllib.parse
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Collection, Dict, Iterable, List, Optional, Tuple
 
 from .merge import _unique
 from .storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
@@ -269,6 +269,8 @@ def validate_organization_entry(
     places: Dict[str, Any],
     addresses: Dict[str, Any],
     records: Optional[Dict[str, Any]] = None,
+    *,
+    stored_links: Collection[Tuple[str, str]] = (),
 ) -> None:
     """Validate one organisation registry entry against schema, uniqueness, URL, slug, and privacy rules."""
     if not isinstance(org_id, str) or not _ORG_ID_RE.fullmatch(org_id):
@@ -326,13 +328,13 @@ def validate_organization_entry(
 
     seat_place = entry.get("seat_place_id")
     if seat_place is not None:
-        if not isinstance(seat_place, str) or seat_place not in places:
+        if not isinstance(seat_place, str) or (seat_place not in places and ("places", seat_place) not in stored_links):
             raise ValueError(f"Unknown place: {seat_place}")
     seat_addr = entry.get("seat_address_id")
     if seat_addr is not None:
-        if not isinstance(seat_addr, str) or seat_addr not in addresses:
+        if not isinstance(seat_addr, str) or (seat_addr not in addresses and ("addresses", seat_addr) not in stored_links):
             raise ValueError(f"Unknown address: {seat_addr}")
-        if seat_place and addresses[seat_addr].get("place_id") != seat_place:
+        if seat_place and seat_addr in addresses and addresses[seat_addr].get("place_id") != seat_place:
             raise ValueError(f"Address {seat_addr} belongs to {addresses[seat_addr].get('place_id')}, not {seat_place}")
 
     former = entry.get("former_names")
@@ -374,7 +376,7 @@ def validate_organization_entry(
             raise ValueError(f"Organization {org_id}.sources must be a list")
         for idx, src in enumerate(sources):
             if isinstance(src, str):
-                if records is not None and src not in records:
+                if records is not None and src not in records and ("records", src) not in stored_links:
                     raise ValueError(f"Unknown record in {org_id}.sources[{idx}]: {src}")
             elif isinstance(src, dict):
                 if not isinstance(src.get("title"), str) or not src["title"].strip():
