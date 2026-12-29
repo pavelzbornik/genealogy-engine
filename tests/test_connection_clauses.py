@@ -3,7 +3,7 @@ from contextlib import closing
 
 import pytest
 from test_connection_gaps import father, gaps
-from test_connection_index import act, family, link, ready
+from test_connection_index import act, family, link, people, ready
 
 
 def text(c, source, lang="en", translation="", confidence="clear", rid="fern_42"):
@@ -111,8 +111,6 @@ def test_hidden_spellings_in_text_and_notes(web, hidden):
 
 
 def test_person_scope_reads_one_act_in_large_family():
-    from test_connection_index import people
-
     with closing(family()) as c:
         people(c, {f"p{i}": f"Child{i} Fern" for i in range(1000)})
         for i in range(1000):
@@ -308,6 +306,57 @@ def test_possible_given_name_variant_does_not_identify_a_parent(linked, reading)
         assert not item["candidates"] and item["observations"][0]["matches"] == [[], []]
 
 
+def test_french_variant_with_a_sibling_namesake_keeps_other_evidence():
+    with closing(family()) as c:
+        people(c, {"child": "Jeanne Morel", "dad": "Paul Morel", "mom": "Magdeleine Morel"})
+        link(c, "dad", "child", "father")
+        link(c, "mom", "child")
+        act(c, "first", "child", year=1750)
+        clause = "Jeanne Morel, fille de Paul et de Magdelaine Morel"
+        source = f"Bapt. Le 12e 8bre 1750 a été baptisée {clause}, mariés. A été parrain …"
+        text(c, source, "fr", rid="r_first")
+        (before,) = gaps(ready(c), record="r_first")
+        assert before["reasons"][0] == "uncertain_reading"
+        assert source[slice(*before["observations"][0]["span"])] == clause
+        people(c, {"sister": "Magdelaine Morel"})
+        act(c, "second", "sister", year=1758)
+        link(c, "dad", "sister", "father")
+        assert gaps(ready(c), record="r_first")[0]["candidates"] == ["sister"]
+        link(c, "mom", "sister")
+        (item,) = gaps(ready(c), record="r_first")
+        assert item["reasons"][0] == "uncertain_reading" and not item["candidates"]
+        assert item["observations"] == before["observations"]
+        c.execute("UPDATE persons SET full_name='Elise Morel' WHERE id='mom'")
+        assert gaps(ready(c), record="r_first")[0]["candidates"] == ["sister"]
+        c.execute("UPDATE persons SET full_name='Magdeleine Morel' WHERE id='mom'")
+        people(c, {"other1": "Magdelaine Morel", "other2": "Magdelaine Morel"})
+        father(c, "first", "sister")
+        structured, clause_group = sorted(gaps(ready(c), record="r_first"), key=lambda g: g["role"])
+        assert structured["candidates"] == ["sister"]
+        assert clause_group["reasons"][0] == "different_parent"
+        assert clause_group["observations"][0]["matches"] == [[], ["other1", "other2"]]
+        c.execute("UPDATE relationships SET status='disputed' WHERE id='rel_mom_child'")
+        missing = next(g for g in gaps(ready(c), record="r_first") if g["role"] == "parent")
+        assert missing["reasons"][0] == "competing_candidates"
+        assert missing["candidates"] == ["other1", "other2", "sister"]
+
+
+@pytest.mark.parametrize("given,surname,reason", [
+    ("Magdeleine", "Rivière", "uncertain_reading"),
+    ("Madeleine", "Rivière", "uncertain_reading"),
+    ("Elise", "Rivière", "different_parent"),
+    ("Magdeleine", "Rive", "different_parent"),
+])
+def test_french_given_variant_needs_an_exact_surname_component(given, surname, reason):
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        c.execute("UPDATE persons SET full_name='Madeleine Lenoir-Rivière' WHERE id='ella'")
+        text(c, f"Ada Fern fille de Max et de {given} {surname}.", "fr")
+        (item,) = gaps(ready(c), person="ada")
+        assert item["reasons"][0] == reason and not item["candidates"]
+        assert item["observations"][0]["matches"] == [[], []]
+
+
 def test_compound_name_keeps_distinct_given_names_and_exact_leads():
     with closing(family()) as c:
         link(c, "max", "ada", "father")
@@ -434,6 +483,39 @@ def test_czech_inflected_surname_at_a_boundary(names, tail, reason):
         (item,) = gaps(ready(c), person="ada")
         assert item["reasons"][0] == reason and not item["candidates"]
         assert item["observations"][0]["span"] == [0, len(clause)]
+
+
+@pytest.mark.parametrize("wife,maiden,transition", [
+    ("geho Manzielky", "rozene Dworzakowe", "S Katerzinau dczerau Jozeffa"),
+    ("jeho manželky", "rozené Dvořákové", "s Kateřinou dcerou Josefa"),
+])
+def test_czech_marriage_parents_before_the_bride(wife, maiden, transition):
+    with closing(family()) as c:
+        people(c, {"son": "Matěj Novák", "dad": "Jakub Novák", "mom": "Alžběta Dvořáková"})
+        act(c, "wed", "son", kind="marriage", subject_role="groom")
+        c.execute("""UPDATE event_participants SET recorded_json='{"given":"Matieg","surname":"Nowak"}'
+                     WHERE event_id='wed'""")
+        link(c, "dad", "son", "father")
+        link(c, "mom", "son")
+        prefix = f"Matieg Nowak Syn Jakuba Nowaka a {wife}"
+        clause = f"{prefix} Anny {maiden}"
+        source = f"{clause} {transition} …"
+        text(c, source, "cs", rid="r_wed")
+        (item,) = gaps(ready(c), person="son")
+        (row,) = item["observations"]
+        assert row["span"] == [0, len(clause)] and row["field"] == "orig_text"
+        assert row["spelling_difference"] and row["matches"] == [[], []]
+        assert item["reasons"][0] == "different_parent"
+        for unclear in (prefix, prefix + " Anny", prefix + ", Anny " + maiden,
+                        clause + " s někým", clause + " s Kateřinou"):
+            text(c, unclear, "cs", rid="r_wed")
+            assert gaps(c, person="son")[0]["reasons"][0] == "uncertain_reading"
+        text(c, source, "cs", rid="r_wed")
+        c.execute("""UPDATE persons SET name_variants_json='[{"name":"Anna Dvořáková","record_id":"brook_17"}]'
+                     WHERE id='mom'""")
+        assert not gaps(ready(c), person="son")
+        c.execute("UPDATE records SET private=1 WHERE id='brook_17'")
+        assert gaps(c, person="son") == [item]
 
 
 def test_linked_czech_inflections_take_precedence_over_exact_namesakes():
