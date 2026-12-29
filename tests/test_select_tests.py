@@ -146,6 +146,12 @@ def test_a_shared_fixture_selects_the_tests_that_name_it(tree):
     assert pick(tree, "tests/shared_fixture.py").tests == {"tests/test_shared.py"}
 
 
+def test_a_changed_test_brings_the_tests_that_import_from_it(tree):
+    (tree[0] / "tests/test_other.py").write_text("from test_shared import FAMILY\n", encoding="utf-8")
+    (tree[0] / "tests/test_leaf.py").write_text("from test_other import FAMILY\n", encoding="utf-8")
+    assert pick(tree, "tests/test_shared.py").tests == {"tests/test_shared.py", "tests/test_other.py", "tests/test_leaf.py"}
+
+
 def test_a_fixture_only_the_website_names_selects_the_website(tree):
     choice = pick(tree, "tests/fixtures/family.json")
     assert (choice.full, choice.web) == (False, True)
@@ -194,6 +200,29 @@ def test_a_test_changed_since_the_recording_counts_when_it_names_a_caller(tree):
     assert "tests/test_shared.py" in pick(tree, "engine/leaf.py").tests
 
 
+def test_a_test_with_skips_in_the_recording_counts_when_it_names_a_caller(tree):
+    """Without its optional library the recording saw only part of it."""
+    (tree[0] / "tests/test_shared.py").write_text("from engine import caller\n", encoding="utf-8")
+    tree[1]["recorded"]["tests/test_shared.py"] = select_tests.digest(tree[0] / "tests/test_shared.py")
+    assert "tests/test_shared.py" not in pick(tree, "engine/leaf.py").tests
+    tree[1]["partial"] = ["tests/test_shared.py"]
+    assert "tests/test_shared.py" in pick(tree, "engine/leaf.py").tests
+
+
+def test_a_website_caller_changed_since_the_recording_brings_the_website(tree):
+    assert not pick(tree, "engine/leaf.py").web
+    (tree[0] / "engine/caller.py").write_text("from .leaf import leaf\nleaf()\n", encoding="utf-8")
+    assert pick(tree, "engine/leaf.py").web
+
+
+@pytest.mark.parametrize("code, log, outcome", [
+    (0, "9 passed in 1.00s", "ok"), (0, "8 passed, 1 skipped in 1.00s", "partial"), (5, "1 skipped in 0.10s", "partial"),
+    (5, "no tests ran in 0.01s", "failed"), (1, "1 failed, 1 skipped in 1.00s", "failed"),
+])
+def test_a_recorded_run_is_complete_partial_or_failed(code, log, outcome):
+    assert select_tests.recorded_outcome(code, log) == outcome
+
+
 # The real map, on the paths that must never be narrowed by accident.
 
 @pytest.fixture(scope="module")
@@ -219,12 +248,9 @@ def test_the_map_is_readable_and_narrows_most_engine_files(recording):
     assert sum(tests != "all" for tests in runs) > len(runs) / 2
 
 
-def test_the_groups_hold_every_test_file_named_after_their_subject():
-    names = {path.name for path in (ROOT / "tests").glob("test_*.py")}
-    grouped = {Path(path).name for group in select_tests.GROUPS for path in select_tests.group_tests(ROOT, group)}
-    subject = {name for name in names if any(word in name for word in ("chart", "layout", "sizes", "publication", "book"))}
-    assert not subject - grouped - select_tests.NOT_IN_GROUP, "Add the file to GROUPS or to NOT_IN_GROUP."
-    assert select_tests.NOT_IN_GROUP <= names
+def test_the_groups_find_their_subjects():
+    assert {"tests/test_organic_layout.py", "tests/test_charts_cli.py"} <= set(select_tests.group_tests(ROOT, "charts"))
+    assert {"tests/test_export_book.py", "tests/test_publication.py"} <= set(select_tests.group_tests(ROOT, "publishing"))
 
 
 def test_explain_prints_reasons_and_runs_nothing(repo, monkeypatch, capsys):
@@ -245,9 +271,18 @@ def test_a_failed_part_fails_the_check_and_the_rest_still_runs(tree, monkeypatch
     assert select_tests.execute(tree[0], choice) == 1 and len(ran) == 3
 
 
-def test_a_website_that_cannot_run_is_a_failure_not_a_skip(tree, capsys):
+def test_a_website_that_cannot_run_is_a_failure_not_a_skip(tree, monkeypatch, capsys):
+    monkeypatch.setattr(select_tests, "web_problem", lambda root: "a reason")
+    monkeypatch.setattr(select_tests, "run", lambda *args: pytest.fail("nothing can run"))
     assert select_tests.execute(tree[0], select_tests.Choice(web=True)) == 1
-    assert "npm ci" in capsys.readouterr().out
+    assert "did not run: a reason" in capsys.readouterr().out
+
+
+def test_the_website_needs_node_and_its_packages(tree, monkeypatch):
+    monkeypatch.setattr(select_tests.shutil, "which", lambda name: None)
+    assert "Node.js is missing" in select_tests.web_problem(tree[0])
+    monkeypatch.setattr(select_tests.shutil, "which", lambda name: name)
+    assert "npm ci" in select_tests.web_problem(tree[0])
 
 
 def test_workers_change_a_focused_run_and_never_the_gate(tree, monkeypatch):

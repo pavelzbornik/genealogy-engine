@@ -23,8 +23,11 @@ running it. `just test-changed --base <branch>` compares with another branch.
 `test-changed` reads [selection_map.json](../tests/selection_map.json), which
 records the test files that ran each engine file, subprocesses included. It
 adds tests that name the changed file, tests written after the recording, and
-tests of callers that changed since. A changed file also selects the website
-suites when they ran it or the website's source names it.
+tests of callers that changed since. Tests that skipped something during the
+recording are listed as `partial` and also run when they name the file or a
+module that uses it. A changed test brings the tests that import from it. A
+changed file selects the website suites when they ran it, when the website's
+source names it, or when a caller they ran changed since.
 
 These changes select the full gate and the website suites:
 
@@ -40,7 +43,8 @@ A check that cannot run, such as the website without `node_modules`, fails.
 The map ages. If code on `main` starts calling a module through a file that
 already selects the full gate, a later change to that module can miss a test
 until the map is recorded again. Values read from another module are followed
-one step only. The full gate catches both. Record the map again after a large
+one step only, and so are the callers a partial test names. The full gate
+catches these, as far as its own optional libraries are installed. Record the map again after a large
 refactor with `just record-test-map`. It takes about 20 minutes with two
 workers and writes nothing if a test fails. Edit the map only this way.
 
