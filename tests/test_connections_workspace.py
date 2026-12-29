@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from engine.__main__ import main
 from engine.core import db
 from engine.core.connections import query
-from engine.core.edits import remove_event_participant, upsert_registry
+from engine.core.edits import remove_event_participant, update_record, upsert_registry
 from engine.core.scaffold import init_workspace
 from engine.core.writer import apply_record_bundle
 
@@ -84,6 +84,20 @@ def test_full_workspace(tmp_path, monkeypatch, adapter, country, capsys):
             },
         )
     db.sync_db(root, force=True)
+    cue = {"cz": "dcera", "fr": "fille de", "it": "figlia di"}[adapter]
+    update_record(root, "rec_A", {"transcription": {"orig_lang": adapter, "orig": f"Edda Fern {cue} Cora Pool"}})
+    evidence = ["--root", root, "connections", "gaps", "--person", "AA", "--json"]
+    capsys.readouterr()
+    files = {f: f.read_bytes() for f in (Path(root) / "data").rglob("*.json")}
+    assert main(evidence) == 0
+    (gap,) = json.loads(capsys.readouterr().out)["groups"]
+    assert gap["candidates"] == ["BB"]
+    assert all(f.read_bytes() == value for f, value in files.items())
+    update_record(root, "rec_A", {"transcription": {"orig": "Edda Fern"}})
+    assert main(evidence) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "empty"
+    assert main(evidence + ["--evidence", gap["key"]]) == 2
+    assert not capsys.readouterr().out
     args = ["--root", root, "connections", "person", "AA", "--json"]
     capsys.readouterr()
     assert main(args) == 0

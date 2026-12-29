@@ -86,3 +86,25 @@ def test_notes_are_pointers_only():
             """UPDATE persons SET notes='died 1901',extra_json='{"restricted_events":["death"]}' WHERE id='ada'"""
         )
         assert not gaps(c)
+
+
+def test_other_documented_child_breaks_tie_and_private_links_do_not():
+    with closing(family()) as c:
+        father(c)
+        act(c, "new", "bram", "other", role="father", kind="birth")
+        link(c, "max", "iris", "father", record="brook_17")
+        link(c, "ella", "iris", "mother", record="brook_17")
+        first, second = gaps(ready(c))
+        assert first["subject_id"] == "ada" and "other_children" in first["reasons"]
+        assert second["subject_id"] == "bram"
+        c.execute("UPDATE records SET private=1 WHERE id='brook_17'")
+        assert all("other_children" not in g["reasons"] for g in gaps(c))
+
+
+def test_ambiguous_principal_never_supplies_a_structured_parent():
+    with closing(family()) as c:
+        father(c)
+        c.execute(
+            "INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES ('a','other','principal','')"
+        )
+        assert not gaps(ready(c))

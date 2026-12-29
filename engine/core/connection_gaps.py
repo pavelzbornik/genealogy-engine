@@ -69,28 +69,30 @@ def _participants(g, events):
                     )
 
 
-def _review(g, pid, role, candidates):
+def _review(g, pid, role, candidates, rows):
     mark = (g.extras[pid].get("unnamed_parents") or {}).get(role)
     if mark and (not mark.get("record_id") or mark["record_id"] in g.records):
         return "unnamed_parent"
     if role in PARENTS and g.parents[pid, role]:
         return "different_parent"
-    if len(candidates) > 1:
+    if (role in PARENTS and len(candidates) > 1) or any(
+        len(match) > 1 for row in rows for match in row.get("matches", [])
+    ):
         return "competing_candidates"
     return "missing_link"
 
 
 def _ranked(g, groups):
     sizes = Counter(g.family.values())
-    couples = set()
-    for child in g.names:
-        fathers, mothers = g.parents[child, "father"], g.parents[child, "mother"]
-        if len(fathers) == len(mothers) == 1:
-            couples.add(frozenset(fathers | mothers))
+    cited = defaultdict(set)
+    for link in g.links.values():
+        if link["kind"] == "parent_child" and link["role"] in PARENTS and link["citations"]:
+            cited[link["to"]].add(link["from"])
+    couples = {frozenset(pair) for pair in cited.values() if len(pair) == 2}
     results = []
     for (pid, role), rows in groups.items():
         candidates = sorted({p for r in rows for p in r["candidates"]})
-        reason = _review(g, pid, role, candidates)
+        reason = _review(g, pid, role, candidates, rows)
         other = set().union(*(g.parents[pid, r] for r in PARENTS - {role}))
         reasons = [reason]
         if other:
@@ -126,7 +128,7 @@ def gaps(con, g, scope):
     events = g.by_record[record] if record else g.by_person[person] if person else g.events
     groups = defaultdict(list)
     pointers = {}
-    records = {record} if record else {r for e in events for r in g.confidence[e]}
+    records = {record} if record else {r for e in events for r in g.confidence[e]} if person else g.records
     for row in chain(_participants(g, events), clauses(con, g, records)):
         pid, role = row["subject_id"], row["role"]
         if (person and pid != person) or (record and record != row["record_id"]):
@@ -143,7 +145,10 @@ def gaps(con, g, scope):
         roles = PARENTS if role == "parent" else {role}
         known = set().union(*(g.parents[pid, r] for r in roles))
         candidates = [p for p in row["candidates"] if not any((pid, r, p) in g.rejected for r in roles)]
-        if row["candidates"] and set(candidates) <= known:
+        if role == "parent":
+            row["matches"] = [[p for p in match if p in candidates] for match in row["matches"]]
+        unmatched = any(not match for match in row.get("matches", []))
+        if row["candidates"] and set(candidates) <= known and (not unmatched or not candidates):
             continue
         if not candidates and all(g.parents[pid, r] for r in roles):
             continue

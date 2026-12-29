@@ -54,7 +54,7 @@ def _life(g, facts, a, b, role):
 
 
 def _history(con, g, people):
-    attempts = defaultdict(list)
+    attempts = defaultdict(dict)
     for pid, lid, kind, volume, raw, coverage in con.execute(
         "SELECT p.person_id,l.id,l.kind,v.portal,l.record_ids_json,l.coverage_json FROM search_log l "
         "JOIN search_log_persons p ON l.id=p.log_id LEFT JOIN volumes v ON l.volume_id=v.id "
@@ -68,7 +68,9 @@ def _history(con, g, people):
             if isinstance(item, dict):
                 for purpose in item.get("purpose") or []:
                     if purpose in ("marriage", "birth", "burial", "death"):
-                        attempts[pid, purpose].append(lid)
+                        attempts[pid, purpose][lid] = attempts[pid, purpose].get(lid, False) or bool(
+                            item.get("gaps")
+                        )
     return attempts
 
 
@@ -82,11 +84,12 @@ def _check(rows, a, b, role, conflicts, attempts):
     for row in local:
         if row["participant_id"] == a and row["record_kind"] == target:
             return {"kind": target, "record_id": row["record_id"], "reason": "check_named_parents"}
-    prior = sorted(set(attempts[a, target] + attempts[b, target]))
+    prior = sorted(set(attempts[a, target]) | set(attempts[b, target]))
     check = {
         "kind": target,
         "reason": "check_named_parents",
         "prior_attempts": prior,
+        "has_gaps": any(attempts[a, target].values()) or any(attempts[b, target].values()),
         "coverage": "partial" if prior else "unknown",
     }
     for row in local:

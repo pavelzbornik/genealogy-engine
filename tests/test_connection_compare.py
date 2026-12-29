@@ -87,3 +87,27 @@ def test_validate_comparison_and_key():
             compare(c, role="mother", evidence=key)
         with pytest.raises(ValueError):
             compare(c, candidates=["iris", "bram"], evidence=key)
+
+
+def test_partial_history_and_local_marriage():
+    with closing(family()) as c:
+        ready(c)
+        c.execute("""INSERT INTO search_log(id,coverage_json,outcome,source_file)
+            VALUES ('look','[{"purpose":["marriage"],"years":"1890-1899","gaps":"secret"}]','limited','')""")
+        c.execute("INSERT INTO search_log_persons VALUES ('look','ada','searched','id','')")
+        check = compare(c, role="father")[0]["next_check"]
+        assert check["has_gaps"] and check["prior_attempts"] == ["look"]
+        act(c, "wed", "ada", kind="marriage", subject_role="bride", year=1901)
+        first, second = compare(ready(c), role="father")
+        assert first["next_check"]["record_id"] == "r_wed"
+        assert second["next_check"]["record_id"] == "r_wed"
+
+
+def test_repeated_birth_events_and_parent_not_a_resident():
+    with closing(family()) as c:
+        act(c, "home", "ada", "other", kind="residence", role="father")
+        act(c, "early", "other", kind="birth", year=1800)
+        act(c, "late", "ada", kind="birth", year=1880)
+        result = compare(ready(c))
+        assert "lifespan" in result[1]["conflicts"]
+        assert "household" in result[1]["unknowns"]

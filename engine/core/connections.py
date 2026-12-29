@@ -7,10 +7,10 @@ import heapq
 import json
 from collections import Counter, defaultdict
 
-from .connection_index import GUESTS, Index
-from .connection_graph import Graph, explain, findings
-from .connection_gaps import gaps
 from .connection_compare import compare
+from .connection_gaps import gaps
+from .connection_graph import Graph, explain, findings
+from .connection_index import GUESTS, Index
 from .connection_leads import UNAVAILABLE, Leads
 from .reasoner import ABOUT_MARGIN, latest_year
 from .year_text import year_text

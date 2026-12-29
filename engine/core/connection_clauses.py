@@ -59,23 +59,29 @@ def _passages(source, language):
                 break
 
 
-def _parents(words, pos, names, lengths):
+def _parents(source, tokens, words, pos, names, lengths):
     """Match only names starting at the complement of the cue or its conjunction."""
-    hits = set()
+    matches = []
     end = pos
     while pos < len(words):
         for size in lengths:
             key = words[pos : pos + size]
             if len(key) == size and key in names:
-                hits.update(names[key])
+                matches.append(names[key])
                 end = pos + size
                 break
         else:
+            matches.append(set())
             end = min(pos + 2, len(words))
-        if end >= len(words) or words[end] not in AND:
+        if (
+            end >= len(words)
+            or words[end] not in AND
+            or len(matches) == 2
+            or "," in source[tokens[end - 1].end() : tokens[end].start()]
+        ):
             break
         pos = end + 1
-    return hits, end
+    return matches, end
 
 
 def _act(g, rid, recorded, names, lengths, source, language, uncertain, field):
@@ -95,20 +101,20 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field):
         if matches and all(role in GUESTS for _, role, _ in matches):
             continue
         if uncertain or len({pid for pid, _, _ in matches}) != 1 or any(role in GUESTS for _, role, _ in matches):
-            yield g.observation(
-                events[0],
-                rid,
-                type="pointer",
-                field=field,
-                subject_id=None,
-                role="parent",
-                candidates=[],
-                reason="uncertain_reading" if uncertain else "unassigned",
-            )
+            yield {
+                "record_id": rid,
+                "record_kind": g.kinds[rid],
+                "type": "pointer",
+                "field": field,
+                "subject_id": None,
+                "role": "parent",
+                "candidates": [],
+                "reason": "uncertain_reading" if uncertain else "unassigned",
+            }
             continue
         pid, role, eid = matches[0]
-        hits, end = _parents(words, pos, names, lengths)
-        hits.discard(pid)
+        parents, end = _parents(source, tokens, words, pos, names, lengths)
+        hits = set().union(*parents) - {pid}
         spellings = {words[j : j + n] for j in range(pos, end) for n in lengths if j + n <= end}
         different = key != _tokens(fold_name(g.names[pid])) or any(
             _tokens(fold_name(g.names[p])) not in spellings for p in hits
@@ -121,6 +127,7 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field):
             participant_role=role,
             role="parent",
             candidates=sorted(hits),
+            matches=[sorted(ps - {pid}) for ps in parents],
             field=field,
             rule=rule,
             spelling_difference=different,
@@ -138,7 +145,12 @@ def clauses(con, g, records):
     lengths = sorted({len(k) for k in names}, reverse=True)
     recorded = _recorded(con, g)
     for rid in sorted(records):
-        if g.kinds[rid] not in ACTS or not g.by_record[rid]:
+        if g.kinds[rid] not in ACTS:
+            continue
+        if (
+            not g.by_record[rid]
+            and con.execute("SELECT 1 FROM event_evidence WHERE record_id=? LIMIT 1", (rid,)).fetchone()
+        ):
             continue
         lang, orig, translation, confidence = con.execute(
             "SELECT orig_lang,orig_text,translation_text,reading_confidence FROM records WHERE id=?", (rid,)

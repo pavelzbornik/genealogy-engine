@@ -108,3 +108,54 @@ def test_hidden_spellings_in_text_and_notes(web, hidden):
         c.execute("UPDATE persons SET notes=? WHERE id='ada'", (hidden + " died 1890",))
         text(c, "Ada Fern daughter of Iris Lark. " + hidden)
         assert not gaps(ready(c), person="ada")
+
+
+def test_person_scope_reads_one_act_in_large_family():
+    from test_connection_index import people
+
+    with closing(family()) as c:
+        people(c, {f"p{i}": f"Child{i} Fern" for i in range(1000)})
+        for i in range(1000):
+            link(c, "ella", f"p{i}")
+            act(c, f"extra{i}", f"p{i}")
+        text(c, "Ada Fern daughter of Max Doe.")
+        ready(c)
+        reads = []
+        c.set_trace_callback(lambda sql: reads.append(sql) if "orig_text" in sql else None)
+        assert gaps(c, person="ada")[0]["candidates"] == ["max"]
+        assert len(reads) == 1 and "fern_42" in reads[0]
+
+
+@pytest.mark.parametrize("reason", ["private", "shared", "missing", "malformed"])
+def test_hidden_act_never_enters_discovery(reason):
+    with closing(family()) as c:
+        text(c, "Ada Fern daughter of Max Doe.")
+        if reason == "shared":
+            act(c, "secret", "other", kind="death", rid="fern_42")
+            c.execute("UPDATE persons SET living_override=1 WHERE id='other'")
+        elif reason == "private":
+            c.execute("UPDATE records SET record_private=1 WHERE id='fern_42'")
+        elif reason == "malformed":
+            c.execute("""UPDATE persons SET extra_json='{"restricted_events":42}' WHERE id='ada'""")
+        ready(c)
+        if reason == "missing":
+            c.execute("DELETE FROM person_computed WHERE person_id='ada'")
+        assert not gaps(c)
+
+
+def test_separate_parent_names_do_not_make_a_namesake():
+    with closing(family()) as c:
+        text(c, "Ada Fern daughter of Max Doe and Cora Pool.")
+        (group,) = gaps(ready(c), person="ada")
+        assert "competing_candidates" not in group["reasons"]
+        assert group["observations"][0]["matches"] == [["max"], ["cora"]]
+        text(c, "Ada Fern daughter of Max Doe, and Cora Pool daughter of Ella Fern.")
+        assert gaps(c, person="ada")[0]["candidates"] == ["max"]
+
+
+def test_unassigned_act_without_participation():
+    with closing(family()) as c:
+        c.execute("INSERT INTO records(id,kind,volume_id,source_file) VALUES ('loose','marriage','v','')")
+        text(c, "Bram Pool son of Max Doe", rid="loose")
+        (item,) = gaps(ready(c), record="loose")
+        assert item["kind"] == "pointer" and "max" not in json.dumps(item)
