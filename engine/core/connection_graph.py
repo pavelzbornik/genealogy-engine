@@ -88,6 +88,23 @@ class Graph(Index):
 
     def prepare_text(self, con):
         self.hidden = restricted._called(con, self.mask.persons) if self.mask else None
+        aliases = set()
+        forms = defaultdict(set)
+        for pid, raw in con.execute("SELECT id,name_variants_json FROM persons WHERE name_variants_json!='[]'"):
+            for entry in json.loads(raw):
+                variant = entry if isinstance(entry, dict) else {"name": entry}
+                name = variant.get("name")
+                if not isinstance(name, str) or not name:
+                    continue
+                if pid not in self.names:
+                    aliases.add(restricted.fold_name(name))
+                elif variant.get("record_id") in self.records:
+                    forms[pid].add(name)
+        self.aliases = restricted._Names(filter(None, aliases))
+        self.forms = {
+            pid: {restricted.fold_name(s) for s in forms[pid] | {name} if self.safe(s)}
+            for pid, name in self.names.items()
+        }
         self.extras = {
             pid: json.loads(raw)
             for pid, raw in con.execute("SELECT id,extra_json FROM persons")
@@ -95,7 +112,11 @@ class Graph(Index):
         }
 
     def safe(self, text):
-        return bool(text) and not (self.hidden and self.hidden.search(text))
+        return (
+            bool(text)
+            and not (self.hidden and self.hidden.search(text))
+            and not self.aliases.search(restricted.fold_name(text))
+        )
 
 
 def _path(g, steps, route):

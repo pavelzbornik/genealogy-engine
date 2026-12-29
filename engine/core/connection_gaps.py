@@ -3,7 +3,9 @@
 import re
 from collections import Counter, defaultdict
 from datetime import date
+from itertools import chain
 
+from .connection_clauses import clauses
 from .connection_leads import UNAVAILABLE
 
 PARENTS = {"father", "mother"}
@@ -122,15 +124,32 @@ def gaps(con, g, scope):
     g.prepare_text(con)
     events = g.by_record[record] if record else g.by_person[person] if person else g.events
     groups = defaultdict(list)
-    for row in _participants(g, events):
+    pointers = {}
+    records = {record} if record else {r for e in events for r in g.confidence[e]}
+    for row in chain(_participants(g, events), clauses(con, g, records)):
         pid, role = row["subject_id"], row["role"]
         if (person and pid != person) or (record and record != row["record_id"]):
             continue
-        candidates = [p for p in row["candidates"] if (pid, role, p) not in g.rejected]
-        if not candidates or set(candidates) <= g.parents[pid, role]:
+        if not pid:
+            rid = row["record_id"]
+            pointers[rid] = dict(
+                kind="pointer",
+                ids=[rid, "unassigned"],
+                observations=[row],
+                note="Check the reading and the speaker in the original act.",
+            )
             continue
+        roles = PARENTS if role == "parent" else {role}
+        known = set().union(*(g.parents[pid, r] for r in roles))
+        candidates = [p for p in row["candidates"] if not any((pid, r, p) in g.rejected for r in roles)]
+        if row["candidates"] and set(candidates) <= known:
+            continue
+        if not candidates and all(g.parents[pid, r] for r in roles):
+            continue
+        row["candidates"] = candidates
         groups[pid, role].append(row)
     result = _ranked(g, groups)
+    result.extend(pointers.values())
     if not record:
         result.extend(_notes(con, g, person))
     return result

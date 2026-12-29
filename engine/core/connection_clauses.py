@@ -1,0 +1,158 @@
+"""Anchor a parent cue to an explicit participant spelling in the same act."""
+
+import json
+import re
+from collections import defaultdict
+
+from .connection_index import GUESTS
+from .restricted import fold_name
+
+ACTS = {"birth", "baptism", "marriage", "death", "burial"}
+SPEAKERS = {"principal", "father", "mother", "bride", "groom", "spouse"}
+CUES = {
+    "cs": ("syn", "dcera", "dite"),
+    "fr": ("fils de", "fille de", "fils du", "fille du"),
+    "it": ("figlio di", "figlia di"),
+    "de": ("sohn des", "tochter der", "sohn der", "tochter des"),
+    "la": ("filius", "filia"),
+    "en": ("son of", "daughter of"),
+}
+RULES = {tuple(cue.split()): lang for lang, cues in CUES.items() for cue in cues}
+WORD = re.compile(r"[\w\u0300-\u036f]+(?:[-’'][\w\u0300-\u036f]+)*")
+AND = {"and", "a", "et", "e", "und"}
+
+
+def _tokens(form):
+    return tuple(m.group() for m in WORD.finditer(form))
+
+
+def _recorded(con, g):
+    names = defaultdict(set)
+    for eid, pid, raw in con.execute(
+        "SELECT event_id,person_id,recorded_json FROM event_participants WHERE recorded_json IS NOT NULL"
+    ):
+        if eid not in g.events or pid not in g.names:
+            continue
+        data = json.loads(raw)
+        if data.get("given") and data.get("surname"):
+            name = f"{data['given']} {data['surname']}"
+            if g.safe(name):
+                names[eid, pid].add(fold_name(name))
+    return names
+
+
+def _passages(source, language):
+    # Tokenize before folding so indices still refer to the unmodified field.
+    for segment in re.finditer(r"[^;.!?]+", source):
+        tokens = list(WORD.finditer(source, segment.start(), segment.end()))
+        words = tuple(fold_name(m.group()) for m in tokens)
+        for i in range(len(words)):
+            for length in (2, 1):
+                cue = words[i : i + length]
+                lang = RULES.get(cue)
+                if not lang or (language and lang != language):
+                    continue
+                if cue == ("dite",) and language != "cs" and "í" not in tokens[i].group().lower():
+                    continue
+                if i + length < len(words):
+                    yield tokens, words, i, i + length, lang + "_" + "_".join(cue)
+                break
+
+
+def _parents(words, pos, names, lengths):
+    """Match only names starting at the complement of the cue or its conjunction."""
+    hits = set()
+    end = pos
+    while pos < len(words):
+        for size in lengths:
+            key = words[pos : pos + size]
+            if len(key) == size and key in names:
+                hits.update(names[key])
+                end = pos + size
+                break
+        else:
+            end = min(pos + 2, len(words))
+        if end >= len(words) or words[end] not in AND:
+            break
+        pos = end + 1
+    return hits, end
+
+
+def _act(g, rid, recorded, names, lengths, source, language, uncertain, field):
+    actors = defaultdict(list)
+    events = sorted(g.by_record[rid])
+    for eid in events:
+        for pid, role in sorted(g.parts[eid]):
+            if role in SPEAKERS | GUESTS:
+                for form in g.forms[pid] | recorded[eid, pid]:
+                    key = _tokens(form)
+                    if len(key) >= 2:
+                        actors[key].append((pid, role, eid))
+    sizes = sorted({len(k) for k in actors}, reverse=True)
+    for tokens, words, i, pos, rule in _passages(source, language):
+        key = next((words[i - n : i] for n in sizes if i >= n and words[i - n : i] in actors), None)
+        matches = actors.get(key, [])
+        if matches and all(role in GUESTS for _, role, _ in matches):
+            continue
+        if uncertain or len({pid for pid, _, _ in matches}) != 1 or any(role in GUESTS for _, role, _ in matches):
+            yield g.observation(
+                events[0],
+                rid,
+                type="pointer",
+                field=field,
+                subject_id=None,
+                role="parent",
+                candidates=[],
+                reason="uncertain_reading" if uncertain else "unassigned",
+            )
+            continue
+        pid, role, eid = matches[0]
+        hits, end = _parents(words, pos, names, lengths)
+        hits.discard(pid)
+        spellings = {words[j : j + n] for j in range(pos, end) for n in lengths if j + n <= end}
+        different = key != _tokens(fold_name(g.names[pid])) or any(
+            _tokens(fold_name(g.names[p])) not in spellings for p in hits
+        )
+        yield g.observation(
+            eid,
+            rid,
+            type="clause",
+            subject_id=pid,
+            participant_role=role,
+            role="parent",
+            candidates=sorted(hits),
+            field=field,
+            rule=rule,
+            spelling_difference=different,
+            span=[tokens[i - len(key)].start(), tokens[end - 1].end()],
+        )
+
+
+def clauses(con, g, records):
+    names = defaultdict(set)
+    for pid, forms in g.forms.items():
+        for form in forms:
+            key = _tokens(form)
+            if len(key) >= 2:
+                names[key].add(pid)
+    lengths = sorted({len(k) for k in names}, reverse=True)
+    recorded = _recorded(con, g)
+    for rid in sorted(records):
+        if g.kinds[rid] not in ACTS or not g.by_record[rid]:
+            continue
+        lang, orig, translation, confidence = con.execute(
+            "SELECT orig_lang,orig_text,translation_text,reading_confidence FROM records WHERE id=?", (rid,)
+        ).fetchone()
+        lang = lang.lower().split("-")[0]
+        lang = {"cz": "cs", "lat": "la"}.get(lang, lang)
+        seen = set()
+        for field, source, language in (("orig_text", orig, lang), ("translation_text", translation, "")):
+            if not g.safe(source):
+                continue
+            for row in _act(
+                g, rid, recorded, names, lengths, source, language, confidence not in ("", "clear"), field
+            ):
+                key = (row["subject_id"], tuple(row["candidates"]))
+                if key not in seen:
+                    seen.add(key)
+                    yield row
