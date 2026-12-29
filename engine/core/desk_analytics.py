@@ -119,12 +119,17 @@ def _ontology(con, project, population):
         # A broken check must not hide field coverage or expose filesystem paths.
         check["error"] = type(error).__name__
         return check, []
-    if set(adapters) - ont.adapters.keys() or not isinstance(result, dict) or any(
+    check["missing"] = sorted(set(adapters) - ont.adapters.keys())
+    if not isinstance(result, dict) or any(
             not isinstance(result.get(key), list) or result.get(key + "_count") != len(result[key])
+            or any(not isinstance(row, dict) or not isinstance(row.get("rule_id"), str)
+                   or not isinstance(row.get("message"), str) or "exception_id" not in row
+                   or not isinstance(row.get("entity_ids"), list)
+                   or not all(isinstance(v, str) for v in row["entity_ids"]) for row in result[key])
             for key in _BUCKETS):
         check["status"] = "partial"
         return check, []
-    check.update(status="full", population=population)
+    check.update(status="partial" if check["missing"] else "full", population=population)
     reasons = dict(con.execute("SELECT id,reason FROM exceptions"))
     rows = []
     for bucket in _BUCKETS:
@@ -277,7 +282,7 @@ class Analytics:
         scope = None if selected == self._all else selected
         check = dict(self._check)
         flags = None
-        if check["status"] == "full":
+        if check["population"] is not None:
             findings = self._findings.selected(scope)
             levels = Counter(f["level"] for f in findings)
             rules = Counter((f["rule_id"], f["level"]) for f in findings)
@@ -285,6 +290,8 @@ class Analytics:
             check["rules"] = [dict(rule_id=rule, severity=level, count=count)
                               for (rule, level), count in sorted(rules.items())]
             flags = levels["hard"] + levels["soft"]
+            check["affected"] = len({pid for f in findings if f["level"] in ("hard", "soft")
+                                     for pid in f["person_ids"] if pid in selected})
         else:
             check.update(dict.fromkeys(_LEVELS))
             check["rules"] = None
@@ -307,7 +314,7 @@ class Analytics:
             keys = sorted(selected, key=self._order.__getitem__)[offset:offset + limit]
             return dict(total=len(selected), rows=[self._people[pid] for pid in keys])
         if kind == "ontology":
-            if self._check["status"] != "full":
+            if self._check["population"] is None:
                 return dict(total=None, rows=[])
             rows = self._findings.selected(scope)
             if value == "flags":

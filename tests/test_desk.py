@@ -315,3 +315,17 @@ def test_handoff_does_not_depend_on_queue_initialization(family):
         assert not path.stat().st_size
         DeskQueue(family)
         assert reports.handoff_report(con, family)["desk"]["revision"] == 0
+
+
+def test_home_focus_counts_and_scope(family):
+    path = Path(CanonicalStore(family).research_dir()) / "items.json"
+    items = json.loads(path.read_text())
+    items["q"]["next_step"] = "Read a scan"
+    write_json_atomic(path, items)
+    app = Desk(family, default_db_path(family))
+    home = app({"op": "home"})
+    assert home["questions"]["steps"] == home["questions"]["plan"] == 1
+    assert home["page"]["rows"][0]["next_step"] == "Read a scan"
+    scoped = app({"op": "home", "scope": {"connection": "direct"}, "filters": {"focus": "plan"}})
+    assert scoped["page"]["total"] == scoped["questions"]["plan"] == 0
+    assert scoped["groups"]["rows"][0]["steps"] == 1

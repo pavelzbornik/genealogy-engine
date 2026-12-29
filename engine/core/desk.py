@@ -164,7 +164,10 @@ def _counts(report, ids):
     for item in report.items.values():
         if ids is None or not ids.isdisjoint(item["person_ids"]):
             result[item["status"]] += 1
-    result["open"] = sum(result.values()) - result["closed"] - result["answered"]
+            result.update(report.focus(item))
+    result["open"] = result["steps"] + result["plan"]
+    for key in ("steps", "plan", "overdue", "conflicts", "stale", "access_reason"):
+        result.setdefault(key, 0)
     return result
 
 
@@ -180,14 +183,14 @@ def _groups(analytics, research, scope, args, offset):
     by = args.get("by", "connection")
     sort = args.get("sort", "people")
     if by not in DIMENSIONS or sort not in ("people", "label", "birth_year", "birth_place", "parents", "source",
-                                             "flags", "open", "ai"):
+                                             "flags", "open", "ai", "steps"):
         raise ValueError("Invalid grouping")
     rows = []
     for group in analytics.groups(scope, by):
         ids = group.pop("ids")
         data = analytics.summary(ids)
         questions = _counts(research, ids)
-        row = dict(group, people=len(ids), flags=data["flags"], open=questions["open"], ai=questions["ai"])
+        row = dict(group, people=len(ids), flags=data["flags"], open=questions["open"], steps=questions["steps"], ai=questions["ai"])
         row.update({name: round(100 * n / len(ids), 1) for name, n in data["fields"].items()})
         rows.append(row)
     rows.sort(key=lambda r: r[sort] if r[sort] is not None else -1, reverse=args.get("desc", True) is True)
@@ -289,7 +292,14 @@ class Desk:
             out["questions"] = _counts(self.research, ids)
         if op in ("home", "branches"):
             out["groups"] = _groups(self.analytics, self.research, scope, args, offset)
-            out["letters"] = self.research.page(ids, "letters", {}, 0, 3)
+            letters = self.research.page(ids, "letters", {}, 0, max(1, len(self.research.letters)))
+            out["mail"] = dict(Counter(r["plan"] for r in letters["rows"]),
+                               overdue=sum(r["overdue"] for r in letters["rows"]))
+            out["letters"] = dict(letters, rows=letters["rows"][:3])
+            if op == "home":
+                focus = filters.get("focus") or ("steps" if out["questions"]["steps"] else "plan")
+                out["focus"] = focus
+                out["page"] = self.research.page(ids, "questions", {"focus": focus}, offset, 3)
             out["cases"] = self.research.page(ids, "cases", {}, 0, 3)
             out["activity"] = self.research.page(ids, "activity", {}, 0, 3)
             # Keep long reply chains, draft text and case evidence off the overview.

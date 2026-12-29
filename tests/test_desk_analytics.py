@@ -252,7 +252,7 @@ def test_missing_regional_rules_are_partial(snapshot, tmp_path):
     snapshot.execute("""INSERT INTO _meta VALUES ('project_json','{"adapters":["absent"]}')""")
     summary = Analytics(snapshot, str(tmp_path)).summary(None)
     assert summary["ontology"]["status"] == "partial"
-    assert summary["flags"] is None
+    assert summary["flags"] == 0 and summary["ontology"]["missing"] == ["absent"]
     assert summary["ontology"]["source_revision"] is None
 
 
@@ -327,3 +327,19 @@ def test_surname_comparison_does_not_normalize_every_pair(snapshot):
     with patch.object(audit, "fold_ascii", wraps=audit.fold_ascii) as normalize:
         assert audit.check_duplicates(snapshot) == []
         assert normalize.call_count <= 240
+
+
+def test_partial_rules_keep_valid_findings(family, tmp_path):
+    family.execute("""UPDATE _meta SET value='{"adapters":["fr","absent"]}' WHERE key='project_json'""")
+    result = reasoner.run_reasoner(family, write_results=False)
+    result["soft"] = [reasoner.Finding("soft", "check_link", ["r1"], "Check").to_dict()]
+    result["soft_count"] = 1
+    with patch.object(reasoner, "run_reasoner", return_value=result):
+        desk = Analytics(family, str(tmp_path))
+    check = desk.summary({"p1"})["ontology"]
+    assert check["status"] == "partial" and check["missing"] == ["absent"]
+    assert check["soft"] == check["affected"] == 1
+    assert desk.page(None, "ontology", "soft", 0, 5)["total"] == 1
+    result["soft"] = [None]
+    with patch.object(reasoner, "run_reasoner", return_value=result):
+        assert Analytics(family, str(tmp_path)).summary(None)["flags"] is None
