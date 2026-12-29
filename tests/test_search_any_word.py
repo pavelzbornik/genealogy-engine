@@ -100,3 +100,13 @@ def test_partial_results_mix_types_before_filling_by_rank(con):
     assert fts_search(con, query, limit=0) == []
     assert fts_search(con, query, limit=-1) == hits
     assert _ids(fts_search(con, "miller oakford", limit=4)) == _ids(people[:4])
+
+
+def test_mixing_stops_at_the_first_twenty_partial_matches(con):
+    con.executemany("INSERT INTO search_fts VALUES ('person',?,'','','miller oakford',NULL,'')",
+                    [(str(i),) for i in range(20)])
+    query = "miller oakford missing"
+    hits = fts_search(con, query, limit=23)
+    assert hits[:20] == fts_search(con, query)
+    assert [h["entity_type"] for h in hits[:20]] == ["person"] * 20
+    assert _ids(hits[20:]) == ["mill", "note", "forge"]
