@@ -279,7 +279,15 @@ export function anyRestricted(db: DatabaseSync): boolean {
   return db.prepare("SELECT extra_json FROM persons WHERE instr(extra_json, 'restricted_events') > 0").all().some((r) => restrictedKinds(r.extra_json)?.length !== 0);
 }
 
-type Copy = { of: string; db: DatabaseSync; file: string };
+/** Sync commits a negative user_version before replacing potentially public data.
+ * The old projection remains usable for private recovery until sync succeeds. */
+export function readGeneration(db: DatabaseSync): number {
+  const generation = Number(db.prepare('PRAGMA user_version').get()!.user_version);
+  if (generation < 0) throw new Error('Website data unavailable until database sync succeeds.');
+  return generation;
+}
+
+type Copy = { of: string; generation: number; db: DatabaseSync; file: string };
 let copy: Copy | null = null;
 let running = 0; // calls that read a copy right now; one can start another
 const replaced: Copy[] = [];
@@ -322,10 +330,10 @@ function closeReplaced() {
 export interface Labels { private: string; living: string }
 
 /** Run `fn` on a copy of the database without the hidden people. */
-export function withFilteredCopy<T>(source: string, labelOf: (db: DatabaseSync) => Labels, fn: (db: DatabaseSync) => T): T {
+export function withFilteredCopy<T>(source: string, labelOf: (db: DatabaseSync) => Labels, fn: (db: DatabaseSync) => T, generation?: number): T {
   running += 1;
   try {
-    return fn(filteredCopy(source, labelOf));
+    return fn(filteredCopy(source, labelOf, generation));
   } finally {
     running -= 1;
     closeReplaced();
@@ -333,9 +341,9 @@ export function withFilteredCopy<T>(source: string, labelOf: (db: DatabaseSync) 
 }
 
 /** A read-only connection to the copy, kept until the database changes. */
-function filteredCopy(source: string, labelOf: (db: DatabaseSync) => Labels): DatabaseSync {
+function filteredCopy(source: string, labelOf: (db: DatabaseSync) => Labels, generation?: number): DatabaseSync {
   const state = stateOf(source); // before copying: a change in between makes the next call copy again
-  if (copy?.of === state) return copy.db;
+  if (copy?.of === state && copy.generation === generation) return copy.db;
   if (copy) replaced.push(copy);
   copy = null;
   // Beside the database if possible, readable by the owner only. It holds less than the database does.
@@ -348,7 +356,10 @@ function filteredCopy(source: string, labelOf: (db: DatabaseSync) => Labels): Da
     const from = new DatabaseSync(source, { readOnly: true, timeout: 5000 });
     try { from.exec(`VACUUM INTO ${quote(file)}`); } finally { from.close(); }
     const db = new DatabaseSync(file);
-    copy = { of: state, db, file };
+    copy = { of: state, generation: 0, db, file };
+    // VACUUM uses a second connection. A sync may have committed between
+    // snapshots. Check the copy before use and cache its actual generation.
+    copy.generation = readGeneration(db);
     db.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF; PRAGMA secure_delete = ON; BEGIN');
     const views = hideRestricted(db, source, () => labelOf(db));
     // Work out every table from the untouched data first, then put the results in place of the tables.

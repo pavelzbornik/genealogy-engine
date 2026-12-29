@@ -92,7 +92,8 @@ the checks pass. Restart the server after switching layouts.
 
 SQLite has its own schema version. A mismatch triggers a rebuild on
 `sync`. Use `sync --force` to rebuild from the canonical files at any time.
-It cannot recover lost JSON or media.
+It cannot recover lost JSON or media. If sync fails, follow the
+[SQLite recovery guide](database-rebuild.md) before reopening the site.
 
 ## Recover after a failed folder move
 

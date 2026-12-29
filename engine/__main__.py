@@ -14,7 +14,7 @@ from .cli import reports as report_commands
 from .cli.common import _io_failure, _json_arg
 from .cli.publishing import _serve_proof
 from .core.calendars import date_text_error, parse_date
-from .core.db import connect_db, default_db_path, fts_search, sync_db
+from .core.db import SyncInputChanged, connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, edit_graph_entry, import_recorded, inspect_registry, link_person_record, merge_events,
                          remove_event_evidence, remove_event_participant, remove_name_variant, remove_record,
@@ -1672,7 +1672,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     try:
         return _main(argv)
-    except TimeoutError as exc:
+    except (TimeoutError, SyncInputChanged) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     except KeyError as exc:

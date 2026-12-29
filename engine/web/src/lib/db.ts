@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
-import { anyHidden, isRestrictedId, releaseCopy, restrictedMediaIds, showsLiving, withFilteredCopy } from './restricted.ts';
+import { anyHidden, isRestrictedId, readGeneration, releaseCopy, restrictedMediaIds, showsLiving, withFilteredCopy } from './restricted.ts';
 import { isOwnRole, sqlRoleList, OWN_ROLES, PRESENT_ROLES } from './roles.ts';
 import { mediaRecordId } from './media.ts';
 import { personGaps } from './personGaps.ts';
@@ -269,6 +269,7 @@ function openDb<T>(fn: (db: DatabaseSync) => T, dbPath: string | undefined, filt
   try {
     // One read transaction: the check for hidden people and all queries see the same state, even when a sync commits meanwhile.
     db.exec('BEGIN');
+    const generation = readGeneration(db);
     if (!filtered) return fn(db);
     if (!anyHidden(db)) {
       releaseCopy();
@@ -277,7 +278,7 @@ function openDb<T>(fn: (db: DatabaseSync) => T, dbPath: string | undefined, filt
     return withFilteredCopy(target, (copy) => {
       const { privatePerson, livingPerson } = getDictionary(getProjectConfigFromDb(copy).locale).bigFamily;
       return { private: privatePerson, living: livingPerson };
-    }, fn);
+    }, fn, generation);
   } finally {
     db.close();
   }

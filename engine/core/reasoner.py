@@ -7,6 +7,7 @@ Implements three deterministic reasoning layers over SQLite:
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import math
@@ -860,7 +861,9 @@ def run_reasoner(
                      for f in conflict.visible_forms(private_records)])
 
     if write_results:
-        with con:
+        # A sync owns its transaction through the final manifest check.
+        standalone = not con.in_transaction
+        with con if standalone else contextlib.nullcontext():
             con.executemany(
                 """UPDATE person_computed
                    SET est_birth_min=?, est_birth_max=?, est_death_min=?, est_death_max=?
@@ -878,6 +881,9 @@ def run_reasoner(
                     for f in findings
                 ],
             )
+            if standalone:
+                from .db import _advance_generation
+                _advance_generation(con, synced=False)
 
     active_hard = [f for f in findings if f.severity == "hard"]
     active_soft = [f for f in findings if f.severity == "soft" and not f.exception_id]
