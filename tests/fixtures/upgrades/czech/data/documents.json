@@ -1,0 +1,11 @@
+[
+ {
+  "id": "card",
+  "person_ids": [
+   "I7"
+  ],
+  "caption": "Family card",
+  "private": true,
+  "path": "dokumenty/card.txt"
+ }
+]

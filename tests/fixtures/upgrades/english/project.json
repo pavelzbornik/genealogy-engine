@@ -1,0 +1,12 @@
+{
+ "schema_version": 1,
+ "layout": "english",
+ "id": "alder",
+ "name": "Alder",
+ "locale": "en",
+ "root_person_id": "I7",
+ "living_policy": {
+  "show_on_web": false,
+  "gedcom_redact_living": true
+ }
+}

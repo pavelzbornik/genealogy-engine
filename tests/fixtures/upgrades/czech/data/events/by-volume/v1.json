@@ -1,0 +1,22 @@
+{
+ "e1": {
+  "id": "e1",
+  "kind": "birth",
+  "status": "accepted",
+  "date": {
+   "year": 1890
+  },
+  "participants": [
+   {
+    "person_id": "I8",
+    "role": "principal"
+   }
+  ],
+  "evidence": [
+   {
+    "record_id": "r1",
+    "confidence": "doc"
+   }
+  ]
+ }
+}

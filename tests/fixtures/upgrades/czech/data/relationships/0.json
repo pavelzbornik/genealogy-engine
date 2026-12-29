@@ -1,0 +1,16 @@
+{
+ "rel_8_7": {
+  "id": "rel_8_7",
+  "kind": "parent_child",
+  "from_person_id": "I8",
+  "to_person_id": "I7",
+  "role": "father",
+  "status": "accepted",
+  "evidence": [
+   {
+    "record_id": "r1",
+    "confidence": "doc"
+   }
+  ]
+ }
+}
