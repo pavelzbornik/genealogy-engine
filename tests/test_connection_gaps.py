@@ -69,7 +69,13 @@ def test_parent_decisions(role, status, expected):
 
 def test_notes_are_pointers_only():
     with closing(family()) as c:
+        c.execute("INSERT INTO addresses(id,place_id,house_number,source_file) VALUES ('hidden','fern','7','')")
+        act(c, "current", "max", kind="residence", address="hidden")
+        c.execute("UPDATE persons SET living_override=1 WHERE id='max'")
+        c.execute("UPDATE persons SET notes='house 7, her mother died 1901' WHERE id='ada'")
+        assert not gaps(ready(c), person="ada")
         c.execute("INSERT INTO addresses(id,place_id,house_number,source_file) VALUES ('east','fern','7','')")
+        act(c, "old", "ella", kind="residence", address="east")
         c.execute(
             "UPDATE persons SET notes='private words house 7, died 1901-02-01, brook_17, 1878' WHERE id='ada'"
         )
@@ -80,12 +86,26 @@ def test_notes_are_pointers_only():
         assert "private words" not in json.dumps(item) and "1878" not in json.dumps(item)
         assert not gaps(c, record="fern_42")
         c.execute("INSERT INTO addresses(id,place_id,house_number,source_file) VALUES ('west','fern','7','')")
+        act(c, "second", "ella", kind="residence", address="west")
+        ready(c)
         c.execute("UPDATE persons SET notes='house 7, 1901, brook_178' WHERE id='ada'")
         assert not gaps(c)
         c.execute(
             """UPDATE persons SET notes='died 1901',extra_json='{"restricted_events":["death"]}' WHERE id='ada'"""
         )
         assert not gaps(c)
+
+
+def test_unrecognized_optional_metadata():
+    with closing(family()) as c:
+        father(c)
+        ready(c)
+        c.execute("UPDATE records SET extra_json='[]' WHERE id='fern_42'")
+        c.execute("""UPDATE persons SET notes='died 1901-02-31',name_variants_json='[{}]' WHERE id='ada'""")
+        c.execute("UPDATE persons SET notes='died 1902' WHERE id='ella'")
+        c.execute("""UPDATE persons SET extra_json='{"unnamed_parents":"unknown"}' WHERE id='ada'""")
+        (item,) = gaps(c, person="ada")
+        assert item["reasons"][0] == "missing_link"
 
 
 def test_other_documented_child_breaks_tie_and_private_links_do_not():

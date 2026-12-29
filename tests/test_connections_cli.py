@@ -184,7 +184,7 @@ def test_backlog_and_handoff(tmp_path, capsys, monkeypatch):
     def run(mode, *opts):
         assert main(["--root", str(root), "--db", str(path), "report", mode, "--no-sync", "--json", *opts]) == 0
         report = json.loads(capsys.readouterr().out)
-        report.pop("generated_at", None)  # the clock may tick over between two reports
+        report.pop("generated_at", None)    # the clock may tick over between two reports
         return report
 
     handoff = run("handoff", "--connections")

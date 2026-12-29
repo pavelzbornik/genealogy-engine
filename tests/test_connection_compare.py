@@ -15,6 +15,7 @@ def test_namesakes_until_burial():
     with closing(family()) as c:
         people(c, {"adult": "Iris Lark"})
         act(c, "wed", "adult", kind="marriage", year=1900, subject_role="bride")
+        act(c, "own", "adult", kind="death", year=1920)
         for p in ("adult", "iris", "other"):
             link(c, "ella", p)
         ready(c)
@@ -74,10 +75,6 @@ def test_visitors_addresses_occupation_and_privacy():
 def test_validate_comparison_and_key():
     with closing(family()) as c:
         ready(c)
-        c.execute("""UPDATE persons SET extra_json='{"distinct_from":"iriswood"}' WHERE id='ada'""")
-        assert "distinct_profiles" not in compare(c)[0]["conflicts"]
-        c.execute("""UPDATE persons SET extra_json='{"distinct_from":["iris"]}' WHERE id='ada'""")
-        assert "distinct_profiles" in compare(c)[0]["conflicts"]
         for bad in ([], ["max"], ["max", "max"], ["max", "ada"], "iris", ["iris", {}], list("abcdefghijk")):
             with pytest.raises(ValueError):
                 compare(c, candidates=bad)
@@ -95,10 +92,18 @@ def test_partial_history_and_local_marriage():
         c.execute("""INSERT INTO search_log(id,coverage_json,outcome,source_file)
             VALUES ('look','[{"purpose":["marriage"],"years":"1890-1899","gaps":"secret"}]','limited','')""")
         c.execute("INSERT INTO search_log_persons VALUES ('look','ada','searched','id','')")
+        c.execute("INSERT INTO search_log_persons VALUES ('look','bram','searched','id','')")
+        c.execute("""INSERT INTO search_log(id,coverage_json,record_ids_json,source_file)
+                     SELECT 'withheld',coverage_json,'["unavailable"]','' FROM search_log WHERE id='look'""")
+        c.execute("INSERT INTO search_log_persons VALUES ('withheld','ada','searched','id','')")
         check = compare(c, role="father")[0]["next_check"]
         assert check["has_gaps"] and check["prior_attempts"] == ["look"]
         act(c, "wed", "ada", kind="marriage", subject_role="bride", year=1901)
+        act(c, "birth", "ada", "iris", kind="birth", role="father")
+        c.execute("UPDATE records SET orig_text='Ada Fern daughter of Iris Lark' WHERE id='r_wed'")
         first, second = compare(ready(c), role="father")
+        assert {"participant", "name_in_clause"} <= set(first["support"])
+        assert "name_in_clause" in second["support"] and "participant" not in second["support"]
         assert first["next_check"]["record_id"] == "r_wed"
         assert second["next_check"]["record_id"] == "r_wed"
 

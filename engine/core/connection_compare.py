@@ -79,7 +79,7 @@ def _check(rows, a, b, role, conflicts, attempts):
     local = [r for r in rows if r["type"] == "event" and r["role"] in ("principal", "bride", "groom", "spouse")]
     if "lifespan" in conflicts:
         for row in local:
-            if row["kind"] in ("death", "burial"):
+            if row["role"] == "principal" and row["kind"] in ("death", "burial"):
                 return {"kind": row["kind"], "record_id": row["record_id"], "reason": "verify_lifespan"}
     for row in local:
         if row["participant_id"] == a and row["record_kind"] == target:
@@ -117,9 +117,6 @@ def _hypothesis(g, facts, attempts, a, b, role, mentions):
         match("name", g.forms[a], g.forms[b])
         for parent in ("mother", "father"):
             match(parent, g.parents[a, parent], g.parents[b, parent], "conflicts")
-        exclusions = [(g.extras[p].get("distinct_from"), q) for p, q in ((a, b), (b, a))]
-        if any(value == q or (isinstance(value, list) and q in value) for value, q in exclusions):
-            verdict["conflicts"].append("distinct_profiles")
     else:
         if (a, role, b) in g.rejected:
             verdict["conflicts"].append("rejected_relationship")
@@ -146,7 +143,8 @@ def _hypothesis(g, facts, attempts, a, b, role, mentions):
             step = g.links[rid]
             if step["to"] == pid and step["kind"] == "parent_child":
                 rows.append(step)
-    rows.sort(key=lambda r: r["kind"] not in ("burial", "death") if "lifespan" in verdict["conflicts"] else False)
+    if "lifespan" in verdict["conflicts"]:
+        rows.sort(key=lambda r: (r["kind"] not in ("burial", "death"), r.get("participant_id") != b))
     check = _check(rows, a, b, role, verdict["conflicts"], attempts)
     return dict(
         kind="hypothesis",

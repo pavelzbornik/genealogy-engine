@@ -153,9 +153,28 @@ def test_separate_parent_names_do_not_make_a_namesake():
         assert gaps(c, person="ada")[0]["candidates"] == ["max"]
 
 
+def test_parent_slots_and_english_article():
+    with closing(family()) as c:
+        text(c, "Ada Fern daughter of Ella Fern a weaver.")
+        assert not gaps(ready(c), person="ada")
+        text(c, "Ada Fern daughter of Max Doe and Cora Pool.")
+        assert gaps(c, person="ada")[0]["reasons"][0] == "different_parent"
+        link(c, "bram", "ada", "father")
+        text(c, "Ada Fern daughter of Max Doe.")
+        assert gaps(c, person="ada")[0]["reasons"][0] == "different_parent"
+        text(c, "Ada Fern daughter of Unknown Spruce.")
+        assert not gaps(c, person="ada")
+
+
 def test_unassigned_act_without_participation():
     with closing(family()) as c:
         c.execute("INSERT INTO records(id,kind,volume_id,source_file) VALUES ('loose','marriage','v','')")
         text(c, "Bram Pool son of Max Doe", rid="loose")
         (item,) = gaps(ready(c), record="loose")
         assert item["kind"] == "pointer" and "max" not in json.dumps(item)
+        text(c, "Bram Pool dite Max Doe", lang="", rid="loose")
+        assert not gaps(c, record="loose")
+        c.execute("UPDATE events SET status='disputed' WHERE id='a'")
+        c.execute("UPDATE event_participants SET recorded_json='{}' WHERE event_id='a'")
+        text(c, "Ada Fern daughter of Max Doe")
+        assert not gaps(c, record="fern_42")

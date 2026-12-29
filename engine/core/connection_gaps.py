@@ -11,15 +11,16 @@ from .connection_leads import UNAVAILABLE
 PARENTS = {"father", "mother"}
 HOUSE = re.compile(r"\b(?:house|maison|casa|haus|č\.?\s*p\.?|dům)\s*(?:no\.?|n°|#)?\s*(\d+\w*)\b", re.IGNORECASE)
 DEATH = re.compile(
-    r"(?:\b(?:died|death|décès|mort[oa]?|zemřel[ao]?|gestorben)\b|†)\s*:?\s*(\d{4}(?:-\d\d-\d\d)?)\b",
+    r"(?:^|[.,;\n])\s*(?:died|death|décès|mort[oa]?|zemřel[ao]?|gestorben|†)\s*:?\s*(\d{4}(?:-\d\d-\d\d)?)\b",
     re.IGNORECASE,
 )
 
 
 def _notes(con, g, person):
     houses = defaultdict(set)
+    observed = {event["address_id"] for event in g.events.values()}
     for aid, place, number in con.execute("SELECT id,place_id,house_number FROM addresses"):
-        if place in g.places:
+        if aid in observed and place in g.places:
             houses[number].add((place, aid))
     for pid, text in con.execute("SELECT id,notes FROM persons WHERE notes!='' ORDER BY id"):
         if pid not in g.names or (person and person != pid) or (g.mask and pid in g.mask.quiet_persons):
@@ -70,10 +71,17 @@ def _participants(g, events):
 
 
 def _review(g, pid, role, candidates, rows):
-    mark = (g.extras[pid].get("unnamed_parents") or {}).get(role)
-    if mark and (not mark.get("record_id") or mark["record_id"] in g.records):
+    flags = g.extras[pid].get("unnamed_parents")
+    mark = flags.get(role) if isinstance(flags, dict) else None
+    if isinstance(mark, dict) and mark and (not mark.get("record_id") or mark["record_id"] in g.records):
         return "unnamed_parent"
-    if role in PARENTS and g.parents[pid, role]:
+    roles = PARENTS if role == "parent" else {role}
+    known = set().union(*(g.parents[pid, r] for r in roles))
+    available = sum(not g.parents[pid, r] for r in roles)
+    if not available or any(
+        sum(bool(match) and known.isdisjoint(match) for match in row.get("matches", [])) > available
+        for row in rows
+    ):
         return "different_parent"
     if (role in PARENTS and len(candidates) > 1) or any(
         len(match) > 1 for row in rows for match in row.get("matches", [])

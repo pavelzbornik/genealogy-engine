@@ -19,7 +19,7 @@ CUES = {
 }
 RULES = {tuple(cue.split()): lang for lang, cues in CUES.items() for cue in cues}
 WORD = re.compile(r"[\w\u0300-\u036f]+(?:[-’'][\w\u0300-\u036f]+)*")
-AND = {"and", "a", "et", "e", "und"}
+AND = {"en": "and", "cs": "a", "fr": "et", "la": "et", "it": "e", "de": "und"}
 
 
 def _tokens(form):
@@ -59,7 +59,7 @@ def _passages(source, language):
                 break
 
 
-def _parents(source, tokens, words, pos, names, lengths):
+def _parents(source, tokens, words, pos, names, lengths, conjunction):
     """Match only names starting at the complement of the cue or its conjunction."""
     matches = []
     end = pos
@@ -75,7 +75,7 @@ def _parents(source, tokens, words, pos, names, lengths):
             end = min(pos + 2, len(words))
         if (
             end >= len(words)
-            or words[end] not in AND
+            or words[end] != conjunction
             or len(matches) == 2
             or "," in source[tokens[end - 1].end() : tokens[end].start()]
         ):
@@ -113,7 +113,7 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field):
             }
             continue
         pid, role, eid = matches[0]
-        parents, end = _parents(source, tokens, words, pos, names, lengths)
+        parents, end = _parents(source, tokens, words, pos, names, lengths, AND[rule[:2]])
         hits = set().union(*parents) - {pid}
         spellings = {words[j : j + n] for j in range(pos, end) for n in lengths if j + n <= end}
         different = key != _tokens(fold_name(g.names[pid])) or any(

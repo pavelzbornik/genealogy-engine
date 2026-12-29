@@ -55,7 +55,8 @@ class Graph(Index):
         self.copies = {}
         for rid, raw in con.execute("SELECT id,extra_json FROM records WHERE extra_json != '{}'"):
             if rid in self.records:
-                origin = json.loads(raw).get("copy_of")
+                extra = json.loads(raw)
+                origin = extra.get("copy_of") if isinstance(extra, dict) else None
                 if isinstance(origin, str) and origin in self.records:
                     self.copies[rid] = origin
         ranks = load_ontology().confidence_rank
