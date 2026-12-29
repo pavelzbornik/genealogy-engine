@@ -29,6 +29,39 @@ def _content_sha(files):
                           .encode()).hexdigest()
 
 
+def _read_edition(edition, approved):
+    """Read the v1 manifests without using the writer's helpers."""
+    index = json.loads((edition / "manifest.json").read_text(encoding="utf-8"))
+    assert (index["format"], index["version"]) == ("family-edition", 1)
+    assert index["edition"]["rendition"] == "shared" and index["edition"]["edition_version"] == 1
+    parts = {}
+    for part, kind in (("print", "genealogy-print-handoff"), ("reader", "genealogy-reader-package")):
+        entry = index["parts"][part]
+        assert entry["manifest"] == f"{part}/manifest.json"
+        raw = (edition / entry["manifest"]).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == entry["sha256"]
+        manifest = parts[part] = json.loads(raw)
+        assert (manifest["format"], manifest["version"]) == (kind, 1)
+        files = (manifest["files"] if part == "reader" else
+                 [a for item in manifest["items"] for a in item["artwork"]])
+        assert manifest["edition"] == dict(index["edition"], content_sha256=_content_sha(files))
+        folder = edition / part
+        on_disk = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+        assert on_disk == {"manifest.json", *(f["path"] for f in files)}
+        for f in files:
+            path = f["path"]
+            if path in ("poster.pdf", "name-poster.pdf", "who-is-who.pdf"):
+                source = f"proof/{path}"
+            elif part == "print" or path == "book.pdf":
+                source = "proof/shared/" + ("book-interior.pdf" if path == "book.pdf" else path)
+            else:
+                source = f"proof/shared/reader/{path}"
+            data = (folder / path).read_bytes()
+            assert len(data) == f["bytes"]
+            assert hashlib.sha256(data).hexdigest() == f["sha256"] == approved[source]
+    return parts["print"], parts["reader"]
+
+
 def test_nothing_is_packaged_without_approval(tmp_path, renderer):
     out, _ = _proof(tmp_path)
     assert package(out, tmp_path / "editions") == {"packaged": False, "reason": "not_approved"}
@@ -42,6 +75,59 @@ def test_a_changed_file_after_approval_stops_packaging(tmp_path, renderer):
     assert package(out, tmp_path / "editions")["reason"] == "files_changed"
 
 
+def test_real_edition_contains_only_approved_artwork_stories_and_portraits(tmp_path):
+    pytest.importorskip("weasyprint")
+    pymupdf = pytest.importorskip("pymupdf")
+    image = pytest.importorskip("PIL.Image")
+    import publication_fixture as pf
+    from engine.core.publication import build_proof
+    from engine.core.publication_posters import set_name_poster
+
+    source = pf.build(tmp_path, "publication_zip")
+    out, dest = tmp_path / "book", tmp_path / "editions"
+    report = build_proof(source, out, answers={"media:media/brockmere.jpg": "leave_out"})
+    assert report["verdict"] == "accepted", report["refusals"]
+    assert report["counts"]["photos_printed"] == 1
+    assert package(out, dest)["reason"] == "not_approved"
+    report = set_name_poster(source, out, {"person": "I1", "name": "Ashwell", "forms": ["Ashwell"], "size": "50x70"})
+    for item in ("book", "poster", "name-poster"):
+        assert report["privacy"]["items"][item]["shared_clear"], report["decisions"]
+    assert approve(out, _shared_hashes(report))["reason"] == "decisions_open"
+    report = _answer_all(out, report)
+    hashes = _shared_hashes(report)
+    assert approve(out, {})["reason"] == "files_changed"
+    assert approve(out, hashes)["approved"]
+    result = package(out, dest)
+    assert result["packaged"] and result["portraits"] == 1
+    edition = Path(result["path"])
+    handoff, manifest = _read_edition(edition, hashes)
+    quotes = {item["id"]: item["quote"] for item in handoff["items"]}
+    assert set(quotes) == {"book", "poster", "name-poster"}
+    assert {f["role"] for f in manifest["files"]} == {
+        "tree", "contents", "book", "story", "portrait", "poster", "name_poster", "name_list"}
+
+    reader = edition / "reader"
+    with pymupdf.open(reader / "book.pdf") as pdf:
+        assert len(pdf) == quotes["book"]["pages"] > 1
+        assert any(page.get_images() for page in pdf)
+    for path in reader.glob("*.pdf"):
+        with pymupdf.open(path) as pdf:
+            text = " ".join(page.get_text() for page in pdf).lower()
+            assert "ashwell" in text, path.name
+            for hidden in ("mary", "jane", "hale", "1981", "1898", "1975", "imagined view"):
+                assert hidden not in text, (path.name, hidden)
+    tree = json.loads((reader / "tree.json").read_text(encoding="utf-8"))
+    people = {p["display_name"]: p for p in tree["people"]}
+    assert "Ada Corran" in people and not {"Mary Ashwell", "Jane Hale"} & people.keys()
+    portrait = people["Tom Ashwell"]["portrait"]
+    with image.open(reader / portrait) as photo:
+        photo.load()
+        assert photo.format == "JPEG" and not photo.getexif()
+    (out / "proof" / "shared" / "reader" / portrait).write_bytes(b"changed")
+    assert package(out, dest)["reason"] == "files_changed"
+    assert (reader / portrait).read_bytes() != b"changed"
+
+
 def test_an_edition_has_an_index_a_print_handoff_and_a_reader_package(tmp_path, renderer):
     out, report = _approved(tmp_path)
     result = package(out, tmp_path / "editions")
@@ -50,32 +136,16 @@ def test_an_edition_has_an_index_a_print_handoff_and_a_reader_package(tmp_path, 
     saved = json.loads((out / "publish.json").read_text(encoding="utf-8"))
     assert edition.name == f"{saved['publication_id']}-v1"
 
-    index = json.loads((edition / "manifest.json").read_text(encoding="utf-8"))
-    assert index["format"] == "family-edition" and index["version"] == 1
-    assert index["edition"]["rendition"] == "shared" and index["edition"]["edition_version"] == 1
-    for part in ("print", "reader"):
-        raw = (edition / index["parts"][part]["manifest"]).read_bytes()
-        assert hashlib.sha256(raw).hexdigest() == index["parts"][part]["sha256"]
-
-    handoff = json.loads((edition / "print" / "manifest.json").read_text(encoding="utf-8"))
-    assert handoff["format"] == "genealogy-print-handoff" and handoff["version"] == 1
+    handoff, _ = _read_edition(edition, _shared_hashes(report))
     book = next(i for i in handoff["items"] if i["id"] == "book")
     assert book["quote"]["pages"] == next(l for l in report["layouts"] if l["id"] == "book")["volumes"][0]["interior_pages"]
     assert book["quote"]["trim_mm"] == [210.0, 297.0]
     artwork = book["artwork"]
     assert {a["role"] for a in artwork} == {"interior", "cover"}
-    for a in artwork:
-        assert hashlib.sha256((edition / "print" / a["path"]).read_bytes()).hexdigest() == a["sha256"]
     assert handoff["edition"]["content_sha256"] == _content_sha(artwork)
     shared = (out / "proof" / "shared" / "book-interior.pdf").read_bytes()
     assert (edition / "print" / "book-interior.pdf").read_bytes() == shared
 
-    reader = json.loads((edition / "reader" / "manifest.json").read_text(encoding="utf-8"))
-    assert reader["format"] == "genealogy-reader-package" and reader["edition"]["rendition"] == "shared"
-    listed = {f["path"] for f in reader["files"]}
-    on_disk = {p.relative_to(edition / "reader").as_posix() for p in (edition / "reader").rglob("*") if p.is_file()}
-    assert on_disk - listed == {"manifest.json"}
-    assert reader["edition"]["content_sha256"] == _content_sha(reader["files"])
     assert (edition / "reader" / "book.pdf").read_bytes() == shared
     assert {p.suffix for p in (edition / "reader").rglob("*") if p.is_file()} <= {".json", ".md", ".pdf", ".jpg", ".webp"}
     assert not list(edition.rglob("*.html")) and not list(edition.rglob("*.ged"))
