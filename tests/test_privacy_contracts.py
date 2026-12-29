@@ -116,6 +116,66 @@ def test_shared_chart_kinds_and_book(family, tmp_path):
         assert_shared(book, "book")
 
 
+def test_approval_and_reader_files_follow_portrait_permission(family, tmp_path):
+    pytest.importorskip("weasyprint")
+    pymupdf = pytest.importorskip("pymupdf")
+    from engine.core.publication import build_proof
+    from engine.core.publication_approval import answer_all, approve, shared_files
+    from engine.core.publication_package import package
+
+    out, dest = tmp_path / "proofs", tmp_path / "editions"
+    previous = None
+    for permitted in (True, False):
+        if not permitted:
+            withdraw(family)
+        report = build_proof(family, out)
+        assert report["verdict"] == "accepted", report["refusals"]
+        assert report["counts"]["photos_printed"] == int(permitted)
+        assert package(out, dest)["reason"] == "not_approved"
+        choices = {"restricted_confirm": "keep_hidden", "owner_review": "reviewed", "privacy_warning": "acknowledged"}
+        report = answer_all(out, {d["id"]: choices[d["kind"]] for d in report["decisions"] if d["blocking"]})
+        if previous:
+            assert approve(out, previous)["reason"] == "files_changed"
+        previous = shared_files(report)
+        assert approve(out, previous)["approved"]
+        result = package(out, dest)
+        assert result["packaged"] and result["portraits"] == int(permitted)
+        edition = Path(result["path"])
+        tree = json.loads((edition / "reader/tree.json").read_text(encoding="utf-8"))
+        people = {p["id"]: p for p in tree["people"]}
+        assert people["I3"]["display_name"] == "Ned Ashwell"
+        assert set(people["I3"]["parent_ids"]) == {"I1", "I2"}
+        assert not {"I4", "I8"} & people.keys()
+        for person in people.values():
+            for field in ("child_ids", "partner_ids", "parent_ids"):
+                assert set(person[field]) <= set(people) | {None}
+        assert ("portrait" in people["I1"]) == permitted
+        assert (edition / "print/manifest.json").is_file()
+        assert (edition / "reader/book.pdf").is_file()
+        for path in edition.rglob("*"):
+            if not path.is_file():
+                continue
+            assert_shared(path.relative_to(edition).as_posix(), path)
+            assert b"Sealedcamera" not in path.read_bytes(), path
+            if path.suffix == ".pdf":
+                with pymupdf.open(path) as pdf:
+                    text = " ".join(page.get_text() for page in pdf)
+                    links = [value for page in pdf for link in page.get_links()
+                             for value in link.values() if isinstance(value, str)]
+                    contents = [text, pdf.metadata, pdf.get_xml_metadata(), pdf.get_toc(), list(pdf.resolve_names()), links]
+                    for page in pdf:
+                        for image in page.get_images():
+                            assert b"Sealedcamera" not in pdf.extract_image(image[0])["image"]
+                    if path.name in ("book.pdf", "book-interior.pdf"):
+                        words = " ".join(text.casefold().split())
+                        assert "Ashwell" in text
+                        assert ("wheelwright portrait" in words) == permitted
+                        assert ("millwrights at brockmere" in words) == permitted
+                    assert_shared(str(contents), path)
+            elif path.suffix != ".jpg":
+                assert_shared(path.read_text(encoding="utf-8"), path)
+
+
 @pytest.mark.parametrize("profile,full", [("print", False), ("print", True), ("mobile", False)])
 def test_shared_research_list_after_withdrawal(family, tmp_path, profile, full):
     from engine.core.export_book import export_book
@@ -146,3 +206,29 @@ def test_restricted_birth_evidence_stays_private(family, tmp_path):
         path = tmp_path / "evidence.html"
         export_book(con, family, str(path), rendition="shared")
         assert_shared(path.read_text(encoding="utf-8"), "book evidence")
+
+
+def test_withheld_sources_leave_no_footnote_or_duplicate_archive_url(family, tmp_path):
+    from engine.core.export_book import export_book
+
+    url = "https://example.invalid/sealedbirth"
+    story = ("---\ntitle: The mill\n---\n\nThe [water gate](/record/sealedbirth/) is on the "
+             f"[old page]({url}). See the [deed](/record/deed/) and [map](https://example.invalid/map).")
+    with closing(connect_db(default_db_path(str(family)))) as con:
+        con.execute("INSERT INTO stories(path,title,body,source_file) VALUES ('data/story.md','The mill',?,'file')",
+                    (story,))
+        con.execute("INSERT INTO records(id,kind,title,url,private,source_file) "
+                    "VALUES ('deed','other','Mill deed',?,0,'file')", (url,))
+        con.execute("INSERT INTO person_records(person_id,record_id,via) VALUES ('I1','deed','file')")
+        path = tmp_path / "cited.html"
+        for restricted in (True, False):
+            if not restricted:
+                con.execute("UPDATE persons SET extra_json='{}' WHERE id='I3'")
+            export_book(con, family, str(path), rendition="shared")
+            text = path.read_text(encoding="utf-8")
+            assert "water gate" in text and "Mill deed" in text and 'href="https://example.invalid/map"' in text
+            assert ('water gate<a class="sup-ref"' in text) != restricted
+            assert (url in text) != restricted
+            if restricted:
+                assert 'deed<a class="sup-ref" href="#src-' in text
+                assert_shared(text, "cited book")
