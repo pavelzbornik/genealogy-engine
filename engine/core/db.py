@@ -724,14 +724,12 @@ def _public_sole_trader_extra_json(extra_json: str) -> str:
     return json.dumps(out, ensure_ascii=False, sort_keys=True)
 
 
-def _split_private_records(con: sqlite3.Connection) -> bool:
+def _split_private_records(con: sqlite3.Connection) -> None:
     """Move the text of private records (private volume, record `"private": true`, or no volume) out of `records`,
     and back when published.
 
     Also sets `records.private`, which the web, books and GEDCOM export read to leave out their media and text.
-    Returns True when any record's `private` flag changed.
     """
-    before_private = dict(con.execute("SELECT id, private FROM records").fetchall())
     volume_rows = con.execute("SELECT id, portal, extra_json FROM volumes").fetchall()
     published_volumes = {
         vid for vid, portal, extra_json in volume_rows
@@ -808,7 +806,6 @@ def _split_private_records(con: sqlite3.Connection) -> bool:
         "UPDATE search_fts SET entity_type='record' "
         "WHERE entity_type='private_record' AND entity_id IN (SELECT id FROM records WHERE private=0)"
     )
-    return dict(con.execute("SELECT id, private FROM records").fetchall()) != before_private
 
 
 _LOG_COLUMNS = ("id", "log_date", "volume_id", "scans", "result", "person_ids_json", "record_ids_json", "text",
@@ -2201,7 +2198,7 @@ def is_post_sync_deferred() -> bool:
 def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refresh: bool = False) -> Dict[str, Any]:
     """Incrementally sync canonical data files in `root` into SQLite `db_path`.
 
-    A change to the graph also runs the reasoner and stores its findings. With `refresh` they are stored even when
+    A change to the graph or volumes runs the reasoner and stores its findings. With `refresh` they are stored even when
     no graph file changed (an edited exception), still in one run.
 
     Returns summary dict: {db_path, changed_files, deleted_files, total_files, full_rebuild}.
@@ -2250,14 +2247,9 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
 
         if deleted or changed or full_rebuild:
             graph_kinds = {"project", "persons", "relationships", "events", "records", "places", "addresses", "organizations", "documents", "record_links"}
-            needs_derived = full_rebuild or any(
-                existing[rel][0] in graph_kinds for rel in deleted
-            ) or any(
-                kind in graph_kinds for _, _, kind, _, _, _ in changed
-            )
-            persons_changed = full_rebuild or any(existing[rel][0] == "persons" for rel in deleted) or any(
-                kind == "persons" for _, _, kind, *_ in changed
-            )
+            changed_kinds = {existing[rel][0] for rel in deleted} | {row[2] for row in changed}
+            needs_derived = full_rebuild or bool(graph_kinds & changed_kinds)
+            persons_changed = full_rebuild or "persons" in changed_kinds
             with con:
                 old_names = _person_names(con) if persons_changed else None
                 for rel in deleted:
@@ -2272,31 +2264,24 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
                         "INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) VALUES (?,?,?,?,?)",
                         (rel, kind, mtime_ns, size, sha1),
                     )
-                privacy_changed = False
-                if full_rebuild or any(existing[rel][0] in ("records", "volumes") for rel in deleted) or any(
-                    kind in ("records", "volumes") for _, _, kind, _, _, _ in changed
-                ):
-                    privacy_changed = _split_private_records(con)
+                if full_rebuild or {"records", "volumes"} & changed_kinds:
+                    _split_private_records(con)
                 if needs_derived:
                     _recompute_derived(con, ont)
-                if needs_derived or {"branches", "surnames"} & (
-                        {existing[rel][0] for rel in deleted} | {row[2] for row in changed}):
+                if needs_derived or {"branches", "surnames"} & changed_kinds:
                     from .branches import recompute
                     recompute(con)
-                logs_changed = any(existing[rel][0] == "log" for rel in deleted) or any(
-                    kind == "log" for _, _, kind, *_ in changed
-                )
-                if any(existing[rel][0] == "research" for rel in deleted) or any(
-                    kind == "research" for _, _, kind, *_ in changed
-                ):
+                logs_changed = "log" in changed_kinds
+                if "research" in changed_kinds:
                     _refresh_research_status(con, root)
                 changed_logs = _sync_logs(con, root) if logs_changed else set()
-                _refresh_visitor_search(con, {existing[rel][0] for rel in deleted} | {row[2] for row in changed})
+                _refresh_visitor_search(con, changed_kinds)
                 if persons_changed or logs_changed:
                     _refresh_log_persons(con, changed_logs, old_names)
                 _hide_restricted_logs(con)
                 _store_line(con, root)
-                if (needs_derived or privacy_changed) and not _SKIP_FINDINGS.get():
+                # Volume kind, title and portal affect register checks even if privacy stays the same.
+                if (needs_derived or "volumes" in changed_kinds) and not _SKIP_FINDINGS.get():
                     # Rebuilding person_computed clears the inferred search windows, and a full
                     # rebuild also clears the findings, so run the reasoner to restore both. It runs
                     # in this transaction, so if it fails the manifest rolls back and the next sync retries.

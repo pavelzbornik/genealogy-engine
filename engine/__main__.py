@@ -823,6 +823,7 @@ def build_parser() -> argparse.ArgumentParser:
         "accept-conflict", help="Accept a cross-record conflict checked on the scans (audit --section consistency)")
     p_person_accept.add_argument("id")
     p_person_accept.add_argument("kind", choices=("name", "birth_surname", "birth_year", "origin"))
+    p_person_accept.add_argument("--part", choices=("given", "surname"), help="Limit a name decision to this part")
     p_person_accept.add_argument("--reason", help="What the scans showed; required unless --remove")
     p_person_accept.add_argument("--remove", action="store_true", help="Drop the accepted conflict of this kind")
     p_person_set_rec = person_sub.add_parser(
@@ -2597,7 +2598,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 res = add_event_participant(root, args.event_id, _json_arg(args.entry), db_path=db_path,
                                             allow_soft=args.allow_soft)
             elif args.person_cmd == "accept-conflict":
-                res = accept_conflict(root, args.id, args.kind, args.reason, args.remove, db_path=db_path)
+                res = accept_conflict(root, args.id, args.kind, args.reason, args.remove, db_path=db_path, part=args.part)
             elif args.person_cmd == "set-recorded":
                 res = set_participant_recorded(root, args.event_id, args.id, _json_arg(args.recorded), db_path=db_path)
             elif args.person_cmd == "set-occupation":
