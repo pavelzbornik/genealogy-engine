@@ -87,15 +87,17 @@ repository root with a supported Node version. The Playwright setting
 keeps other browser versions in a shared cache during installation.
 
 ```sh
-set -e
-family=$(mktemp -d)
-trap 'rm -rf "$family"' EXIT
-python3 -m engine.web.scripts.fixtures.living_family "$family" en true
-printf '%s\n' '- New map of [Brookford](/place/pl_brookford/).' >> "$family/data/news.md"
-python3 -m engine.web.scripts.fixtures.living_family "$family" en true
-cd engine/web
-npm ci --no-audit
-PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install chromium
-GENEALOGY_ENGINE_DB="$family/work/engine.sqlite" npm test
-npm run test:privacy
+(
+  set -e
+  family=$(mktemp -d)
+  trap 'rm -rf "$family"' EXIT
+  python3 -m engine.web.scripts.fixtures.living_family "$family" en true
+  printf '%s\n' '- New map of [Brookford](/place/pl_brookford/).' >> "$family/data/news.md"
+  python3 -m engine.web.scripts.fixtures.living_family "$family" en true
+  cd engine/web
+  npm ci --no-audit
+  PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install chromium
+  GENEALOGY_ENGINE_DB="$family/work/engine.sqlite" npm test
+  npm run test:privacy
+)
 ```

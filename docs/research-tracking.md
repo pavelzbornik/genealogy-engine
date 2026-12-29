@@ -213,12 +213,12 @@ An item's status comes from its events in `events.jsonl`. The `status` field in 
 
 ### Testing visitor research privacy
 
-Run these checks from the repository root with Python 3.9 or later (`python3`), Node.js 22.18 or later with native TypeScript support, and npm. The browser test needs Playwright's Chromium headless shell. On Linux, add `--with-deps` to the install command if the system libraries are missing.
+Run these checks from the repository root with Python 3.9 or later (`python3`), Node.js 22.23.4 or later with native TypeScript support, and npm. The browser test needs Playwright's Chromium headless shell. On Linux, add `--with-deps` to the install command if the system libraries are missing.
 
 ```bash
 cd engine/web
 npm ci
-npx playwright install chromium --only-shell
+PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install chromium
 npm test
 npm run test:privacy
 ```
