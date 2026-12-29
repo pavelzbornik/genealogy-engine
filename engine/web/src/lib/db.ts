@@ -1,7 +1,8 @@
 /**
  * Unified read-only SQLite access layer for genealogy-engine web (SSR + SSG).
  *
- * Uses Node's built-in `node:sqlite` (Node >= 22.12). Every page of the website
+ * Node 22.13.0 made `node:sqlite` available without a flag. Astro requires
+ * Node 22.23.4 or newer. Every page of the website
  * (ancestors, relatives, houses/addresses, places, records, lineages, search)
  * reads from the exact same canonical + computed tables in `engine.sqlite`.
  */
