@@ -45,7 +45,7 @@ already selects the full gate, a later change to that module can miss a test
 until the map is recorded again. Values read from another module are followed
 one step only, and so are the callers a partial test names. The full gate
 catches these, as far as its own optional libraries are installed. Record the map again after a large
-refactor with `just record-test-map`. It takes about 20 minutes with two
+refactor with `just record-test-map`. It takes about 30 minutes with two
 workers and writes nothing if a test fails. Edit the map only this way.
 
 ## Compatibility checks

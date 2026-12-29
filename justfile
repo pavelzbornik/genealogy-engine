@@ -26,6 +26,6 @@ test-web *args:
 test-full *args:
     @{{ select }} full {{ args }}
 
-# Record again which tests run each engine file (about 20 minutes)
+# Record again which tests run each engine file (about 30 minutes)
 record-test-map *args:
     @uv run --no-project --with pytest --with coverage tests/select_tests.py record {{ args }}
