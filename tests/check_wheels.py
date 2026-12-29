@@ -1,4 +1,4 @@
-"""Run with uv run --no-project --python 3.14 tests/check_wheels.py from a clean checkout."""
+"""See docs/packaging.md for the wheel check."""
 import json
 import os
 import secrets
@@ -73,16 +73,27 @@ def check_install(version, python):
     assert "Iris /Meadow/" in Path("tree.ged").read_text(encoding="utf-8")
     output(cli, "--root", tree, "export", "chart", "fan", "I1", "-o", "fan.html")
     assert "Meadow" in Path("fan.html").read_text(encoding="utf-8")
+    # Surname books share two sets of boundaries with the optional website.
+    project = tree / "project.json"
+    config = json.loads(project.read_text(encoding="utf-8"))
+    config["lineages"] = [{"slug": "meadow", "name": "Meadow", "forms": ["Meadow"]}]
+    project.write_text(json.dumps(config), encoding="utf-8")
+    for provider, code in (("cz-mvcr", "3107"), ("fr-insee", "75")):
+        stats = {"provider": provider, "total": 42, "regions": {code: 42}}
+        data = json.dumps({"meadow": {"stats": stats}})
+        (tree / "data/surnames.json").write_text(data, encoding="utf-8")
+        book = Path(provider + ".html")
+        output(cli, "--root", tree, "export", "book", "--scope", "surname", "--target", "meadow", "-o", book)
+        assert 'class="atlas-svg"' in book.read_text(encoding="utf-8"), provider
     print(f"Passed on Python {sys.version.split()[0]} with genealogy-engine {version}", flush=True)
 
 
 def check_builds(tmp):
-    import tomllib
-
     checkout = tmp / "checkout"
     output("git", "checkout-index", "--all", f"--prefix={checkout}/")
-    config = tomllib.loads((checkout / "pyproject.toml").read_text(encoding="utf-8"))
-    assets = config["tool"]["setuptools"]["package-data"]["engine"]
+    files = output("git", "ls-files", "-z", "engine", ":!engine/web", ":!engine/adapters/fr/coverage.md")
+    expected = set(files.rstrip("\0").split("\0"))
+    expected.update({"engine/web/src/data/geo/cz-orp.json", "engine/web/src/data/geo/fr-departements.json"})
     standalone = tmp / "standalone"
     source = (sys.executable, "-I", checkout / "cli.py", "--root", checkout)
     version = output(*source, "--version").split()[1]
@@ -94,9 +105,10 @@ def check_builds(tmp):
         output("uv", "build", "--wheel", "--quiet", "--out-dir", root / "dist", root)
         wheel, = (root / "dist").glob("*.whl")
         with ZipFile(wheel) as archive:
-            assert not any(name.startswith("engine/web/") for name in archive.namelist())
-            for name in assets:
-                assert archive.read("engine/" + name) == (checkout / "engine" / name).read_bytes(), name
+            actual = {name for name in archive.namelist() if name.startswith("engine/")}
+            assert actual == expected, actual ^ expected
+            for name in expected:
+                assert archive.read(name) == (checkout / name).read_bytes(), name
         for python in ("3.9", "3.14"):
             work = tmp / f"{root.name}-{python}"
             work.mkdir()

@@ -27,7 +27,7 @@ def test_wheel_runtime_assets(config):
         expected.add(directory / "SKILL.md")
         expected.update(p for p in directory.rglob("*") if p.is_file())
     for pattern in ("desk/*.html", "desk/*.css", "desk/*.js", "ontology/**/*.json",
-                    "adapters/*/*.json", "adapters/*/*.tsv"):
+                    "adapters/*/*.json", "adapters/*/*.tsv", "web/src/data/geo/*.json"):
         expected.update(engine.glob(pattern))
 
     settings = tomllib.loads(config)["tool"]["setuptools"]
