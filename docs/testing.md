@@ -22,14 +22,9 @@ twice with different flags gives the same results as two fresh parsers.
 
 ## Chart commands and ancestry
 
-For chart CLI changes, start with the report contract, command registration,
-wing exports and shared output checks. Add the tests for the variant you edit.
-
-```sh
-uvx --from pytest pytest -q tests/test_chart_report_contract.py tests/test_cli_lifecycle.py \
-  tests/test_wing_charts.py::test_cli_exports_the_wing_kinds \
-  tests/test_couple_chart.py::test_shared_chart_passes_clearance_and_blocks_a_leak
-```
+For chart CLI changes, run the [chart command checks](architecture.md#focused-checks)
+and the tests for the variant you edit. The command checks cover the report
+contract, registration, lineage arguments, wing exports and shared output.
 
 For ancestry changes, check both the Python reports and the website's pedigree
 and year formatting. Changes to web output or its inputs also need the web
