@@ -1,7 +1,9 @@
 """User input errors must not write a partial workspace or dump a traceback."""
 from pathlib import Path
+import socket
 import sys
 from unittest.mock import Mock
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -99,10 +101,18 @@ def test_invalid_birth_window(tmp_path, capsys):
     (["upstream", "check"], "engine.upstream._github_json"),
 ])
 def test_io_errors_are_private(tmp_path, monkeypatch, capsys, argv, operation):
-    failure = Mock(side_effect=[OSError("private request"), TimeoutError("private request")])
+    cases = [
+        (TimeoutError("private request"), 2, "timed out"),
+        (socket.timeout("private request"), 2, "timed out"),
+        (URLError(TimeoutError("private request")), 2, "timed out"),
+        (URLError(socket.timeout("private request")), 2, "timed out"),
+        (HTTPError("private request", 404, "private request", {}, None), 1, "404"),
+        (OSError("private request"), 1, "OSError"),
+    ]
+    failure = Mock(side_effect=[error for error, _, _ in cases])
     monkeypatch.setattr(operation, failure)
-    for code in (1, 2):
+    for _, code, diagnostic in cases:
         assert run_cli(tmp_path, argv, code) == ""
         err = capsys.readouterr().err
-        assert err and "private request" not in err and "Traceback" not in err
-    assert failure.call_count == 2
+        assert diagnostic in err and "private request" not in err and "Traceback" not in err
+    assert failure.call_count == len(cases)

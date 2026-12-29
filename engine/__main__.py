@@ -4,9 +4,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import sqlite3
 import sys
 from typing import List, Optional
+from urllib.error import HTTPError, URLError
 
 from . import __version__
 from .adapters.fr import research_cli
@@ -1632,11 +1634,14 @@ def _publish_step(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
 
 
 def _io_failure(operation: str, exc: OSError) -> int:
-    # Network exceptions can include the full request URL.
-    if isinstance(exc, TimeoutError):
+    # urllib wraps connection timeouts. On Python 3.9 socket.timeout is a separate class.
+    cause = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(cause, (TimeoutError, socket.timeout)):
         print(f"{operation} timed out.", file=sys.stderr)
         return 2
-    print(f"{operation} failed. Check the source and local file access.", file=sys.stderr)
+    # Exception messages can include the full request URL.
+    detail = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
+    print(f"{operation} failed ({detail}). Check the source and local file access.", file=sys.stderr)
     return 1
 
 
