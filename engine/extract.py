@@ -50,7 +50,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "genealogy-engine"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Canonical Git-friendly genealogy data engine, ontological reasoner, international archive adapters, and Astro SSR/SSG family web."
 readme = "README.md"
 license = {text = "MIT"}
@@ -60,8 +60,14 @@ dependencies = []
 [project.scripts]
 genealogy-engine = "engine.__main__:main"
 
+[tool.setuptools.dynamic]
+version = {attr = "engine.__version__"}
+
 [tool.setuptools.packages.find]
 include = ["engine*"]
+
+[tool.setuptools.package-data]
+engine = ["ontology/*.json"]
 """
 
 MIT_LICENSE = """MIT License

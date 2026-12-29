@@ -4,6 +4,8 @@
 
 Genealogy Engine is a command-line toolkit for family historians working on their own or with AI agents. It shows which branches depend on an uncertain parent, flags conflicting dates and remembers which register pages you've checked. Keep the research in a local Git repository and use it to make a family website, a book or a wall chart.
 
+Run `python -m engine --version` from the checkout. See [versioning and the 1.0 checklist](docs/versioning.md) for compatibility and upgrade guidance.
+
 [Try the sample tree](#try-the-sample-tree) · [Research dashboard](#private-research-dashboard) · [Make a book](#make-a-book) · [Archive guides](#archive-research-skills) · [Browse the charts](docs/couple-chart.md#catalogue)
 
 <p align="center">
