@@ -61,6 +61,8 @@ workers and writes nothing if a test fails. Edit the map only this way.
   and run the [visitor privacy tests](research-tracking.md#testing-visitor-research-privacy).
 * For packaging changes, [build and install both wheels](packaging.md)
   from the Git index.
+* For changes to matching, extraction or evidence rules, compare the
+  [research accuracy](research-accuracy.md) results before and after.
 
 ## Reports and records
 
