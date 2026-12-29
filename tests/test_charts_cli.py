@@ -61,7 +61,10 @@ def test_chart_requires_target_and_output(args, missing, capsys, tmp_path, monke
     assert exc.value.code == 2 and missing in capsys.readouterr().err
 
 
-def test_no_sync_reads_the_given_database_and_reports_unknown_person(tmp_path, capsys):
+def test_no_sync_reads_the_given_database_and_reports_unknown_person(tmp_path, capsys, monkeypatch):
+    from engine.core import charts_cli
+
+    monkeypatch.setattr(charts_cli, "sync_db", lambda *a, **kw: pytest.fail("unexpected sync"))
     root, con = fx.build_workspace(tmp_path, "fr")
     con.close()
     out = tmp_path / "missing.html"
