@@ -34,10 +34,11 @@ older consumer needs.
   search entries, earlier drawings and a damaged schema. These cases do
   not promise that arbitrary SQLite schemas work.
 * The [Python](../tests/test_book_guard_merge.py) and [website](../engine/web/scripts/bookLibrary.test.mjs)
-  readers check the book catalog's version 1 privacy guard. Older sets can
-  lack merge history or living-event checks. Without the latter, the website
-  can still serve eligible books but hides posters. An unknown guard version
-  or a new restriction can hide the whole set.
+  readers require version 2 of the book catalog's privacy guard. Both
+  [check current permissions](../tests/test_book_permissions.py) for
+  questions and evidence. A damaged or version 1 guard hides the entire
+  library. [Rebuild the library](book-export.md#website-downloads) to
+  restore downloads. Old readers reject the new guard too.
 * [Local data tests](../tests/test_open_data.py) and [optional database
   tests](../tests/test_optional_data_readers.py) use fictional Czech DuckDB
   tables and French Parquet files. They check all six Czech datasets,
@@ -63,6 +64,7 @@ uvx --from pytest --with pytest-xdist --with weasyprint==70.0 --with pymupdf \
   tests/test_reader_compatibility.py tests/test_optional_data_readers.py \
   tests/test_*gedcom*.py tests/test_publication*.py tests/test_*chart*.py \
   tests/test_book_*.py tests/test_export_book.py tests/test_pdf_facts.py \
+  tests/test_privacy_contracts.py \
   tests/test_layout.py tests/test_organic_sizes.py tests/test_lifelines_hourglass.py \
   tests/test_it_rubrica.py tests/test_batch.py tests/test_open_data.py
 ```

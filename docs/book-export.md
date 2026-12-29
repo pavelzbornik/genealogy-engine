@@ -56,6 +56,8 @@ No check can judge what a scan shows, a copy of a scan under another name, a lin
 
 The importer cannot store a restriction on a single event or family. It leaves such events out, records their kind on each person concerned as `restricted_events` (for example `["birth"]`, with no date, place or text), and reports each one under `privacy_warnings`, naming the GEDCOM id and tag only. The book treats a restricted kind as unknown for that person, so no estimated year or era stands in for it. `RESN locked` guards against editing, not publication, so it is reported and imported without a restriction. Lineages seeded at import skip restricted ancestors, because a lineage takes its name from its anchor's surname.
 
+A baptism can reveal a restricted birth. A burial or succession can reveal a restricted death. The book leaves out the corresponding evidence, including sources cited only for parentage, links to the same archive page and maps drawn from the scan. A parent's own birth restriction does not hide a birth they witnessed. An occupation or address known only from the withheld evidence stays out. A separate permitted source can support that fact.
+
 ## Archival plates
 
 A plate shows a record's scan with its title, summary and source. When the record has them, the plate also shows:
@@ -235,6 +237,8 @@ The portrait before the register follows one child and both recorded parents, wi
 
 The closing invites relatives to answer up to three questions. Add `"full_research": true` to an editorial file for an additional print copy with the full public question list. Mobile editions keep that list. These choices leave the research database untouched.
 
+Only open questions marked public with a public title qualify. Every linked person must be eligible to appear in the book. These rules also apply to short mentions in the closing. The list can include the public remaining work. Private titles, next steps and replies stay in the workspace.
+
 To choose the household, supply the child's person ID. The following example also supplies text for one parent, a recollection, a record ID and one question.
 
 ```json
@@ -276,14 +280,19 @@ uv run --script engine/web/scripts/publish-books.py /path/to/workspace --jobs 2
 
 The command uses the synchronized database. It produces the books and posters as PDFs with JPEG previews in the workspace work directory under `books/`. Run it again after sync or schedule it on a timer. It skips unchanged input. Use `--force` after replacing scans, changing fonts or updating the renderer. Keep the whole directory outside the web root and version control. Review stories and images before enabling downloads for an audience. Anyone with site access can save a copy.
 
+**Upgrading a download library.** Update the publisher and website together. The website now requires a version 2 privacy guard. Version 1 cannot establish which questions or evidence an earlier book printed, even if the current database has none. Until you run the command above, the website hides the entire old set, including posters and previews. The publisher builds a fresh set without reusing its PDFs. No workspace data migration is needed.
+
+After the build, check the catalog, a PDF and its preview. If the build fails, correct the reported problem and run the command again. Keep downloads disabled if you revert the software. An older reader rejects version 2 but can serve a version 1 catalog without the new checks. Never change the version number by hand or restore an unverified catalog.
+
 Each job prints both editions of one volume, because they share most of their pages. `--jobs 2` needs about 2 GB of memory for books of 200 pages.
 
-When something changed, the publisher works every volume out again from the current data, up to its finished HTML. It prints the volumes whose HTML or pictures differ and takes the others over from the set online. Posters are compared by what they are drawn from. It takes nothing over, and prints every volume, when:
+When something changed, the publisher works every volume out again from the current data, up to its finished HTML. It prints the volumes whose HTML or pictures differ and takes the others over from the set online. Posters are compared by what they are drawn from. Any of the following forces a full reprint.
 
-- a person or record that the previous build knew was removed, merged away, or got another living state, privacy mark or restricted event;
-- `living_policy` changed in any way;
-- the engine's code, a Python package, a text library or a font changed, or the system can't tell (it needs Linux and `fc-list`);
-- `--force` is given.
+- The previous set fails the permission checks below.
+- A person or record that the previous build knew was removed, merged away, or got another living state, privacy mark or restricted event.
+- `living_policy` changed in any way.
+- The engine's code, a Python package, a text library or a font changed, or the system can't tell (it needs Linux and `fc-list`).
+- You passed `--force`.
 
 New people and records do not have this effect. They change a volume only through its text. The file `reuse.json` in the folder of a set holds the marks that this check compares, as salted checksums without names or IDs. Keep it with the rest of the folder, outside the web root.
 
@@ -291,24 +300,30 @@ The publisher lays a volume out in parts that start on a new page. The result is
 
 For basemaps the publisher requests the map bounds from ArcGIS. It draws names and pins locally. It keeps the maps that the current set uses in `books/maps`.
 
-The publisher switches the catalog only after all volumes finish. A failed build leaves the previous set online. An edit during rendering does not fail the build: the finished set is checked against the current database by the guard below, and goes online only when it passes.
+The publisher switches the catalog only after all volumes finish and the guard passes against the current database. A failed build leaves the previous catalog in place. Readers can use it only while its own guard passes.
 
-After a sync the previous set stays online until the next one is ready, so a download can be out of date. The catalog carries a guard that SSR checks against the current database on each request. All book links return 404 at once when:
+After a sync a download can be out of date. SSR checks the catalog guard against the current database on each request. Any of these changes makes all book links return 404 immediately.
 
-- a person who could appear in the set becomes living or restricted, gets another restricted event, or is removed;
-- a person was merged or renamed, and the person who has the old id today breaks one of these rules, or the old id is unclear: it leads nowhere, in a circle or to more than one person. Undoing a merge is checked the same way for the restored person. Sets from before this rule hide after every merge;
-- a record becomes private, or a printed scan or map is removed;
-- a living or restricted person is added to a printed scan, or a restricted one to a cited record;
-- a living person becomes restricted or is removed from the tree, even one the books do not name;
-- a living person gets another restricted event, because a poster can print a birth year. A set from before the posters has no list of these events, so it is not checked for them and shows no posters;
-- `living_policy` changes, which includes switching the personal edition off or tightening any `living_policy.sensitive_organizations` category to `"hide"` (relaxing a category from missing or `"hide"` to `"show"` keeps existing PDFs online because books omit living people);
-- the guard is missing, damaged or from another engine version.
+- A person who could appear in the set becomes living or restricted, gets another restricted event, or is removed.
+- A person was merged or renamed and the old ID leads to a withheld person, nowhere, a cycle or several people. Undoing a merge checks the restored person too.
+- An eligible question disappears, loses permission, changes its public title or remaining work, or gains a link to a missing or withheld person.
+- A record becomes private, disappears or gains a link to restricted evidence, or a printed scan or map is removed. An archive page shared with a newly restricted entry also hides the set.
+- An event supplying an address or occupation disappears, loses those facts or depends solely on restricted evidence.
+- A living or restricted person is added to a printed scan, or a restricted one to a cited record.
+- A living person becomes restricted or is removed from the tree, even one the books do not name.
+- A living person gets another restricted event. A poster can print a birth year.
+- `living_policy` changes, including switching the personal edition off or tightening any `living_policy.sensitive_organizations` category to `"hide"`. Relaxing a category from missing or `"hide"` to `"show"` keeps existing PDFs online because books omit living people.
+- The guard is missing, damaged or has an unsupported version.
+
+The guard records eligible question IDs and a checksum of each question's public wording. Closing a question alone leaves the existing set available while its permission and wording hold. New books omit closed questions. The checks cover the whole library, so a change can hide volumes that never printed that question.
 
 Run one publication per workspace at a time. The guard sees these markers only. A detail deleted from a story, note or record text stays in the old PDF until the next successful build. To withdraw the library at once, remove `books/catalog.json` and disable any timer. Already downloaded PDFs remain with their readers.
 
 Links from the last 20 sets lead to the same volume or poster of the current set. They never open an old file.
 
 ## Netlify deployments
+
+Static sites cannot check the current database on each request. When permission changes, take affected copies offline and rebuild and redeploy the site, including its search index and downloads. Syncing or rebuilding the SSR library alone leaves the deployed files unchanged.
 
 Before deploying an invite-only site, check each item on the draft. Get the owner's approval before uploading a draft or publishing it.
 
