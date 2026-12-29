@@ -19,6 +19,7 @@ from engine.core import publication  # noqa: E402
 from engine.core.publication import build_proof  # noqa: E402
 from engine.core.publication_approval import answer, answer_all, approve, approval_status  # noqa: E402
 import publication_fixture as pf  # noqa: E402
+from measure_once import measured_once  # noqa: E402,F401
 from test_publication import _fake_pdf  # noqa: E402
 
 

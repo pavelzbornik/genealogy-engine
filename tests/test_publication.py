@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from engine.core import publication  # noqa: E402
 from engine.core.publication import inspect_input, inventory_from_account  # noqa: E402
 import publication_fixture as pf  # noqa: E402
+from measure_once import measured_once  # noqa: E402,F401
 
 
 def _tree_hash(folder: Path) -> str:
