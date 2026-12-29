@@ -66,3 +66,37 @@ def test_phrases_dates_and_ids_are_not_taken_apart(con):
 
 def test_a_single_missing_word_still_finds_nothing(con):
     assert fts_search(con, "Zeppelin") == []
+
+
+def test_story_alone_does_not_hide_other_types(con):
+    con.executemany("INSERT INTO search_fts VALUES ('story',?,'','',?,NULL,'')", [
+        ("chronicle", "The miller travelled to Brill"),
+        ("tale", "A miller"),
+    ])
+    query = "miller Brill"
+    hits = fts_search(con, query)
+    assert _ids(hits) == ["chronicle", "mill", "note"]
+    assert "match" not in hits[0]
+    assert [h["match"] for h in hits[1:]] == ["any_word", "any_word"]
+    assert fts_search(con, query, limit=2) == hits[:2]
+    assert fts_search(con, query, limit=1) == hits[:1]
+    assert fts_search(con, query, limit=0) == []
+    assert fts_search(con, query, limit=-1) == hits
+    assert fts_search(con, query, "story") == hits[:1]
+    assert _ids(fts_search(con, "miller of oakford")) == ["mill"]
+    assert _ids(fts_search(con, "miller oakford")) == ["mill", "note"]
+
+
+def test_partial_results_mix_types_before_filling_by_rank(con):
+    con.executemany("INSERT INTO search_fts VALUES ('person',?,'','','miller oakford',NULL,'')",
+                    [(str(i),) for i in range(12)])
+    query = "miller oakford missing"
+    people = fts_search(con, query, "person")
+    hits = fts_search(con, query)
+    assert _ids(hits[:5]) == _ids(people[:2]) + ["mill", "note", "forge"]
+    assert [h for h in hits if h["entity_type"] == "person"] == people
+    assert len(hits) == 15
+    assert fts_search(con, query, limit=4) == hits[:4]
+    assert fts_search(con, query, limit=0) == []
+    assert fts_search(con, query, limit=-1) == hits
+    assert _ids(fts_search(con, "miller oakford", limit=4)) == _ids(people[:4])

@@ -2381,41 +2381,67 @@ def _original_snippet(snippet, body, original):
     return snippet.translate({1: "[", 2: "]", 3: "…"})
 
 
-def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
+_SEARCH_PAGE = 20
+
+
+def _mix_search_types(rows: List[sqlite3.Row]) -> List[sqlite3.Row]:
+    """Give each type up to two places before repeats, within the first page by rank."""
+    counts = Counter()
+    first, rest = [], []
+    for row in rows[:_SEARCH_PAGE]:
+        kind = row["entity_type"]
+        counts[kind] += 1
+        if counts[kind] <= 2:
+            first.append(row)
+        else:
+            rest.append(row)
+    return first + rest + rows[_SEARCH_PAGE:]
+
+
+def fts_search(con: sqlite3.Connection, query: str, entity_type: Optional[str] = None, limit: int = _SEARCH_PAGE) -> List[Dict[str, Any]]:
     """Diacritic-insensitive fulltext search across persons, records, log, stories, and research.
 
-    When no entry has every word, entries with any of them are returned instead, each marked `match: any_word`."""
+    Include marked partial matches when nothing matches in full. Without a type
+    filter, also show them after stories if only stories contain every word."""
     folded = _fold_search(query).lower().strip()
-    if not folded:
+    if not folded or limit == 0:
         return []
     safe_query = _sanitize_fts_query(folded)
-    sql_typed = (
+    sql = (
         """SELECT entity_type, entity_id, title, original, CASE WHEN original IS NOT NULL THEN body END AS body,
                   snippet(search_fts, 4, char(1), char(2), char(3), 20) AS snippet
-           FROM search_fts WHERE search_fts MATCH ? AND entity_type = ?
-           ORDER BY rank LIMIT ?"""
+           FROM search_fts WHERE search_fts MATCH ?"""
     )
-    sql_all = (
-        """SELECT entity_type, entity_id, title, original, CASE WHEN original IS NOT NULL THEN body END AS body,
-                  snippet(search_fts, 4, char(1), char(2), char(3), 20) AS snippet
-           FROM search_fts WHERE search_fts MATCH ?
-           ORDER BY rank LIMIT ?"""
-    )
-    def rows(match: str) -> List[sqlite3.Row]:
+
+    def rows(match: str, count: int, *, skip_stories: bool = False) -> List[sqlite3.Row]:
+        query_sql = sql
+        params = [match]
         if entity_type:
-            return con.execute(sql_typed, (match, entity_type, limit)).fetchall()
-        return con.execute(sql_all, (match, limit)).fetchall()
+            query_sql += " AND entity_type = ?"
+            params.append(entity_type)
+        elif skip_stories:
+            query_sql += " AND entity_type != 'story'"
+        return con.execute(query_sql + " ORDER BY rank LIMIT ?", (*params, count)).fetchall()
 
     try:
-        results = [dict(r) for r in rows(safe_query)]
+        results = [dict(r) for r in rows(safe_query, limit)]
     except sqlite3.OperationalError:
-        results = [dict(r) for r in rows('"' + folded.replace('"', '""') + '"')]
-    if not results:
+        results = [dict(r) for r in rows('"' + folded.replace('"', '""') + '"', limit)]
+    # A long story can contain all the words in unrelated passages.
+    remaining = limit - len(results) if limit >= 0 else None
+    stories_only = not entity_type and all(r["entity_type"] == "story" for r in results)
+    if remaining != 0 and (not results or stories_only):
         any_word = _any_word_query(folded)
-        try:
-            results = [dict(r, match="any_word") for r in rows(any_word)] if any_word else []
-        except sqlite3.OperationalError:
-            pass
+        if any_word:
+            # Use the same candidate page for short limits so -n 5 is a prefix of -n 20.
+            count = limit if entity_type or limit < 0 else max(_SEARCH_PAGE, limit)
+            try:
+                partial = rows(any_word, count, skip_stories=bool(results))
+            except sqlite3.OperationalError:
+                partial = []
+            if not entity_type:
+                partial = _mix_search_types(partial)
+            results.extend(dict(r, match="any_word") for r in partial[:remaining])
     for hit in results:
         hit["snippet"] = _original_snippet(hit["snippet"], hit.pop("body"), hit.pop("original"))
     person_ids = [r["entity_id"] for r in results if r.get("entity_type") == "person"]
