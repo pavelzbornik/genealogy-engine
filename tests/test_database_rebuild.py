@@ -1,4 +1,5 @@
 """Readers and failed syncs must keep a complete SQLite projection."""
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -7,6 +8,7 @@ from threading import Event
 import pytest
 
 from test_engine_bridges import _seed_family
+from engine.__main__ import main
 from engine.core import db, reasoner
 from engine.core.storage import CanonicalStore, read_json, workspace_lock, write_json_atomic
 
@@ -49,7 +51,7 @@ def test_failed_force_keeps_last_projection(tmp_path, monkeypatch):
 
     monkeypatch.setattr(db, "_recompute_derived", fail)
     with pytest.raises(RuntimeError, match="interrupted rebuild"):
-        db.sync_db(root, path, force=True)
+        main(["--root", root, "--db", path, "sync", "--force"])
     assert _read(path) == before
 
 
@@ -141,8 +143,9 @@ def test_competing_sync_reads_manifest_after_writer_commits(tmp_path, monkeypatc
         assert _name(writer) == "Felix River"
 
 
-def test_changed_input_during_force_closes_site_and_retries(tmp_path, monkeypatch):
+def test_changed_input_during_force_closes_site_and_retries(tmp_path, monkeypatch, capsys):
     root, path = _seed_family(tmp_path)
+    args = ["--root", root, "--db", path, "sync"]
     before = _read(path)
     original = db._recompute_derived
 
@@ -155,16 +158,36 @@ def test_changed_input_during_force_closes_site_and_retries(tmp_path, monkeypatc
 
     with monkeypatch.context() as patch:
         patch.setattr(db, "_recompute_derived", restrict)
-        with pytest.raises(RuntimeError, match="changed during sync"):
-            db.sync_db(root, path, force=True)
+        assert main([*args, "--force"]) == 2
+    result = capsys.readouterr()
+    assert result.out == ""
+    assert result.err == "Canonical files changed during sync. Run sync again.\n"
     assert _read(path) == before
     with closing(db.connect_db(path)) as con:
         assert con.execute("PRAGMA user_version").fetchone()[0] < 0
         reasoner.run_reasoner(con)
         assert con.execute("PRAGMA user_version").fetchone()[0] < 0
-        db.sync_db(root, path)
+        assert main(args) == 0
+        assert json.loads(capsys.readouterr().out)["full_rebuild"]
         assert con.execute("PRAGMA user_version").fetchone()[0] > 0
         assert con.execute("SELECT privacy FROM persons WHERE id='I2'").fetchone()[0] == "restricted"
+
+
+def test_malformed_edit_stays_pending_until_sync_after_revert(tmp_path):
+    root, path = _seed_family(tmp_path)
+    before = _read(path)
+    shard = Path(CanonicalStore(root).person_shard_path("I2"))
+    saved = shard.read_bytes()
+    shard.write_bytes(b"{")
+    with pytest.raises(json.JSONDecodeError):
+        db.sync_db(root, path)
+    assert _read(path) == before
+    shard.write_bytes(saved)
+    with closing(db.connect_db(path, read_only=True)) as reader:
+        assert reader.execute("PRAGMA user_version").fetchone()[0] < 0
+        assert db.sync_db(root, path)["full_rebuild"]
+        assert reader.execute("PRAGMA user_version").fetchone()[0] > 0
+    assert _read(path) == before
 
 
 def test_competing_syncs_apply_a_change_once(tmp_path, monkeypatch):

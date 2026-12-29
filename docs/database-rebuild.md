@@ -45,6 +45,23 @@ comes from a second SQLite snapshot. The website checks that copy's own
 generation before using it. A committed generation change invalidates the
 cache even if file timestamps and sizes match.
 
+## When the website pauses
+
+Even a news edit or a timestamp change can pause website reads. Sync
+marks the database pending before it can tell whether an edit withdraws
+permission. If a JSON file is malformed, the pause lasts until you repair
+or revert the file **and run sync successfully**. Correcting the file alone
+does not reopen the site. If another edit interrupts a sync, the command
+prints `Canonical files changed during sync. Run sync again.` and exits
+with status 2. Wait for the edit to finish and retry.
+
+On the fictional Vale family (11 people, 44 files), the median time
+between SQLite's two `COMMIT` trace events was 3.33 ms for a news append
+and 0.84 ms for a timestamp change. An unchanged forced rebuild took
+21.58 ms and kept reads open. These are ten runs per operation on Linux
+with one read transaction held open. The intervals estimate the pause
+inside SQLite. Website response times and larger workspaces can differ.
+
 ## Limits
 
 * Protection starts when the pending generation commits. A file edit alone,

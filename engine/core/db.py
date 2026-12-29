@@ -2254,6 +2254,10 @@ def is_post_sync_deferred() -> bool:
     return _DEFER_POST_SYNC.get()
 
 
+class SyncInputChanged(RuntimeError):
+    """A concurrent canonical edit invalidated the projection. Retry sync."""
+
+
 def _file_state(store):
     state = {}
     for rel, path, kind in store.iter_canonical_files():
@@ -2326,7 +2330,7 @@ def _sync_transaction(con, store, force, refresh):
             con.execute(f"PRAGMA user_version = {~generation}")
             con.commit()
     if not unchanged:
-        raise RuntimeError("Canonical files changed during sync. Run sync again.")
+        raise SyncInputChanged("Canonical files changed during sync. Run sync again.")
     _advance_generation(con, synced=True)
 
 
