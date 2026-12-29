@@ -1175,6 +1175,12 @@ def _match_existing_person(
     def _death_conflict(ex: Dict[str, Any]) -> bool:
         return bool(d_date and len(d_date) == 10 and ex["death_dates"] and d_date not in ex["death_dates"])
 
+    def _death_year_conflict(ex: Dict[str, Any]) -> bool:
+        return bool(
+            d_year is not None and ex["death_years"]
+            and not any(abs(d_year - y) <= 1 for y in ex["death_years"])
+        )
+
     # Priority 1: Official number + name
     if cand_official:
         for ex in name_matches:
@@ -1189,18 +1195,15 @@ def _match_existing_person(
                 continue
             if b_year is not None and ex["birth_years"] and not any(abs(b_year - y) <= tol_yr for y in ex["birth_years"]):
                 continue
-            if (
-                b_date is None and d_year is not None and ex["death_years"]
-                and not any(abs(d_year - y) <= 1 for y in ex["death_years"])
-            ):
+            if b_date is None and _death_year_conflict(ex):
                 continue
             if cand_sources & ex.get("source_keys", set()):
                 return ex["id"], "existing_source_id", "matched"
 
-    # Priority 3a: Exact birth date + name (when death dates do not conflict)
+    # Priority 3a: Exact birth date + name (when death dates and years do not conflict)
     if b_date and len(b_date) == 10:
         for ex in name_matches:
-            if b_date in ex["birth_dates"] and not _death_conflict(ex):
+            if b_date in ex["birth_dates"] and not _death_conflict(ex) and not _death_year_conflict(ex):
                 return ex["id"], "exact_birth_date_and_name", "matched"
 
     # Priority 3b: Exact death date + name (when birth dates do not conflict)
@@ -1225,7 +1228,7 @@ def _match_existing_person(
     if b_year is not None:
         tol = 1 if candidate.get("birth_approx") else 0
         for ex in name_matches:
-            if _birth_conflict(ex) or _death_conflict(ex):
+            if _birth_conflict(ex) or _death_conflict(ex) or _death_year_conflict(ex):
                 continue
             if ex["birth_years"] and any(abs(b_year - y) <= tol for y in ex["birth_years"]) and _place_compatible(ex):
                 return ex["id"], "birth_year_municipality_and_name", "matched"

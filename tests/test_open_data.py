@@ -881,6 +881,7 @@ def test_reproducible_cut_core_lineages_and_common_radius_km(tmp_path: Path):
 
 @pytest.mark.parametrize(("death_date", "existing_deaths", "expected_id"), [
     pytest.param("1910-01-03", ["1899-01-03"], None, id="conflict"),
+    pytest.param("1910-01-03", ["1910-01-04"], None, id="different-day"),
     pytest.param("1910-01-03", ["1899-01-03", "1910-01-03"], "lea_1", id="skip-conflict"),
     pytest.param("1910-01-03", ["1910-01-03"], "lea_0", id="same-death"),
     pytest.param("1910-01-03", [None], "lea_0", id="unknown-existing-death"),
@@ -907,6 +908,40 @@ def test_exact_birth_date_match_checks_death_dates(death_date, existing_deaths, 
         assert match is None
     else:
         assert match == (expected_id, "exact_birth_date_and_name", "matched")
+
+
+@pytest.mark.parametrize(("birth_date", "basis"), [
+    ("1841-02-04", "exact_birth_date_and_name"),
+    ("1841", "birth_year_municipality_and_name"),
+])
+@pytest.mark.parametrize(("candidate_death", "existing_death", "compatible"), [
+    ("1910", "1899", False),
+    ("1899", "1910", False),
+    ("1910", "1899-01-03", False),
+    ("1910-01-03", "1899", False),
+    ("1910", "1908", False),
+    ("1910", "1909", True),
+    ("1910", "1910", True),
+    ("1910", None, True),
+    (None, "1899", True),
+])
+def test_birth_matches_check_death_years(birth_date, basis, candidate_death, existing_death, compatible):
+    from engine.core.open_data import _match_existing_person
+
+    death_date, death_year = fr_iso_from_any(candidate_death)
+    candidate = {
+        "given_name": "Léa", "surname": "Brume", "municipality": "Orivelle",
+        "birth_date": birth_date, "birth_year": 1841,
+        "death_date": death_date, "death_year": death_year,
+    }
+    existing = {
+        "id": "lea", "first_given": "lea", "surname_keys": {"brume"}, "places": {"orivelle"},
+        "birth_dates": {"1841-02-04"}, "birth_years": {1841},
+        "death_dates": {existing_death} if existing_death and len(existing_death) == 10 else set(),
+        "death_years": {int(existing_death[:4])} if existing_death else set(),
+    }
+    match = _match_existing_person(candidate, [existing], "FR")
+    assert match == (("lea", basis, "matched") if compatible else None)
 
 
 def test_volby_kodzastup_resolution_and_mdh_death_conflict_guard(tmp_path: Path):
