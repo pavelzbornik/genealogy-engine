@@ -1113,7 +1113,7 @@ def check_response(host, status, image, body=None, url_path=None):
 
 # --- brake for http.client: covers urllib, requests and your own scripts without changes ------------------------
 def _host(conn):
-    return getattr(conn, "_tunnel_host", None) or conn.host
+    return getattr(conn, "_tunnel_host", None) or getattr(conn, "_slusne_host", None) or conn.host
 
 
 try:   # shared image cache (tools/cache.py); without it the brake still works, just without the savings
@@ -1185,20 +1185,29 @@ def _install_http_brake():
     DIRECT_CLASSES = (C, getattr(http.client, "HTTPSConnection", C))   # response from disk only for urllib (not urllib3 and the like)
 
     def putrequest(self, method, url, *a, **k):
-        self._slusne_obr = is_image(url, _host(self))
-        self._slusne_cesta = url
+        # A forward proxy gets an absolute HTTP target and can serve several sites on one connection.
+        # Apply the same rules as a direct request, keeping the original URL for the cache and the wire.
+        self._slusne_host = None
+        path = url
+        if url[:7].lower() == "http://" and not getattr(self, "_tunnel_host", None):
+            target = urlsplit(url)
+            self._slusne_host = target.hostname
+            path = (target.path or "/") + ("?" + target.query if target.query else "")
+        host = _host(self)
+        self._slusne_obr = is_image(path, host)
+        self._slusne_cesta = path
         self._slusne_disk = self._slusne_ulozit = None
-        check_banned(_host(self), url)
-        if _image_cache and method == "GET" and self._slusne_obr and _site_group(_host(self))[0]:
+        check_banned(host, path)
+        if _image_cache and method == "GET" and self._slusne_obr and _site_group(host)[0]:
             full = _full_url(self, url)
             cached = _image_cache.find_url(full) if type(self) in DIRECT_CLASSES else None
             if cached:   # from the cache: nothing goes to the archive, no brake wait either
                 self._slusne_disk = cached
                 return None
             self._slusne_ulozit = full
-        wait_turn(_host(self), self._slusne_obr)
+        wait_turn(host, self._slusne_obr)
         # A workspace allowance can expire or be revoked while waiting for the slot.
-        check_banned(_host(self), url)
+        check_banned(host, path)
         return put(self, method, url, *a, **k)
 
     def putheader_(self, *a, **k):
