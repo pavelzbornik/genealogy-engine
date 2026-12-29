@@ -29,10 +29,11 @@ import os
 import re
 import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+
+from ..common.polite_fetch import polite_get
 
 DEFAULT_USER_AGENT = "genealogy-engine/1.0 (+https://github.com/pavelzbornik/genealogy-engine)"
 
@@ -291,11 +292,7 @@ def _fetch_bytes(
     user_agent: str = DEFAULT_USER_AGENT,
 ) -> bytes:
     """Fetch raw bytes routed through the shared per-host brake."""
-    from ..common import brake  # noqa: F401 - patches http.client with the shared brake
-
-    req = urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept": accept})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+    return polite_get(url, headers={"User-Agent": user_agent, "Accept": accept}, timeout=timeout)
 
 
 FetchFn = Callable[..., bytes]

@@ -4,20 +4,19 @@ from __future__ import annotations
 import json
 import time
 import urllib.parse
-import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ...core.db import default_db_path, sync_db
 from ...core.storage import CanonicalStore, read_json, write_json_atomic
+from ..common.polite_fetch import polite_get
 
 DEFAULT_USER_AGENT = "genealogy-engine/1.0 (+https://github.com/pavelzbornik/genealogy-engine)"
 GEO_API_BASE = "https://geo.api.gouv.fr/communes"
 
 
 def _default_fetch_json(url: str, timeout: int = 15) -> Any:
-    req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    headers = {"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"}
+    return json.loads(polite_get(url, headers=headers, timeout=timeout).decode("utf-8"))
 
 
 def lookup_commune_coords(
