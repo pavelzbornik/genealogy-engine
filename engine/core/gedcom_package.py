@@ -17,6 +17,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 import unicodedata
 import zipfile
 import zlib
@@ -334,6 +335,7 @@ def _open_folder(path: str, gedcom: Optional[str], limit: Optional[int]) -> Pack
 
 MAX_IMAGE_SIDE = 12_000
 MAX_IMAGE_PIXELS = 50_000_000
+_PILLOW_LOCK = threading.RLock()
 _EXTENSIONS = {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".webp": "webp"}
 FIX_DECODER = "Install Pillow to include these photos, or retry with the tree alone."
 
@@ -400,18 +402,26 @@ def _webp_size(data: bytes) -> Optional[Tuple[int, int]]:
 
 def _pillow_decoder():
     try:
-        from PIL import Image  # optional: never a mandatory dependency of the engine
+        from PIL import Image, ImageFile  # optional: never a mandatory dependency of the engine
     except ImportError:
         return None
 
     def decode(path: str) -> Tuple[str, int, int]:
         import warnings
-        with warnings.catch_warnings():
+        # WeasyPrint allows truncated images. Serialize our changes to Pillow's process-wide settings.
+        with _PILLOW_LOCK, warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
-            with Image.open(path) as im:
-                im.load()   # reads every pixel; a header alone proves nothing
-                return str(im.format or "").lower(), im.size[0], im.size[1]
+            allow_truncated = ImageFile.LOAD_TRUNCATED_IMAGES
+            pixel_limit = Image.MAX_IMAGE_PIXELS
+            try:
+                ImageFile.LOAD_TRUNCATED_IMAGES = False
+                Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+                with Image.open(path) as im:
+                    im.load()   # reads every pixel; a header alone proves nothing
+                    return str(im.format or "").lower(), im.size[0], im.size[1]
+            finally:
+                ImageFile.LOAD_TRUNCATED_IMAGES = allow_truncated
+                Image.MAX_IMAGE_PIXELS = pixel_limit
     return decode
 
 
