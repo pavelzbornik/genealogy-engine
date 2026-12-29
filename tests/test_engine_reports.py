@@ -14,16 +14,14 @@ if ROOT not in sys.path:
 
 from engine.__main__ import main
 from engine.core import reports
-from engine.core.db import SCHEMA_SQL
 from engine.core.reports import find_persons, person_report, run_readonly_sql
+from report_fixture import report_db
 
 
 @pytest.fixture
 def sample(tmp_path):
     path = tmp_path / "engine.sqlite"
-    con = sqlite3.connect(str(path))
-    con.row_factory = sqlite3.Row
-    con.executescript(SCHEMA_SQL)
+    con = report_db(path)
     con.execute("INSERT INTO persons(id, slug, full_name, source_file) VALUES ('P1','jan','Jan Novák','test')")
     con.execute("INSERT INTO persons(id, full_name, source_file) VALUES ('P2','Anna Nováková','test')")
     con.execute("INSERT INTO persons(id, full_name, source_file) VALUES ('P3','Child Novák','test')")
@@ -74,10 +72,17 @@ def sample(tmp_path):
     con.close()
 
 
+def test_failed_report_schema_leaves_no_tables(tmp_path, monkeypatch):
+    path = tmp_path / "engine.sqlite"
+    monkeypatch.setattr("report_fixture.SCHEMA_SQL", "CREATE TABLE partial(x); CREATE TABLE partial(x);")
+    with pytest.raises(sqlite3.OperationalError, match="already exists"):
+        report_db(path)
+    with sqlite3.connect(path) as con:
+        assert con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
+
+
 def test_person_resolution_and_weak_mentions():
-    con = sqlite3.connect(":memory:")
-    con.row_factory = sqlite3.Row
-    con.executescript(SCHEMA_SQL)
+    con = report_db(":memory:")
     con.execute("INSERT INTO persons(id, full_name, source_file) VALUES ('P1', 'Jan Šťastný', 'test')")
     con.execute("INSERT INTO person_computed(person_id, primary_kekule) VALUES ('P1', 42)")
     con.execute("INSERT INTO search_log(id, text, source_file) VALUES ('L1', 'mention', 'test')")

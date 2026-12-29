@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import sys
 
 import pytest
@@ -20,7 +19,7 @@ from engine.core.backlog import (
     format_backlog,
     format_backlog_diff,
 )
-from engine.core.db import SCHEMA_SQL
+from report_fixture import report_db
 
 
 def _make_workspace(tmp_path):
@@ -33,9 +32,7 @@ def _make_workspace(tmp_path):
     )
     db_path = ws / "work" / "engine.sqlite"
     db_path.parent.mkdir(parents=True)
-    con = sqlite3.connect(str(db_path))
-    con.row_factory = sqlite3.Row
-    con.executescript(SCHEMA_SQL)
+    con = report_db(db_path)
 
     # Persons:
     # - P_ROOT: living root (must NEVER appear in fs_missing_*)
