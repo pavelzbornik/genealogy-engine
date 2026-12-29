@@ -271,3 +271,34 @@ def test_lifecycle_flags():
     }.items():
         for command in commands:
             assert flag in routes[command]._option_string_actions, (command, flag)
+
+
+def test_public_reference():
+    from cli_reference import reference
+
+    expected = (ROOT / "docs/cli-reference.md").read_text(encoding="utf-8")
+    assert expected.splitlines() == reference().splitlines()
+
+
+def test_usage_errors_on_every_route(capsys):
+    import pytest
+
+    parser = cli.build_parser()
+    groups = set()
+    for route, leaf in leaves(parser):
+        names = route.split()
+        groups.update(tuple(names[:i]) for i in range(len(names)))
+        assert {"-h", "--help"} <= leaf._option_string_actions.keys(), route
+        # A missing operand exercises required arguments. On routes without
+        # any, put the unknown flag first, before even a REMAINDER argument.
+        if not any(a.required for a in leaf._actions):
+            names.append("--unknown-option")
+        with pytest.raises(SystemExit) as exc:
+            parser.parse_args(names)
+        out, err = capsys.readouterr()
+        assert exc.value.code == 2 and err and not out, route
+    for group in sorted(groups):
+        with pytest.raises(SystemExit) as exc:
+            parser.parse_args(group)
+        out, err = capsys.readouterr()
+        assert exc.value.code == 2 and err and not out, group
