@@ -23,12 +23,15 @@ CUES = {
 RULES = {tuple(cue.split()): lang for lang, cues in CUES.items() for cue in cues}
 WORD = re.compile(r"[\w\u0300-\u036f]+(?:[-’'][\w\u0300-\u036f]+)*")
 AND = {"en": "and", "cs": "a", "fr": "et", "la": "et", "it": "e", "de": "und"}
-WIDOW = {
+SPOUSE_CUES = {
     ("widow", "of"), ("widower", "of"), ("veuve", "de"), ("veuf", "de"),
+    ("marie", "avec"), ("mariee", "avec"),
     ("vedova", "di"), ("vedovo", "di"), ("vedova", "del", "fu"),
     ("witwe", "des"), ("witwer", "der"), ("witwe", "von"), ("witwe", "des", "verstorbenen"),
     ("vdova", "po"), ("vidua",),
 }
+CS_PREFIXES = {"pana", "pani", "zemreleho", "zemrele", "zesnuleho", "zesnule", "sedlaka"}
+CS_BAPTIZED = {"krten", "krtena", "pokrten", "pokrtena", "pokrteno"}
 
 
 def _tokens(form):
@@ -68,16 +71,53 @@ def _passages(source, language):
                 break
 
 
-def _repeats(words, lang, late, form, ont):
+def _cs_name_start(source, tokens, words, pos, ont):
+    while pos < len(words) and (words[pos] in CS_PREFIXES or occupations_for(ont).term(words[pos])):
+        pos += 1
+        if pos < len(words) and "," in source[tokens[pos - 1].end() : tokens[pos].start()]:
+            return len(words)
+    return pos
+
+
+def _same_given(a, b, ont):
+    left, right = name_stems(a, "given", ont), name_stems(b, "given", ont)
+    # Distinct known names can share a stem. Some inflections have only a stem.
+    classes = {s for s in left if s.startswith("#")}
+    other = {s for s in right if s.startswith("#")}
+    return bool(classes & other if classes and other else left & right)
+
+
+def _repeats(words, lang, form, ont):
     """Check a linked parent's spelling without creating a candidate from a partial name."""
-    if lang == "fr" and late and len(words) == 1:
-        return form[:1] == words
+    if lang == "fr" and len(words) == 1:
+        return len(form) >= 2 and form[:1] == words
     if lang == "cs" and len(words) == len(form) == 2:
-        return all(
-            any(not key.startswith("#") for key in name_stems(a, kind, ont) & name_stems(b, kind, ont))
-            for a, b, kind in zip(words, form, ("given", "surname"))
-        )
+        if not _same_given(words[0], form[0], ont):
+            return False
+        surname = words[1]
+        if surname.endswith("eho") and form[1].endswith("y"):
+            return surname[:-3] == form[1][:-1]
+        return bool(name_stems(surname, "surname", ont) & name_stems(form[1], "surname", ont))
     return False
+
+
+def _mention(source, tokens, words, pos, names, lengths, lang):
+    def boundary(end):
+        return (
+            end == len(words) or words[end] == AND[lang]
+            or "," in source[tokens[end - 1].end() : tokens[end].start()]
+            or (lang == "fr" and words[end : end + 2] == ("ensuite", "de"))
+        )
+
+    if boundary(pos + 1):
+        return words[pos : pos + 1], pos + 1
+    if lang == "cs" and words[pos + 1] in ("rozene", "rozena") and not boundary(pos + 2):
+        return (words[pos], words[pos + 2]), pos + 3
+    for size in lengths:
+        key = words[pos : pos + size]
+        if len(key) == size and key in names:
+            return key, pos + size
+    return words[pos : pos + 2], pos + 2
 
 
 def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
@@ -89,26 +129,16 @@ def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
     while pos < len(words):
         if lang == "fr" and matches and words[pos] == "de":
             pos += 1
-        late = lang == "fr" and words[pos : pos + 1] in (("feu",), ("feue",))
-        if late:
+        if lang == "fr" and words[pos : pos + 1] in (("feu",), ("feue",)):
             pos += 1
+        if lang == "cs" and matches:
+            pos = _cs_name_start(source, tokens, words, pos, ont)
         if pos == len(words):
             break
-        for size in lengths:
-            key = words[pos : pos + size]
-            if len(key) == size and key in names:
-                hits = names[key]
-                end = pos + size
-                break
-        else:
-            hits = set()
-            end = min(pos + 2, len(words))
-            if end > pos + 1 and (
-                words[pos + 1] == conjunction or "," in source[tokens[pos].end() : tokens[pos + 1].start()]
-            ):
-                end = pos + 1
+        mention, end = _mention(source, tokens, words, pos, names, lengths, lang)
+        hits = names.get(mention, set())
         covered = hits & known.keys() if hits else {
-            pid for pid, forms in known.items() if any(_repeats(words[pos:end], lang, late, f, ont) for f in forms)
+            pid for pid, forms in known.items() if any(_repeats(mention, lang, f, ont) for f in forms)
         }
         linked.append(covered)
         matches.append(set() if covered else hits)
@@ -142,24 +172,25 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, o
     sizes = sorted({len(k) for k in actors}, reverse=True)
     for tokens, words, i, pos, rule in _passages(source, language):
         lang = rule[:2]
-        if lang == "cs" and occupations_for(ont).term(words[pos]):
-            pos += 1
-            if pos == len(words) or "," in source[tokens[pos - 1].end() : tokens[pos].start()]:
+        if lang == "cs":
+            pos = _cs_name_start(source, tokens, words, pos, ont)
+            if pos == len(words):
                 continue
         key = next((words[i - n : i] for n in sizes if i >= n and words[i - n : i] in actors), None)
         matches = actors.get(key, [])
         if key:
             start = i - len(key)
-            maternal = (
-                lang == "cs" and g.kinds[rid] in ("birth", "baptism")
-                and (key[0] in mothers or (start and words[start - 1] == "matka"))
-                and any(role == "principal" for _, role, _ in matches)
+            previous = words[start - 1] if start else None
+            roles = {role for _, role, _ in matches}
+            ambiguous = lang == "cs" and g.kinds[rid] in ("birth", "baptism") and (
+                ("principal" in roles and (key[0] in mothers or previous == "matka"))
+                or ("mother" in roles and previous in CS_BAPTIZED)
             )
             if words[max(0, start - 2) : start] == ("the", "late"):
                 start -= 2
             elif start and words[start - 1] in ("feu", "feue", "defunt", "defunte"):
                 start -= 1
-            if maternal or any(words[max(0, start - len(cue)) : start] == cue for cue in WIDOW):
+            if ambiguous or any(words[max(0, start - len(cue)) : start] == cue for cue in SPOUSE_CUES):
                 matches = []
         if matches and all(role in GUESTS for _, role, _ in matches):
             continue
