@@ -189,7 +189,7 @@ def test_page_permissions(tmp_path, monkeypatch):
 
 def test_downloads(tmp_path):
     source = tmp_path / "scan.jpg"
-    source.write_bytes(b"scan")
+    source.write_bytes(b"\xff\xd8\xff\xe0")
     target = tmp_path / "copy.jpg"
     listing = ["downloads", "list", "--json", "--dir"]
     assert run_cli(tmp_path, listing + [str(tmp_path / "missing")], 2) == ""
@@ -201,7 +201,7 @@ def test_downloads(tmp_path):
     step, = report["ingested"]
     assert step["src"] == str(source) and step["dest"] == str(target)
     assert run_cli(tmp_path, plan + ["--count", "0"], 2) == ""
-    assert not target.exists() and source.read_bytes() == b"scan"
+    assert not target.exists() and source.read_bytes() == b"\xff\xd8\xff\xe0"
 
 
 def test_invites(tmp_path, monkeypatch):

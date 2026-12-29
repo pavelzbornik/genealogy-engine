@@ -5,9 +5,12 @@ import datetime
 import fnmatch
 import os
 import shutil
+import stat
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
+
+from .cache import extension_of
 
 SCAN_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".jp2", ".pdf"})
 INCOMPLETE_SUFFIXES = frozenset({".crdownload", ".part", ".tmp", ".download"})
@@ -35,25 +38,18 @@ def _is_incomplete(path: Path) -> bool:
 
 
 def _sniff_scan_ext(path: Path) -> str:
-    """Infer a scan extension from file magic bytes for extensionless browser downloads."""
+    """Identify supported images and PDFs by their header."""
     try:
         with open(path, "rb") as fh:
             head = fh.read(12)
     except OSError:
         return ""
-    if head.startswith(b"\xff\xd8\xff"):
-        return ".jpg"
-    if head.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ".png"
-    if head.startswith((b"II*\x00", b"MM\x00*")):
-        return ".tif"
-    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return ".webp"
-    if head.startswith(b"\x00\x00\x00\x0cjP  "):
-        return ".jp2"
     if head.startswith(b"%PDF-"):
         return ".pdf"
-    return ""
+    ext = extension_of(head)
+    if (path.suffix.lower(), ext) in ((".jpeg", ".jpg"), (".tiff", ".tif")):
+        return path.suffix.lower()
+    return ext if ext in SCAN_EXTENSIONS else ""
 
 
 def list_downloads(
@@ -66,7 +62,16 @@ def list_downloads(
     now: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """List completed downloaded scan files under `downloads_dir`, newest first."""
-    root = resolve_downloads_dir(downloads_dir)
+    matches = _download_candidates(resolve_downloads_dir(downloads_dir), pattern, since_seconds, all_files, now)
+    if not all_files:
+        matches = [item for item in matches if item["ext"]]
+    return matches[:limit] if limit and limit > 0 else matches
+
+
+def _download_candidates(
+    root: Path, pattern: Optional[str], since_seconds: Optional[float], all_files: bool, now: Optional[float],
+) -> List[Dict[str, Any]]:
+    """Keep mislabeled scans until ingest has selected the requested batch."""
     if not root.is_dir():
         raise ValueError(f"Downloads directory does not exist: {root}")
 
@@ -81,8 +86,8 @@ def list_downloads(
             p = Path(dirpath) / fname
             if _is_incomplete(p):
                 continue
-            ext = p.suffix.lower() or _sniff_scan_ext(p)
-            if not all_files and ext not in SCAN_EXTENSIONS:
+            suffix = p.suffix.lower()
+            if not all_files and suffix and suffix not in SCAN_EXTENSIONS:
                 continue
             if pattern:
                 rel = p.relative_to(root).as_posix()
@@ -93,9 +98,12 @@ def list_downloads(
                 st = p.stat()
             except OSError:
                 continue
-            if st.st_size <= 0:
+            if st.st_size <= 0 or not stat.S_ISREG(st.st_mode):
                 continue
             if since_seconds is not None and (ref_now - st.st_mtime) > since_seconds:
+                continue
+            ext = _sniff_scan_ext(p) if not suffix or suffix in SCAN_EXTENSIONS else suffix
+            if not all_files and not suffix and not ext:
                 continue
             matches.append({
                 "path": str(p),
@@ -107,8 +115,6 @@ def list_downloads(
             })
 
     matches.sort(key=lambda item: (item["mtime"], item["path"]), reverse=True)
-    if limit is not None and limit > 0:
-        matches = matches[:limit]
     return matches
 
 
@@ -161,14 +167,7 @@ def ingest_downloads(
     else:
         effective_limit = 1
 
-    items = list_downloads(
-        root,
-        pattern=pattern,
-        since_seconds=since_seconds,
-        limit=effective_limit,
-        all_files=all_files,
-        now=now,
-    )
+    items = _download_candidates(root, pattern, since_seconds, all_files, now)[:effective_limit]
     if not items:
         raise ValueError(f"No matching download files found in {root}")
 
@@ -187,8 +186,12 @@ def ingest_downloads(
 
     for idx, item in enumerate(ordered, start=1):
         src = Path(item["path"])
+        if not item["ext"] and src.suffix.lower() in SCAN_EXTENSIONS:
+            raise ValueError(f"Not a supported scan: {src.name}")
         if single_file_dest:
             target = dest_path
+            if target.suffix.lower() in SCAN_EXTENSIONS and not _sniff_scan_ext(src):
+                raise ValueError(f"Not a supported scan: {src.name}")
             if target.exists() and not overwrite:
                 raise ValueError(f"Destination already exists: {target} (pass --overwrite to replace)")
         elif prefix:

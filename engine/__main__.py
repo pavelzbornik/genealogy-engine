@@ -1649,6 +1649,9 @@ def _io_failure(operation: str, exc: OSError) -> int:
 
 
 def _iiif(args, adapter, **volume_options) -> int:
+    from .adapters.common import brake  # noqa: F401 - install before the manifest and image requests
+    from .adapters.fr.iiif import InvalidCanvasError
+
     try:
         manifest = adapter.fetch_manifest(args.manifest_url)
         out_obj = {"title": manifest.title, "api_version": manifest.api_version,
@@ -1658,6 +1661,9 @@ def _iiif(args, adapter, **volume_options) -> int:
         if args.out:
             out_obj["downloaded"] = adapter.download_canvases(
                 manifest, args.out, start=args.start, end=args.end, delay_sec=args.delay)
+    except InvalidCanvasError as exc:
+        print(f"IIIF download failed. {exc}", file=sys.stderr)
+        return 1
     except OSError as exc:
         return _io_failure("IIIF download", exc)
     print(json.dumps(out_obj, ensure_ascii=False, indent=2))
@@ -3587,7 +3593,6 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else it_mod.format_holdings(res), end="\n" if args.as_json else "")
             return 0
         if args.it_cmd == "iiif":
-            from .adapters.common import brake  # noqa: F401 – manifest and images go through the shared brake
             from .adapters.fr import iiif as iiif_mod
             return _iiif(args, iiif_mod, archive=args.archive)
         if args.it_cmd == "inventory":

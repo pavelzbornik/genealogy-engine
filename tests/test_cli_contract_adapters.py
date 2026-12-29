@@ -62,7 +62,8 @@ RESPONSES = {
                         "optional emitted_files for report, batch and org_refs. 2 blocked or failed",
 }
 for country in ("fr", "it"):
-    RESPONSES[f"{country} iiif"] = "0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. 1 I/O failure, 2 timeout"
+    RESPONSES[f"{country} iiif"] = ("0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. "
+                                    "1 I/O failure or invalid image, 2 timeout, 3 stopped")
 for country in ("cz", "it", "at", "fr"):
     RESPONSES[f"{country} explain"] = "0 JSON original, terms[]"
     for action in ("property", "emigration", "succession"):
@@ -280,7 +281,7 @@ def test_iiif(tmp_path, monkeypatch, country):
     url = "https://example.invalid/manifest"
     canvas = {"items": [{"items": [{"body": {"id": "https://example.invalid/scan"}}]}]}
     manifest = json.dumps({"label": "Book", "items": [canvas]}).encode()
-    monkeypatch.setattr("urllib.request.urlopen", Mock(side_effect=[BytesIO(manifest), BytesIO(b"image")]))
+    monkeypatch.setattr("urllib.request.urlopen", Mock(side_effect=[BytesIO(manifest), BytesIO(b"\xff\xd8\xff\xff\xd9")]))
     result = json_cli(tmp_path, [country, "iiif", url, "--volume-id", "v", "--out", str(tmp_path)])
     assert result["title"] == "Book" and result["api_version"] == 3 and result["canvas_count"] == 1
     assert result["volume_entry"]["id"] == "v" and result["downloaded"][0]["bytes"] == 5

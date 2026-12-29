@@ -127,7 +127,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `fr geneabank status` |  | 0 JSON exists, row_count, fetched_at, db_path. 1 bad cache |
 | `fr geneanet-diff` | `<gedcom_path>` `--json` `--surname str` `--tolerance int=2` | 0 Markdown or --json gedcom_individuals, matched_count, new_candidates[] |
 | `fr geocode` | `--dry-run` | 0 JSON dry_run, updated[], failed[], counts |
-| `fr iiif` | `<manifest_url>` `--delay float=3.0` `--end int` `--out str` `--start int=1` `--volume-id str` | 0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. 1 I/O failure, 2 timeout |
+| `fr iiif` | `<manifest_url>` `--delay float=3.0` `--end int` `--out str` `--start int=1` `--volume-id str` | 0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. 1 I/O failure or invalid image, 2 timeout, 3 stopped |
 | `fr insee clear` | `--confirm` | 0 JSON cleared. 1 missing confirmation or invalid cache |
 | `fr insee import` | `<files>+` `--period str` `--replace` | 0 JSON count, files[], skipped. 1 invalid data |
 | `fr insee match` | `!--tree sets true` | 0 JSON array of people with candidates[]. 1 missing index or tree |
@@ -161,7 +161,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `it emigration` | `--destination str` `--district str` `--from int` `--place str` `--port str` `--surname str` `--to int` | 0 JSON sources[], steps[], capture, gaps[]. 1 invalid query |
 | `it explain` | `<text>` | 0 JSON original, terms[] |
 | `it holdings` | `<place>` `--depth int=2` `--json` `--match str` `--max-nodes int=60` | 0 text or --json matches[], fonds[], coverage[], truncated |
-| `it iiif` | `<manifest_url>` `--archive str="Portale Antenati"` `--delay float=3.0` `--end int` `--out str` `--start int=1` `--volume-id str` | 0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. 1 I/O failure, 2 timeout |
+| `it iiif` | `<manifest_url>` `--archive str="Portale Antenati"` `--delay float=3.0` `--end int` `--out str` `--start int=1` `--volume-id str` | 0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. 1 I/O failure or invalid image, 2 timeout, 3 stopped |
 | `it index match` | `<path>` `--limit int=100` `--person str…=[]` `--surname str` | 0 JSON records[] with candidates[], truncated, path. 1 bad data or limit |
 | `it index search` | `<path>` `--limit int=100` `--surname str` | 0 JSON records[], truncated, path. 1 invalid file or limit |
 | `it inventory` | `<source>` `<terms>+` `--context int=1` `--json` | 0 text or --json source, file, hits[]. 1 I/O failure, 2 timeout |
