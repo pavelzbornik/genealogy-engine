@@ -1,0 +1,10 @@
+{
+ "r1": {
+  "id": "r1",
+  "volume_id": "v1",
+  "kind": "baptism",
+  "scan": "zdroje/r1.txt",
+  "private": true,
+  "summary": "Note in the margin"
+ }
+}

@@ -1,0 +1,2 @@
+{"id":"attempt","date":"2020-03-01","text":"zdroje/r1.txt","outcome":"found","persons":[{"id":"I7","role":"searched","how":"id"}],"record_ids":["r1"]}
+{"id":"open","date":"2020-03-02","text":"Checked the index","outcome":"not_found"}

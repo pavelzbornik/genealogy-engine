@@ -42,7 +42,10 @@ NEW_NAME = {old: new for new, old in FOLDERS.values()}
 TEXT_FILES = ("AGENTS.md", "CLAUDE.md", "README.md")
 UNDO = ("To put the workspace back, run `git restore --source=HEAD --staged --worktree -- .` in the workspace folder, "
         "move work/ back to pracovni/ if it was moved, and move back the untracked files that went into sources/, "
-        "crops/ or documents/ (`git status` lists them); then fix the cause and run migrate again.")
+        "crops/ or documents/ (`git status` lists them). Check data/novinky.md.before-migrate and "
+        "data/fary.json.before-migrate. Only if this run created the backup and the original is absent, "
+        "rename it back by removing .before-migrate. Never overwrite a file. Fix the cause and run "
+        "`migrate --dry-run` before retrying.")
 LOCK_WAIT_S = 2.0   # an engine process holding the lock longer than this is busy: refuse rather than wait
 
 
@@ -242,14 +245,23 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         if os.path.isdir(os.path.join(root, old)):
             locked.append((f"{old}/ -> {new}/", move_folder(old, new)))
 
-    if os.path.isfile(news_old):
+    def require_unused(rel: str) -> None:
+        if os.path.lexists(os.path.join(root, rel)):
+            raise ValueError(f"{rel} already exists; save it outside the workspace and resolve the conflict before retrying")
+
+    had_news = os.path.isfile(news_old)
+    news_tracked = had_news and git and _tracked(root, "data/novinky.md")
+    if had_news:
+        if not news_tracked:
+            require_unused("data/novinky.md.before-migrate")
+
         def move_news():
             if os.path.isfile(news_new):
                 if git and _tracked(root, "data/news.md"):
                     _git_ok(root, "rm", "-q", "data/news.md")   # only init's heading (checked above)
                 else:
                     os.remove(news_new)
-            if git and _tracked(root, "data/novinky.md"):
+            if news_tracked:
                 _git_ok(root, "mv", "data/novinky.md", "data/news.md")
             else:   # no copy in Git: keep the original aside, so the undo recipe cannot delete the only copy
                 shutil.copy2(news_old, news_new)
@@ -261,6 +273,9 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
     had_fary = os.path.isfile(fary)
     fary_tracked = had_fary and git and _tracked(root, "data/fary.json")
     if had_fary:
+        require_unused("data/parishes.json")
+        if not fary_tracked:
+            require_unused("data/fary.json.before-migrate")
         parishes_text = _json_text({v: _english_parish(r) for v, r in _read_json(fary, {}, "data/fary.json").items()})
 
         def convert_parishes():
@@ -338,7 +353,7 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
                      "must move to data/parishes.json (parish, books, kinds, B/M/D).")
         if not fary_tracked:
             notes.append("data/fary.json was not in Git, so the original stays as data/fary.json.before-migrate.")
-    if os.path.isfile(news_old) and not (git and _tracked(root, "data/novinky.md")):
+    if had_news and not news_tracked:
         notes.append("data/novinky.md was not in Git, so the original stays as data/novinky.md.before-migrate.")
     notes.append("mentions_left lists files that still name the old folders in free text; look at them by hand.")
 

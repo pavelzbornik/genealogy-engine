@@ -1,0 +1,12 @@
+{
+ "I7": {
+  "id": "I7",
+  "slug": "mira-alder",
+  "full_name": "Mira Alder",
+  "legacy_ids": [
+   "@I7@"
+  ],
+  "sex": "F",
+  "living_override": true
+ }
+}

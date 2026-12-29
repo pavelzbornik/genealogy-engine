@@ -136,6 +136,20 @@ def test_migrate_refuses_a_clash_with_a_non_empty_english_folder(czech_ws):
     assert (czech_ws / "zdroje" / "r1.jpg").exists()
 
 
+@pytest.mark.parametrize("destination", ["parishes.json", "fary.json.before-migrate", "novinky.md.before-migrate"])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_migrate_never_replaces_existing_parishes_or_recovery_files(czech_ws, destination, dry_run):
+    if destination.endswith(".before-migrate"):
+        git(czech_ws, "rm", "--cached", "data/" + destination.split(".before-migrate")[0])
+        git(czech_ws, "commit", "-qm", "Leave the original outside Git")
+    write(czech_ws / "data" / destination, '{"Other": {"parish": "Brook"}}')
+    before = snapshot(czech_ws)
+    with pytest.raises(ValueError, match=destination):
+        migrate_workspace(str(czech_ws), dry_run=dry_run)
+    assert snapshot(czech_ws) == before
+    assert not git(czech_ws, "diff", "--cached", "--name-only")
+
+
 def test_migrate_refuses_while_the_engine_lock_is_held(czech_ws):
     write(czech_ws / "pracovni" / "engine.lock", "123\n")
     with pytest.raises(ValueError, match="engine.lock"):
@@ -297,18 +311,30 @@ def test_a_failure_gives_a_workspace_scoped_undo_that_lets_migrate_run_again(cze
 
 
 # --- escalation ruling -----------------------------------------------------------------------------------------------
-def test_an_untracked_novinky_survives_the_undo_recipe(czech_ws, monkeypatch):
+def test_untracked_files_survive_undo_and_retry(czech_ws, monkeypatch):
     import engine.core.migrate as m
-    git(czech_ws, "rm", "-q", "--cached", "data/novinky.md")
-    git(czech_ws, "commit", "-q", "-m", "untrack novinky")
-    original = (czech_ws / "data" / "novinky.md").read_text(encoding="utf-8")
+    git(czech_ws, "rm", "-q", "--cached", "data/novinky.md", "data/fary.json")
+    git(czech_ws, "commit", "-q", "-m", "untrack news and parishes")
+    original = snapshot(czech_ws)
     real = os.rename
     monkeypatch.setattr(m.os, "rename", lambda s, d: (_ for _ in ()).throw(PermissionError("busy"))
                         if str(s).endswith("pracovni") else real(s, d))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="busy") as exc:
         migrate_workspace(str(czech_ws))
+    monkeypatch.setattr(m.os, "rename", real)
     git(czech_ws, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
-    assert (czech_ws / "data" / "novinky.md.before-migrate").read_text(encoding="utf-8") == original
+    data = czech_ws / "data"
+    for name in ("novinky.md", "fary.json"):
+        assert f"data/{name}.before-migrate" in str(exc.value)
+        assert not (data / name).exists()
+        (data / (name + ".before-migrate")).rename(data / name)
+    assert snapshot(czech_ws) == original
+    steps = migrate_workspace(str(czech_ws), dry_run=True)["steps"]
+    assert any(step.startswith("data/fary.json ->") for step in steps)
+    assert "data/novinky.md -> data/news.md" in steps
+    assert migrate_workspace(str(czech_ws))["steps"] == steps
+    assert (data / "news.md").read_bytes() == (data / "novinky.md.before-migrate").read_bytes()
+    assert json.loads((data / "parishes.json").read_bytes())["Vinice"]["parish"] == "Hořice"
 
 
 def test_an_untracked_novinky_is_kept_as_before_migrate(czech_ws):

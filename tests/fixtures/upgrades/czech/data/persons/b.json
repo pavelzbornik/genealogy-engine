@@ -1,0 +1,15 @@
+{
+ "I8": {
+  "id": "I8",
+  "slug": "ivo-alder",
+  "full_name": "Ivo Alder",
+  "legacy_ids": [
+   "@I8@"
+  ],
+  "sex": "M",
+  "living_override": false,
+  "restricted_events": [
+   "birth"
+  ]
+ }
+}
