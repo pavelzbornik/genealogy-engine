@@ -70,6 +70,20 @@ def _json_arg(value: str):
         raise ValueError(f"{value} is not valid JSON ({exc})") from exc
 
 
+def _object_file(path: str) -> dict:
+    """Read a file-only argument before passing it to a workspace writer."""
+    missing = object()
+    try:
+        value = read_json(path, missing)
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc})") from exc
+    if value is missing:
+        raise ValueError(f"File not found: {path}")
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return value
+
+
 class _RecordCommandParser(argparse.ArgumentParser):
     def parse_known_args(self, args=None, namespace=None):
         # With an optional source, argparse consumes the scan as the ID if an option splits the pair.
@@ -2104,7 +2118,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "record" and args.rec_cmd == "apply":
-        bundle = read_json(args.bundle)
+        try:
+            bundle = _object_file(args.bundle)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         try:
             res = apply_record_bundle(
                 root, bundle, db_path=db_path, allow_homonym=args.allow_homonym,
@@ -2139,7 +2157,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "log" and args.log_cmd == "add":
         from .core.batch import log_entry_with_persons
-        entry = log_entry_with_persons(read_json(args.entry), args.person, args.outcome, args.same_attempt)
+        try:
+            data = _object_file(args.entry)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        entry = log_entry_with_persons(data, args.person, args.outcome, args.same_attempt)
         try:
             res = append_search_log(root, entry, db_path=db_path)
         except ValueError as exc:

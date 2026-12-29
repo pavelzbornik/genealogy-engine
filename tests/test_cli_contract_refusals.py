@@ -50,3 +50,22 @@ def test_unrelated_filesystem_errors_propagate(tmp_path, monkeypatch):
     monkeypatch.setattr(import_gedcom, "import_gedcom_to_workspace", Mock(side_effect=error))
     with pytest.raises(FileNotFoundError, match="unrelated.json"):
         cli.main(["--root", str(tmp_path), "import", "gedcom", str(source), "--merge"])
+
+
+@pytest.mark.parametrize("route,writer", [("record apply", "apply_record_bundle"), ("log add", "append_search_log")])
+@pytest.mark.parametrize("payload", [None, "{", "[]", "null", '"string"', "42", "false"])
+def test_bad_input_never_reaches_writer(tmp_path, monkeypatch, capsys, route, writer, payload):
+    from cli_contract import run_cli
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    path = tmp_path / "entry.json"
+    write = Mock(side_effect=AssertionError("invalid input reached the writer"))
+    monkeypatch.setattr(cli, writer, write)
+    if payload is not None:
+        path.write_text(payload, encoding="utf-8")
+    assert run_cli(root, [*route.split(), str(path)], 2) == ""
+    err = capsys.readouterr().err
+    assert path.name in err and "Traceback" not in err
+    assert not list(root.iterdir())
+    write.assert_not_called()
