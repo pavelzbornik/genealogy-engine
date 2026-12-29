@@ -57,7 +57,14 @@ def register(sub):
         p.add_argument("--no-sync", action="store_true", default=False, help="Use the current projection")
         p.add_argument("--limit", type=int, help="Page size (1 to 100, default 20)")
         p.add_argument("--offset", type=int, help="Skip this many results")
-        p.add_argument("--evidence", metavar="GROUP", help="Page through appearances for this result key")
+        p.add_argument("--evidence", metavar="GROUP", help="Page through evidence for this result key")
+        if mode == "gaps":
+            scope = p.add_mutually_exclusive_group()
+            scope.add_argument("--person", help="Only evidence about this person")
+            scope.add_argument("--record", help="Only evidence in this act")
+        if mode == "compare":
+            p.add_argument("--candidate", action="append", required=True, help="Give 2 to 10 distinct IDs")
+            p.add_argument("--role", choices=("identity", "father", "mother"), help="Default is identity")
         if mode in connections.DISCOVERY:
             p.add_argument(
                 "--expand", action="append", metavar="PERSON", help="Include this frequent witness (repeatable)"
@@ -75,7 +82,76 @@ def run(con, args):
         for k, v in vars(args).items()
         if k in ("limit", "offset", "evidence", "expand", "frequent_only", "from_year", "to_year")
     }
+    if args.mode == "gaps":
+        options.update({k: v for k, v in vars(args).items() if k in ("person", "record")})
+    if args.mode == "compare":
+        options.update(candidate=args.candidate, role=getattr(args, "role", "identity"))
     return connections.query(con, args.mode, ids, **options)
+
+
+def _details(data, keys):
+    fields = []
+    for key in keys:
+        value = data.get(key)
+        if value:
+            label = key.replace("_", " ")
+            value = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+            fields.append(f"{label} {value}")
+    return " · ".join(fields)
+
+
+def _evidence(group):
+    yield f"{' / '.join(group['ids'])} · {group['evidence_count']} observations · --evidence {group['key']}"
+    for key in (
+        "via",
+        "weakest",
+        "shared_records",
+        "reasons",
+        "candidates",
+        "support",
+        "compatible",
+        "differences",
+        "conflicts",
+        "unknowns",
+    ):
+        if group.get(key):
+            yield "  " + _details(group, [key])
+    for row in group["observations"]:
+        if row["type"] == "relationship":
+            sources = ", ".join(f"{r['record_id']} ({r['confidence']})" for r in row["citations"])
+            yield f"  {row['relationship_id']}  {row['from']} ({row['role']}) → {row['to']} · {sources or 'uncited'}"
+        else:
+            date = connections.display_date(row) if "event_id" in row else ""
+            detail = _details(
+                row,
+                (
+                    "event_id",
+                    "kind",
+                    "record_id",
+                    "record_kind",
+                    "confidence",
+                    "participant_id",
+                    "subject_id",
+                    "role",
+                    "participant_role",
+                    "place_id",
+                    "address_id",
+                    "field",
+                    "span",
+                    "rule",
+                    "candidates",
+                    "copy_of",
+                    "reason",
+                    "death_date",
+                    "check",
+                ),
+            )
+            yield "  " + " · ".join(filter(None, [row["type"], date, detail]))
+    if "next_check" in group:
+        yield "  Next check · " + _details(group["next_check"], group["next_check"])
+    yield group["note"]
+    for command in group["next_queries"]:
+        yield "  engine " + shlex.join(command)
 
 
 def render(result):
@@ -87,6 +163,9 @@ def render(result):
         )
     ]
     for group in result["groups"]:
+        if "observations" in group:
+            lines.extend(["", *_evidence(group)])
+            continue
         label = " / ".join(group["ids"])
         if "connections" in group:
             label += f" · {group['connections']} connecting people" + (" (tie)" if group["tied"] else "")

@@ -32,6 +32,8 @@ def workspace(tmp_path):
         "place fern",
         "organization guild",
         "scan",
+        "explain ada bram",
+        "gaps",
     ],
 )
 def test_mode(workspace, cmd, capsys):
@@ -60,6 +62,11 @@ def test_mode(workspace, cmd, capsys):
     "cmd",
     [
         "person SECRET",
+        "compare ada --candidate SECRET --candidate iris",
+        "compare ada --candidate SECRET",
+        "compare ada --candidate iris --candidate iris",
+        "gaps --person ada --record SECRET",
+        "explain ada SECRET",
         "record SECRET",
         "witness SECRET",
         "house SECRET",
@@ -87,6 +94,39 @@ def test_diagnostics(workspace, cmd, capsys):
         code = exc.code
     out, err = capsys.readouterr()
     assert code == 2 and not out and err and "SECRET" not in err
+
+
+@pytest.mark.parametrize(
+    "cmd,options,label",
+    [
+        ("gaps --person ada", {"person": "ada"}, "clause"),
+        ("gaps --record fern_42", {"record": "fern_42"}, "clause"),
+        (
+            "compare ada --candidate iris --candidate other --role mother",
+            {"candidate": ["iris", "other"], "role": "mother"},
+            "Next check",
+        ),
+        ("explain ada ella", {}, "uncited"),
+    ],
+)
+def test_evidence_modes(workspace, cmd, options, label, capsys):
+    with closing(db.connect_db(workspace[-1])) as c:
+        c.execute("UPDATE records SET orig_text='Ada Fern daughter of Iris Lark' WHERE id='fern_42'")
+        c.commit()
+    mode, *args = cmd.split()
+    ids = args[: {"gaps": 0, "compare": 1, "explain": 2}[mode]]
+    with closing(db.connect_db(workspace[-1], read_only=True)) as c:
+        expected = query(c, mode, ids, **options)
+    with pytest.raises(SystemExit) as exc:
+        main(workspace + ["connections", mode, "--help"])
+    assert exc.value.code == 0 and f"Try engine connections {mode}" in capsys.readouterr().out
+    argv = workspace + ["connections", mode, *args, "--no-sync"]
+    assert main(argv + ["--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert label in out and expected["groups"][0]["key"] in out
+    assert "daughter of" not in out
 
 
 def test_sync_and_empty(workspace, capsys, monkeypatch):
@@ -144,7 +184,7 @@ def test_backlog_and_handoff(tmp_path, capsys, monkeypatch):
     def run(mode, *opts):
         assert main(["--root", str(root), "--db", str(path), "report", mode, "--no-sync", "--json", *opts]) == 0
         report = json.loads(capsys.readouterr().out)
-        report.pop("generated_at", None)    # the clock may tick over between two reports
+        report.pop("generated_at", None)  # the clock may tick over between two reports
         return report
 
     handoff = run("handoff", "--connections")
