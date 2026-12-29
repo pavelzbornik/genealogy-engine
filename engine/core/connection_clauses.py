@@ -100,7 +100,7 @@ def _french_given_groups():
 
 
 def _ambiguous_given(a, b, lang):
-    """Reasons to check the reading, never to identify a person."""
+    """Keep ambiguous spellings local to reading checks, outside the shared name equivalences."""
     if a in b.split("-") or b in a.split("-"):
         return True
     if {a, b} in ({"marie", "marianna"}, {"franka", "franz"}):
@@ -117,7 +117,7 @@ def _cs_surname(surname, linked, ont, *, require_case):
     # A shared stem alone (Nováková and Novák) cannot establish a conflict
     # or displace another profile. Look for a genitive ending as well.
     if require_case:
-        if surname == linked:
+        if surname == linked or linked.endswith("y"):
             return False
         if linked.endswith("a"):
             return surname in (linked[:-1] + "e", linked[:-1] + "y")

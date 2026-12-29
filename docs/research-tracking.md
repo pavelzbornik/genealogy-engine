@@ -51,7 +51,7 @@ The reader recognizes a limited set of Czech, French, Italian, German, Latin and
 
 With both parents linked, `uncertain_reading` asks you to check an incomplete name, a possible spelling variant or a surname missing from the profile. For example, check Ella Fenn against Ella Fern. The reader compares surname prefixes and spelling similarity only when the given names agree. It never uses similarity to select a profile.
 
-When the surname agrees, a French given-name variant such as Madeleine for Magdeleine or part of a hyphenated name such as Baptiste for Jean-Baptiste also calls for a reading check. The reader leaves Marie and Marianna, or Franka and Franz, unresolved. These comparisons never supply candidate IDs.
+When the surname agrees, a French given-name variant such as Madeleine for Magdeleine or part of a hyphenated name such as Baptiste for Jean-Baptiste also calls for a reading check. The reader flags Marie and Marianna, or Franka and Franz, as ambiguous only in those spellings. Inflected forms can still trigger a conflict. These comparisons never supply candidate IDs.
 
 For names without profiles, the reader looks for two capitalized words at a clause boundary. Two complete names can contradict the links. A single name needs a given name or surname in common with a link, as in Elise Fern or Ella Bois. In Czech, `Anny Dvořákové` can contradict a link to Alžběta Dvořáková even before `z` or `ze` and a capitalized place name. When the given name agrees and the surname has a recognized case ending, the link takes precedence over a namesake who matches the inflected spelling. Check the spans in the act, since a group marked `different_parent` can contain both a weak reading and a conflict.
 

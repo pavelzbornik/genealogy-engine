@@ -448,13 +448,11 @@ def test_linked_czech_inflections_take_precedence_over_exact_namesakes():
         assert not gaps(ready(c), person="ada")
         text(c, "Ada Fern dcera Jana Nováka a Iris Lark.", "cs")
         assert gaps(c, person="ada")[0]["candidates"] == ["iris", "other"]
-        c.execute("UPDATE persons SET full_name='Jana Nováková' WHERE id='bram'")
-        text(c, "Ada Fern dcera Jana Nováková.", "cs")
-        assert gaps(ready(c), person="ada")[0]["candidates"] == ["bram"]
-        c.execute("UPDATE persons SET full_name='Jan Růže' WHERE id='max'")
-        c.execute("UPDATE persons SET full_name='Jana Růže' WHERE id='bram'")
-        text(c, "Ada Fern dcera Jana Růže.", "cs")
-        assert gaps(ready(c), person="ada")[0]["candidates"] == ["bram"]
+        for linked, lead in [("Novák", "Nováková"), ("Růže", "Růže"), ("Malý", "Malá")]:
+            c.execute("UPDATE persons SET full_name=? WHERE id='max'", ("Jan " + linked,))
+            c.execute("UPDATE persons SET full_name=? WHERE id='bram'", ("Jana " + lead,))
+            text(c, f"Ada Fern dcera Jana {lead}.", "cs")
+            assert gaps(ready(c), person="ada")[0]["candidates"] == ["bram"]
 
 
 @pytest.mark.parametrize("linked,reading", [("Hájek", "Hájka"), ("Černý", "Černého")])
