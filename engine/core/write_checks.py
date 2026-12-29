@@ -2,7 +2,6 @@
 import contextlib
 import contextvars
 import os
-import shutil
 
 from .db import (
     _delete_for_file,
@@ -15,6 +14,7 @@ from .db import (
 from .ontology import load_ontology
 from .reasoner import run_reasoner
 from .scratch import CHECK_PREFIX, scratch_dir
+from .scratch_snapshot import snapshot_db
 from .storage import CanonicalStore, write_json_atomic
 
 _DEFER_CHECKS: contextvars.ContextVar[bool] = contextvars.ContextVar("engine_defer_check_changes", default=False)
@@ -91,10 +91,7 @@ def check_changes(root, changes, write_file=write_json_atomic, person_aliases=No
     with scratch_dir(CHECK_PREFIX) as temp:
         tmp_db = os.path.join(temp, "db.sqlite")
         if os.path.isfile(live_db):
-            shutil.copy2(live_db, tmp_db)
-            for ext in ("-wal", "-shm"):
-                if os.path.isfile(live_db + ext):
-                    shutil.copy2(live_db + ext, tmp_db + ext)
+            snapshot_db(live_db, tmp_db)
         sync_db(root, db_path=tmp_db)
         before = _findings(tmp_db)
         if changes and os.path.isfile(tmp_db):

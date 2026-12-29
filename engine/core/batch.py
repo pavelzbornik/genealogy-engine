@@ -36,6 +36,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from .db import default_db_path, deferred_post_sync, without_stored_findings
 from .scratch import BATCH_PREFIX, scratch_dir, sweep_stale
+from .scratch_snapshot import snapshot_db
 from .storage import read_json
 from .write_checks import deferred_check_changes
 from . import cases, edits, marks, research, surnames
@@ -802,9 +803,8 @@ def _scratch_copy(root: str, db_path: str, scratch: str) -> str:
                         ignore=lambda folder, _names: {"merges"} if folder == os.path.join(root, "data") else set())
     os.makedirs(os.path.join(scratch, "work"), exist_ok=True)
     scratch_db = os.path.join(scratch, "work", "engine.sqlite")
-    for suffix in ("", "-wal", "-shm"):   # WAL mode: the main file alone can be stale
-        if os.path.isfile(db_path + suffix):
-            shutil.copy2(db_path + suffix, scratch_db + suffix)
+    if os.path.isfile(db_path):
+        snapshot_db(db_path, scratch_db)
     return scratch_db
 
 
