@@ -65,6 +65,9 @@ version = {attr = "engine.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["engine*"]
+
+[tool.setuptools.package-data]
+engine = ["ontology/*.json"]
 """
 
 MIT_LICENSE = """MIT License

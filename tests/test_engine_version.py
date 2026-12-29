@@ -55,6 +55,9 @@ def test_both_distributions_read_the_version_from_their_own_source(tmp_path):
         assert "version" not in config["project"]
         assert "version" in config["project"]["dynamic"]
         assert config["tool"]["setuptools"]["dynamic"]["version"] == {"attr": "engine.__version__"}
+        # The CLI imports the census calendar before parsing any options.
+        assets = config["tool"]["setuptools"]["package-data"]["engine"]
+        assert any(Path("ontology/census_years.json").match(pattern) for pattern in assets)
 
     # A standalone checkout can advance independently of the extracting interpreter.
     init = standalone / "engine" / "__init__.py"
