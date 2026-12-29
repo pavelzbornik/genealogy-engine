@@ -11,7 +11,8 @@ from .connection_leads import UNAVAILABLE
 PARENTS = {"father", "mother"}
 HOUSE = re.compile(r"\b(?:house|maison|casa|haus|č\.?\s*p\.?|dům)\s*(?:no\.?|n°|#)?\s*(\d+\w*)\b", re.IGNORECASE)
 DEATH = re.compile(
-    r"(?:^|[.,;\n])\s*(?:died|death|décès|mort[oa]?|zemřel[ao]?|gestorben|†)\s*:?\s*(\d{4}(?:-\d\d-\d\d)?)\b",
+    rf"(?:^|[.;\n]|{HOUSE.pattern}\s*,)\s*(?:died|death|décès|mort[oa]?|zemřel[ao]?|gestorben|†)\s*:?\s*"
+    r"(?P<date>\d{4}(?:-\d\d-\d\d)?)\b",
     re.IGNORECASE,
 )
 
@@ -35,7 +36,7 @@ def _notes(con, g, person):
                 rows.append({"type": "pointer", "field": "notes", "address_id": matches[0]})
                 commands.append(["connections", "house", matches[0], "--json"])
         if not set(g.extras[pid].get("restricted_events") or []) & {"death", "burial", "succession"}:
-            for value in sorted(set(DEATH.findall(text))):
+            for value in sorted({m["date"] for m in DEATH.finditer(text)}):
                 try:
                     date.fromisoformat(value if len(value) > 4 else value + "-01-01")
                 except ValueError:

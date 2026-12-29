@@ -74,6 +74,8 @@ def test_notes_are_pointers_only():
         c.execute("UPDATE persons SET living_override=1 WHERE id='max'")
         c.execute("UPDATE persons SET notes='house 7, her mother died 1901' WHERE id='ada'")
         assert not gaps(ready(c), person="ada")
+        c.execute("UPDATE persons SET notes='her mother, died 1901' WHERE id='ada'")
+        assert not gaps(c, person="ada")
         c.execute("INSERT INTO addresses(id,place_id,house_number,source_file) VALUES ('east','fern','7','')")
         act(c, "old", "ella", kind="residence", address="east")
         c.execute(
