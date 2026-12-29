@@ -8,11 +8,14 @@ import json
 from collections import Counter, defaultdict
 
 from .connection_index import GUESTS, Index
+from .connection_graph import Graph, explain, findings
 from .connection_leads import UNAVAILABLE, Leads
 from .reasoner import ABOUT_MARGIN, latest_year
 from .year_text import year_text
 
+GRAPH = {"explain": ("person_a", "person_b")}
 MODES = {
+    **GRAPH,
     "person": ("person",),
     "record": ("record",),
     "witness": ("person",),
@@ -248,7 +251,7 @@ class Report:
             raise ValueError(UNAVAILABLE)
         returned = len(self.groups)
         if self.evidence:
-            returned = len(self.groups[0]["appearances"])
+            returned = len(self.groups[0]["observations" if self.mode in GRAPH else "appearances"])
         if options.get("frequent_only"):
             returned = len(self.frequent["rows"])
         page = {
@@ -277,8 +280,10 @@ def query(con, mode, ids, **options):
     if own:
         con.execute("BEGIN")
     try:
-        report = Report(Index(con), mode, ids, options)
-        if mode in DISCOVERY or mode == "between":
+        report = Report(Graph(con) if mode in GRAPH else Index(con), mode, ids, options)
+        if mode == "explain":
+            findings(report, explain(report.index, *ids))
+        elif mode in DISCOVERY or mode == "between":
             report.discovery(con, options)
         else:
             report.observations()

@@ -50,6 +50,7 @@ class Index:
 
     def __init__(self, con):
         self.names, mask = person_scope(con)
+        self.mask = mask
         self.records = {
             rid
             for (rid,) in con.execute("SELECT id FROM records WHERE private=0 AND record_private=0")
@@ -100,16 +101,18 @@ class Index:
                         self.family[neighbour] = root
                         queue.append(neighbour)
 
-    def path(self, start, end):
+    def path(self, start, end, allowed=None):
         """Shortest accepted path, keeping each relationship in its recorded direction."""
         prev = {start: None}
         queue = deque([start])
         while queue and end not in prev:
             current = queue.popleft()
             for neighbour, rid in self.adj[current]:
-                if neighbour not in prev:
+                if neighbour not in prev and (allowed is None or allowed(rid)):
                     prev[neighbour] = (current, rid)
                     queue.append(neighbour)
+        if end not in prev:
+            return None
         steps = []
         while end != start:
             end, rid = prev[end]

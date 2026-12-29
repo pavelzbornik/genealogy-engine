@@ -10,6 +10,7 @@ from .connection_index import Index, person_scope
 from .connection_leads import branch_trees
 
 HELP = {
+    "explain": ("Explain accepted paths or cited social connections", "ada bram"),
     "person": ("Find leads for one person's connected family", "ada"),
     "between": ("Compare two families or show an accepted path", "ada bram"),
     "record": ("Follow participants in an act to other cited events", "fern_42"),
