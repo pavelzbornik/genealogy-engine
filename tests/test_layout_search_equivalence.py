@@ -16,6 +16,7 @@ for path in (os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.pat
         sys.path.insert(0, path)
 
 import couple_fixture as fx  # noqa: E402
+import organic_fixture  # noqa: E402
 from engine.core import branch_chart, branch_names, organic_chart  # noqa: E402
 from engine.core.branch_names import Free, _Counts  # noqa: E402
 from engine.core.couple_chart import ChartDoesNotFit  # noqa: E402
@@ -156,13 +157,28 @@ def drawn(con, person, kind, shape, layout, **kw):
                  sheet.descendant_generations, sheet.years_left_out))
 
 
+def use_plain_searches(monkeypatch):
+    monkeypatch.setattr(organic_chart, "nearest_spot", plain_nearest_spot)
+    monkeypatch.setattr(branch_names._Counts, "add", plain_add)
+    monkeypatch.setattr(branch_names._Counts, "is_free", plain_is_free)
+
+
 @pytest.mark.parametrize("kind,shape,layout,more", [
     ("couple", "tree", "page", {}), ("couple", "wings", "page", {"audience": "shared"}),
     ("family-bowtie", "time", "page", {}), ("bowtie", "wings", "poster", {}),
     ("family-bowtie", "tree", "page", {"generations": 5, "descendants": 3})])
 def test_a_whole_sheet_is_the_one_the_plain_searches_draw(family, monkeypatch, kind, shape, layout, more):
     got = drawn(*family, kind, shape, layout, **more)
-    monkeypatch.setattr(organic_chart, "nearest_spot", plain_nearest_spot)
-    monkeypatch.setattr(branch_names._Counts, "add", plain_add)
-    monkeypatch.setattr(branch_names._Counts, "is_free", plain_is_free)
+    use_plain_searches(monkeypatch)
     assert got == drawn(*family, kind, shape, layout, **more)
+
+
+def test_a_depth_that_does_not_fit_is_refused_in_the_same_words(tmp_path, monkeypatch):
+    _, con, person = organic_fixture.build_workspace(tmp_path)
+    every = organic_chart.tunes
+    monkeypatch.setattr(organic_chart, "tunes", lambda *a: every(*a)[:2])      # two arrangements are enough to compare
+    got = drawn(con, person, "bowtie", "tree", "page", generations=6)
+    use_plain_searches(monkeypatch)
+    plain = drawn(con, person, "bowtie", "tree", "page", generations=6)
+    con.close()
+    assert got == plain and got.startswith("6 ancestor generations do not fit")
