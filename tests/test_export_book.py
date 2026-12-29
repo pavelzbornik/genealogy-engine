@@ -211,8 +211,8 @@ def _seed_book_workspace(tmp_path: Path, locale: str = "cs"):
 
     # Open research item (with public_title and public_remaining)
     con.execute(
-        "INSERT INTO research_items (id, status, title, public_title, next_step, extra_json, source_file) "
-        "VALUES ('q-kovar-1800', 'otevreno', 'Interní poznámka pro Karla', 'Původ Josefa Kováře před rokem 1830', "
+        "INSERT INTO research_items (id, public_flag, status, title, public_title, next_step, extra_json, source_file) "
+        "VALUES ('q-kovar-1800', 1, 'otevreno', 'Interní poznámka pro Karla', 'Původ Josefa Kováře před rokem 1830', "
         "'Private next step', ?, 'research.json')",
         (json.dumps({"public_remaining": "Ověřit starší farní matriky Horní Vsi."}),),
     )
@@ -852,8 +852,8 @@ def test_unsynchronized_catalogue_does_not_render_empty_book(tmp_path):
 def test_research_numbering_follows_catalogue_even_for_surname_scope(tmp_path):
     root, db = _seed_book_workspace(tmp_path)
     with sqlite3.connect(str(db)) as con:
-        con.execute("INSERT INTO research_items (id, status, title, public_title, source_file) "
-                    "VALUES ('a', 'open', 'First', 'First', 'research.json')")
+        con.execute("INSERT INTO research_items (id, public_flag, status, title, public_title, source_file) "
+                    "VALUES ('a', 1, 'open', 'First', 'First', 'research.json')")
         con.execute("INSERT INTO research_item_persons VALUES ('a','I32','research.json')")
         model = build_book_model(con, root, scope="lineage", target="kovar")
         assert model.research_questions[0].title == "First"
@@ -1766,7 +1766,7 @@ def test_print_closing(tmp_path):
     root, db = _seed_book_workspace(tmp_path)
     with sqlite3.connect(db) as con:
         for i in range(8):
-            con.execute("INSERT INTO research_items (id,status,title,public_title,source_file) VALUES (?, 'open','X',?,'r')",
+            con.execute("INSERT INTO research_items (id,public_flag,status,title,public_title,source_file) VALUES (?,1,'open','X',?,'r')",
                         (str(i), f"Follow GEDCOM lead {i}?"))
         model = build_book_model(con, root)
         full = build_book_model(con, root, editorial={"full_research": True})

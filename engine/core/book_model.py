@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Collection, Dict, Iterable, List, Optiona
 from urllib.parse import unquote
 
 from . import branches
+from .restricted import restricted_evidence
 from .publication_privacy import (WithheldNames, clearance_problems, is_restricted, is_withheld, living_record_rules,
                                   officiant_links, restricted_events)
 from .book_coverage import Coverage, coverage, snapshot_husbands, snapshot_people
@@ -979,6 +980,26 @@ def order_lineage(entries, numbers, parents, spouses, person_sort_key, prefix):
         entry.number = f"P{i}"
 
 
+def public_questions(con, visible: Set[str], *, include_closed: bool = False) -> Iterable[Tuple[str, str, str]]:
+    """Authorized wording for the book. A question needs permission for every person it mentions.
+
+    A finished book may keep an unchanged question that has since closed.
+    """
+    hidden = {qid for qid, pid in con.execute("SELECT item_id, person_id FROM research_item_persons")
+              if pid not in visible}
+    for qid, status, title, extra in con.execute(
+            "SELECT id, status, public_title, extra_json FROM research_items WHERE public_flag = 1 ORDER BY id"):
+        if not include_closed and status in ("uzavreno", "closed", "done"):
+            continue
+        if qid in hidden or not isinstance(title, str) or not title.strip():
+            continue
+        try:
+            detail = json.loads(extra or "{}").get("public_remaining")
+        except (ValueError, AttributeError, TypeError):
+            continue
+        yield qid, title, detail if isinstance(detail, str) else ""
+
+
 def build_book_model(
     con: sqlite3.Connection,
     workspace_root: Any,
@@ -1091,10 +1112,11 @@ def build_book_model(
                 del by_gen[g]  # an empty generation would still show how deep the hidden ancestry goes
 
     # 2. Load occupations, addresses, marriages, relationships
+    hidden_records, hidden_events = restricted_evidence(con)
     occ_by_p: Dict[str, List[str]] = defaultdict(list)
     addr_by_p: Dict[str, List[str]] = defaultdict(list)
     for r in con.execute("""
-        SELECT ep.person_id, e.occupation, pl.name AS place, a.house_number
+        SELECT ep.person_id, e.id AS event_id, e.occupation, pl.name AS place, a.house_number
         FROM event_participants ep
         JOIN events e ON e.id = ep.event_id
         LEFT JOIN places pl ON e.place_id = pl.id
@@ -1102,6 +1124,8 @@ def build_book_model(
         WHERE e.status = 'accepted'
         ORDER BY e.year
     """):
+        if r["event_id"] in hidden_events:
+            continue
         pid = r["person_id"]
         if r["occupation"] and r["occupation"] not in occ_by_p[pid]:
             occ_by_p[pid].append(r["occupation"])
@@ -1201,10 +1225,12 @@ def build_book_model(
     kept_records: Dict[str, Tuple[str, Tuple[str, ...]]] = {}  # printed by the owner's choice: treatment without it, people
     for rid, options in book_cfg.get("records", {}).items():
         rule = record_rules.get(rid)
-        if rule and options.get("publication") in ("both", edition) and not (shared and rule.treatment == "left_out"):
+        if (rid not in hidden_records and rule and options.get("publication") in ("both", edition)
+                and not (shared and rule.treatment == "left_out")):
             del record_rules[rid]
             kept_records[rid] = (rule.treatment, rule.living)
-    places = {row["id"]: dict(row, maps_json=_maps_without(row["maps_json"], record_rules))
+    withheld_scans = hidden_records | record_rules.keys()
+    places = {row["id"]: dict(row, maps_json=_maps_without(row["maps_json"], withheld_scans))
               for row in con.execute("SELECT id,name,lat,lon,maps_json FROM places")}
     seen_maps: Set[str] = set()
     opening_geo = Geography()
@@ -1217,7 +1243,7 @@ def build_book_model(
         value = _generalize_prose(text, locale, custom_repls) if edition == "general" else text
         return "" if _private_text(value, living_only_names, living_slugs) else value
 
-    omitted_records = set(book_cfg.get("omit_records", []))
+    omitted_records = hidden_records | set(book_cfg.get("omit_records", []))
     for rid, options in book_cfg.get("records", {}).items():
         publication = options.get("publication", "both")
         if publication not in PUBLICATION:
@@ -1225,21 +1251,22 @@ def build_book_model(
         if publication not in ("both", edition):
             omitted_records.add(rid)
     guarded_records = []
-    urls_of_the_living: Set[str] = set()
+    withheld_urls: Set[str] = set()
     for r in con.execute("SELECT id, title, url, summary, date_iso FROM records"):
-        if rule := record_rules.get(r["id"]):
-            url, left_out = (r["url"] or "").strip(), rule.treatment == "left_out"
+        if r["id"] in withheld_scans:
+            url = (r["url"] or "").strip()
+            left_out = r["id"] in hidden_records or record_rules[r["id"]].treatment == "left_out"
             exact = len(r["date_iso"] or "") == 10
             guarded_records.append({"id": r["id"], "left_out": left_out, "url": url, "title": r["title"], "summary": r["summary"],
                                     "dates": (r["date_iso"], _fmt_date(r["date_iso"], None, locale)) if exact else ()})
             if url:
-                urls_of_the_living.add(url)
-    # A record the owner kept keeps its link too, unless a living person's own entry is on that page.
+                withheld_urls.add(url)
+    # A record the owner kept keeps its link too, unless the page also has a withheld entry.
     for r in con.execute("SELECT id, url FROM records"):
         if r["id"] in kept_records and not any(g["left_out"] and g["url"] == (r["url"] or "").strip() for g in guarded_records):
-            urls_of_the_living.discard((r["url"] or "").strip())
+            withheld_urls.discard((r["url"] or "").strip())
     for record in guarded_records:
-        if record["url"] not in urls_of_the_living:
+        if record["url"] not in withheld_urls:
             record["url"] = ""
     reduced_people = {pid for rule in record_rules.values() if rule.treatment == "reduced" for pid in rule.living}
     names_of_the_living = WithheldNames(
@@ -1259,8 +1286,6 @@ def build_book_model(
         JOIN persons p ON p.id = pr.person_id
         JOIN person_computed pc ON pc.person_id = p.id
         WHERE rec.private = 0 AND pc.is_living = 0
-          AND rec.id NOT IN (SELECT r2.record_id FROM person_records r2 JOIN persons p2 ON p2.id = r2.person_id
-                             WHERE p2.privacy <> 'default')
         ORDER BY rec.year, rec.id
     """):
         rid = r["id"]
@@ -1279,7 +1304,7 @@ def build_book_model(
                     crop_path = found
                     break
             url = (r["url"] or "").strip()
-            if url in urls_of_the_living:
+            if url in withheld_urls:
                 url = ""
                 if not rule:
                     dropped_links.add(rid)
@@ -1318,29 +1343,11 @@ def build_book_model(
                 record[key] = ""
 
     research_by_person: Dict[str, List[str]] = defaultdict(list)
-    for r in con.execute("SELECT item_id, person_id FROM research_item_persons"):
-        research_by_person[r["person_id"]].append(r["item_id"])
-
-    research_items_by_id: Dict[str, Dict[str, Any]] = {}
-    for r in con.execute("""
-        SELECT id, status, public_title, extra_json
-        FROM research_items
-        WHERE status NOT IN ('uzavreno', 'closed', 'done')
-        ORDER BY id
-    """):
-        pub_title = (r["public_title"] or "").strip()
-        if not pub_title:
-            continue
-        ex = {}
-        try:
-            ex = json.loads(r["extra_json"] or "{}")
-        except ValueError:
-            pass
-        research_items_by_id[r["id"]] = {
-            "id": r["id"],
-            "title": pub_title,
-            "detail": str(ex.get("public_remaining") or ""),
-        }
+    for qid, pid in con.execute("SELECT item_id, person_id FROM research_item_persons"):
+        research_by_person[pid].append(qid)
+    visible = {pid for pid, person in persons.items() if not person["withheld"]}
+    research_items_by_id = {qid: {"title": title.strip(), "detail": detail}
+                            for qid, title, detail in public_questions(con, visible)}
 
     # Helpers for Kekule & colors
     def configured_anchor(line):
@@ -2629,7 +2636,7 @@ def build_book_model(
         registered_children=registered_children,
         living_records=living_records,
         guarded_records=guarded_records,
-        withheld_urls=urls_of_the_living,
+        withheld_urls=withheld_urls,
         person_index=person_index,
         place_index=place_index,
         privacy_warnings=privacy_warnings,
