@@ -235,16 +235,25 @@ def test_french_namesakes_and_an_unresolved_second_parent():
         ("en", "widow of the late Peter Reed, daughter of"),
         ("fr", "veuve de Peter Reed, fille de"),
         ("fr", "veuve de feu Peter Reed, fille de"),
+        ("fr", "veuve de défunt Peter Reed, fille de"),
+        ("fr", "veuf de feue Petra Reed, fils de"),
+        ("fr", "veuf de défunte Petra Reed, fils de"),
         ("it", "vedova di Peter Reed, figlia di"),
+        ("it", "vedova del fu Peter Reed, figlia di"),
         ("de", "Witwe des Peter Reed, Tochter des"),
+        ("de", "Witwe von Peter Reed, Tochter des"),
+        ("de", "Witwe des verstorbenen Peter Reed, Tochter des"),
+        ("cs", "vdova po Peter Reed, dcera"),
+        ("la", "vidua Peter Reed, filia"),
     ],
 )
 def test_widows_clause_never_supplies_the_husbands_parents(language, phrase):
     with closing(family()) as c:
         act(c, "end", "ada", "bram", kind="death", role="spouse")
-        c.execute("UPDATE persons SET full_name='Louisa Fern' WHERE id='ada'")
-        c.execute("UPDATE persons SET full_name='Peter Reed' WHERE id='bram'")
-        text(c, f"Louisa Fern, {phrase} Max Doe.", language, rid="r_end")
+        speaker, spouse = ("Louis Fern", "Petra Reed") if "Petra" in phrase else ("Louisa Fern", "Peter Reed")
+        c.execute("UPDATE persons SET full_name=? WHERE id='ada'", (speaker,))
+        c.execute("UPDATE persons SET full_name=? WHERE id='bram'", (spouse,))
+        text(c, f"{speaker}, {phrase} Max Doe.", language, rid="r_end")
         (item,) = gaps(ready(c), record="r_end")
         assert item["kind"] == "pointer" and "max" not in json.dumps(item)
         assert not gaps(c, person="bram")

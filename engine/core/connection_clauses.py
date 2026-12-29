@@ -25,7 +25,9 @@ WORD = re.compile(r"[\w\u0300-\u036f]+(?:[-’'][\w\u0300-\u036f]+)*")
 AND = {"en": "and", "cs": "a", "fr": "et", "la": "et", "it": "e", "de": "und"}
 WIDOW = {
     ("widow", "of"), ("widower", "of"), ("veuve", "de"), ("veuf", "de"),
-    ("vedova", "di"), ("vedovo", "di"), ("witwe", "des"), ("witwer", "der"),
+    ("vedova", "di"), ("vedovo", "di"), ("vedova", "del", "fu"),
+    ("witwe", "des"), ("witwer", "der"), ("witwe", "von"), ("witwe", "des", "verstorbenen"),
+    ("vdova", "po"), ("vidua",),
 }
 
 
@@ -157,7 +159,7 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, o
                 start -= 2
             elif start and words[start - 1] in ("feu", "feue", "defunt", "defunte"):
                 start -= 1
-            if maternal or words[max(0, start - 2) : start] in WIDOW:
+            if maternal or any(words[max(0, start - len(cue)) : start] == cue for cue in WIDOW):
                 matches = []
         if matches and all(role in GUESTS for _, role, _ in matches):
             continue

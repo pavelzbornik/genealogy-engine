@@ -192,3 +192,6 @@ def test_early_burial_with_imprecise_birth_and_delayed_baptism():
         act(c, "baptized", "other", year=1840)
         check = compare(ready(c), "other", ("bram", "max"), role="mother")[0]["next_check"]
         assert (check["from_year"], check["to_year"]) == (1832, 1850)
+        c.execute("UPDATE events SET status='disputed' WHERE id='born'")
+        check = compare(ready(c), "other", ("bram", "max"), role="mother")[0]["next_check"]
+        assert check["kind"] == "marriage" and check["to_year"] == 1850 and "from_year" not in check

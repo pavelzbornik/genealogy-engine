@@ -120,7 +120,8 @@ def _check(rows, a, b, role, conflicts, attempts, ont):
         year, precision = row["year"], row["precision"]
         precise = precision in ("exact", "month", "year")
         if target == "marriage":
-            if not precise and (row["kind"] != "birth" or precision not in ("approx", "after", "range")):
+            # A delayed baptism cannot establish the earliest possible marriage.
+            if row["kind"] != "birth" or not (precise or precision in ("approx", "after", "range")):
                 continue
             start = year + minimum - (ABOUT_MARGIN if precision == "approx" else 0)
             if last is not None and start > last:
