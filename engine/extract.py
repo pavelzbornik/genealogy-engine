@@ -51,7 +51,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "genealogy-engine"
 dynamic = ["version"]
-description = "Canonical Git-friendly genealogy data engine, ontological reasoner, international archive adapters, and Astro SSR/SSG family web."
+description = "Git-friendly genealogy data engine with a reasoner and regional archive adapters. The Astro website is available separately."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.9"
@@ -60,14 +60,47 @@ dependencies = []
 [project.scripts]
 genealogy-engine = "engine.__main__:main"
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.dynamic]
 version = {attr = "engine.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["engine*"]
+exclude = ["engine.web*"]
 
 [tool.setuptools.package-data]
-engine = ["ontology/*.json"]
+engine = [
+    "adapters/cz/mvcr_orp_map.json", "adapters/cz/ontology.json",
+    "adapters/fr/ad38.tsv", "adapters/fr/ad69-73.tsv", "adapters/fr/ontology.json",
+    "adapters/global/ontology.json",
+    "adapters/it/ontology.json",
+    "desk/desk.css", "desk/desk.js", "desk/index.html", "desk/labels.js",
+    "ontology/census_years.json", "ontology/core.json",
+    "ontology/coverage/cs.json", "ontology/coverage/de.json", "ontology/coverage/en.json",
+    "ontology/coverage/fr.json", "ontology/coverage/it.json", "ontology/coverage/la.json",
+    "ontology/glossary.json", "ontology/mobility.json", "ontology/year_spans.json",
+    "ontology/year_words.json",
+    "skills/archives-at/SKILL.md", "skills/archives-at/sources.md",
+    "skills/archives-cz/SKILL.md", "skills/archives-cz/indexes.md",
+    "skills/archives-de/SKILL.md", "skills/archives-de/sources.md",
+    "skills/archives-fr/SKILL.md", "skills/archives-fr/javascript-check.md",
+    "skills/archives-it/SKILL.md",
+    "skills/genealogy-core/SKILL.md", "skills/genealogy-core/briefs.md",
+    "skills/genealogy-core/coverage.md", "skills/genealogy-core/graves-and-notices.md",
+    "skills/genealogy-core/identity.md", "skills/genealogy-core/page-text.md",
+    "skills/genealogy-core/scan-marks.md", "skills/genealogy-core/signin.md",
+    "skills/genealogy-core/stalled-lines.md", "skills/genealogy-core/substitute-records.md",
+    "skills/genealogy-core/tickets.md", "skills/genealogy-core/trawl.md",
+    "skills/genealogy-core/war-records.md",
+    "skills/genealogy-fs/SKILL.md", "skills/genealogy-fs/fs-status-check.js",
+    "skills/genealogy-fs/status-check.md",
+    "skills/genealogy-places/SKILL.md", "skills/genealogy-places/directories.md",
+    "skills/genealogy-publish/SKILL.md",
+    "skills/genealogy-requests/SKILL.md",
+    "skills/genealogy-web/SKILL.md", "skills/genealogy-web/writing.md", "skills/manifest.json",
+]
 """
 
 MIT_LICENSE = """MIT License
@@ -99,7 +132,7 @@ Canonical Git-friendly genealogy data engine with:
 - **Sharded JSON/JSONL canonical data model** (`persons`, `relationships`, `events`, `records`, `volumes`, `places`, `addresses`, `research`, `log`) safe for concurrent edits and Git history.
 - **Incremental SQLite + FTS5 projection** (`work/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14).
 - **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological/role validation, and `exceptions.json`.
-- **Dual-mode Astro web (`engine/web/`)** backed by built-in `node:sqlite` (`Node >= 22.12`):
+- **Optional Astro website** in the source tree (`engine/web/`), separate from the Python wheel. It uses built-in `node:sqlite` (`Node >= 22.12`):
   - **SSR mode (`npm run build:ssr`)** for instant local preview (< 1 s sync after edits).
   - **Static SSG mode (`npm run build:static`)** with Pagefind search and Netlify Edge gate support.
   - Multi-locale i18n (`cs`, `fr`, `en`) + French Republican calendar (1792–1805).
