@@ -343,3 +343,21 @@ def test_partial_rules_keep_valid_findings(family, tmp_path):
     result["soft"] = [None]
     with patch.object(reasoner, "run_reasoner", return_value=result):
         assert Analytics(family, str(tmp_path)).summary(None)["flags"] is None
+
+
+def test_private_profile_relationships_and_family_visibility(family, tmp_path, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_DESK_FAMILY_ORIGIN", "https://family.invalid")
+    family.execute("UPDATE persons SET privacy='restricted' WHERE id='p3'")
+    family.execute("UPDATE person_computed SET profile_url='//elsewhere.invalid/' WHERE person_id='p4'")
+    family.execute("UPDATE records SET title='Birth book' WHERE id='rec'")
+    desk = Analytics(family, str(tmp_path))
+    assert desk.page(None, "people", "ToWN", 0, 10)["total"] == 1
+    assert desk.page({"p1"}, "people", "Town", 0, 10)["total"] == 0
+    profile = desk.profile("p2")
+    assert profile["family_url"].startswith("https://family.invalid/")
+    assert any(r["id"] == "p5" and r["status"] == "disputed" for r in profile["related"])
+    assert any(r["id"] == "p1" and r["role"] == "child" for r in profile["related"])
+    assert desk.profile("p1")["sources"][0]["title"] == "Birth book"
+    for pid in ("p1", "p3", "p4"):
+        assert not desk.profile(pid)["family_url"]
+    assert desk.profile("p12")["issues"]["audit"]["rows"][0]["code"] == "incomplete_search"

@@ -329,3 +329,18 @@ def test_home_focus_counts_and_scope(family):
     scoped = app({"op": "home", "scope": {"connection": "direct"}, "filters": {"focus": "plan"}})
     assert scoped["page"]["total"] == scoped["questions"]["plan"] == 0
     assert scoped["groups"]["rows"][0]["steps"] == 1
+
+
+def test_person_search_profile_and_questions(family, monkeypatch):
+    monkeypatch.delenv("GENEALOGY_DESK_FAMILY_ORIGIN", raising=False)
+    app = Desk(family, default_db_path(family))
+    assert app({"op": "people", "filters": {"search": "missing"}})["page"]["total"] == 0
+    assert app({"op": "people", "filters": {"search": "AdA"}})["page"]["total"] == 1
+    profile = app({"op": "person", "value": "p1"})
+    assert profile["person"]["full_name"] == "Ada Vale"
+    assert profile["person"]["family_url"] is None
+    assert profile["page"]["rows"][0]["id"] == "q"
+    assert profile["detail"]["id"] == "q"
+    with pytest.raises(ValueError):
+        app({"op": "person", "value": "missing"})
+    assert app({"op": "home"})["names"]["p1"] == "Ada Vale"

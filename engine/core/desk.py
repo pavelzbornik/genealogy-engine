@@ -309,13 +309,22 @@ class Desk:
                 preview["rows"] = [{k: row.get(k) for k in columns} for row in preview["rows"]]
         if op in ("home", "fs"):
             out["fs"] = self.fs.summary(ids)
-        if op == "fs":
+        if op == "person":
+            out["person"] = self.analytics.profile(value, filters.get("section"), history_offset, PAGE)
+            out["sync"] = next(iter(self.fs.page({value}, "eligible", 0, 1)["rows"]), None)
+            out["page"] = self.research.page({value}, "questions", {}, offset, PAGE)
+            out["selection"] = self.analytics.selection(scope)
+            out["size"] = len(self.analytics.members(scope))
+            out["population"] = len(self.analytics.members({}))
+        elif op == "fs":
             out["page"] = self.fs.page(ids, value or "eligible", offset, PAGE)
         elif op in ("quality", "ontology", "people"):
             default = {"quality": "missing", "ontology": "ontology", "people": "people"}[op]
             kind = args.get("kind") or default
             if kind not in ("missing", "people", "ontology", "line_ends", "weak_links", "audit"):
                 raise ValueError("Invalid detail report")
+            if kind == "people":
+                value = filters.get("search", "")
             out["page"] = self.analytics.page(ids, kind, value or ("birth_place" if kind == "missing" else ""),
                                                 offset, PAGE)
         elif op in ("questions", "letters", "researchers", "cases", "activity"):
@@ -330,4 +339,30 @@ class Desk:
             out["history"] = _page(list(reversed(state["history"])), history_offset)
         elif op not in ("home", "branches"):
             raise ValueError("Unknown action")
+        rows = out.get("page", {}).get("rows", [])
+        if op in ("person", "questions") and rows:
+            key = args.get("question") or rows[0]["id"]
+            if any(row["id"] == key for row in rows) or (
+                    op == "person" and isinstance(key, str) and key in self.research.items
+                    and value in self.research.items[key]["person_ids"]):
+                out["detail"] = self.research.detail(key)
+                out["task"] = next((t for t in tasks if t["item_id"] == key), None)
+        if op in ("letters", "cases"):
+            for i, row in enumerate(rows):
+                people = set(row.get("person_ids", []))
+                for key in row["item_ids"]:
+                    people.update(self.research.items.get(key, {}).get("person_ids", []))
+                rows[i] = dict(row, person_ids=sorted(people))
+        ids_to_show = {pid for r in rows for pid in r.get("person_ids", [])}
+        if "detail" in out:
+            ids_to_show.update(out["detail"]["person_ids"])
+            detail = dict(out["detail"])
+            field = filters.get("history", "")
+            detail["totals"] = {}
+            for key in ("events", "logs", "history", "records", "letters", "cases"):
+                start = history_offset if field == key else 0
+                detail["totals"][key] = len(detail[key])
+                detail[key] = detail[key][start:start + PAGE]
+            out["detail"] = detail
+        out["names"] = self.analytics.names(ids_to_show)
         return out
