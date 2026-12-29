@@ -1,0 +1,1726 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Research desk · Vale family study</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 1440px;
+        margin: auto;
+        font:
+          14px/1.45 system-ui,
+          sans-serif;
+        color: #2b2924;
+        font-variant-numeric: tabular-nums;
+        --line: #dedbd2;
+        --ink: #332d24;
+        --dim: #686258;
+        --green: #216052;
+        --rust: #974622;
+        --gold: #a56115;
+        --navy: #466489;
+        --paper: #fbf9f4;
+        --selected: #e3efe9;
+        background: #fff;
+        border-radius: var(--radius, 8px);
+        border: 1px solid var(--line);
+        overflow: hidden;
+      }
+      button,
+      input,
+      textarea,
+      select {
+        font: inherit;
+        color: inherit;
+        caret-color: #216052;
+      }
+      button {
+        border: none;
+        background: none;
+        cursor: pointer;
+        text-align: left;
+        padding: 0;
+        min-height: 36px;
+      }
+      button:focus-visible,
+      textarea:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #d88d29;
+        outline-offset: -3px;
+      }
+      ::selection {
+        background: #ffdfaa;
+        color: #342918;
+      }
+      svg {
+        width: 17px;
+        height: 17px;
+        vertical-align: middle;
+        flex-shrink: 0;
+      }
+      header,
+      nav,
+      .flex,
+      .spread,
+      .scope,
+      .tabs,
+      footer,
+      .metric,
+      .form {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      header {
+        background: #322c24;
+        color: white;
+        gap: 14px;
+        padding: 12px 26px;
+        border-top: 3px solid #d99a45;
+      }
+      header strong {
+        font:
+          21px Georgia,
+          "Liberation Serif",
+          serif;
+        color: #fff4e0;
+      }
+      header small {
+        color: #e6d9c8;
+      }
+      header button,
+      .outline,
+      .solid {
+        border: 1px solid #938677;
+        border-radius: 6px;
+        padding: 7px 12px;
+        display: inline-flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 13px;
+        font-weight: 550;
+        justify-content: center;
+      }
+      header button:hover,
+      header button[aria-current="page"] {
+        background: #554935;
+      }
+      .spacer {
+        flex: 1;
+      }
+      nav {
+        padding: 0 26px;
+        gap: 24px;
+        border-bottom: 1px solid var(--line);
+        background: var(--paper);
+      }
+      nav button,
+      .tabs button {
+        font-weight: 550;
+        font-size: 13px;
+        border-bottom: 3px solid transparent;
+        min-height: 44px;
+        color: #625b50;
+      }
+      nav button:hover,
+      nav button[aria-current="page"],
+      .tabs button:hover,
+      .tabs button[aria-pressed="true"] {
+        color: #724317;
+        border-color: #ab6e2c;
+      }
+      .spread,
+      footer {
+        justify-content: space-between;
+      }
+      article {
+        padding: 22px 28px 20px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1,
+      h2 {
+        font:
+          normal 34px/1.15 Georgia,
+          "Liberation Serif",
+          serif;
+        color: var(--ink);
+        letter-spacing: -0.02em;
+      }
+      h2 {
+        font-size: 23px;
+      }
+      h3 {
+        font-size: 15px;
+        line-height: 1.35;
+      }
+      small,
+      .dim {
+        font-size: 13px;
+        color: var(--dim);
+        font-weight: 400;
+      }
+      .link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--green);
+        font-weight: 600;
+        font-size: 13px;
+      }
+      .link:hover,
+      .item:hover b,
+      .metric:hover strong {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .green {
+        color: var(--green);
+      }
+      .rust {
+        color: var(--rust);
+      }
+      .scope {
+        gap: 6px 16px;
+        margin: 6px 0 16px;
+        color: var(--dim);
+        font-size: 13px;
+      }
+      .scope b {
+        color: var(--ink);
+      }
+      .overview {
+        display: grid;
+        grid-template-columns: 1.25fr 1fr 1fr;
+        border-block: 1px solid #c9c3b6;
+        padding: 17px 0;
+        gap: 0;
+        margin-bottom: 12px;
+      }
+      .metric {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+        width: 100%;
+        padding: 0 20px;
+        border-left: 1px solid var(--line);
+        align-self: stretch;
+      }
+      .metric:first-child {
+        padding-left: 0;
+        border-left: none;
+      }
+      .metric:last-child {
+        padding-right: 0;
+      }
+      .metric strong,
+      .metric small,
+      .item small,
+      .branch small,
+      .fact small,
+      .entry small,
+      .choice small {
+        display: block;
+      }
+      .metric strong {
+        font-size: 16px;
+        line-height: 1.3;
+      }
+      .metric small {
+        font-size: 13px;
+        margin-top: 3px;
+      }
+      .metric .bar {
+        margin: 9px 0 5px;
+      }
+      .bar {
+        display: flex;
+        gap: 2px;
+        height: 9px;
+        overflow: hidden;
+        border-radius: 2px;
+        background: #e7e4db;
+      }
+      .bar i {
+        display: block;
+        background: var(--green);
+      }
+      .bar.split {
+        background: none;
+      }
+      .bar.split i + i {
+        background: #a56115;
+      }
+      .bar.split i + i + i {
+        background: #dedbd2;
+      }
+      .note {
+        font-size: 13px;
+        color: #574f43;
+        margin: 9px 0 18px;
+        line-height: 1.55;
+      }
+      section {
+        min-width: 0;
+        margin-top: 22px;
+      }
+      section > p,
+      article > p,
+      .entry p {
+        margin: 7px 0 12px;
+        max-width: 72ch;
+      }
+      .tabs {
+        gap: 0 21px;
+        border-bottom: 1px solid var(--line);
+        margin: 4px 0 0;
+      }
+      .tabs button[aria-pressed="true"] {
+        color: var(--green);
+        border-color: var(--green);
+      }
+      .item,
+      .head {
+        display: grid;
+        grid-template-columns: 1.1fr 1.8fr 1fr 0.8fr 18px;
+        width: 100%;
+        gap: 12px;
+        align-items: center;
+        padding: 12px 7px;
+        border-bottom: 1px solid var(--line);
+      }
+      .item b,
+      .branch b,
+      .choice b {
+        color: var(--green);
+        font-weight: 650;
+      }
+      .item small,
+      .branch small,
+      .choice small {
+        margin-top: 3px;
+        font-size: 12px;
+      }
+      .item svg {
+        color: var(--green);
+      }
+      .item:hover,
+      .entry:hover,
+      .branch:hover,
+      .choice:hover,
+      .choice[aria-pressed="true"],
+      .branch[aria-pressed="true"] {
+        background: var(--selected);
+      }
+      .head {
+        font-size: 12px;
+        color: var(--dim);
+        padding-block: 7px;
+        background: var(--paper);
+        font-weight: 550;
+      }
+      .bottom {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 34px;
+      }
+      .bottom section {
+        border-top: 1px solid #bfb9ab;
+        padding: 16px 0 0;
+      }
+      .entry,
+      .choice {
+        width: 100%;
+        display: block;
+        padding: 11px 5px;
+        border-bottom: 1px solid var(--line);
+      }
+      .entry small {
+        margin-top: 3px;
+      }
+      .entry b {
+        color: var(--green);
+      }
+      .entry:last-child,
+      .choice:last-child {
+        border-bottom: 0;
+      }
+      footer {
+        padding: 10px 26px;
+        background: var(--paper);
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+        color: var(--dim);
+      }
+      footer button {
+        font-size: 12px;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .outline {
+        color: var(--green);
+        border-color: #a6bcb5;
+        background: #fff;
+      }
+      .outline:hover {
+        background: var(--selected);
+      }
+      .solid {
+        background: var(--green);
+        border-color: var(--green);
+        color: white;
+      }
+      .solid:hover {
+        background: #164539;
+      }
+      .focus {
+        background: var(--paper);
+        padding: 17px 18px;
+        border: 1px solid var(--line);
+        margin: 15px 0;
+      }
+      .focus p {
+        margin: 7px 0 0;
+        max-width: 70ch;
+      }
+      .focus h2 {
+        font-size: 21px;
+      }
+      .focus h3 {
+        margin-top: 14px;
+      }
+      .fact {
+        display: grid;
+        grid-template-columns: minmax(104px, 26%) 1fr;
+        gap: 12px;
+        border-top: 1px solid var(--line);
+        padding: 11px 0;
+      }
+      .fact:first-of-type {
+        margin-top: 12px;
+      }
+      .fact > b {
+        font-weight: 580;
+      }
+      .profile {
+        display: grid;
+        grid-template-columns: 1.42fr 1fr;
+        gap: 32px;
+      }
+      .profile section {
+        margin-top: 16px;
+      }
+      .profile .entry {
+        padding-inline: 0;
+      }
+      .form {
+        align-items: flex-end;
+        gap: 14px;
+      }
+      label {
+        display: block;
+        color: var(--dim);
+        font-size: 13px;
+      }
+      select,
+      input,
+      textarea {
+        display: block;
+        background: white;
+        padding: 8px;
+        border-radius: 4px;
+        border: 1px solid #b6b0a6;
+        color: var(--ink);
+        margin: 4px 0 0;
+        width: 100%;
+        min-height: 38px;
+      }
+      select {
+        min-width: 120px;
+      }
+      textarea {
+        resize: vertical;
+        min-height: 64px;
+      }
+      form > label {
+        margin-top: 10px;
+      }
+      form .flex {
+        margin-top: 10px;
+      }
+      details {
+        margin-top: 14px;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--green);
+        font-weight: 600;
+        padding: 7px 0;
+      }
+      .branch,
+      .branchhead {
+        display: grid;
+        grid-template-columns: 1.5fr 0.75fr 0.7fr 0.75fr 1fr 1fr;
+        width: 100%;
+        gap: 16px;
+        align-items: center;
+        text-align: right;
+        padding: 14px 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      .branchhead {
+        font-size: 12px;
+        background: var(--paper);
+        color: var(--dim);
+        padding-block: 8px;
+      }
+      .branchhead span:first-child,
+      .branch b {
+        text-align: left;
+      }
+      .branch .bar {
+        margin-top: 4px;
+        height: 6px;
+      }
+      .review {
+        display: grid;
+        grid-template-columns: minmax(190px, 29%) 1fr;
+        gap: 24px;
+        margin-top: 16px;
+      }
+      .review aside {
+        border-right: 1px solid var(--line);
+        padding-right: 12px;
+      }
+      .review .profile {
+        display: block;
+      }
+      .review .choice {
+        padding: 13px 10px;
+      }
+      .review h1 {
+        font-size: 26px;
+      }
+      .choice span {
+        display: block;
+        margin: 4px 0;
+      }
+      .more,
+      .phone {
+        display: none;
+      }
+      #results {
+        margin-top: 12px;
+      }
+      #results button {
+        display: block;
+      }
+      @media (min-width: 1051px) {
+        .review .profile {
+          display: grid;
+          grid-template-columns: 1.15fr 1fr;
+          gap: 22px;
+        }
+      }
+      @media (max-width: 900px) {
+        article {
+          padding: 19px;
+        }
+        header,
+        nav,
+        footer {
+          padding-inline: 19px;
+        }
+        nav {
+          gap: 16px;
+        }
+        .metric {
+          padding-inline: 13px;
+        }
+        .metric strong {
+          font-size: 15px;
+        }
+        .metric small {
+          font-size: 12px;
+        }
+        .bottom,
+        .profile {
+          gap: 19px;
+        }
+        .review {
+          gap: 15px;
+        }
+        .item,
+        .head {
+          grid-template-columns: 1.1fr 1.6fr 1fr 16px;
+          gap: 10px;
+        }
+        .item .pri,
+        .head .pri {
+          display: none;
+        }
+        .branch,
+        .branchhead {
+          gap: 10px;
+        }
+        h1 {
+          font-size: 30px;
+        }
+        h2 {
+          font-size: 21px;
+        }
+        .tabs {
+          gap: 0 16px;
+        }
+      }
+      @media (max-width: 760px) {
+        .profile {
+          display: block;
+        }
+        .project {
+          display: none;
+        }
+        .review .spread {
+          gap: 4px;
+        }
+        .overview {
+          grid-template-columns: 1.16fr 1fr 1fr;
+        }
+        nav {
+          gap: 14px;
+        }
+        .form {
+          gap: 10px;
+        }
+        .tabs {
+          gap: 0 13px;
+        }
+        .scope {
+          gap: 4px 12px;
+        }
+      }
+      @media (max-width: 650px) {
+        header {
+          gap: 7px;
+          padding: 10px 13px;
+        }
+        header button {
+          padding: 6px 9px;
+        }
+        header strong {
+          font-size: 18px;
+        }
+        nav {
+          padding: 0 13px;
+          gap: 0;
+          justify-content: space-between;
+        }
+        nav button {
+          font-size: 13px;
+          min-height: 42px;
+        }
+        nav .extra {
+          display: none;
+        }
+        nav.expanded .extra {
+          display: block;
+        }
+        nav.expanded {
+          justify-content: flex-start;
+          gap: 0 17px;
+        }
+        .more,
+        .phone {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+        }
+        .wide {
+          display: none;
+        }
+        article {
+          padding: 15px;
+        }
+        h1 {
+          font-size: 27px;
+        }
+        .spread {
+          gap: 4px 10px;
+        }
+        .overview {
+          grid-template-columns: 1fr 1fr;
+          margin: 10px 0;
+          padding: 0;
+        }
+        .metric,
+        .metric:first-child,
+        .metric:last-child {
+          padding: 10px 3px;
+          border: none;
+          border-top: 1px solid var(--line);
+        }
+        .metric:first-child {
+          border: none;
+          grid-column: 1 / -1;
+        }
+        .metric:last-child {
+          padding-left: 12px;
+          border-left: 1px solid var(--line);
+        }
+        .metric:not(:first-child) small:not(.rust) + small:not(.rust),
+        .metric:last-child small:not(.rust) {
+          display: none;
+        }
+        .scope button {
+          font-size: 12px;
+        }
+        .metric .bar {
+          margin: 6px 0 4px;
+        }
+        .metric strong {
+          font-size: 15px;
+        }
+        .metric small {
+          font-size: 13px;
+        }
+        .scope {
+          gap: 2px 10px;
+          margin: 5px 0 9px;
+          font-size: 12px;
+        }
+        .scope button {
+          min-height: 32px;
+        }
+        .note {
+          margin: 9px 0 14px;
+        }
+        .bottom {
+          display: block;
+        }
+        section {
+          margin-top: 16px;
+        }
+        .item {
+          grid-template-columns: 1fr auto 16px;
+          gap: 6px 8px;
+          padding: 11px 2px;
+        }
+        .item .action {
+          grid-column: 1/-1;
+          grid-row: 2;
+        }
+        .item .state {
+          text-align: right;
+          font-size: 13px;
+        }
+        .item .state small,
+        .item .who small {
+          font-size: 11.5px;
+        }
+        .item .pri,
+        .head {
+          display: none;
+        }
+        .tabs {
+          gap: 0 14px;
+        }
+        .tabs button {
+          min-height: 38px;
+          font-size: 12px;
+        }
+        footer {
+          padding: 8px 14px;
+          gap: 2px 12px;
+        }
+        .branch,
+        .branchhead {
+          grid-template-columns: 1.5fr 0.77fr 0.6fr 0.6fr 0.8fr;
+          font-size: 12px;
+          padding: 10px 3px;
+          gap: 5px;
+        }
+        .branchhead {
+          font-size: 11px;
+        }
+        .branch span:last-child,
+        .branchhead span:last-child {
+          display: none;
+        }
+        .review {
+          display: block;
+        }
+        .review aside {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 4px;
+          border-right: none;
+          padding: 0;
+          margin-bottom: 16px;
+        }
+        .review .choice {
+          padding: 7px;
+          width: auto;
+          border: 1px solid var(--line);
+          font-size: 12px;
+        }
+        .choice span,
+        .choice small {
+          display: none;
+        }
+        .focus {
+          padding: 13px;
+        }
+        .fact {
+          grid-template-columns: 112px 1fr;
+          gap: 10px;
+        }
+        .form label {
+          flex: 1;
+        }
+        .form select {
+          min-width: 0;
+        }
+        .form .solid {
+          width: 100%;
+        }
+      }
+      @media (max-width: 365px) {
+        header strong {
+          font-size: 16px;
+        }
+        header button {
+          font-size: 12px;
+          padding: 6px;
+        }
+        nav button {
+          font-size: 12px;
+        }
+        article {
+          padding: 12px;
+        }
+        .scope {
+          gap: 2px 6px;
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .returning {
+          animation: return 1.4s ease-out;
+        }
+        @keyframes return {
+          from {
+            background: #ffdfaa;
+          }
+          to {
+            background: #fff;
+          }
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="desk"></main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      const paths = {
+        next: "M9 5l7 7-7 7",
+        back: "M20 12H4m7-7-7 7 7 7",
+        down: "M5 9l7 7 7-7",
+        person:
+          "M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+        queue: "M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1",
+        external: "M13 4h7v7m0-7L10 14M9 5H4v15h15v-5",
+        search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6",
+      };
+      const icon = (k) =>
+        '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+        paths[k] +
+        '"/></svg>';
+      const btn = (value, go, cls = "link", attr = "") =>
+        '<button type="button" class="' +
+        cls +
+        '" ' +
+        attr +
+        ' onclick="' +
+        go +
+        '">' +
+        value +
+        "</button>";
+      const jump = (label, page, cls = "link") =>
+        btn(label, "go('" + page + "')", cls);
+      const meter = (n) =>
+        '<div class="bar"><i style="width:' + n + '%"></i></div>';
+      const branches = [
+        ["Vale · Unlinked A", 48, 9, 6, 54, 38],
+        ["Reed · North", 632, 14, 10, 87, 79],
+        ["Vale · Main", "8,416", 48, 31, 76, 68],
+        ["Hart · West", 361, 7, 3, 62, 54],
+      ];
+      const people = [
+        {
+          n: "Ada Vale",
+          y: "1872–1938",
+          b: 0,
+          place: "Eastbank",
+          q: "Confirm Ada’s parents",
+          step: "Follow up with Eastbank Archive",
+          status: "5 days overdue",
+          date: "Due 24 Dec",
+          issue: "Two accounts of Ada’s father",
+          why: "Ada’s marriage entry names Elias Vale as her father. The household register lists her as his niece. The link to Elias remains uncertain.",
+          sources: [
+            "Marriage register, 1894 · entry 18",
+            "Household register, 1881 · folio 7",
+          ],
+          facts: [
+            "Father named as Elias Vale.",
+            "Ada lived with Elias and was recorded as his niece.",
+          ],
+          related: [
+            [2, "Possible father"],
+            [1, "Mother"],
+          ],
+          mail: "Request for the baptism entry sent on 4 Dec. Follow-up was due 24 Dec. No reply is recorded.",
+          fs: "Linked · Sources still need a snapshot",
+          family: true,
+          check: "Uncertain parent link",
+        },
+        {
+          n: "Mira Reed",
+          y: "1849–1918",
+          b: 1,
+          place: "Northmere",
+          q: "Verify the birth date",
+          step: "Compare the 1849 index with the scan",
+          status: "Scan available",
+          date: "Checked 27 Dec",
+          issue: "Birth month differs across records",
+          why: "The index gives 14 May. A later census suggests a birth in April. Check the original entry before choosing a date.",
+          sources: [
+            "Birth index, 1849 · entry 27",
+            "Census, 1871 · household 2",
+          ],
+          facts: [
+            "The index gives 14 May 1849.",
+            "The age in months suggests an April birth.",
+          ],
+          related: [[0, "Daughter"]],
+          mail: "No archive request recorded.",
+          fs: "Linked · All channels captured 26 Dec",
+          family: true,
+          check: "Conflicting dates",
+        },
+        {
+          n: "Elias Vale",
+          y: "1846–1911",
+          b: 2,
+          place: "Eastbank",
+          q: "Resolve two marriage dates",
+          step: "Request a copy of the parish entry",
+          status: "Ready to send",
+          date: "Drafted 27 Dec",
+          issue: "Two dates for one wedding",
+          why: "The civil entry gives 3 June and the index gives 6 June. A church service may have followed the civil marriage.",
+          sources: [
+            "Civil marriages, 1870 · entry 31",
+            "Parish index, 1870 · page 4",
+          ],
+          facts: ["Civil ceremony on 3 June.", "Marriage indexed on 6 June."],
+          related: [[0, "Possible daughter"]],
+          mail: "A draft for Eastbank Archive is ready. The researcher must check and send it separately.",
+          fs: "No linked FamilySearch ID",
+          family: true,
+          check: "Possible duplicate event",
+        },
+        {
+          n: "Ruth Hart",
+          y: "1850–1921",
+          b: 3,
+          place: "Westbridge",
+          q: "Identify Ruth’s mother",
+          step: "",
+          status: "No plan",
+          date: "Updated 12 Dec",
+          issue: "Mother missing from the tree",
+          why: "The household record gives Ruth’s surname and age. Her mother is absent from the entry.",
+          sources: ["Household register, 1861 · folio 9"],
+          facts: ["Ruth is recorded as a boarder aged 11."],
+          related: [[2, "Spouse"]],
+          mail: "No archive request recorded.",
+          fs: "No linked FamilySearch ID",
+          family: false,
+          check: "Missing parent",
+        },
+      ];
+      const labels = {
+        home: "Overview",
+        work: "Worklist",
+        branch: "Branches",
+        checks: "Data quality",
+        archive: "Archives",
+        sync: "FamilySearch",
+        recent: "Activity",
+        people: "People",
+        queue: "Agent queue",
+        profile: "Private profile",
+        family: "Family page",
+      };
+      const groups = {
+        steps: [0, 1, 2],
+        plan: [3],
+        late: [0],
+        flags: [0, 2],
+      };
+      let page = "home",
+        filter = "steps",
+        id = 0,
+        branch = 0,
+        historyStack = [],
+        queue = [],
+        undo,
+        more = false,
+        notice = "",
+        search = "",
+        saved = people.map(() => ({
+          status: "Unassessed",
+          priority: "Unset",
+          reason: "",
+          source: 0,
+        }));
+      function go(dest, index = id, next = filter) {
+        historyStack.push({
+          page,
+          id,
+          filter,
+          branch,
+          search,
+          y: window.scrollY,
+          focus: document.activeElement?.id,
+        });
+        page = dest;
+        id =
+          dest === "work" && !groups[next].includes(index)
+            ? groups[next][0]
+            : index;
+        filter = next;
+        more = false;
+        notice = "";
+        draw();
+        window.scrollTo(0, 0);
+        document.querySelector("h1")?.focus({ preventScroll: true });
+      }
+      function back() {
+        const old = historyStack.pop();
+        if (!old) return;
+        ({ page, id, filter, branch, search } = old);
+        notice = "";
+        more = false;
+        draw();
+        const el = old.focus && $(old.focus);
+        if (el) {
+          el.focus({ preventScroll: true });
+          el.classList.add("returning");
+        }
+        window.scrollTo(0, old.y);
+      }
+      const backLink = () =>
+        historyStack.length
+          ? btn(
+              icon("back") + "Back to " + labels[historyStack.at(-1).page],
+              "back()",
+              "link",
+            )
+          : "";
+      const see = (i, body, cls = "entry", key = "entry") =>
+        btn(body, "go('profile'," + i + ")", cls, 'id="' + key + i + '"');
+      const heading = (title) => '<h1 tabindex="-1">' + title + "</h1>";
+      const fact = (name, text) =>
+        '<div class="fact"><b>' + name + "</b><span>" + text + "</span></div>";
+      function item(i) {
+        const p = people[i],
+          s = saved[i];
+        return see(
+          i,
+          '<span class="who"><b>' +
+            p.n +
+            "</b><small>" +
+            branches[p.b][0] +
+            '</small></span><span class="action">' +
+            (p.step || p.q) +
+            "<small>" +
+            (p.step ? p.q : "No next step recorded") +
+            '</small></span><span class="state"><strong class="' +
+            (i === 0 ? "rust" : "") +
+            '">' +
+            p.status +
+            "</strong><small>" +
+            p.date +
+            '</small></span><span class="pri">' +
+            s.priority +
+            "<small>" +
+            s.status +
+            "</small></span>" +
+            icon("next"),
+          "item",
+          "row",
+        );
+      }
+      function table(ids) {
+        return (
+          '<div class="head"><span>Person &amp; branch</span><span>Next step &amp; question</span><span>Progress</span><span class="pri">Your priority</span><span></span></div>' +
+          ids.map(item).join("")
+        );
+      }
+      function tabs() {
+        return (
+          '<div class="tabs">' +
+          Object.entries({
+            steps: "Next steps · 52",
+            plan: "No plan · 32",
+            late: "Overdue · 3",
+            flags: "Conflicts · 8",
+          })
+            .map(([k, v]) =>
+              btn(
+                v,
+                "changeFilter('" + k + "')",
+                "",
+                'aria-pressed="' + (k === filter) + '" id="tab' + k + '"',
+              ),
+            )
+            .join("") +
+          "</div>"
+        );
+      }
+      function changeFilter(k) {
+        filter = k;
+        id = groups[k][0];
+        notice = "";
+        draw();
+        $("tab" + k).focus({ preventScroll: true });
+      }
+      function home() {
+        const count = saved.filter((x) => x.status !== "Unassessed").length;
+        const decisions = [...new Set(saved.map((s) => s.status))].filter(
+          (s) => s !== "Unassessed",
+        );
+        return (
+          '<div class="spread">' +
+          heading("Research overview") +
+          jump("Whole database " + icon("down"), "branch", "outline") +
+          "</div>" +
+          '<div class="scope">' +
+          jump("<b>10,240 people</b>", "people") +
+          "<span>15,620 events</span><span>6,814 records</span>" +
+          jump("176 people in unlinked groups", "branch") +
+          "</div>" +
+          '<div class="overview">' +
+          btn(
+            "<strong>52 of 84 questions have a next step</strong>" +
+              meter((52 / 84) * 100) +
+              "<small>32 still need a plan</small>",
+            "go('work',0,'steps')",
+            "metric",
+          ) +
+          jump(
+            '<strong>14 <span class="wide">archive </span>requests sent</strong><small><b class="rust">3 follow-ups overdue</b><span class="wide"> · 6 drafts ready</span></small><small>2 replies to review</small>',
+            "archive",
+            "metric",
+          ) +
+          jump(
+            '<strong>11 rule warnings</strong><small>8 people affected · 0 blocking errors</small><small class="rust">Regional checks incomplete</small>',
+            "checks",
+            "metric",
+          ) +
+          "</div>" +
+          '<p class="note"><b>' +
+          (count
+            ? 84 - count + " questions unassessed."
+            : "84 questions unassessed.") +
+          "</b> " +
+          (count
+            ? decisions
+                .map(
+                  (d) => d + " · " + saved.filter((s) => s.status === d).length,
+                )
+                .join("  /  ")
+            : "You decide which searches AI can take on.") +
+          "</p>" +
+          '<section><div class="spread"><h2>Open questions</h2>' +
+          btn(
+            "Review in worklist " + icon("next"),
+            "go('work',groups[filter][0])",
+          ) +
+          "</div>" +
+          tabs() +
+          table(groups[filter]) +
+          "</section>" +
+          '<div class="bottom"><section><div class="spread"><h2>Branch coverage</h2>' +
+          jump("Compare 12 groups " + icon("next"), "branch") +
+          '</div><p class="dim">People with a known birth year</p>' +
+          branches
+            .slice(0, 3)
+            .map((b, i) =>
+              btn(
+                '<div class="spread"><b>' +
+                  b[0] +
+                  "</b><span>" +
+                  b[4] +
+                  "% of " +
+                  b[1] +
+                  "</span></div>" +
+                  meter(b[4]),
+                "branch=" + i + ";go('branch')",
+                "entry",
+              ),
+            )
+            .join("") +
+          '</section><section><div class="spread"><h2>FamilySearch</h2>' +
+          jump("Inspect sync " + icon("next"), "sync") +
+          '</div><p class="dim">Last local sync on 26 Dec · 3 days ago</p><p><b>2,180 of 2,940 linked profiles</b> have a snapshot for every channel.</p>' +
+          meter((2180 / 2940) * 100) +
+          '<p class="dim">760 incomplete · 5,660 deceased people without a link</p>' +
+          jump("Review linked and missing profiles " + icon("next"), "sync") +
+          "</section></div>"
+        );
+      }
+      function work() {
+        return (
+          heading("Review open questions") +
+          tabs() +
+          '<div class="review"><aside>' +
+          groups[filter]
+            .map((i) =>
+              btn(
+                "<b>" +
+                  people[i].n +
+                  "</b><span>" +
+                  people[i].q +
+                  "</span><small>" +
+                  people[i].status +
+                  "</small>",
+                "reviewPerson(" + i + ")",
+                "choice",
+                'aria-pressed="' + (id === i) + '"',
+              ),
+            )
+            .join("") +
+          "</aside><div>" +
+          profile(true) +
+          "</div></div>"
+        );
+      }
+      function reviewPerson(index) {
+        id = index;
+        notice = "";
+        draw();
+      }
+      function compare() {
+        const b = branches[branch];
+        return (
+          heading("Compare branches") +
+          '<p>10,240 people across 12 groups. A person can belong to more than one group.</p><div class="branchhead"><span>Branch</span><span>People</span><span>Open</span><span>Steps</span><span>Birth year</span><span>Parents</span></div>' +
+          branches
+            .map((g, i) =>
+              btn(
+                "<b>" +
+                  g[0] +
+                  "</b><span>" +
+                  g[1] +
+                  "</span><span>" +
+                  g[2] +
+                  "</span><span>" +
+                  g[3] +
+                  "</span><span>" +
+                  g[4] +
+                  "%" +
+                  meter(g[4]) +
+                  "</span><span>" +
+                  g[5] +
+                  "%" +
+                  meter(g[5]) +
+                  "</span>",
+                "branch=" + i + ";draw()",
+                "branch",
+                'aria-pressed="' + (branch === i) + '"',
+              ),
+            )
+            .join("") +
+          "<section><h2>" +
+          b[0] +
+          "</h2><p>" +
+          b[3] +
+          " recorded next steps · " +
+          (b[2] - b[3]) +
+          " without a plan · " +
+          b[5] +
+          "% have both parents recorded.</p>" +
+          table([branch]) +
+          "</section>"
+        );
+      }
+      function profile(inList = false) {
+        const p = people[id],
+          s = saved[id],
+          queued = queue.find((t) => t.id === id);
+        return (
+          (inList ? "" : backLink()) +
+          '<div class="spread">' +
+          (inList ? "<h2>" + p.n + "</h2>" : heading(p.n)) +
+          (p.family
+            ? jump("View family page " + icon("external"), "family", "outline")
+            : "<small>Family page unavailable</small>") +
+          "</div>" +
+          '<p class="dim">' +
+          p.y +
+          " · " +
+          p.place +
+          " · " +
+          branches[p.b][0] +
+          " · P10" +
+          id +
+          "</p>" +
+          '<div class="profile"><div><div class="focus"><h2>' +
+          p.issue +
+          "</h2><p>" +
+          p.why +
+          "</p><h3>" +
+          (p.step ? "Recorded next step" : "No next step recorded") +
+          "</h3><p>" +
+          (p.step || "Review the evidence and decide how to continue.") +
+          '</p><p><b class="' +
+          (id === 0 ? "rust" : "green") +
+          '">' +
+          p.status +
+          "</b> · " +
+          p.mail +
+          "</p></div>" +
+          "<section><h2>Evidence</h2>" +
+          p.sources
+            .map(
+              (v, i) =>
+                "<details><summary>" +
+                v +
+                "</summary><p>" +
+                p.facts[i] +
+                "</p></details>",
+            )
+            .join("") +
+          "</section>" +
+          "<section><h2>Related people</h2>" +
+          p.related
+            .map(([i, rel]) =>
+              see(
+                i,
+                '<div class="spread"><b>' +
+                  people[i].n +
+                  " · " +
+                  people[i].y +
+                  "</b>" +
+                  icon("next") +
+                  "</div><small>" +
+                  rel +
+                  "</small>",
+                "entry",
+                "related",
+              ),
+            )
+            .join("") +
+          "</section></div>" +
+          "<div><section><h2>Profile checks</h2>" +
+          fact("Birth", p.y.slice(0, 4) + " · " + p.place) +
+          fact("Death", p.y.slice(-4)) +
+          fact("Data quality", p.check) +
+          fact("FamilySearch", p.fs) +
+          "</section>" +
+          "<section><h2>Your assessment</h2><p>" +
+          p.q +
+          '</p><form onsubmit="save(event)"><div class="form">' +
+          select(
+            "Decision",
+            "decision",
+            [
+              "Unassessed",
+              "AI can continue",
+              "Manual work",
+              "Waiting for reply",
+              "Options exhausted",
+            ],
+            s.status,
+            'onchange="fields()"',
+          ) +
+          select(
+            "Priority",
+            "priority",
+            ["Unset", "High", "Normal", "Low"],
+            s.priority,
+          ) +
+          '</div><div id="fields"></div><div class="flex"><button class="solid">Save assessment</button>' +
+          (s.status === "Unassessed" ? "" : btn("Withdraw", "withdraw()")) +
+          "</div></form>" +
+          '<p class="dim">Priority is yours to set. Saving does not start a search.</p>' +
+          (notice ? '<p role="status" class="green">' + notice + "</p>" : "") +
+          (queued
+            ? jump("View queued task", "queue", "outline")
+            : s.status === "AI can continue"
+              ? btn("Add to agent queue", "enqueue()", "outline")
+              : "") +
+          "</section></div></div>"
+        );
+      }
+      function select(label, name, opts, v, attrs = "") {
+        return (
+          "<label>" +
+          label +
+          '<select id="' +
+          name +
+          '" ' +
+          attrs +
+          ">" +
+          opts
+            .map(
+              (o) =>
+                "<option " +
+                (o === v ? "selected" : "") +
+                ">" +
+                o +
+                "</option>",
+            )
+            .join("") +
+          "</select></label>"
+        );
+      }
+      function fields() {
+        const d = $("decision").value,
+          p = people[id],
+          s = saved[id],
+          ai = d === "AI can continue",
+          dead = d === "Options exhausted";
+        $("fields").innerHTML =
+          d === "Unassessed"
+            ? ""
+            : d === "Waiting for reply" && id !== 0
+              ? '<p class="rust">No sent request is linked to this question.</p>'
+              : select(
+                  "Source",
+                  "source",
+                  d === "Waiting for reply"
+                    ? ["Eastbank Archive · baptism request"]
+                    : p.sources,
+                  s.source,
+                ) +
+                "<label>" +
+                (ai ? "Search instructions" : "Reason") +
+                '<textarea id="reason" required>' +
+                esc(s.status === d ? s.reason : "") +
+                "</textarea></label>" +
+                (dead
+                  ? '<label>Search references<input required id="refs" value="' +
+                    esc(s.refs || "") +
+                    '"></label><label>Reopen if<input required id="reopen" value="' +
+                    esc(s.reopen || "") +
+                    '"></label>'
+                  : "");
+      }
+      function save(e) {
+        e.preventDefault();
+        const d = $("decision").value;
+        if (d === "Waiting for reply" && id !== 0) return;
+        if (d === "Options exhausted" && (id === 0 || id === 2)) {
+          $("fields").innerHTML =
+            '<p class="rust">An archive request remains open. Review it before closing this route.</p>';
+          return;
+        }
+        const value = (k) => $(k)?.value.trim() || "";
+        if (d !== "Unassessed" && !value("reason")) return;
+        saved[id] = {
+          status: d,
+          priority: value("priority"),
+          source: value("source"),
+          reason: value("reason"),
+          refs: value("refs"),
+          reopen: value("reopen"),
+        };
+        notice = "Saved in this preview.";
+        draw();
+      }
+      function withdraw() {
+        saved[id] = { status: "Unassessed", priority: saved[id].priority };
+        notice = "Assessment withdrawn. Your priority is unchanged.";
+        draw();
+      }
+      function enqueue() {
+        undo = null;
+        queue.push({ id, text: saved[id].reason, assessment: saved[id] });
+        notice =
+          "Added to queue. " + btn("Undo", "queue.pop();notice='';draw()");
+        draw();
+      }
+      function tasks() {
+        return (
+          heading("Agent queue") +
+          "<p>Tasks run in the order you set when an agent picks them up in a later session.</p>" +
+          (queue.length
+            ? queue
+                .map(
+                  (t, i) =>
+                    "<section><h2>" +
+                    (i + 1) +
+                    ". " +
+                    people[t.id].n +
+                    "</h2><p>" +
+                    people[t.id].q +
+                    "</p>" +
+                    (t.assessment !== saved[t.id]
+                      ? '<p class="rust">Assessment changed. Remove and review this task before pickup.</p>'
+                      : "") +
+                    '<label>Instructions<textarea id="task' +
+                    i +
+                    '">' +
+                    esc(t.text) +
+                    '</textarea></label><div class="flex">' +
+                    btn("Save instructions", "saveTask(" + i + ")") +
+                    btn("Remove", "removeTask(" + i + ")") +
+                    (i ? btn("Move up", "move(" + i + ")") : "") +
+                    (i < queue.length - 1
+                      ? btn("Move down", "move(" + (i + 1) + ")")
+                      : "") +
+                    "</div></section>",
+                )
+                .join("")
+            : '<div class="focus"><h2>No tasks queued</h2><p>Review a question and choose “AI can continue” if a source is accessible. Add it here when you’re ready.</p>' +
+              btn("Review next steps " + icon("next"), "go('work',0,'steps')") +
+              "</div>") +
+          (undo
+            ? btn(
+                "Undo removal",
+                "queue.splice(undo.i,0,undo.t);undo=null;draw()",
+              )
+            : "") +
+          '<p role="status">' +
+          notice +
+          "</p>"
+        );
+      }
+      function saveTask(i) {
+        const text = $("task" + i).value.trim();
+        if (text) {
+          queue[i].text = text;
+          notice = "Instructions updated.";
+          draw();
+        }
+      }
+      function move(i) {
+        [queue[i - 1], queue[i]] = [queue[i], queue[i - 1]];
+        draw();
+      }
+      function removeTask(i) {
+        undo = { i, t: queue.splice(i, 1)[0] };
+        notice = "";
+        draw();
+      }
+      function family() {
+        const p = people[id];
+        return (
+          backLink() +
+          heading(p.n) +
+          "<p>" +
+          p.y +
+          " · " +
+          p.place +
+          "</p><section><h2>Family page preview</h2><p>" +
+          p.n +
+          " was born in " +
+          p.place +
+          " in " +
+          p.y.slice(0, 4) +
+          " and died in " +
+          p.y.slice(-4) +
+          ".</p></section>"
+        );
+      }
+      function searchResults() {
+        const hits = people
+          .map((p, i) => [p, i])
+          .filter(([p, i]) =>
+            (p.n + " P10" + i + " " + p.place)
+              .toLowerCase()
+              .includes(search.toLowerCase().trim()),
+          );
+        $("results").innerHTML =
+          hits
+            .map(([p, i]) =>
+              see(
+                i,
+                "<b>" +
+                  p.n +
+                  " · " +
+                  p.y +
+                  "</b><small>" +
+                  p.place +
+                  " · " +
+                  branches[p.b][0] +
+                  " · P10" +
+                  i +
+                  "</small>",
+              ),
+            )
+            .join("") || "<p>No example matches. Try Vale or P100.</p>";
+      }
+      function directory() {
+        return (
+          heading("Find a person") +
+          '<p>Search across the whole database, including unlinked people.</p><label>Name, ID or place<input type="search" value="' +
+          esc(search) +
+          '" oninput="search=this.value;searchResults()" placeholder="Try Ada Vale"></label><div id="results"></div>'
+        );
+      }
+      function checks() {
+        return (
+          heading("Data quality") +
+          '<div class="focus"><h2>11 rule warnings affecting 8 people</h2><p>0 blocking errors in the checks that ran. Global rules ran successfully. The Eastbank regional rules are unavailable.</p></div><section><h2>Findings to inspect</h2><p class="dim">Includes relationship checks and missing facts alongside rule warnings.</p>' +
+          people
+            .map((p, i) =>
+              see(
+                i,
+                '<div class="spread"><b>' +
+                  p.n +
+                  " · " +
+                  p.check +
+                  "</b>" +
+                  icon("next") +
+                  "</div><small>" +
+                  p.why +
+                  "</small>",
+              ),
+            )
+            .join("") +
+          "</section>"
+        );
+      }
+      function sync() {
+        return (
+          heading("FamilySearch sync") +
+          '<p>8,600 deceased people · 2,940 linked · 5,660 without a link</p><div class="focus"><h2>2,180 linked profiles have all snapshots</h2><p>760 have gaps. The last local sync ran on 26 Dec. Changes on FamilySearch since then are unknown.</p></div><section><h2>Local coverage</h2>' +
+          people
+            .map((p, i) =>
+              see(i, "<b>" + p.n + "</b><small>" + p.fs + "</small>"),
+            )
+            .join("") +
+          "</section>"
+        );
+      }
+      function mail() {
+        return (
+          heading("Archive correspondence") +
+          "<p>14 sent, including 3 overdue · 6 drafts ready · 2 replies to review</p><section><h2>Eastbank Archive</h2>" +
+          [0, 2]
+            .map((i) =>
+              see(
+                i,
+                "<b>" +
+                  people[i].n +
+                  " · " +
+                  people[i].status +
+                  "</b><small>" +
+                  people[i].mail +
+                  "</small>",
+              ),
+            )
+            .join("") +
+          "</section>"
+        );
+      }
+      function activity() {
+        return (
+          heading("Recent activity") +
+          "<p>Latest recorded work · 29 Dec 2026</p>" +
+          [1, 2, 3, 0]
+            .map((i) =>
+              see(
+                i,
+                "<b>" +
+                  people[i].n +
+                  " · " +
+                  (i === 0 ? "4 Dec" : people[i].date) +
+                  "</b><small>" +
+                  (i === 0
+                    ? "Request sent to Eastbank Archive"
+                    : people[i].step || people[i].q) +
+                  "</small>",
+              ),
+            )
+            .join("")
+        );
+      }
+      function draw() {
+        const pages = {
+          home,
+          branch: compare,
+          work,
+          profile,
+          people: directory,
+          checks,
+          archive: mail,
+          sync,
+          recent: activity,
+          queue: tasks,
+          family,
+        };
+        const nav = Object.keys(labels)
+          .slice(0, 7)
+          .map((k, i) =>
+            btn(
+              labels[k],
+              "go('" + k + "')",
+              i >= 3 ? "extra" : "",
+              page === k ? 'aria-current="page"' : "",
+            ),
+          )
+          .join("");
+        $("desk").innerHTML =
+          '<header><strong>Research desk</strong><small class="project">Vale family study</small><span class="spacer"></span>' +
+          jump(icon("search") + "People", "people", "") +
+          jump(icon("queue") + "Queue · " + queue.length, "queue", "") +
+          '</header><nav class="' +
+          (more ? "expanded" : "") +
+          '">' +
+          nav +
+          btn(
+            (more ? "Less" : "More") + icon("down"),
+            "more=!more;draw()",
+            "more",
+            'aria-expanded="' + more + '"',
+          ) +
+          "</nav><article>" +
+          (!["home", "profile", "family"].includes(page) ? backLink() : "") +
+          pages[page]() +
+          "</article><footer><span>Snapshot 29 Dec 2026 · 09:40</span><span>Fictional data · Selected examples</span>" +
+          btn("Reset preview", "location.reload()", "") +
+          "</footer>";
+        if ($("decision")) fields();
+        if ($("results")) searchResults();
+      }
+      draw();
+    </script>
+  </body>
+</html>
