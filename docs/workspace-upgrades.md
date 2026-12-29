@@ -114,16 +114,17 @@ mv ../copy/work ../copy/pracovni
 
 Return untracked media to their original locations. For each untracked
 original that this run moved aside, rename it back. Run each command
-only if its destination is absent. Leaving the recovery file in place
-blocks the next migration.
+only if its destination is absent. Copying the file back leaves a
+conflicting backup. Skipping the rename leaves the original out of the
+migration without warning.
 
 ```sh
 mv -n ../copy/data/fary.json.before-migrate ../copy/data/fary.json
 mv -n ../copy/data/novinky.md.before-migrate ../copy/data/novinky.md
 ```
 
-Compare the result with your backup, fix the cause and start again at the
-dry run.
+Compare the result with your backup and fix the cause. Check that the dry
+run lists each restored file before retrying.
 
 ## Repeat the checks
 
