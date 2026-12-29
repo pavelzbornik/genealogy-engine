@@ -2619,6 +2619,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 replace_existing=not args.merge,
                 approved_media=[{"path": p, "rights": "permitted"} for p in args.approve_media],
             )
+        except FileNotFoundError as exc:
+            if exc.filename != args.gedcom_path:
+                raise
+            print(f"GEDCOM input not found: {args.gedcom_path}", file=sys.stderr)
+            return 2
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -3020,6 +3025,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "init":
         from .core.scaffold import init_workspace
+        project_file = os.path.join(os.path.realpath(args.target_dir), "project.json")
+        if not args.overwrite and os.path.exists(project_file):
+            print(f"Workspace already initialized: {project_file}", file=sys.stderr)
+            return 2
         res = init_workspace(
             args.target_dir,
             project_id=args.project_id,

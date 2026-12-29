@@ -1,0 +1,52 @@
+"""User input errors must not write a partial workspace or dump a traceback."""
+from pathlib import Path
+import sys
+from unittest.mock import Mock
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from engine import __main__ as cli
+from engine.core import import_gedcom, scaffold
+
+
+@pytest.mark.parametrize("command", ["init", "import"])
+def test_workspace_refusal(tmp_path, capsys, monkeypatch, command):
+    root = tmp_path / "family"
+    monkeypatch.setattr(scaffold, "install_merge_drivers", Mock(return_value={"git_config": "skipped"}))
+    init = ["init", str(root), "--id", "fern", "--name", "Fern"]
+    assert cli.main(init) == 0
+    capsys.readouterr()
+
+    def snapshot():
+        return {p.relative_to(root): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+
+    before = snapshot()
+    missing = str(tmp_path / "absent.ged")
+    args = init if command == "init" else ["--root", str(root), "import", "gedcom", missing, "--merge"]
+    assert cli.main(args) == 2
+    out, err = capsys.readouterr()
+    assert not out and "Traceback" not in err
+    assert ("project.json" if command == "init" else "absent.ged") in err
+    assert snapshot() == before
+
+    if command == "init":
+        with pytest.raises(FileExistsError):
+            scaffold.init_workspace(str(root), project_id="fern", name="Fern")
+    else:
+        with pytest.raises(FileNotFoundError):
+            import_gedcom.import_gedcom_to_workspace(missing, str(root), replace_existing=False)
+
+
+def test_unrelated_filesystem_errors_propagate(tmp_path, monkeypatch):
+    monkeypatch.setattr(scaffold, "init_workspace", Mock(side_effect=FileExistsError("other file")))
+    with pytest.raises(FileExistsError, match="other file"):
+        cli.main(["init", str(tmp_path), "--id", "fern", "--name", "Fern"])
+
+    source = tmp_path / "source.ged"
+    source.touch()
+    error = FileNotFoundError(2, "other file", "unrelated.json")
+    monkeypatch.setattr(import_gedcom, "import_gedcom_to_workspace", Mock(side_effect=error))
+    with pytest.raises(FileNotFoundError, match="unrelated.json"):
+        cli.main(["--root", str(tmp_path), "import", "gedcom", str(source), "--merge"])
