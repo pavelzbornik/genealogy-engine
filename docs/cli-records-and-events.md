@@ -300,7 +300,9 @@ The origin comparison skips residence events and witness addresses without an `o
 
 `audit --section consistency` lists these findings, direct ancestors first, and `record apply` warns when the new record starts a group of its own. These findings never block a write.
 
-Check the scans and fix a misreading with `person set-recorded`. When the scans do differ (a stepfather's surname, a second marriage), `person accept-conflict <person_id> name|birth_surname|birth_year|origin --reason "..."` writes an exception for the current groups; a later record with a new reading lapses it, and `--remove` drops it. `audit --section consistency --accepted` lists the accepted ones with their reasons.
+Check the scans and fix a misreading with `person set-recorded`. When the scans do differ, `person accept-conflict <person_id> name|birth_surname|birth_year|origin --reason "..."` writes an exception for the current groups. A later record with a new reading lapses it. Use `--remove` to drop it. `audit --section consistency --accepted` lists the accepted ones with their reasons.
+
+For `name`, add `--part given` or `--part surname` to accept or remove just that part of the current conflict. Without `--part`, the command still handles both. If the two parts have identical fingerprints, the engine refuses a separate decision.
 
 Records applied before `recorded` existed get it through a backfill: `consistency export OUT.jsonl [--persons kekule|all]` writes each record's transcription with the participants of the events it is the primary source of (an event's lowest cited record ID, the one its forms are compared under), a text model fills `recorded` per participant, and `consistency import IN.jsonl [--dry-run]` writes it back. Import refuses a value whose words are not whole words of the record's original text or translation (house numbers by their digits, `origin_place_id` by the place's name), a participant listed under another record, and a value that differs from an earlier line's, and reports what it wrote and refused.
 

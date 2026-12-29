@@ -2201,13 +2201,15 @@ def edit_exception(root, exception_id, patch=None, remove=False, reason=None, dr
         return dict(result, **_sync_result(root, db_path, reasoner=True))
 
 
-def accept_conflict(root, person_id, kind, reason=None, remove=False, db_path=None):
+def accept_conflict(root, person_id, kind, reason=None, remove=False, db_path=None, *, part=None):
     """Accept a person's current cross-record conflict of `kind` (an exception per conflicting part), or with
     `remove` drop the accepted ones. The exception names the current reading groups, so a new group lapses it."""
     from .consistency import person_conflicts
 
     if kind not in CONFLICT_KINDS:
         raise ValueError(f"Unknown conflict kind {kind!r}; use one of: {', '.join(CONFLICT_KINDS)}")
+    if part is not None and (kind != "name" or part not in ("given", "surname")):
+        raise ValueError("--part given or surname applies only to name conflicts")
     if not remove and not (reason or "").strip():
         raise ValueError("--reason is required: say what the scans showed")
     rule_id = "cross_record_" + kind
@@ -2218,10 +2220,9 @@ def accept_conflict(root, person_id, kind, reason=None, remove=False, db_path=No
         exc_path = store.exceptions_path()
         stored = read_json(exc_path, [])
         items = list(stored.values()) if isinstance(stored, dict) else list(stored)
-        kept = [ex for ex in items if not (isinstance(ex, dict) and ex.get("rule_id") == rule_id
-                                           and person_id in (ex.get("entity_ids") or []))]
         added = []
-        if not remove:
+        conflicts = []
+        if not remove or part:
             sync_db(root, db_path=db_path)
             con = connect_db(db_path or default_db_path(root), read_only=True)
             try:
@@ -2230,8 +2231,18 @@ def accept_conflict(root, person_id, kind, reason=None, remove=False, db_path=No
                 conflicts = [c for c in person_conflicts(con, ont, [person_id]) if c.rule_id == rule_id]
             finally:
                 con.close()
+            if part:
+                others = {c.digest for c in conflicts if c.part != part}
+                conflicts = [c for c in conflicts if c.part == part]
+                if any(c.digest in others for c in conflicts):
+                    raise ValueError("Both name parts have the same forms and cannot be accepted separately")
             if not conflicts:
-                raise ValueError(f"{person_id} has no {kind} conflict to accept")
+                raise ValueError(f"{person_id} has no {part or kind} conflict")
+        selected = {"forms:" + c.digest for c in conflicts} if part else set()
+        kept = [ex for ex in items if not (isinstance(ex, dict) and ex.get("rule_id") == rule_id
+                                           and person_id in (ex.get("entity_ids") or [])
+                                           and (not part or selected.intersection(ex["entity_ids"])))]
+        if not remove:
             today = datetime.date.today().isoformat()
             added = [{"id": f"exc_xrec_{person_id}_{kind}_{c.digest}", "rule_id": rule_id,
                       "entity_ids": sorted([person_id, "forms:" + c.digest]), "reason": reason.strip(),

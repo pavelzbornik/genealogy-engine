@@ -83,7 +83,7 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "person fs-id": (("assignments",), ()),
     "person link-record": (("person_id", "record_id"), ()),
     "person unnamed-parent": (("person_id", "role"), ("record_id", "note", "public", "clear")),
-    "person accept-conflict": (("person_id", "kind"), ("reason", "remove")),
+    "person accept-conflict": (("person_id", "kind"), ("reason", "remove", "part")),
     "person set-recorded": (("event_id", "person_id", "recorded"), ()),
     "person set-occupation": (("event_id", "person_id", "occupation"), ("role",)),
     "person merge": (("keep_id", "drop_id"), ("reason", "allow_soft")),

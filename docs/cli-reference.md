@@ -208,7 +208,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `page read` | `<url>` `--html` `--no-solver` `--route str{direct,vpn}` `--screenshot str` `--wait float=30.0` | 0 JSON url, final_url, status, title, text, challenge, route. 1 challenge or error, 2 denied, 3 stopped (no page content) |
 | `page robots` | `<site>?` `--allow` `--clear` `--hours float=2.0` `--list` `--reason str=""` | 0 JSON site and until, cleared or overrides list, 2 denied |
 | `page setup` |  | 0 text, 1 installation failed, 2 disabled |
-| `person accept-conflict` | `<id>` `<kind>{birth_surname,birth_year,name,origin}` `--reason str` `--remove` | 0 JSON person_id rule_id accepted removed. 2 on refusal. |
+| `person accept-conflict` | `<id>` `<kind>{birth_surname,birth_year,name,origin}` `--part str{given,surname}` `--reason str` `--remove` | 0 JSON person_id rule_id accepted removed. 2 on refusal. |
 | `person add-evidence` | `<id>` `<event_id>` `<entry>` `--allow-soft` | 0 JSON id evidence. 2 on refusal. |
 | `person add-participant` | `<event_id>` `<entry>` `--allow-soft` | 0 JSON id participant. 2 on refusal. |
 | `person correct-event` | `<id>` `<event_id>` `<entry>` `--allow-soft` | 0 JSON id changed file. 2 on refusal. |

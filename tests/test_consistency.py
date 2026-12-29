@@ -671,6 +671,29 @@ def test_accept_conflict_refuses_without_a_conflict_or_reason(tmp_path, capsys):
     assert _xrec_exceptions(root) == []
 
 
+def test_accept_and_remove_name_parts_separately(tmp_path):
+    root = _person_ws(tmp_path)
+    _apply(root, "b1", "birth", "1812-03-04", [
+        {"new": {"id": "P_b", "full_name": "Luc Martin", "sex": "M", "given_name": "Luc", "surname": "Martin"},
+         "person_id": "P_b", "role": "principal", "recorded": {"given": "Lucq", "surname": "Morin"}}])
+    cmd = ["--root", root, "person", "accept-conflict", "P_b", "name"]
+    assert {c.part for c in _conflicts(root)} == {"given", "surname"}
+    assert main(cmd + ["--part", "given", "--reason", "same spelling"]) == 0
+    remaining = [f for f in _reasoner(root)["info"] if f["rule_id"] == "cross_record_name"]
+    assert len(remaining) == 1 and "Morin" in remaining[0]["message"]
+    assert main(cmd + ["--part", "surname", "--reason", "checked"]) == 0
+    assert len(_xrec_exceptions(root)) == 2
+    surname_id = next(ex["id"] for ex in _xrec_exceptions(root) if ex["reason"] == "checked")
+    assert main(cmd + ["--part", "surname", "--remove"]) == 0
+    assert [ex["reason"] for ex in _xrec_exceptions(root)] == ["same spelling"]
+    assert main(cmd + ["--remove"]) == 0
+    assert not _xrec_exceptions(root)
+    assert main(cmd + ["--reason", "both checked"]) == 0
+    assert len(_xrec_exceptions(root)) == 2
+    assert main(cmd + ["--part", "given", "--remove"]) == 0
+    assert [ex["id"] for ex in _xrec_exceptions(root)] == [surname_id]
+
+
 # --- Task 7: backfill ---------------------------------------------------------------------------
 
 
