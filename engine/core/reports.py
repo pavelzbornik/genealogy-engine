@@ -808,7 +808,7 @@ def line_end_reasons(con: sqlite3.Connection, root: str, quiet_logs: Any = (), q
     `quiet_logs` and `quiet_items` give no reason, and nobody is said to have none because of them."""
     import datetime
 
-    from .couple_chart import _hidden_events, _unnamed_visible
+    from .ancestry_visibility import hidden_events, unnamed_visible
     from .publication_privacy import is_restricted
 
     today = datetime.date.today().year
@@ -825,10 +825,10 @@ def line_end_reasons(con: sqlite3.Connection, root: str, quiet_logs: Any = (), q
         states = {i['status'] for i in items}
         latest = searches['confirmed'][-1] if searches['confirmed'] else None
         code, years = None, ''
-        if _hidden_events(row)[0]:
+        if hidden_events(row)[0]:
             pass    # the years of a search would give the restricted birth away
         elif end['group'] == 'unnamed':
-            code = 'unnamed' if all(_unnamed_visible(row, role, today) for role in missing) else None
+            code = 'unnamed' if all(unnamed_visible(row, role, today) for role in missing) else None
         elif 'cekame' in states:
             code = 'waiting'
         elif 'probiha' in states:
