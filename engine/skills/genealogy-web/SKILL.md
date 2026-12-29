@@ -5,7 +5,7 @@ description: "Family website management (engine/web). Use after every research r
 
 # Family Website (`engine/web`)
 
-Astro reads `work/engine.sqlite` (`pracovni/engine.sqlite` before migration) directly via `node:sqlite` (`Node >= 22.12`) and adapts language/URLs from `project.json`.
+The website requires Node.js 22.23.4 or later. Astro reads `work/engine.sqlite` (`pracovni/engine.sqlite` before migration) directly via `node:sqlite` and adapts language/URLs from `project.json`.
 
 ## 1. Preview, Static Build & Deploy
 - **Data-only changes:** `python -I -X utf8 -m engine sync` (< 1 s; SSR updates immediately).

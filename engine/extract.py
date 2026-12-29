@@ -130,7 +130,7 @@ Canonical Git-friendly genealogy data engine with:
 - **Sharded JSON/JSONL canonical data model** (`persons`, `relationships`, `events`, `records`, `volumes`, `places`, `addresses`, `research`, `log`) safe for concurrent edits and Git history.
 - **Incremental SQLite + FTS5 projection** (`work/engine.sqlite`) with zero external Python runtime dependencies (Python 3.9–3.14).
 - **Declarative 3-layer ontological reasoner** (`engine/ontology/core.json` + regional adapter rules) with CSP lifespan interval propagation, biological/role validation, and `exceptions.json`.
-- **Optional Astro website** in the source tree (`engine/web/`), separate from the Python wheel. It uses built-in `node:sqlite` (`Node >= 22.12`):
+- **Optional Astro website** in the source tree (`engine/web/`), separate from the Python wheel. The site requires Node.js 22.23.4 or later and uses the built-in `node:sqlite` module.
   - **SSR mode (`npm run build:ssr`)** for instant local preview (< 1 s sync after edits).
   - **Static SSG mode (`npm run build:static`)** with Pagefind search and Netlify Edge gate support.
   - Multi-locale i18n (`cs`, `fr`, `en`) + French Republican calendar (1792–1805).

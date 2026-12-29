@@ -19,7 +19,7 @@ Run `python -m engine --root ../my-family-tree skills sync` after changing `adap
 
 ## Family website
 
-The [Astro app](../engine/web/) reads SQLite through Node.js 22.12 or later. It supports English, Czech and French, including dates in the French Republican calendar (1792–1805). Profiles keep disputed events separate from accepted milestones. When sources agree on the same event, the profile groups their wording and links. The person's timeline and map distinguish events in their own life from mentions in someone else's records.
+The [Astro app](../engine/web/) requires Node.js 22.23.4 or later and reads the database through the built-in `node:sqlite` module. It supports English, Czech and French, including dates in the French Republican calendar (1792–1805). Profiles keep disputed events separate from accepted milestones. When sources agree on the same event, the profile groups their wording and links. The person's timeline and map distinguish events in their own life from mentions in someone else's records.
 
 See the [website guide](../engine/skills/genealogy-web/SKILL.md) for local preview (`npm run build:ssr`) and static builds with Pagefind search (`npm run build:static`). Netlify Edge can restrict access to personal invitations. Use `invites add|list|rename|renew|revoke` to manage them.
 
