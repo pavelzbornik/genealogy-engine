@@ -1,0 +1,255 @@
+"""The focused checks pick tests from the files a branch changes. They never replace the gate."""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+
+import select_tests  # noqa: E402
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@example.org",
+                    "-c", "core.hooksPath=/dev/null", *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    for name in ("kept.py", "edited.py", "removed.py", "old name.py"):
+        (tmp_path / name).write_text(f"NAME = {name!r}\n", encoding="utf-8")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "base")
+    git(tmp_path, "switch", "-qc", "work")
+    return tmp_path
+
+
+def test_a_clean_branch_has_no_changes(repo):
+    assert select_tests.changed_paths(repo, "main") == set()
+
+
+def test_changes_include_committed_staged_unstaged_and_new_files(repo):
+    (repo / "committed.py").write_text("A = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "work")
+    (repo / "staged.py").write_text("B = 1\n", encoding="utf-8")
+    git(repo, "add", "staged.py")
+    (repo / "edited.py").write_text("C = 1\n", encoding="utf-8")
+    (repo / "nový soubor.py").write_text("D = 1\n", encoding="utf-8")
+    (repo / "ignored.log").write_text("noise\n", encoding="utf-8")
+    assert select_tests.changed_paths(repo, "main") == {"committed.py", "staged.py", "edited.py", "nový soubor.py"}
+
+
+def test_a_removed_file_and_both_names_of_a_renamed_one_count(repo):
+    (repo / "removed.py").unlink()
+    git(repo, "mv", "old name.py", "new name.py")
+    assert select_tests.changed_paths(repo, "main") == {"removed.py", "old name.py", "new name.py"}
+
+
+def test_a_staged_change_undone_in_the_folder_still_counts(repo):
+    """The next commit would hold it, although the file on disk matches the base."""
+    before = (repo / "edited.py").read_text(encoding="utf-8")
+    (repo / "edited.py").write_text("C = 1\n", encoding="utf-8")
+    git(repo, "add", "edited.py")
+    (repo / "edited.py").write_text(before, encoding="utf-8")
+    assert select_tests.changed_paths(repo, "main") == {"edited.py"}
+
+
+def test_work_that_landed_on_the_base_since_the_branch_is_not_a_change(repo):
+    git(repo, "switch", "-q", "main")
+    (repo / "kept.py").write_text("LATER = 1\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "later")
+    git(repo, "switch", "-q", "work")
+    assert select_tests.changed_paths(repo, "main") == set()
+
+
+def test_an_unknown_base_is_an_answer_of_its_own(repo):
+    """None means "cannot tell", which selects everything. An empty set would select nothing."""
+    assert select_tests.changed_paths(repo, "origin/nowhere") is None
+
+
+@pytest.fixture
+def tree(tmp_path):
+    """A small engine: leaf.py is run by test_leaf only, hub.py by everything."""
+    files = {
+        "engine/leaf.py": "def leaf(): return 1\n",
+        "engine/hub.py": "def hub(): return 1\n",
+        "engine/caller.py": "from .leaf import leaf\n",
+        "engine/rules.json": "{}\n",
+        "tests/conftest.py": "",
+        "tests/shared_fixture.py": "FAMILY = 1\n",
+        "tests/test_leaf.py": "from engine import leaf\n",
+        "tests/test_shared.py": "from shared_fixture import FAMILY\n",
+        "tests/test_other.py": "from engine import hub\n",
+        "tests/fixtures/family.json": "{}\n",
+        "engine/web/scripts/page.test.mjs": "// reads tests/fixtures/family.json\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    recorded = {name: select_tests.digest(tmp_path / name) for name in files if name.endswith(".py")}
+    runs = {"engine/leaf.py": ["tests/test_leaf.py"], "engine/caller.py": ["tests/test_other.py"], "engine/hub.py": "all"}
+    return tmp_path, {"recorded": recorded, "runs": runs, "web": ["engine/hub.py", "engine/caller.py"]}
+
+
+def pick(tree, *paths):
+    return select_tests.select(tree[0], set(paths), tree[1])
+
+
+def test_nothing_changed_selects_nothing(tree):
+    choice = pick(tree)
+    assert (choice.full, choice.tests, choice.web) == (False, set(), False)
+
+
+def test_a_mapped_file_selects_the_tests_that_ran_it(tree):
+    choice = pick(tree, "engine/leaf.py")
+    assert (choice.full, choice.tests, choice.web) == (False, {"tests/test_leaf.py"}, False)
+    assert choice.reasons["engine/leaf.py"]
+
+
+def test_a_mapped_file_the_website_runs_adds_the_website(tree):
+    assert pick(tree, "engine/caller.py").web
+
+
+@pytest.mark.parametrize("path", [
+    "engine/hub.py", "engine/new_module.py", "engine/rules.json", "engine/skills/new/SKILL.md", "engine/desk/desk.js",
+    "tests/conftest.py", "tests/fixtures/unused.json", "pyproject.toml", "cli.py", ".gitignore", "a new file", "engine/leaf.pyi",
+])
+def test_anything_not_understood_selects_the_full_gate_and_the_website(tree, path):
+    choice = pick(tree, path, "engine/leaf.py")
+    assert choice.full and choice.web and choice.reasons[path]
+
+
+def test_an_unknown_change_set_or_map_selects_everything(tree):
+    assert select_tests.select(tree[0], None, tree[1]).full
+    assert select_tests.select(tree[0], {"engine/leaf.py"}, None).full
+
+
+def test_a_removed_engine_file_selects_the_full_gate(tree):
+    (tree[0] / "engine/leaf.py").unlink()
+    assert pick(tree, "engine/leaf.py").full
+
+
+def test_changed_tests_run_and_removed_ones_do_not(tree):
+    (tree[0] / "tests/test_other.py").unlink()
+    choice = pick(tree, "tests/test_leaf.py", "tests/test_other.py")
+    assert (choice.full, choice.tests) == (False, {"tests/test_leaf.py"})
+
+
+def test_a_shared_fixture_selects_the_tests_that_name_it(tree):
+    assert pick(tree, "tests/shared_fixture.py").tests == {"tests/test_shared.py"}
+
+
+def test_a_fixture_only_the_website_names_selects_the_website(tree):
+    choice = pick(tree, "tests/fixtures/family.json")
+    assert (choice.full, choice.web) == (False, True)
+
+
+def test_a_website_change_selects_the_website_and_the_python_tests_that_read_it(tree):
+    (tree[0] / "tests/test_shared.py").write_text('SITE = ROOT / "engine" / "web"\n', encoding="utf-8")
+    choice = pick(tree, "engine/web/src/lib/page.ts")
+    assert (choice.full, choice.web, choice.tests) == (False, True, {"tests/test_shared.py"})
+
+
+def test_python_in_the_website_folder_brings_the_tests_that_ran_it(tree):
+    helper = tree[0] / "engine/web/scripts/fixtures/pedigree.py"
+    helper.parent.mkdir()
+    helper.write_text("def write(): return 1\n", encoding="utf-8")
+    tree[1]["runs"]["engine/web/scripts/fixtures/pedigree.py"] = ["tests/test_other.py"]
+    choice = pick(tree, "engine/web/scripts/fixtures/pedigree.py")
+    assert choice.web and choice.tests == {"tests/test_other.py"}
+
+
+def test_a_module_the_website_names_selects_the_website(tree):
+    """gate.mjs writes what deploy.py reads: no suite runs both, the source only says so."""
+    (tree[0] / "engine/web/scripts/gate.mjs").write_text("// read by engine/leaf.py\n", encoding="utf-8")
+    assert pick(tree, "engine/leaf.py").web
+
+
+def test_documents_select_the_tests_the_gate_names_for_them(tree):
+    choice = pick(tree, "docs/testing.md", "README.md")
+    assert (choice.full, choice.web, choice.tests) == (False, False, set(select_tests.DOC_TESTS))
+
+
+def test_a_test_written_after_the_recording_is_not_missed(tree):
+    """The map cannot know it, so it runs with every engine change."""
+    (tree[0] / "tests/test_new.py").write_text("import engine\n", encoding="utf-8")
+    assert "tests/test_new.py" in pick(tree, "engine/leaf.py").tests
+
+
+def test_code_changed_since_the_recording_brings_its_own_tests(tree):
+    """caller.py may call leaf.py in a way the recording never saw."""
+    (tree[0] / "engine/caller.py").write_text("from .leaf import leaf\nleaf()\n", encoding="utf-8")
+    assert pick(tree, "engine/leaf.py").tests == {"tests/test_leaf.py", "tests/test_other.py"}
+
+
+def test_a_test_changed_since_the_recording_counts_when_it_names_a_caller(tree):
+    (tree[0] / "tests/test_shared.py").write_text("from engine import caller\n", encoding="utf-8")
+    assert "tests/test_shared.py" in pick(tree, "engine/leaf.py").tests
+
+
+# The real map, on the paths that must never be narrowed by accident.
+
+@pytest.fixture(scope="module")
+def recording():
+    return select_tests.load_map(ROOT)
+
+
+@pytest.mark.parametrize("path", ["engine/ontology/core.json", "engine/core/db.py", "engine/core/restricted.py",
+                                  "engine/__main__.py", "engine/adapters/cz/ontology.json", "engine/brand_new.py",
+                                  "engine/skills/manifest.json", "engine/desk/index.html", "tests/conftest.py"])
+def test_broad_inputs_select_both_suites(recording, path):
+    choice = select_tests.select(ROOT, {path}, recording)
+    assert choice.full and choice.web, choice.reasons
+
+
+def test_the_invite_deploy_code_selects_the_website(recording):
+    assert select_tests.select(ROOT, {"engine/core/deploy.py"}, recording).web
+
+
+def test_the_map_is_readable_and_narrows_most_engine_files(recording):
+    """Entries for files that moved do no harm: a removed or new engine file selects the full gate."""
+    runs = recording["runs"].values()
+    assert sum(tests != "all" for tests in runs) > len(runs) / 2
+
+
+def test_the_groups_hold_every_test_file_named_after_their_subject():
+    names = {path.name for path in (ROOT / "tests").glob("test_*.py")}
+    grouped = {Path(path).name for group in select_tests.GROUPS for path in select_tests.group_tests(ROOT, group)}
+    subject = {name for name in names if any(word in name for word in ("chart", "layout", "sizes", "publication", "book"))}
+    assert not subject - grouped - select_tests.NOT_IN_GROUP, "Add the file to GROUPS or to NOT_IN_GROUP."
+    assert select_tests.NOT_IN_GROUP <= names
+
+
+def test_explain_prints_reasons_and_runs_nothing(repo, monkeypatch, capsys):
+    (repo / "surprise.txt").write_text("x\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / select_tests.MAP).write_text('{"recorded": {}, "runs": {}, "web": []}', encoding="utf-8")
+    monkeypatch.setattr(select_tests, "run", lambda *args, **kw: pytest.fail("explain must not run tests"))
+    assert select_tests.main(["changed", "--base", "main", "--explain"], root=repo) == 0
+    out = capsys.readouterr().out
+    assert "surprise.txt" in out and "full" in out and "gate" in out
+
+
+def test_a_failed_part_fails_the_check_and_the_rest_still_runs(tree, monkeypatch):
+    ran = []
+    monkeypatch.setattr(select_tests, "run", lambda command, cwd: ran.append(command) or (1 if len(ran) == 1 else 0))
+    monkeypatch.setattr(select_tests, "web_problem", lambda root: None)
+    choice = select_tests.Choice(tests={"tests/test_leaf.py"}, web=True)
+    assert select_tests.execute(tree[0], choice) == 1 and len(ran) == 3
+
+
+def test_a_website_that_cannot_run_is_a_failure_not_a_skip(tree, capsys):
+    assert select_tests.execute(tree[0], select_tests.Choice(web=True)) == 1
+    assert "npm ci" in capsys.readouterr().out
+
+
+def test_the_full_check_is_the_documented_gate():
+    gate = " ".join(select_tests.GATE)
+    assert f"`{gate}`" in (ROOT / "AGENTS.md").read_text(encoding="utf-8")

@@ -4,6 +4,46 @@ Run these commands from the repository root while editing. Before pushing,
 follow the [repository gate](../AGENTS.md#gate), including its documentation
 exception.
 
+## Pick tests from your changes
+
+These commands need [just](https://just.systems) and `uv`. They save time while
+editing and never replace the gate.
+
+| Command | What it runs |
+| --- | --- |
+| `just test-changed` | Tests for everything that differs from where the branch left `origin/main`, including uncommitted and new files |
+| `just test-charts` | Charts and their layouts |
+| `just test-publishing` | Books, publication packages and shared-edition privacy |
+| `just test-web` | Both website suites. Run `npm ci` in `engine/web` first |
+| `just test-full` | The Python gate from [AGENTS.md](../AGENTS.md#gate) |
+
+Add `--explain` to any of them to see the selection and its reasons without
+running it. `just test-changed --base <branch>` compares with another branch.
+
+`test-changed` reads [selection_map.json](../tests/selection_map.json), which
+records the test files that ran each engine file, subprocesses included. It
+adds tests that name the changed file, tests written after the recording, and
+tests of callers that changed since. A changed file also selects the website
+suites when they ran it or the website's source names it.
+
+These changes select the full gate and the website suites:
+
+* an engine file that more than 60 test files run, such as `core/db.py`
+* a new or removed engine file, or one no test ran
+* skills, ontology, Desk assets, `pyproject.toml`, `cli.py` and `conftest.py`
+* any path without a rule, a missing map, or a base Git cannot find
+
+A check that cannot run, such as the website without `node_modules`, fails.
+
+### Limits
+
+The map ages. If code on `main` starts calling a module through a file that
+already selects the full gate, a later change to that module can miss a test
+until the map is recorded again. Values read from another module are followed
+one step only. The full gate catches both. Record the map again after a large
+refactor with `just record-test-map`. It takes about 20 minutes with two
+workers and writes nothing if a test fails. Edit the map only this way.
+
 ## Compatibility checks
 
 * For a command change, check the [CLI contracts](cli-contracts.md#checking-a-change)
