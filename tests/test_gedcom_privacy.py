@@ -449,6 +449,37 @@ def test_shared_rendition_has_no_protected_slots_counts_or_ancestors_above_them(
         assert kept in text, kept
 
 
+def test_real_book_pdfs_keep_restrictions_and_drop_protected_branches_when_shared(tmp_path):
+    import pytest
+
+    pytest.importorskip("weasyprint")
+    pymupdf = pytest.importorskip("pymupdf")
+    ws, _ = _import(tmp_path)
+    con = connect_db(default_db_path(str(ws)), read_only=True)
+    try:
+        for rendition in ("proof", "shared"):
+            path = tmp_path / f"{rendition}.pdf"
+            report = export_book(con, str(ws), out_path=str(path), scope="family", rendition=rendition)
+            assert report["restricted"] == 2
+            with pymupdf.open(path) as pdf:
+                text = " ".join(" ".join(page.get_text().split()) for page in pdf)
+                names = pdf.resolve_names().keys()
+                details = str((pdf.get_toc(), pdf.metadata["title"], names))
+                assert not {"p-I2", "p-I7"} & names
+            for hidden in ("Ilse", "Varnow", "Harrowgate", "Weaver", "1907", "1991",
+                           "Coldwater", "1904", "1956", "Private Lindqvar"):
+                assert hidden not in text and hidden not in details, hidden
+            assert "Marta Selvane" in text and "Anton Selvane" in text
+            if rendition == "proof":
+                assert "Protected person" in text and "Hedda Pirelle" in text
+            else:
+                assert report["privacy"]["clearance"] == "passed"
+                for hidden in ("Protected person", "Oskar", "Hedda", "Pirelle"):
+                    assert hidden not in text and hidden not in details, hidden
+    finally:
+        con.close()
+
+
 def test_shared_export_is_blocked_when_clearance_fails_and_writes_nothing(tmp_path):
     ws, _ = _import(tmp_path)
     project = json.loads((ws / "project.json").read_text(encoding="utf-8"))
