@@ -710,8 +710,18 @@ def run_reasoner(
         rec_volume[row["id"]] = (row["volume_id"], row["vol_title"], v_kind, str(row["rec_kind"]).lower())
 
     ev_recs: Dict[str, List[str]] = defaultdict(list)
+    parents_by_record: Dict[str, Set[str]] = defaultdict(set)
     for row in con.execute("SELECT event_id, record_id FROM event_evidence WHERE record_id IS NOT NULL"):
-        ev_recs[row["event_id"]].append(row["record_id"])
+        eid, rid = row["event_id"], row["record_id"]
+        ev_recs[eid].append(rid)
+        if events_by_id.get(eid, {}).get("kind") in ("birth", "baptism"):
+            parents_by_record[rid].update(p["person_id"] for p in ev_parts[eid] if p["role"] in ("father", "mother"))
+
+    def indirect_birth(eid, rid):
+        # A child's register can give the parent's age without documenting the parent's own birth there.
+        return (events_by_id[eid]["kind"] in ("birth", "baptism")
+                and any(p["role"] == "principal" and p["person_id"] in parents_by_record.get(rid, ())
+                        for p in ev_parts[eid]))
 
     # A family date can stand alone. A register may give the missing place.
     register_volumes = {vid for rows in jurisdictions.values() for j in rows
@@ -725,7 +735,7 @@ def run_reasoner(
     for eid in missing_place_ids:
         for rid in ev_recs.get(eid, []):
             vid, _, vkind, rkind = rec_volume.get(rid, ("", "", "", ""))
-            if vkind in non_registry_kinds or rkind in non_registry_kinds:
+            if vkind in non_registry_kinds or rkind in non_registry_kinds or indirect_birth(eid, rid):
                 continue
             if rkind in _REGISTRY_ACTS and rkind not in _REGISTRY_ACTS[events_by_id[eid]["kind"]]:
                 continue
@@ -758,7 +768,7 @@ def run_reasoner(
                 all_names = [fold_ascii(j["name"]) for j in reg_jurs if j["name"]]
                 for rid in ev_recs.get(eid, []):
                     vid, vtitle, vkind, rkind = rec_volume.get(rid, ("", "", "", ""))
-                    if vkind in non_registry_kinds or rkind in non_registry_kinds:
+                    if vkind in non_registry_kinds or rkind in non_registry_kinds or indirect_birth(eid, rid):
                         continue
                     # A different act can mention the event (e.g. age at marriage).
                     # Keep checking unclassified records and the event's own register pair.
