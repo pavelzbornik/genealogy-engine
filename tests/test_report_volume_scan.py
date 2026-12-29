@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import sys
 
 import pytest
@@ -14,15 +13,13 @@ if ROOT not in sys.path:
 
 from engine.__main__ import main
 from engine.core import reports
-from engine.core.db import SCHEMA_SQL
+from report_fixture import report_db
 
 
 @pytest.fixture
 def workspace(tmp_path):
     db = tmp_path / "engine.sqlite"
-    con = sqlite3.connect(str(db))
-    con.row_factory = sqlite3.Row
-    con.executescript(SCHEMA_SQL)
+    con = report_db(db)
     con.execute("INSERT INTO volumes(id,title,archive,source_file) VALUES ('ebad_123','Horní Lhota N 1784-1820','A','t')")
     con.execute("INSERT INTO records(id,volume_id,scan,title,source_file) VALUES "
                 "('rec57','ebad_123','57 (p. 62)','Baptism Jan','t'),"

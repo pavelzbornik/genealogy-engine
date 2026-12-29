@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import sys
 
 import pytest
@@ -14,9 +13,10 @@ if ROOT not in sys.path:
 
 from engine.__main__ import main
 from engine.core.backlog import build_backlog, diff_backlog
-from engine.core.db import SCHEMA_SQL, _recompute_derived
+from engine.core.db import _recompute_derived
 from engine.core.ontology import load_ontology
 from engine.core.reports import format_line_ends, format_weak_links, line_ends_report, weak_links_report
+from report_fixture import report_db
 
 NAMES = {
     'p_nora': 'Nora Alder', 'p_paul': 'Paul Alder', 'p_jane': 'Jane Birch', 'p_karl': 'Karl Alder',
@@ -49,9 +49,7 @@ def add_link(con, child, parent, role, confidence, status='accepted', rid=None):
 
 def build(links, living=(), root='p_nora', path=':memory:'):
     """A database holding `links`, with the ancestor numbers and living flags the real sync derives."""
-    con = sqlite3.connect(str(path))
-    con.row_factory = sqlite3.Row
-    con.executescript(SCHEMA_SQL)
+    con = report_db(path)
     people = {root} | {p for link in links for p in link[:2]}
     for pid in sorted(people):
         con.execute("INSERT INTO persons(id, full_name, living_override, source_file) VALUES (?, ?, ?, 'test')",
