@@ -310,9 +310,16 @@ class Desk:
             scope = {}
         state = self.queue.state(history_after=0 if op == "queue" else self.seen_revision)
         if state["revision"] != self.seen_revision:
-            if any(e["action"] in ("assess", "withdraw", "priority", "result") and e["revision"] > self.seen_revision
-                   for e in state["history"]):
-                self.stale = True
+            for event in state["history"]:
+                if event["revision"] <= self.seen_revision:
+                    continue
+                if event["action"] in ("assess", "withdraw", "result"):
+                    self.stale = True
+                elif event["action"] == "priority":
+                    # Ordering changes do not invalidate evidence or queued work.
+                    key = event["item_id"]
+                    if key in self.research.items:
+                        self.research.items[key]["priority"] = self.research.detail(key)["priority"] = event["priority"]
             self.seen_revision = state["revision"]
         if op == "decide":
             return self._decide(args)

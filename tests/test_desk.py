@@ -363,9 +363,14 @@ def test_web_decision_priority_and_withdrawal(family):
     assert not view["queued"] and view["detail"]["priority"] == "high"
     assert view["detail"]["status"] == "ai"
     task = app({"op": "add", "revision": 1, "item_id": "q", "instruction": "Compare baptism scans"})["tasks"][0]
+    other = Desk(family, db)
     decision(app, status="priority", priority="low")
     assert app({"op": "question", "value": "q"})["detail"]["priority"] == "low"
     assert app({"op": "queue"})["tasks"][0] == task
+    assert other({"op": "queue"})["tasks"][0] == task
+    assert other({"op": "question", "value": "q"})["detail"]["priority"] == "low"
+    decision(app, status="priority", priority="")
+    assert other({"op": "questions"})["detail"]["priority"] == ""
     claim = change(family, db, "claim", {"session": "agent"})["claimed"]
     assert claim["item_id"] == "q"
     change(family, db, "release", dict(item_id="q", claim_id=claim["claim_id"], reason="Later", actor="Ina"))

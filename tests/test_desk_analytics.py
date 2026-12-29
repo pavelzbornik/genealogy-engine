@@ -363,3 +363,8 @@ def test_private_profile_relationships_and_family_visibility(family, tmp_path, m
     for pid in ("p1", "p3", "p4"):
         assert not desk.profile(pid)["family_url"]
     assert desk.profile("p12")["issues"]["audit"]["rows"][0]["code"] == "incomplete_search"
+    family.execute("""UPDATE _meta SET value=json_set(value, '$.living_policy.show_on_web', json('true'))
+                      WHERE key='project_json'""")
+    visible = Analytics(family, str(tmp_path))
+    assert visible.profile("p1")["family_url"].startswith("https://family.invalid/")
+    assert not visible.profile("p3")["family_url"]

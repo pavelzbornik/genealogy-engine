@@ -292,6 +292,8 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.getByRole("button", { name: "Profile 82 Vale", exact: true }).click();
   await page.locator("#decision").waitFor();
   assert.match(await page.locator("a.family").getAttribute("href"), /^https:\/\/family[.]invalid\//);
+  assert.equal(await page.locator("a.family").getAttribute("rel"), "noopener noreferrer");
+  assert.equal(await page.locator("a.family").getAttribute("referrerpolicy"), "no-referrer");
   await act("relative");
   await act("relative");
   const pending = Promise.withResolvers();
