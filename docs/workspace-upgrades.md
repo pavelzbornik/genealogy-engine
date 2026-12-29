@@ -112,10 +112,18 @@ move it back.
 mv ../copy/work ../copy/pracovni
 ```
 
-Return untracked media to their original locations. Restore untracked
-`data/fary.json` and `data/novinky.md` from their `.before-migrate` copies
-if needed. Compare the result with your backup, fix the cause and start
-again at the dry run.
+Return untracked media to their original locations. For each untracked
+original that this run moved aside, rename it back. Run each command
+only if its destination is absent. Leaving the recovery file in place
+blocks the next migration.
+
+```sh
+mv -n ../copy/data/fary.json.before-migrate ../copy/data/fary.json
+mv -n ../copy/data/novinky.md.before-migrate ../copy/data/novinky.md
+```
+
+Compare the result with your backup, fix the cause and start again at the
+dry run.
 
 ## Repeat the checks
 

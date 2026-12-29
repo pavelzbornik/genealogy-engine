@@ -42,7 +42,10 @@ NEW_NAME = {old: new for new, old in FOLDERS.values()}
 TEXT_FILES = ("AGENTS.md", "CLAUDE.md", "README.md")
 UNDO = ("To put the workspace back, run `git restore --source=HEAD --staged --worktree -- .` in the workspace folder, "
         "move work/ back to pracovni/ if it was moved, and move back the untracked files that went into sources/, "
-        "crops/ or documents/ (`git status` lists them); then fix the cause and run migrate again.")
+        "crops/ or documents/ (`git status` lists them). Check data/novinky.md.before-migrate and "
+        "data/fary.json.before-migrate. Only if this run created the backup and the original is absent, "
+        "rename it back by removing .before-migrate. Never overwrite a file. Fix the cause and run "
+        "`migrate --dry-run` before retrying.")
 LOCK_WAIT_S = 2.0   # an engine process holding the lock longer than this is busy: refuse rather than wait
 
 

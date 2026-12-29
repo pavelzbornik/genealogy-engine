@@ -311,18 +311,30 @@ def test_a_failure_gives_a_workspace_scoped_undo_that_lets_migrate_run_again(cze
 
 
 # --- escalation ruling -----------------------------------------------------------------------------------------------
-def test_an_untracked_novinky_survives_the_undo_recipe(czech_ws, monkeypatch):
+def test_untracked_files_survive_undo_and_retry(czech_ws, monkeypatch):
     import engine.core.migrate as m
-    git(czech_ws, "rm", "-q", "--cached", "data/novinky.md")
-    git(czech_ws, "commit", "-q", "-m", "untrack novinky")
-    original = (czech_ws / "data" / "novinky.md").read_text(encoding="utf-8")
+    git(czech_ws, "rm", "-q", "--cached", "data/novinky.md", "data/fary.json")
+    git(czech_ws, "commit", "-q", "-m", "untrack news and parishes")
+    original = snapshot(czech_ws)
     real = os.rename
     monkeypatch.setattr(m.os, "rename", lambda s, d: (_ for _ in ()).throw(PermissionError("busy"))
                         if str(s).endswith("pracovni") else real(s, d))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="busy") as exc:
         migrate_workspace(str(czech_ws))
+    monkeypatch.setattr(m.os, "rename", real)
     git(czech_ws, "restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
-    assert (czech_ws / "data" / "novinky.md.before-migrate").read_text(encoding="utf-8") == original
+    data = czech_ws / "data"
+    for name in ("novinky.md", "fary.json"):
+        assert f"data/{name}.before-migrate" in str(exc.value)
+        assert not (data / name).exists()
+        (data / (name + ".before-migrate")).rename(data / name)
+    assert snapshot(czech_ws) == original
+    steps = migrate_workspace(str(czech_ws), dry_run=True)["steps"]
+    assert any(step.startswith("data/fary.json ->") for step in steps)
+    assert "data/novinky.md -> data/news.md" in steps
+    assert migrate_workspace(str(czech_ws))["steps"] == steps
+    assert (data / "news.md").read_bytes() == (data / "novinky.md.before-migrate").read_bytes()
+    assert json.loads((data / "parishes.json").read_bytes())["Vinice"]["parish"] == "Hořice"
 
 
 def test_an_untracked_novinky_is_kept_as_before_migrate(czech_ws):
