@@ -25,12 +25,18 @@ from pathlib import Path
 from collections import Counter, defaultdict
 from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple
 
+from .calendars import gedcom_text_calendar
 from .gedcom_review import Findings, NamesakeTexts
 from .layout import find_media
 from .publication_privacy import SharedEditionBlocked, WithheldNames
 
 MONTH_ABBR = ["", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 DATE_WORDS = {*MONTH_ABBR, "ABT", "BEF", "AFT", "BET", "AND"}
+# Only a single GEDCOM date can pass through verbatim. Exclude notes, ranges and line breaks.
+_TEXT_DATE = re.compile(
+    r"(?:(?:ABT|BEF|AFT|CAL|EST) +)?(?:@#D(?:JULIAN|GREGORIAN)@ +)?"
+    rf"(?:(?:(?:0?[1-9]|[12][0-9]|3[01]) +)?(?:{'|'.join(MONTH_ABBR[1:])}) +)?"
+    r"[0-9]{3,4}(?:/(?:[0-9]{2}|[0-9]{4}))?", re.I | re.ASCII)
 QUAY_MAP = {"doc": "3", "prob": "2", "fam": "1", "mh": "0", "unk": "0"}
 
 # Locale-specific labels matching engine/core/book_model.py and engine/web/src/i18n/.
@@ -591,6 +597,10 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                 if ev.get('day'):
                     iso += f"-{ev['day']}"
         date = _ged_date(iso, ev.get('precision', 'exact'), ev.get('orig_date', ''))
+        if privacy == 'full' and not iso and ev.get('precision') == 'unknown':
+            original = ev.get('orig_date') or ''
+            if gedcom_text_calendar(original) and _TEXT_DATE.fullmatch(original):
+                date = original
         if not ev.get('date_iso') and (ev.get('precision') == 'range' or ev.get('year_end')):
             date = f"BET {date} AND {ev['year_end']}" if date and ev.get('year_end') else ''
         if date:

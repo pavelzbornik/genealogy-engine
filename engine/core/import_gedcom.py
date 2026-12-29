@@ -17,7 +17,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, Iterable, Iterator, List, Optional, Set, Tuple
 
-from .calendars import fold_ascii, parse_date
+from .calendars import fold_ascii, gedcom_text_calendar, parse_date
 from .db import connect_db, default_db_path, sync_db
 from .export_gedcom import ALL_MASKED_NAMES, LIVING_MASKED_NAMES, PROTECTED_MASKED_NAMES
 from .reasoner import run_reasoner
@@ -113,6 +113,9 @@ def _split_ged_name(raw: str) -> Tuple[str, str]:
 
 def _parse_ged_date(raw: str) -> Dict[str, Any]:
     val = (raw or "").strip()
+    calendar = gedcom_text_calendar(val)
+    if calendar:
+        return dict(parse_date(None), orig_text=val, orig_calendar=calendar)
     val = re.sub(r"^@#D[^@]+@\s*", "", val).strip()
     m = re.match(r"^(\d{1,2})\s+([A-Z]{4})\s+(\d{1,2}|[IVX]+)$", val, re.I)
     if m and m.group(2).upper() in _GED_REP_MONTHS:

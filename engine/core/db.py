@@ -17,7 +17,7 @@ import unicodedata
 from collections import Counter, defaultdict, deque
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
-from .calendars import read_precision
+from .calendars import gedcom_text_calendar, parse_date, read_precision
 from .ontology import Ontology, load_ontology
 from .storage import CanonicalStore, read_json, read_jsonl
 from .history import current_logs, name_index, name_mentions
@@ -1435,12 +1435,32 @@ def _best_confidence(confs: Iterable[str], ont: Ontology) -> str:
     return best
 
 
+def _gedcom_privacy_date(text: str) -> Optional[Dict[str, Any]]:
+    """Bounds for redaction only. Both a Julian conversion and a dual year can cross January."""
+    from .reasoner import ABOUT_MARGIN
+
+    if not gedcom_text_calendar(text):
+        return None
+    years = [int(y) for y in re.findall(r"\b[0-9]{4}\b", text)]
+    if not years:
+        return None
+    precision = parse_date(re.sub(r"^@#D[^@]+@\s*", "", text))["precision"]
+    first, last = min(years), max(max(years), min(years) + 1)
+    if precision == "after":
+        return {"year": first, "precision": "after"}
+    if precision == "before":
+        return {"year": last, "precision": "before"}
+    margin = ABOUT_MARGIN if precision == "approx" else 0
+    return {"year": first - margin, "year_end": last + margin, "precision": "range"}
+
+
 def _possibly_living(
     con: sqlite3.Connection,
     ont: Ontology,
     persons: Dict[str, Dict[str, Any]],
     parents_by_child: Dict[str, List[Tuple[str, str]]],
     spouses: Dict[str, Set[str]],
+    privacy_dates: Dict[str, Dict[str, Any]],
     cutoff: int,
     today_year: int,
 ) -> Set[str]:
@@ -1458,7 +1478,10 @@ def _possibly_living(
         WHERE e.status = 'accepted'
     """):
         if row["person_id"] in persons:
-            events[row["person_id"]].append((dict(row), row["role"]))
+            event = dict(row)
+            if row["id"] in privacy_dates:
+                event.update(privacy_dates[row["id"]])
+            events[row["person_id"]].append((event, row["role"]))
     parents: Dict[str, Dict[str, List[str]]] = {"father": defaultdict(list), "mother": defaultdict(list)}
     for child, links in parents_by_child.items():
         for parent, role in links:
@@ -1623,9 +1646,12 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
     vitals: Dict[str, Dict[str, List[Dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     all_ev_confs_by_person: Dict[str, List[str]] = defaultdict(list)
     has_death_event: Set[str] = set()
+    cutoff = today_year - presumed_dead_years
+    privacy_dates: Dict[str, Dict[str, Any]] = {}
+    recent_text_births: Set[str] = set()
 
     for row in con.execute("""
-        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision, e.place_id, ep.person_id, ep.role
+        SELECT e.id, e.kind, e.status, e.date_iso, e.year, e.year_end, e.precision, e.orig_date, e.place_id, ep.person_id, ep.role
         FROM events e
         JOIN event_participants ep ON ep.event_id = e.id
         WHERE e.status <> 'superseded'
@@ -1633,6 +1659,13 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         pid = row["person_id"]
         conf = ev_confs.get(row["id"], "unk")
         all_ev_confs_by_person[pid].append(conf)
+        if row["year"] is None and row["precision"] == "unknown" and row["orig_date"]:
+            bounds = _gedcom_privacy_date(row["orig_date"])
+            if bounds:
+                privacy_dates[row["id"]] = bounds
+                if (row["role"] == "principal" and row["kind"] in ("birth", "baptism")
+                        and bounds.get("year_end", bounds["year"]) > cutoff):
+                    recent_text_births.add(pid)
         if row["role"] == "principal" and row["kind"] in ("birth", "baptism", "death", "burial"):
             bucket = "birth" if row["kind"] in ("birth", "baptism") else "death"
             if bucket == "death" and row["status"] == "accepted":
@@ -1699,8 +1732,7 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
 
     from .reasoner import latest_year
 
-    cutoff = today_year - presumed_dead_years
-    maybe_living = _possibly_living(con, ont, persons, parents_by_child, spouses, cutoff, today_year)
+    maybe_living = _possibly_living(con, ont, persons, parents_by_child, spouses, privacy_dates, cutoff, today_year)
 
     con.execute("DELETE FROM person_computed")
     rows_to_insert = []
@@ -1716,6 +1748,8 @@ def _recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
             living = bool(p["living_override"])
         elif pid in has_death_event:
             living = False
+        elif pid in recent_text_births:
+            living = True
         else:
             # A birth counts by its latest possible year. Without one ("after 1920", or no birth date at all) the family
             # and the records decide.

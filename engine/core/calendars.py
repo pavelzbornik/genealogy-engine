@@ -125,6 +125,15 @@ _RANGE_RE = re.compile(r"^(\d{4})\s*-\s*(\d{4})\b")
 _YEAR_RE = re.compile(r"\b(1[4-9]\d{2}|20\d{2})\b")
 
 
+def gedcom_text_calendar(text: str) -> Optional[str]:
+    """Keep Julian dates and dual years as text before the ordinary parser takes a year."""
+    if "@#DJULIAN@" in text.upper():
+        return "julian"
+    if re.search(r"\b\d{3,4}\s*/\s*(?:\d{2}|\d{4})\b(?!\s*/)", text):
+        return "gregorian"
+    return None
+
+
 # Words in front of a date, folded: Czech, French, English, German and GEDCOM.
 _DATE_WORDS: Dict[str, str] = {word: precision for precision, words in {
     "approx": "abt about approx approximately around c ca cca circa cirka zirka cal calculated est estimated int "
