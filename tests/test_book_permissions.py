@@ -167,3 +167,25 @@ def test_parent_citation_can_disclose_a_restricted_birth(family):
                     "SELECT id, 'parentage', 'file' FROM relationships WHERE kind='parent_child' AND to_person_id='I3'")
         con.commit()
         check_download(family, guard, False)
+
+
+def test_new_restricted_record_on_an_already_printed_archive_page(family, tmp_path):
+    with closing(connect_db(default_db_path(str(family)))) as con:
+        page = "https://example.invalid/ledger"
+        con.execute("INSERT INTO records(id,kind,title,url,private,source_file) "
+                    "VALUES ('ledger','other','Mill ledger',?,0,'file')", (page,))
+        con.execute("INSERT INTO person_records(person_id,record_id,via) VALUES ('I1','ledger','file')")
+        con.commit()
+        guard = build_guard(con, family, [])
+        assert page not in json.dumps(guard)
+        path = tmp_path / "ledger.html"
+        for restricted in (False, True):
+            if restricted:
+                con.execute("UPDATE records SET url=? WHERE id='sealedbirth'", (page,))
+                con.commit()
+            export_book(con, family, str(path), rendition="shared")
+            text = path.read_text(encoding="utf-8")
+            assert "Mill ledger" in text
+            assert (page in text) != restricted
+            check_download(family, guard, not restricted)
+        check_download(family, build_guard(con, family, []), True)

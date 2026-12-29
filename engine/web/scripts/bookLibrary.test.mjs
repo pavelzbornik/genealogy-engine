@@ -14,9 +14,9 @@ const SCHEMA = `CREATE TABLE _meta(key,value); INSERT INTO _meta VALUES('project
   CREATE TABLE events(id,kind); CREATE TABLE event_participants(event_id,person_id,role);
   CREATE TABLE event_evidence(event_id,record_id); CREATE TABLE relationships(id,kind,to_person_id);
   CREATE TABLE relationship_evidence(relationship_id,record_id);
-  CREATE TABLE person_records(person_id,record_id); CREATE TABLE records(id,private,kind); CREATE TABLE places(id,maps_json);`;
+  CREATE TABLE person_records(person_id,record_id); CREATE TABLE records(id,private,kind,url); CREATE TABLE places(id,maps_json);`;
 
-const v2 = {version:2, research:{}, facts:[], living_events:{}, old_ids:{}, unclear_ids:[]};
+const v2 = {version:2, research:{}, facts:[], pages:[], living_events:{}, old_ids:{}, unclear_ids:[]};
 
 test('SSR exposes only current listed books and previews, never working files', async t => {
   const root = mkdtempSync(join(tmpdir(), 'book-test-'));

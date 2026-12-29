@@ -89,6 +89,16 @@ def _facts(db):
         "SELECT id FROM events WHERE status='accepted' AND (occupation <> '' OR address_id <> '')")}
 
 
+def _archive_pages(db, restricted):
+    """A public source can share an archive page with a different, withheld entry."""
+    public, hidden = set(), set()
+    for rid, url, private in db.execute("SELECT id, url, private FROM records WHERE url <> ''"):
+        if url.strip() and (not private or rid in restricted):
+            pages = hidden if rid in restricted else public
+            pages.add(sha256(url.strip().encode()).hexdigest())
+    return public - hidden, hidden
+
+
 def _old_ids(db):
     """{old id: the people it leads to}. A merge or a rename leaves the old id with the person who is kept."""
     result = {}
@@ -163,6 +173,7 @@ def build_guard(db, root, images):
             "living_events": {pid: kinds for pid, (withheld, restricted, kinds) in people.items()
                               if kinds and withheld and not restricted},
             "research": _research(db, people), "facts": sorted(_facts(db) - hidden_events),
+            "pages": sorted(_archive_pages(db, hidden_records)[0]),
             "records": sorted(records - hidden_records), "images": listed}
 
 
@@ -178,8 +189,9 @@ def _well_formed(guard):
     return (all(_strings(guard.get(key)) for key in ("people", "living", "records", "facts", "unclear_ids"))
             and all(_lists(guard.get(key)) for key in ("restricted_events", "living_events", "old_ids"))
             and isinstance(guard.get("research"), dict)
+            and _strings(guard.get("pages"))
             and all(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
-                    for value in guard["research"].values())
+                    for value in (*guard["research"].values(), *guard["pages"]))
             and isinstance(guard.get("images"), list)
             and all(isinstance(image, dict) and isinstance(image.get("path"), str) and _strings(image.get("withheld"))
                     and "record" in image and isinstance(image["record"], (str, type(None)))
@@ -262,6 +274,8 @@ def _broken_rule(db, root, guard):
     restricted, hidden_events = restricted_evidence(db)
     if any(known.get(rid, True) or rid in restricted for rid in guard["records"]):
         return "a record in it became private or was removed"
+    if restricted and guard["pages"] and _archive_pages(db, restricted)[1].intersection(guard["pages"]):
+        return "an archive page in it now includes a restricted entry"
     if set(guard["facts"]) - (_facts(db) - hidden_events):
         return "an address or occupation in it became private or was removed"
     places = _place_images(db)

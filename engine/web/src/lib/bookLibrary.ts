@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { restrictedKinds as expandedKinds } from './restricted.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { resolveDbPath, resolveMediaRoot, withUnfilteredDb } from './db.ts';
+import { restrictedKinds as expandedKinds } from './restricted.ts';
 
 export function printOnly(prerendered: boolean, authMode?: string, enabled = process.env.GENEALOGY_STATIC_BOOKS) {
   return prerendered && !(authMode === 'netlify-invites' && enabled === '1');
@@ -39,6 +39,7 @@ interface Guard {
   restricted_events: Record<string, string[]>;
   records: string[];
   facts: string[];
+  pages: string[];
   research: Record<string, string>;
   images: {path: string; record: string | null; withheld: string[]}[];
   living_events: Record<string, string[]>;
@@ -55,7 +56,8 @@ function wellFormed(guard: any): guard is Guard {
     && [guard.people, guard.living, guard.records, guard.facts, guard.unclear_ids].every(strings)
     && [guard.restricted_events, guard.living_events, guard.old_ids].every(lists)
     && guard.research && typeof guard.research === 'object' && !Array.isArray(guard.research)
-    && Object.values(guard.research).every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))
+    && strings(guard.pages)
+    && [...Object.values(guard.research), ...guard.pages].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))
     && Array.isArray(guard.images) && guard.images.every((image: any) => typeof image?.path === 'string'
       && strings(image.withheld) && (image.record === null || typeof image.record === 'string'));
 }
@@ -171,7 +173,7 @@ function researchAllowed(db: DatabaseSync, guard: Guard) {
 /** Recheck the source marks used by restricted_evidence in core/restricted.py. The site's living
  *  setting cannot decide which records a book may print. */
 function evidenceAllowed(db: DatabaseSync, guard: Guard) {
-  if (!guard.records.length && !guard.facts.length) return true;
+  if (!guard.records.length && !guard.facts.length && !guard.pages.length) return true;
   const hidden: string[] = [], marks: [string, string][] = [];
   for (const row of db.prepare(`SELECT id, extra_json, ${RESTRICTED} restricted FROM persons p
     WHERE ${RESTRICTED} OR instr(extra_json, 'restricted_events') > 0`).all()) {
@@ -204,10 +206,12 @@ function evidenceAllowed(db: DatabaseSync, guard: Guard) {
       SELECT s.event_id FROM subjects s JOIN event_evidence ee ON ee.event_id = s.event_id
       WHERE s.person_id IN (SELECT id FROM marks) GROUP BY s.event_id
       HAVING min(coalesce(ee.record_id IN (SELECT id FROM blocked_records), 0)))
-    SELECT 1 FROM json_each(?) WHERE value IN (SELECT id FROM blocked_records)
-    UNION ALL SELECT 1 FROM json_each(?) WHERE value IN (SELECT event_id FROM excluded UNION SELECT event_id FROM dependent)
-    LIMIT 1`).get(JSON.stringify(hidden), JSON.stringify(marks), JSON.stringify(guard.records), JSON.stringify(guard.facts));
-  return !blocked;
+    SELECT r.id, r.url FROM records r JOIN blocked_records b ON b.id = r.id
+    UNION ALL SELECT NULL, NULL FROM json_each(?) WHERE value IN (SELECT event_id FROM excluded UNION SELECT event_id FROM dependent)
+    `).all(JSON.stringify(hidden), JSON.stringify(marks), JSON.stringify(guard.facts));
+  const records = new Set(guard.records), pages = new Set(guard.pages);
+  return blocked.every(row => row.id !== null && !records.has(String(row.id))
+    && (!row.url || !pages.has(createHash('sha256').update(String(row.url).trim()).digest('hex'))));
 }
 
 /** True while the current database still allows all that the set shows. Same rules as guard_problem in
