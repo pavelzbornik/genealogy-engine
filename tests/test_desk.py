@@ -208,6 +208,10 @@ def test_portal_ownership_and_missing_sources(family, monkeypatch):
     url = "https://" + source.hosts[0] + "/index"
     write_json_atomic(folder / "sources.json", {"index": {"id": "index", "name": "Index", "url": url}})
     write_json_atomic(folder / "items.json", {"q": {"id": "q", "source_ids": ["index"], "title": "Baptism?"}})
+    monkeypatch.setattr(access, "status", lambda _: [dict(policy="manual_only", stopped=None, queue=[])])
+    preview = Desk(family, db)({"op": "question", "value": "q"})["detail"]
+    assert preview["assessment"] is None
+    assert preview["sources"][0]["access_reason"] == "Archive requires a separate access decision"
     assess(family, source="index")
     monkeypatch.setattr(access, "status", lambda _: [dict(policy="scripts_allowed", stopped=None, queue=[])])
     app = Desk(family, db)

@@ -131,7 +131,7 @@ def _ontology(con, project, population):
                    or not isinstance(row.get("entity_ids"), list)
                    or not all(isinstance(v, str) for v in row["entity_ids"]) for row in result[key])
             for key in _BUCKETS):
-        check["status"] = "partial"
+        check["error"] = "Invalid rule output"
         return check, []
     check.update(status="partial" if check["missing"] else "full", population=population)
     reasons = dict(con.execute("SELECT id,reason FROM exceptions"))

@@ -96,7 +96,11 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   }
   write("data/persons/p.json", people);
   write("data/relationships/r.json", links);
-  write("data/places.json", { town: { id: "town", name: "Milltown" } });
+  write("data/places.json", {
+    town: { id: "town", name: "Milltown" },
+    quay: { id: "quay", name: "Miller's Quay" },
+  });
+  events.b82.place_id = "quay";
   write("data/events/unlinked/b.json", events);
   write("data/records/book.json", records);
   write("work/fs_sync/snapshot-one.json", { sources: snapshots });
@@ -107,7 +111,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   items.q1.next_step = "Read the second register";
   items.q41.next_step = "Follow up with Milltown";
   items.q82.next_step = "Review the local index";
-  items.q82.source_ids = ["local"];
+  items.q82.source_ids = ["local", "office"];
   write("data/research/items.json", items);
   fs.writeFileSync(
     path.join(root, "data/research/events.jsonl"),
@@ -251,7 +255,8 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     await page.screenshot({ path: process.env.DESK_SCREENSHOT, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   const firstStep = page.locator("button.stepRow").first();
-  assert.ok((await firstStep.boundingBox()).y < 800);
+  const firstBox = await firstStep.boundingBox();
+  assert.ok(firstBox.y >= 0 && firstBox.y + firstBox.height <= 844);
   if (process.env.DESK_PHONE) await page.screenshot({ path: process.env.DESK_PHONE, fullPage: true });
   await act("focus-overdue");
   await act("step");
@@ -291,6 +296,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.press("#search input", "Enter");
   await page.getByRole("button", { name: "Profile 82 Vale", exact: true }).click();
   await page.locator("#decision").waitFor();
+  assert.match(await page.locator("#view .cap .caption").first().innerText(), /Miller's Quay/);
   assert.match(await page.locator("a.family").getAttribute("href"), /^https:\/\/family[.]invalid\//);
   assert.equal(await page.locator("a.family").getAttribute("rel"), "noopener noreferrer");
   assert.equal(await page.locator("a.family").getAttribute("referrerpolicy"), "no-referrer");
@@ -313,7 +319,10 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.getByRole("heading", { name: "Profile 82 Vale", exact: true }).waitFor();
   await page.selectOption("#priority", "high");
   await page.selectOption("#decision", "ai");
+  await page.selectOption("#source", "office");
+  assert.match(await page.locator("#decisionForm").innerText(), /Unknown archive access/);
   await page.selectOption("#source", "local");
+  assert.doesNotMatch(await page.locator("#decisionForm").innerText(), /Unknown archive access/);
   await page.fill("#decisionForm [name=instruction]", "Inspect the index");
   await act("saveDecision");
   await page.locator('[data-action="add"]').waitFor();
@@ -321,7 +330,16 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   assert.equal(JSON.parse(run("desk", "state")).tasks.length, 0);
   await act("add");
   await page.selectOption("#priority", "low");
+  await page.route(
+    "**/api",
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), stale: true } });
+    },
+    { times: 1 },
+  );
   await act("saveDecision");
+  assert.match(await page.locator(".notice").innerText(), /Saved.*refresh failed/i);
   assert.equal(await page.inputValue("#priority"), "low");
   await page.locator("#decisionForm").getByText("Save assessment").waitFor();
   await act("queue");

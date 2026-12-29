@@ -39,15 +39,18 @@ def check_access(source):
     return ""
 
 
+def _source_portal(source):
+    if source.get("url"):
+        return source["url"]
+    if source.get("kind") == "local":
+        return "local"
+    return source["id"] if source["id"] != "local" else ""
+
+
 def _portal(row, detail):
     for source in detail["sources"]:
         if source["id"] == row["source"]:
-            if source.get("url"):
-                return source["url"]
-            if source.get("kind") == "local":
-                return "local"
-            if row["source"] != "local":
-                return row["source"]
+            return _source_portal(source)
     return ""
 
 
@@ -424,6 +427,12 @@ class Desk:
         if "detail" in out:
             ids_to_show.update(out["detail"]["person_ids"])
             detail = dict(out["detail"])
+            # Preview current restrictions only on the selected question. They are
+            # transient and must not become part of the evidence fingerprint.
+            detail["sources"] = [
+                dict(source, access_reason=check_access(_source_portal(source))) if not source.get("missing")
+                else source for source in detail["sources"]
+            ]
             field = filters.get("history", "")
             detail["totals"] = {}
             for key in ("events", "logs", "history", "records", "letters", "cases"):

@@ -267,7 +267,7 @@ def test_unavailable_audit_is_separate_from_ontology(family, tmp_path):
 
 @pytest.mark.parametrize("kwargs,status", [
     ({"side_effect": RuntimeError("unavailable")}, "failed"),
-    ({"return_value": {"hard": [], "soft": []}}, "partial"),
+    ({"return_value": {"hard": [], "soft": []}}, "failed"),
 ])
 def test_unknown_check_is_not_clean(snapshot, tmp_path, kwargs, status):
     with patch.object(reasoner, "run_reasoner", **kwargs):

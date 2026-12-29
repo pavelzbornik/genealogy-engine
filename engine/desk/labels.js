@@ -34,6 +34,10 @@ noBranches|No branches recorded in this selection.|Ve výběru nejsou žádné v
 missingRules|Missing regional rules|Chybějící místní pravidla|Règles régionales absentes
 manualSource|Source or office|Zdroj nebo úřad|Source ou service
 access_reason|Access blocked|Přístup blokován|Accès bloqué
+Unknown archive access|Unknown archive access|Přístup k archivu není znám|Accès aux archives inconnu
+Unknown source|Unknown source|Neznámý zdroj|Source inconnue
+Archive stopped or busy|Archive stopped or busy|Archiv je pozastavený nebo obsazený|Accès aux archives suspendu ou occupé
+Archive requires a separate access decision|Archive requires a separate access decision|Přístup k archivu je třeba schválit zvlášť|L’accès aux archives nécessite une autorisation distincte
 reviewDraft|Draft restored. Check the refreshed evidence before saving.|Návrh obnoven. Před uložením zkontrolujte podklady.|Brouillon restauré. Vérifiez les données avant d’enregistrer.
 decision|Decision|Rozhodnutí|Décision
 saveDecision|Save assessment|Uložit posouzení|Enregistrer l’évaluation
@@ -43,6 +47,7 @@ confirmWithdrawal|Confirm withdrawal|Potvrdit zrušení|Confirmer le retrait
 cancel|Cancel|Zpět|Annuler
 invalidDecision|Check the source, request status and required evidence.|Zkontrolujte zdroj, stav žádosti a požadované doklady.|Vérifiez la source, la demande et les preuves requises.
 saved|Saved|Uloženo|Enregistré
+savedStale|Saved. Refresh failed. Showing the previous snapshot.|Uloženo. Obnovení selhalo. Zobrazen předchozí snímek.|Enregistré. Échec de l’actualisation. Instantané précédent affiché.
 changed|Evidence or queue changed. Keep your draft and refresh before saving again.|Podklady nebo fronta se změnily. Uložte si návrh a obnovte přehled.|Les données ou la file ont changé. Gardez votre brouillon et actualisez la vue.
 separate|Saving leaves the queue order unchanged. Add eligible work separately.|Uložení nezmění pořadí ve frontě. Vhodné úkoly přidejte zvlášť.|L’enregistrement conserve l’ordre de la file. Ajoutez les tâches admissibles séparément.
 related|Related people|Příbuzní|Proches

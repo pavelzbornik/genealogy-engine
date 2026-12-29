@@ -769,7 +769,7 @@ function person() {
       p[k + "_precision"] !== "year" && p[k + "_precision"],
       p[k + "_place"],
     ]);
-  const meta = hint(joinText([date("birth"), p.branches?.join(", "), p.id]));
+  const meta = hint([date("birth"), joinText([p.branches?.join(", "), p.id])].filter(Boolean).join(" · "));
   const origin = current.finding
     ? '<div class="finding"><h2>' +
       esc(current.finding) +
@@ -1168,6 +1168,7 @@ function decisionForm(d) {
     '<select id="source" name="source"><option value="">—</option>' +
     sources.map((s) => option(s.id, esc(s.name || s.id), a.source === s.id)).join("") +
     "</select></label>" +
+    '<p class="warning" id="sourceAccess" role="status" hidden></p>' +
     '<label data-field="manualSource">' +
     t("manualSource") +
     '<input name="manualSource" value="' +
@@ -1205,6 +1206,10 @@ function showFields() {
   const form = $("#decisionForm");
   if (!form) return;
   const status = $("#decision").value;
+  const reason = report.detail.sources.find((s) => s.id === form.elements.source.value)?.access_reason;
+  const warning = $("#sourceAccess");
+  warning.hidden = status !== "ai" || !reason;
+  warning.textContent = warning.hidden ? "" : label(reason, lang);
   if (status === "manual" && !form.elements.manualSource.value)
     form.elements.manualSource.value = form.elements.source.value;
   const show = {
@@ -1220,7 +1225,12 @@ function showFields() {
 function decisions(d) {
   const task = report.task;
   let html = hint(
-    [t(d.status), d.priority ? t(d.priority) : "", esc(d.access_reason), d.stale ? t("staleDecision") : ""]
+    [
+      t(d.status),
+      d.priority ? t(d.priority) : "",
+      d.access_reason && t(d.access_reason),
+      d.stale ? t("staleDecision") : "",
+    ]
       .filter(Boolean)
       .join(" · "),
   );
@@ -1336,7 +1346,7 @@ async function decide(form, withdraw) {
     });
     const next = ["person", "questions"].includes(current.op) ? { ...current, question: d.id } : current;
     await navigate(next, "replace");
-    showNotice(result.stale ? "refreshFailed" : report.detail?.id === d.id ? "saved" : "changedList");
+    showNotice(result.stale ? "savedStale" : report.detail?.id === d.id ? "saved" : "changedList");
   } catch (err) {
     if (!token) throw err;
     $("#feedback").textContent = label(
@@ -1725,7 +1735,7 @@ $("main").addEventListener("keydown", (event) => {
 });
 $("main").addEventListener("change", (event) => {
   const el = event.target;
-  if (el.id === "decision") showFields();
+  if (el.id === "decision" || el.id === "source") showFields();
   if (el.id === "lang")
     run(() => {
       lang = el.value;
