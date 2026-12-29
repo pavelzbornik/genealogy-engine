@@ -186,8 +186,11 @@ def test_accepted_inflected_parent_only_clears_its_own_clause():
         c.execute("UPDATE persons SET full_name='Anna Hájková' WHERE id='ella'")
         text(c, "Ada Fern, dcera Anny Hájkové.", "cs")
         assert not gaps(ready(c), person="ada")
+        # A single link cannot account for both parents, even when both stems agree.
+        c.execute("UPDATE persons SET full_name='Jana Hájková' WHERE id='ella'")
+        text(c, "Ada Fern, dcera Jana Hájka a Jany Hájkové.", "cs")
+        assert gaps(c, person="ada")[0]["reasons"][0] == "missing_link"
         link(c, "max", "ada", "father")
-        text(c, "Ada Fern, dcera Jana Hájka a Anny Hájkové.", "cs")
         assert not gaps(ready(c), person="ada")
         text(c, "Ada Fern, dcera Jana Hájka a Marie Polní.", "cs")
         # No profile can settle the second name. Keep the citation for review.
@@ -226,7 +229,15 @@ def test_french_namesakes_and_an_unresolved_second_parent():
 
 
 @pytest.mark.parametrize(
-    "language,phrase", [("en", "widow of Peter Reed, daughter of"), ("fr", "veuve de Peter Reed, fille de")]
+    "language,phrase",
+    [
+        ("en", "widow of Peter Reed, daughter of"),
+        ("en", "widow of the late Peter Reed, daughter of"),
+        ("fr", "veuve de Peter Reed, fille de"),
+        ("fr", "veuve de feu Peter Reed, fille de"),
+        ("it", "vedova di Peter Reed, figlia di"),
+        ("de", "Witwe des Peter Reed, Tochter des"),
+    ],
 )
 def test_widows_clause_never_supplies_the_husbands_parents(language, phrase):
     with closing(family()) as c:

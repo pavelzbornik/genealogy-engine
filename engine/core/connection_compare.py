@@ -6,7 +6,7 @@ from collections import defaultdict
 from .connection_clauses import clauses
 from .db import _INTERNAL_LOG_KINDS
 from .ontology import load_ontology
-from .reasoner import latest_year, life_bounds
+from .reasoner import ABOUT_MARGIN, latest_year, life_bounds
 from .restricted import fold_name
 
 
@@ -33,14 +33,13 @@ def _facts(con, g, people):
     return facts
 
 
-def _life(g, facts, a, b, role):
+def _life(g, facts, a, b, role, ont):
     parts = {p: [(g.events[e], r) for e, r in sorted(facts[p]["events"])] for p in (a, b)}
     if not all(any(e["year"] for e, _ in values) for values in parts.values()):
         return "unknowns"
     if role == "identity":
         parts[a].extend(parts.pop(b))
     # Keep the proposed relationship out of the evidence for its own age test.
-    ont = load_ontology()
     bounds = life_bounds(list(parts), parts, {}, {}, ont, spare_years=1)
     if any(bounds.b_min[p] > bounds.b_max[p] or bounds.d_min[p] > bounds.d_max[p] for p in parts):
         return "conflicts"
@@ -86,7 +85,7 @@ def _history(con, g, people):
     return attempts
 
 
-def _check(rows, a, b, role, conflicts, attempts):
+def _check(rows, a, b, role, conflicts, attempts, ont):
     target = "marriage" if role != "identity" else "birth"
     local = [r for r in rows if r["type"] == "event" and r["role"] in ("principal", "bride", "groom", "spouse")]
     if "lifespan" in conflicts:
@@ -105,33 +104,37 @@ def _check(rows, a, b, role, conflicts, attempts):
         "coverage": "partial" if prior else "unknown",
     }
     own = [r for r in local if r["participant_id"] == a and r["role"] == "principal" and r["year"]]
-    deaths = [r for r in own if r["kind"] in ("death", "burial")]
-    limits = (latest_year(r["year"], r["precision"], r["year_end"]) for r in deaths)
-    last = min((y for y in limits if y is not None), default=None)
+    if target == "marriage":
+        minimum = min(ont.participant_roles[r]["min_age_hard"] for r in ("bride", "groom"))
+        limits = (
+            latest_year(r["year"], r["precision"], r["year_end"]) for r in own if r["kind"] in ("death", "burial")
+        )
+        last = min((y for y in limits if y is not None), default=None)
+        if last is not None:
+            check["to_year"] = last
     births = [r for r in own if r["kind"] in ("birth", "baptism")]
     births.sort(key=lambda r: r["kind"] != "birth")
     for row in births:
         if row["place_id"]:
             check["place_id"] = row["place_id"]
-        if row["precision"] in ("exact", "month", "year"):
-            year = row["year"]
-            if target == "marriage":
-                roles = load_ontology().participant_roles
-                start = year + min(roles[r]["min_age_hard"] for r in ("bride", "groom"))
-                end = min(year + 45, last) if last is not None else year + 45
-                if start > end:
-                    return {"kind": row["kind"], "record_id": row["record_id"], "reason": "check_named_parents"}
-                check.update(from_year=start, to_year=end)
-            else:
-                check.update(from_year=year - 2, to_year=year)
-            return check
-    if target == "marriage" and last is not None:
-        row = (births or deaths)[0]
-        return {"kind": row["kind"], "record_id": row["record_id"], "reason": "check_named_parents"}
+        year, precision = row["year"], row["precision"]
+        precise = precision in ("exact", "month", "year")
+        if target == "marriage":
+            if not precise and (row["kind"] != "birth" or precision not in ("approx", "after", "range")):
+                continue
+            start = year + minimum - (ABOUT_MARGIN if precision == "approx" else 0)
+            if last is not None and start > last:
+                return {"kind": row["kind"], "record_id": row["record_id"], "reason": "check_named_parents"}
+            if precise:
+                check.update(from_year=start, to_year=min(year + 45, last) if last is not None else year + 45)
+                break
+        elif precise:
+            check.update(from_year=year - 2, to_year=year)
+            break
     return check
 
 
-def _hypothesis(g, facts, attempts, a, b, role, mentions):
+def _hypothesis(g, facts, attempts, a, b, role, mentions, ont):
     left, right = facts[a], facts[b]
     verdict = {"support": [], "conflicts": [], "unknowns": [], "differences": [], "compatible": []}
     rows = []
@@ -161,7 +164,7 @@ def _hypothesis(g, facts, attempts, a, b, role, mentions):
                 break
     for field in ("place", "household", "occupation"):
         match(field, left[field], right[field])
-    verdict[_life(g, facts, a, b, role)].append("lifespan")
+    verdict[_life(g, facts, a, b, role, ont)].append("lifespan")
     for pid in (a, b):
         for eid, part in sorted(facts[pid]["events"]):
             for rid in sorted(g.confidence[eid]):
@@ -172,7 +175,7 @@ def _hypothesis(g, facts, attempts, a, b, role, mentions):
                 rows.append(step)
     if "lifespan" in verdict["conflicts"]:
         rows.sort(key=lambda r: (r["kind"] not in ("burial", "death"), r.get("participant_id") != b))
-    check = _check(rows, a, b, role, verdict["conflicts"], attempts)
+    check = _check(rows, a, b, role, verdict["conflicts"], attempts, ont)
     return dict(
         kind="hypothesis",
         ids=[a, role, b],
@@ -202,4 +205,5 @@ def compare(con, g, scope):
             if row["subject_id"] == a:
                 for pid in row["candidates"]:
                     mentions[pid].append(row)
-    return [_hypothesis(g, facts, attempts, a, b, role, mentions) for b in candidates]
+    ont = load_ontology()
+    return [_hypothesis(g, facts, attempts, a, b, role, mentions, ont) for b in candidates]

@@ -168,7 +168,7 @@ def test_check_respects_subject_lifetime(kind):
         def check():
             return compare(ready(c), "other", ("max", "bram"), role="father")[1]["next_check"]
 
-        assert check()["record_id"] in {"r_born", "r_end"}
+        assert check()["record_id"] == "r_born"
         c.execute("UPDATE events SET year=1840, precision='range', year_end=1843 WHERE id='end'")
         assert check()["to_year"] == 1843
         c.execute("UPDATE events SET precision='after' WHERE id='end'")
@@ -181,12 +181,14 @@ def test_check_respects_subject_lifetime(kind):
 def test_early_burial_with_imprecise_birth_and_delayed_baptism():
     with closing(family()) as c:
         act(c, "born", "other", kind="birth", year=1820)
-        act(c, "end", "other", kind="burial", year=1822)
+        act(c, "end", "other", kind="burial", year=1821)
         c.execute("UPDATE events SET precision='approx' WHERE id='born'")
         check = compare(ready(c), "other", ("bram", "max"), role="mother")[0]["next_check"]
-        assert check["record_id"] in {"r_born", "r_end"}
-        c.execute("UPDATE events SET precision='year' WHERE id='born'")
+        assert check["record_id"] == "r_born"
         c.execute("UPDATE events SET year=1850 WHERE id='end'")
+        check = compare(ready(c), "other", ("bram", "max"), role="mother")[0]["next_check"]
+        assert check["to_year"] == 1850 and check["coverage"] == "unknown"
+        c.execute("UPDATE events SET precision='year' WHERE id='born'")
         act(c, "baptized", "other", year=1840)
         check = compare(ready(c), "other", ("bram", "max"), role="mother")[0]["next_check"]
         assert (check["from_year"], check["to_year"]) == (1832, 1850)

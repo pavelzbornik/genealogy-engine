@@ -23,7 +23,10 @@ CUES = {
 RULES = {tuple(cue.split()): lang for lang, cues in CUES.items() for cue in cues}
 WORD = re.compile(r"[\w\u0300-\u036f]+(?:[-’'][\w\u0300-\u036f]+)*")
 AND = {"en": "and", "cs": "a", "fr": "et", "la": "et", "it": "e", "de": "und"}
-WIDOW = {("widow", "of"), ("widower", "of"), ("veuve", "de"), ("veuf", "de")}
+WIDOW = {
+    ("widow", "of"), ("widower", "of"), ("veuve", "de"), ("veuf", "de"),
+    ("vedova", "di"), ("vedovo", "di"), ("witwe", "des"), ("witwer", "der"),
+}
 
 
 def _tokens(form):
@@ -63,26 +66,22 @@ def _passages(source, language):
                 break
 
 
-def _covered(words, lang, late, hits, known, ont):
-    """Discount a repeated mention in gaps. Never create an ID from a partial name."""
-    if hits:
-        return bool(hits & known.keys())
+def _repeats(words, lang, late, form, ont):
+    """Check a linked parent's spelling without creating a candidate from a partial name."""
     if lang == "fr" and late and len(words) == 1:
-        return any(form[:1] == words for forms in known.values() for form in forms)
-    if lang == "cs" and len(words) == 2:
-        for forms in known.values():
-            for form in forms:
-                if len(form) == 2 and all(
-                    any(not key.startswith("#") for key in name_stems(a, kind, ont) & name_stems(b, kind, ont))
-                    for a, b, kind in zip(words, form, ("given", "surname"))
-                ):
-                    return True
+        return form[:1] == words
+    if lang == "cs" and len(words) == len(form) == 2:
+        return all(
+            any(not key.startswith("#") for key in name_stems(a, kind, ont) & name_stems(b, kind, ont))
+            for a, b, kind in zip(words, form, ("given", "surname"))
+        )
     return False
 
 
 def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
     """Match only names starting at the complement of the cue or its conjunction."""
     matches = []
+    linked = []
     conjunction = AND[lang]
     end = pos
     while pos < len(words):
@@ -106,8 +105,11 @@ def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
                 words[pos + 1] == conjunction or "," in source[tokens[pos].end() : tokens[pos + 1].start()]
             ):
                 end = pos + 1
-        covered = known and _covered(words[pos:end], lang, late, hits, known, ont)
-        matches.append(None if covered else hits)
+        covered = hits & known.keys() if hits else {
+            pid for pid, forms in known.items() if any(_repeats(words[pos:end], lang, late, f, ont) for f in forms)
+        }
+        linked.append(covered)
+        matches.append(set() if covered else hits)
         if (
             end >= len(words)
             or words[end] != conjunction
@@ -116,6 +118,9 @@ def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
         ):
             break
         pos = end + 1
+    # At most two names. Each needs a match and the pair needs two distinct links.
+    if all(linked) and len(set().union(*linked)) >= len(matches):
+        return [], end
     return matches, end
 
 
@@ -148,6 +153,10 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, o
                 and (key[0] in mothers or (start and words[start - 1] == "matka"))
                 and any(role == "principal" for _, role, _ in matches)
             )
+            if words[max(0, start - 2) : start] == ("the", "late"):
+                start -= 2
+            elif start and words[start - 1] in ("feu", "feue", "defunt", "defunte"):
+                start -= 1
             if maternal or words[max(0, start - 2) : start] in WIDOW:
                 matches = []
         if matches and all(role in GUESTS for _, role, _ in matches):
@@ -170,9 +179,8 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, o
             for parent in g.parents[pid, "father"] | g.parents[pid, "mother"]:
                 known[parent] = [_tokens(form) for form in g.forms[parent]]
         parents, end = _parents(source, tokens, words, pos, names, lengths, lang, known, ont)
-        if all(ps is None for ps in parents):
+        if not parents:
             continue
-        parents = [ps or set() for ps in parents]
         hits = set().union(*parents) - {pid}
         spellings = {words[j : j + n] for j in range(pos, end) for n in lengths if j + n <= end}
         different = key != _tokens(fold_name(g.names[pid])) or any(
