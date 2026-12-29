@@ -23,8 +23,13 @@ from engine.extract import extract_engine_repo
 from test_publication_package import _approved, renderer  # noqa: F401
 
 
+def test_engine_version_is_a_numeric_semver_triple():
+    parts = engine.__version__.split(".")
+    assert len(parts) == 3
+    assert all(re.fullmatch(r"0|[1-9][0-9]*", part) for part in parts)
+
+
 def test_version_without_a_workspace(tmp_path):
-    assert re.fullmatch(r"\d+\.\d+\.\d+", engine.__version__, re.ASCII)
     for options in ([], ["--root", "missing", "--db", "other.sqlite"]):
         result = subprocess.run(
             [sys.executable, "-I", "-S", str(ROOT / "cli.py"), *options, "--version"],

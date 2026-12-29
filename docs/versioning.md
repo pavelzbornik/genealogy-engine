@@ -10,7 +10,9 @@ without opening a workspace. Put the option before any command.
 
 ## Choosing a version
 
-We follow Semantic Versioning 2.0.0 (MAJOR.MINOR.PATCH).
+We follow Semantic Versioning 2.0.0 (MAJOR.MINOR.PATCH). Use only three
+decimal integers without leading zeros. We omit prerelease labels and build
+metadata so Python packaging and the CLI report the same spelling.
 
 * Before 1.0, use a patch for compatible fixes. Increase the minor number
   and reset the patch to zero for new features or incompatible changes.
