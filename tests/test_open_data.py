@@ -911,37 +911,46 @@ def test_exact_birth_date_match_checks_death_dates(death_date, existing_deaths, 
 
 
 @pytest.mark.parametrize(("birth_date", "basis"), [
-    ("1841-02-04", "exact_birth_date_and_name"),
-    ("1841", "birth_year_municipality_and_name"),
+    ("1920-03-10", "exact_birth_date_and_name"),
+    ("1920", "birth_year_municipality_and_name"),
 ])
-@pytest.mark.parametrize(("candidate_death", "existing_death", "compatible"), [
-    ("1910", "1899", False),
-    ("1899", "1910", False),
-    ("1910", "1899-01-03", False),
-    ("1910-01-03", "1899", False),
-    ("1910", "1908", False),
-    ("1910", "1909", True),
-    ("1910", "1910", True),
-    ("1910", None, True),
-    (None, "1899", True),
+@pytest.mark.parametrize(("candidate_death", "kind", "date", "exact_match", "year_match"), [
+    ("1985", "death", "1974", False, False),
+    ("1974", "death", "1985", False, False),
+    ("1985", "death", "1974-01-03", False, False),
+    ("1985-01-03", "death", "1974", False, False),
+    ("1985-01-03", "death", "1985-01-05", False, False),
+    ("1985", "death", "1983", False, False),
+    ("1985", "death", "1984", True, True),
+    ("1985", "death", "1985", True, True),
+    ("1985", "death", None, True, True),
+    (None, "death", "1974", True, True),
+    ("1985-01-03", "death", "after 1950", True, True),
+    ("1985-01-03", "death", "before 1990", True, True),
+    ("1985-01-03", "death", "between 1970 and 1990", True, True),
+    # Only the weaker birth-year rule already rejected a different burial date.
+    ("1985-01-03", "burial", "1985-01-05", True, False),
 ])
-def test_birth_matches_check_death_years(birth_date, basis, candidate_death, existing_death, compatible):
-    from engine.core.open_data import _match_existing_person
+def test_birth_matches_check_death_evidence(tmp_path, birth_date, basis, candidate_death, kind, date, exact_match, year_match):
+    from engine.core.calendars import parse_date
+    from engine.core.open_data import _load_existing_persons, _match_existing_person
 
+    ws = _make_workspace(tmp_path, country="FR", locale="fr")
+    if date:
+        write_json_atomic(ws / "data/events/by-volume/end.json", {
+            "end": {"id": "end", "kind": kind, "status": "accepted", "date": parse_date(date),
+                    "participants": [{"person_id": "od_existing01", "role": "principal"}]},
+        })
+    existing = _load_existing_persons(str(ws), "FR")
     death_date, death_year = fr_iso_from_any(candidate_death)
     candidate = {
-        "given_name": "Léa", "surname": "Brume", "municipality": "Orivelle",
-        "birth_date": birth_date, "birth_year": 1841,
+        "given_name": "Paul", "surname": "Marchand", "municipality": "Valbourg",
+        "birth_date": birth_date, "birth_year": 1920,
         "death_date": death_date, "death_year": death_year,
     }
-    existing = {
-        "id": "lea", "first_given": "lea", "surname_keys": {"brume"}, "places": {"orivelle"},
-        "birth_dates": {"1841-02-04"}, "birth_years": {1841},
-        "death_dates": {existing_death} if existing_death and len(existing_death) == 10 else set(),
-        "death_years": {int(existing_death[:4])} if existing_death else set(),
-    }
-    match = _match_existing_person(candidate, [existing], "FR")
-    assert match == (("lea", basis, "matched") if compatible else None)
+    match = _match_existing_person(candidate, existing, "FR")
+    compatible = exact_match if basis == "exact_birth_date_and_name" else year_match
+    assert match == (("od_existing01", basis, "matched") if compatible else None)
 
 
 def test_volby_kodzastup_resolution_and_mdh_death_conflict_guard(tmp_path: Path):
