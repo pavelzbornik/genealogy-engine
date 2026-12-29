@@ -3,10 +3,10 @@
 import json
 from collections import Counter, defaultdict
 
+from . import restricted
 from .connection_index import GUESTS, Index
 from .connection_leads import UNAVAILABLE, _paired
 from .ontology import load_ontology
-from . import restricted
 
 
 def findings(report, items):
@@ -122,15 +122,15 @@ class Graph(Index):
 def _path(g, steps, route):
     weakest = max((g.rank[s["relationship_id"]] for s in steps), default=None)
     records = Counter(c["record_id"] for s in steps for c in s["citations"])
-    return dict(
-        kind="path",
-        ids=[route],
-        route=route,
-        observations=steps,
-        weakest=[s["relationship_id"] for s in steps if g.rank[s["relationship_id"]] == weakest],
-        shared_records=sorted(r for r, n in records.items() if n > 1),
-        note="Accepted family links. Check the weakest steps against their sources.",
-    )
+    return {
+        "kind": "path",
+        "ids": [route],
+        "route": route,
+        "observations": steps,
+        "weakest": [s["relationship_id"] for s in steps if g.rank[s["relationship_id"]] == weakest],
+        "shared_records": sorted(r for r, n in records.items() if n > 1),
+        "note": "Accepted family links. Check the weakest steps against their sources.",
+    }
 
 
 def explain(g, a, b):
@@ -141,7 +141,7 @@ def explain(g, a, b):
     paths = [_path(g, short, "shortest")]
     # The first connected threshold maximizes the minimum confidence. Sorted BFS resolves ties.
     for rank in sorted(set(g.rank.values())):
-        best = g.path(a, b, lambda rid: g.rank[rid] <= rank)
+        best = g.path(a, b, lambda rid, limit=rank: g.rank[rid] <= limit)
         if best is not None:
             if best != short:
                 paths.append(_path(g, best, "best_supported"))
@@ -174,13 +174,13 @@ def _social(g, a, b):
             rows, start, end = [first, last], first.subject, last.subject
         acts = [dict(g.describe(r), type="appearance", record_kind=g.kinds[r.record]) for r in rows]
         paths.append(
-            dict(
-                kind="social",
-                ids=["social", pid],
-                via=pid,
-                record_ids=sorted(r.record for r in rows),
-                observations=g.path(a, start) + acts + g.path(end, b),
-                note="Witness or godparent appearances alone cannot establish kinship.",
-            )
+            {
+                "kind": "social",
+                "ids": ["social", pid],
+                "via": pid,
+                "record_ids": sorted(r.record for r in rows),
+                "observations": g.path(a, start) + acts + g.path(end, b),
+                "note": "Witness or godparent appearances alone cannot establish kinship.",
+            }
         )
     return paths

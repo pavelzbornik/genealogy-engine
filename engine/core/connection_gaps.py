@@ -9,9 +9,10 @@ from .connection_clauses import clauses
 from .connection_leads import UNAVAILABLE
 
 PARENTS = {"father", "mother"}
-HOUSE = re.compile(r"\b(?:house|maison|casa|haus|č\.?\s*p\.?|dům)\s*(?:no\.?|n°|#)?\s*(\d+\w*)\b", re.I)
+HOUSE = re.compile(r"\b(?:house|maison|casa|haus|č\.?\s*p\.?|dům)\s*(?:no\.?|n°|#)?\s*(\d+\w*)\b", re.IGNORECASE)
 DEATH = re.compile(
-    r"(?:\b(?:died|death|décès|mort[oa]?|zemřel[ao]?|gestorben)\b|†)\s*:?\s*(\d{4}(?:-\d\d-\d\d)?)\b", re.I
+    r"(?:\b(?:died|death|décès|mort[oa]?|zemřel[ao]?|gestorben)\b|†)\s*:?\s*(\d{4}(?:-\d\d-\d\d)?)\b",
+    re.IGNORECASE,
 )
 
 
@@ -30,7 +31,7 @@ def _notes(con, g, person):
         for number in sorted(set(HOUSE.findall(text))):
             matches = [a for p, a in houses[number] if p in places]
             if len(matches) == 1:
-                rows.append(dict(type="pointer", field="notes", address_id=matches[0]))
+                rows.append({"type": "pointer", "field": "notes", "address_id": matches[0]})
                 commands.append(["connections", "house", matches[0], "--json"])
         if not set(g.extras[pid].get("restricted_events") or []) & {"death", "burial", "succession"}:
             for value in sorted(set(DEATH.findall(text))):
@@ -38,18 +39,18 @@ def _notes(con, g, person):
                     date.fromisoformat(value if len(value) > 4 else value + "-01-01")
                 except ValueError:
                     continue
-                rows.append(dict(type="pointer", field="notes", death_date=value, check="death"))
+                rows.append({"type": "pointer", "field": "notes", "death_date": value, "check": "death"})
                 commands.append(["connections", "person", pid, "--json"])
         for rid in sorted(set(re.findall(r"[\w-]+(?:\.[\w-]+)*", text)) & g.records):
-            rows.append(dict(type="pointer", field="notes", record_id=rid))
+            rows.append({"type": "pointer", "field": "notes", "record_id": rid})
         if rows:
-            yield dict(
-                kind="pointer",
-                ids=[pid, "notes"],
-                observations=rows,
-                next_queries=commands,
-                note="Use these note pointers to check the original records before proposing a link.",
-            )
+            yield {
+                "kind": "pointer",
+                "ids": [pid, "notes"],
+                "observations": rows,
+                "next_queries": commands,
+                "note": "Use these note pointers to check the original records before proposing a link.",
+            }
 
 
 def _participants(g, events):
@@ -99,18 +100,18 @@ def _ranked(g, groups):
         reach = sum(sizes[f] for f in {g.family[p] for p in candidates} - {g.family[pid]})
         score = (reason != "missing_link", -len(reasons), -reach, pid, role)
         records = {r["record_id"] for r in rows}
-        item = dict(
-            kind="gap",
-            ids=[pid, role],
-            subject_id=pid,
-            role=role,
-            candidates=candidates,
-            reasons=reasons,
-            record_count=len(records),
-            observations=rows,
-            connected_people=reach,
-            note="Check the parent role in the cited acts. Different records can repeat one source.",
-        )
+        item = {
+            "kind": "gap",
+            "ids": [pid, role],
+            "subject_id": pid,
+            "role": role,
+            "candidates": candidates,
+            "reasons": reasons,
+            "record_count": len(records),
+            "observations": rows,
+            "connected_people": reach,
+            "note": "Check the parent role in the cited acts. Different records can repeat one source.",
+        }
         results.append((score, item))
     return [item for _, item in sorted(results)]
 
@@ -132,12 +133,12 @@ def gaps(con, g, scope):
             continue
         if not pid:
             rid = row["record_id"]
-            pointers[rid] = dict(
-                kind="pointer",
-                ids=[rid, "unassigned"],
-                observations=[row],
-                note="Check the reading and the speaker in the original act.",
-            )
+            pointers[rid] = {
+                "kind": "pointer",
+                "ids": [rid, "unassigned"],
+                "observations": [row],
+                "note": "Check the reading and the speaker in the original act.",
+            }
             continue
         roles = PARENTS if role == "parent" else {role}
         known = set().union(*(g.parents[pid, r] for r in roles))

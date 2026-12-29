@@ -10,11 +10,12 @@ from collections import Counter, defaultdict
 from .connection_index import GUESTS, Index
 from .connection_graph import Graph, explain, findings
 from .connection_gaps import gaps
+from .connection_compare import compare
 from .connection_leads import UNAVAILABLE, Leads
 from .reasoner import ABOUT_MARGIN, latest_year
 from .year_text import year_text
 
-GRAPH = {"explain": ("person_a", "person_b"), "gaps": ()}
+GRAPH = {"explain": ("person_a", "person_b"), "gaps": (), "compare": ("person",)}
 MODES = {
     **GRAPH,
     "person": ("person",),
@@ -41,6 +42,18 @@ def _validate(mode, ids, options):
     ):
         raise ValueError(INVALID)
     allowed = {"limit", "offset", "evidence"}
+    if mode == "compare":
+        allowed.update(("candidate", "role"))
+        candidates = options.get("candidate")
+        if (
+            not isinstance(candidates, (list, tuple))
+            or not 2 <= len(candidates) <= 10
+            or not all(isinstance(p, str) and p for p in candidates)
+            or len(set(candidates)) != len(candidates)
+            or ids[0] in candidates
+            or options.get("role", "identity") not in ("identity", "father", "mother")
+        ):
+            raise ValueError(INVALID)
     if mode == "gaps":
         filters = options.keys() & {"person", "record"}
         if len(filters) > 1 or any(not isinstance(options[k], str) or not options[k] for k in filters):
@@ -114,6 +127,8 @@ class Report:
         self.end = self.offset + self.limit
         self.evidence = options.get("evidence")
         self.scope = {"ids": list(ids)}
+        if mode == "compare":
+            self.scope.update(candidate=sorted(options["candidate"]), role=options.get("role", "identity"))
         for key in ("from_year", "to_year", "person", "record"):
             if key in options:
                 self.scope[key] = options[key]
@@ -291,6 +306,8 @@ def query(con, mode, ids, **options):
             findings(report, explain(report.index, *ids))
         elif mode == "gaps":
             findings(report, gaps(con, report.index, report.scope))
+        elif mode == "compare":
+            findings(report, compare(con, report.index, report.scope))
         elif mode in DISCOVERY or mode == "between":
             report.discovery(con, options)
         else:

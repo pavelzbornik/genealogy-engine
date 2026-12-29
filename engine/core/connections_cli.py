@@ -10,6 +10,7 @@ from .connection_index import Index, person_scope
 from .connection_leads import branch_trees
 
 HELP = {
+    "compare": ("Compare identities or proposed parents", "ada --candidate iris --candidate other"),
     "gaps": ("Find missing parent evidence", "--person bram"),
     "explain": ("Explain accepted paths or cited social connections", "ada bram"),
     "person": ("Find leads for one person's connected family", "ada"),
