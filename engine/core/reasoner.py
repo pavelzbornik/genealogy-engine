@@ -75,41 +75,20 @@ def _iso_date(iso: Optional[str]) -> Optional[datetime.date]:
         return None
 
 
-_UNKNOWN_NAME_TOKENS = {"nn", "unknown", "neuveden", "neuvedena", "neznamy", "neznama", "inconnu", "inconnue"}
-
-
-def _inferred_given_name_sex(
-    given_name: str, languages: Sequence[str], *, allow_cz_suffix: bool = True
-) -> Optional[str]:
-    """Heuristic sex from a first given name ('M', 'F', or None when ambiguous/unknown).
-
-    The first of the tree's `languages` that lists the name in its `given_name_sex` decides, so
-    "Jean" is male in a French tree and female in an English one. A name that only another
-    language lists gets no guess, not even from the Czech suffix rule."""
-    cleaned = re.sub(r"\(.*?\)", "", given_name or "").strip()
-    if not cleaned:
-        return None
-    first = cleaned.split()[0].strip(".,;:-")
-    if len(first) < 2 or not first.isalpha():
-        return None
-    folded = fold_ascii(first).lower()
-    if folded in _UNKNOWN_NAME_TOKENS:
-        return None
+def _inferred_given_name_sex(given_name: str, languages: Sequence[str]) -> Optional[str]:
+    """Require every part to have the same known sex. The first language listing a part decides."""
     by_language = given_name_sex_by_language()
-    for lang in languages:
-        if folded in by_language.get(lang, {}):
-            return by_language[lang][folded]
-    if any(folded in names for names in by_language.values()):
-        return None
-    if not allow_cz_suffix:
-        return None
-    if first[-1].lower() in ("y", "ý"):
-        return None
-    if first[-1].lower() in ("a", "á"):
-        return "F"
-    if first[-1].lower() in ("e", "é") and folded.endswith(("ie", "ne", "se", "te", "de", "ke", "le")):
-        return "F"
-    return "M"
+    cleaned = re.sub(r"\([^()]*\)", " ", given_name or "").strip()
+    inferred = None
+    for part in re.split(r"[\s-]+", cleaned):
+        if not part.isalpha():
+            return None
+        name = fold_ascii(part)
+        sex = next((by_language[lang][name] for lang in languages if name in by_language.get(lang, {})), None)
+        if not sex or (inferred and inferred != sex):
+            return None
+        inferred = sex
+    return inferred
 
 
 def _load_exceptions(con: sqlite3.Connection) -> Dict[Tuple[str, Tuple[str, ...]], str]:
@@ -412,8 +391,6 @@ def run_reasoner(
                 f"{persons[child_id]['full_name']} ({child_id}) has {len(bio_mothers[child_id])} biological mothers",
             )
 
-    adapters_set = set(proj.get("adapters") or ())
-    allow_cz_suffix = (proj.get("locale") == "cs") or ("cz" in adapters_set)
     # The project's own language first, then the register languages of its adapters.
     name_languages = list(dict.fromkeys([str(proj.get("locale") or "").lower()[:2]] + ont.languages()))
     checked_parents: Set[str] = set()
@@ -428,7 +405,6 @@ def run_reasoner(
             inferred = _inferred_given_name_sex(
                 p.get("given_name") or p.get("full_name") or "",
                 name_languages,
-                allow_cz_suffix=allow_cz_suffix,
             )
             if inferred and inferred != p["sex"]:
                 add_finding(

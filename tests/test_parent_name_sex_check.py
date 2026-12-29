@@ -117,8 +117,7 @@ def test_jean_is_a_female_name_in_an_english_tree(tmp_path: Path):
 
 
 def test_name_of_a_language_the_tree_does_not_use_gets_no_guess(tmp_path: Path):
-    # A Czech tree without the Italian adapter does not use the Italian list (Dante: male), and the
-    # Czech suffix rule ("-te" reads as female) does not judge a name another language lists.
+    # A Czech tree without the Italian adapter does not use the Italian list (Dante: male).
     ws = _setup_family(tmp_path, father_name="Dante", mother_name="Marie", subdir="cs_it",
                        adapters=["cz"])
     assert _name_sex_hits(run_reasoner(ws)) == []
@@ -132,16 +131,24 @@ def test_adapter_language_judges_names_the_locale_does_not_list(tmp_path: Path):
 
 
 def test_french_unisex_names_get_no_guess(tmp_path: Path):
-    # Camille and Dominique are given to men and women in French.
-    for i, name in enumerate(("Camille", "Dominique")):
+    for i, name in enumerate(("Camille", "Dominique", "Maxime", "Claude")):
         for parent in ("father", "mother"):
             names = {"father_name": "Pierre", "mother_name": "Marie", f"{parent}_name": name}
             ws = _setup_family(tmp_path, subdir=f"fr_{i}_{parent}", locale="fr", adapters=["fr"], **names)
             assert _name_sex_hits(run_reasoner(ws)) == [], (name, parent)
-    # A Czech tree doesn't use the French list, and the Czech suffix rule ("-le" reads as female)
-    # must not judge a name French lists as either.
+    # A Czech tree without the French list also leaves Camille alone.
     ws = _setup_family(tmp_path, father_name="Camille", mother_name="Marie", subdir="cs_camille", adapters=["cz"])
     assert _name_sex_hits(run_reasoner(ws)) == []
+
+
+def test_parent_names_need_agreement_across_all_parts(tmp_path):
+    for i, (father, mother) in enumerate((
+        ("Jesse", "Máří Anna"), ("Josef-Marie", "Jan Anna"), ("Jesse Josef", "Jan Qzx"),
+    )):
+        ws = _setup_family(tmp_path, father, mother, subdir=f"mixed{i}")
+        assert _name_sex_hits(run_reasoner(ws)) == []
+    ws = _setup_family(tmp_path, "Máří Anna", "Josef")
+    assert {f["entity_ids"][0] for f in _name_sex_hits(run_reasoner(ws))} == {"p_father", "p_mother"}
 
 
 # German and Austrian women's names that the Czech ending rule takes for men's names.
