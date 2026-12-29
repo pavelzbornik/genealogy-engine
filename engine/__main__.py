@@ -8,6 +8,7 @@ import sqlite3
 import sys
 from typing import List, Optional
 
+from . import __version__
 from .adapters.fr import research_cli
 from .adapters.common import europe_cli
 from .core.calendars import date_text_error, parse_date
@@ -85,6 +86,7 @@ def _print_git_launch_findings(root: str) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m engine", description="genealogy-engine CLI")
+    parser.add_argument("--version", action="version", version=f"genealogy-engine {__version__}")
     parser.add_argument("--root", default=".", help="Workspace root directory containing project.json and data/")
     parser.add_argument("--db", default=None, help="Override SQLite database path")
 
