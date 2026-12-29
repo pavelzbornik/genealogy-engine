@@ -1,6 +1,8 @@
 """Public help order and command families usable without the entry point."""
 import argparse
+import ast
 from importlib import import_module
+from importlib.util import resolve_name
 from pathlib import Path
 import subprocess
 import sys
@@ -56,9 +58,46 @@ def test_import_direction():
     subprocess.run([sys.executable, "-I", "-c", """
 import sys
 sys.path.insert(0, sys.argv[1])
-from engine.cli import records, desk, access, archives, publishing, reports, research
+from engine.cli import access, archives, desk, publishing, records, reports, research
 assert 'engine.__main__' not in sys.modules
 """, str(ROOT)], check=True)
+
+
+def test_operations_and_families_do_not_import_the_dispatcher():
+    # Include deferred imports inside handlers, even when their routes need a live service.
+    for folder in ("core", "adapters", "cli"):
+        for path in (ROOT / "engine" / folder).rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            if "__main__" not in source and "cli" not in source:
+                continue
+            package = ".".join(path.parent.relative_to(ROOT).parts)
+            for node in ast.walk(ast.parse(source)):
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    base = resolve_name("." * node.level + (node.module or ""), package)
+                    names = [base + "." + alias.name for alias in node.names]
+                else:
+                    continue
+                for name in names:
+                    assert not name.startswith("engine.__main__"), (path, node.lineno)
+                    if folder != "cli":
+                        assert name.split(".")[:2] != ["engine", "cli"], (path, node.lineno)
+
+
+def test_global_paths_and_status_reach_family(tmp_path, monkeypatch):
+    from engine import __main__ as cli
+    from engine.cli import desk
+
+    def run(args, root, db_path, parser):
+        assert args.action == "state"
+        assert root == str(tmp_path / "workspace")
+        assert db_path == "custom.sqlite"
+        return 7
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(desk, "run", run)
+    assert cli.main(["--root", "workspace", "--db", "custom.sqlite", "desk", "state"]) == 7
 
 
 def test_deploy_uses_engine_web_directory(tmp_path, monkeypatch):

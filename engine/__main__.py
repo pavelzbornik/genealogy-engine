@@ -11,15 +11,9 @@ from typing import List, Optional
 from . import __version__
 from .cli import access, archives, desk, publishing, records, research
 from .cli import reports as report_commands
-from .cli.archives import _iiif
 from .cli.common import _io_failure, _json_arg
-from .cli.publishing import _publish_step, _serve_proof
-from .cli.records import _RecordCommandParser, _object_file
-from .adapters.fr import research_cli
-from .adapters.common import europe_cli
+from .cli.publishing import _serve_proof
 from .core.calendars import date_text_error, parse_date
-from .core.coverage import (ROW_KEYS, PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
-                            format_coverage_markdown)
 from .core.db import connect_db, default_db_path, fts_search, sync_db
 from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict, add_event_evidence, add_event_participant, add_name_variant,
                          correct_person_event, edit_graph_entry, import_recorded, inspect_registry, link_person_record, merge_events,
@@ -31,28 +25,32 @@ from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict,
                          edit_side_note, set_person_living, set_person_name, set_person_note, set_person_privacy, set_person_sex,
                          set_unnamed_parent, show_record, unlink_person_record, update_record,
                          upsert_registry)
-from .core import marks
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
-from .core.mailto import build_links, parse_addresses, parse_draft
-from .core.research import (KINDS, add_item, edit_research, inspect_research, remove_request, request_email, set_request, source_findings, write_event,
-                            status as research_status)
+from .core.mailto import build_links
+from .core.research import (add_item, edit_research, inspect_research, remove_request, set_request, source_findings,
+                            write_event, status as research_status)
 from .core.export_gedcom import export_gedcom
-from .core.fs_bridge import export_fs_local_view, fs_id_duplicates
-from .core.ideas import collect_ideas, format_ideas
 from .core.ontology import load_ontology
 from .core.reasoner import run_reasoner
 from .core.storage import CanonicalStore, read_json
-from .core.writer import ValidationError, append_search_log, apply_record_bundle, outside_date_findings, precision_findings
-from .core.history import OUTCOMES
+from .core.writer import append_search_log, apply_record_bundle, outside_date_findings, precision_findings
 from .core.interpreter import git_launch_findings
 from .core import audit as audit_mod
-from .core import backlog as backlog_mod
-from .core import charts_cli
 from .core import connections_cli
 from .core import reports
 from .core import web_check as web_check_mod
 from .upstream import check_upstream, read_baseline_tag
+
+# Keep the former import paths available to Python callers.
+from .cli.access import export_fs_local_view, fs_id_duplicates
+from .cli.archives import _iiif, europe_cli, research_cli
+from .cli.common import HTTPError, URLError, socket
+from .cli.publishing import _publish_step, charts_cli
+from .cli.records import OUTCOMES, ValidationError, _RecordCommandParser, _object_file, marks
+from .cli.reports import (ROW_KEYS, PlaceCatalogue, backlog_mod, build_coverage, collect_ideas, diff_coverage,
+                          filter_coverage_queue, format_coverage_markdown, format_ideas)
+from .cli.research import KINDS, parse_addresses, parse_draft, request_email
 
 
 def _configure_stdio() -> None:
@@ -571,15 +569,11 @@ def build_parser() -> argparse.ArgumentParser:
                                 "Refused when an ID is already in use; keeps the root person")
 
     report_commands.register_coverage(sub)
-
     publishing.register_site(sub)
-
     access.register(sub)
-
     publishing.register(sub)
 
     # init (scaffold new canonical workspace)
-
     p_init = sub.add_parser("init", help="Scaffold a new canonical family repository")
     p_init.add_argument("target_dir", help="Target directory for the new workspace")
     p_init.add_argument("--id", dest="project_id", required=True, help="Short project slug (e.g. famille-dupont)")
@@ -747,6 +741,35 @@ def _main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "desk":
         return desk.run(args, root, db_path, parser)
 
+    # Forward the original operation bindings for callers that replace them on this module.
+    if args.cmd in ("record", "extraction", "log", "mark"):
+        return records.run(
+            args, root, db_path, parser, record_media=record_media, show_record=show_record,
+            update_record=update_record, remove_record=remove_record, clear_boxes=clear_boxes,
+            set_boxes=set_boxes, apply_record_bundle=apply_record_bundle, append_search_log=append_search_log,
+        )
+
+    if args.cmd in ("case", "research"):
+        return research.run(
+            args, root, db_path, parser, research_status=research_status, add_item=add_item,
+            inspect_research=inspect_research, edit_research=edit_research, set_request=set_request,
+            remove_request=remove_request, build_links=build_links, write_event=write_event,
+        )
+
+    if args.cmd in ("report", "sql", "coverage", "ideas"):
+        return report_commands.run(args, root, db_path, parser, sync_db=sync_db,
+                                   connect_db=connect_db, run_reasoner=run_reasoner)
+
+    if args.cmd in ("book", "export", "invites", "deploy", "publish"):
+        return publishing.run(args, root, db_path, parser, serve_proof=_serve_proof,
+                              export_gedcom=export_gedcom, sync_db=sync_db, connect_db=connect_db)
+
+    if args.cmd in ("brake", "access", "downloads", "fs-local", "signin", "page", "browser"):
+        return access.run(args, root, db_path, parser, sync_db=sync_db, connect_db=connect_db)
+
+    if args.cmd in ("fr", "it", "cz", "at"):
+        return archives.run(args, root, db_path, parser, sync_db=sync_db)
+
     if args.cmd == 'connections':
         if not args.no_sync:
             try:
@@ -766,14 +789,6 @@ def _main(argv: Optional[List[str]] = None) -> int:
             from .core.connections import INVALID, UNAVAILABLE
             print(INVALID if str(exc) == INVALID else UNAVAILABLE, file=sys.stderr)
             return 2
-
-    if args.cmd in ("report", "sql", "coverage", "ideas"):
-        return report_commands.run(args, root, db_path, parser, sync_db=sync_db,
-                                   connect_db=connect_db, run_reasoner=run_reasoner)
-
-    if args.cmd in ("book", "export", "invites", "deploy", "publish"):
-        return publishing.run(args, root, db_path, parser, serve_proof=_serve_proof,
-                              export_gedcom=export_gedcom, sync_db=sync_db, connect_db=connect_db)
 
     if args.cmd == "sync":
         res = sync_db(root, db_path=db_path, force=args.force)
@@ -924,20 +939,6 @@ def _main(argv: Optional[List[str]] = None) -> int:
             con.close()
         print(json.dumps(hits, ensure_ascii=False, indent=2))
         return 0
-
-    if args.cmd in ("record", "extraction", "log", "mark"):
-        return records.run(
-            args, root, db_path, parser, record_media=record_media, show_record=show_record,
-            update_record=update_record, remove_record=remove_record, clear_boxes=clear_boxes,
-            set_boxes=set_boxes, apply_record_bundle=apply_record_bundle, append_search_log=append_search_log,
-        )
-
-    if args.cmd in ("case", "research"):
-        return research.run(
-            args, root, db_path, parser, research_status=research_status, add_item=add_item,
-            inspect_research=inspect_research, edit_research=edit_research, set_request=set_request,
-            remove_request=remove_request, build_links=build_links, write_event=write_event,
-        )
 
     if args.cmd == "batch":
         from .core.batch import ManifestError, run_manifest
@@ -1366,9 +1367,6 @@ def _main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
-    if args.cmd in ("brake", "access", "downloads", "fs-local", "signin", "page", "browser"):
-        return access.run(args, root, db_path, parser, sync_db=sync_db, connect_db=connect_db)
-
     if args.cmd == "migrate":
         from .core.migrate import migrate_workspace
         try:
@@ -1454,9 +1452,6 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 out_stream = sys.stdout if res["ok"] else sys.stderr
                 print(format_hook_result(res), file=out_stream)
         return 0 if res["ok"] else 1
-
-    if args.cmd in ("fr", "it", "cz", "at"):
-        return archives.run(args, root, db_path, parser, sync_db=sync_db)
 
     if args.cmd == "backfill":
         from .core.backfill import backfill_records
