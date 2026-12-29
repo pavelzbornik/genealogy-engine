@@ -141,8 +141,25 @@ def test_a_hairline_does_not_cross_the_branch_of_somebody_else():
     (name,) = put(dots, [3], taken=around)
     assert name.leader is not None and name.box.x > branch[0][0]
     assert put(dots, [3], taken=around, branches=[branch]) == []
+    # Both ends are far away, but the middle of the branch still blocks the hairline.
+    bent = [(260.0, 0.0), (108.0, 70.0), (108.0, 130.0), (260.0, 400.0)]
+    assert put(dots, [3], taken=around, branches=[bent]) == []
     own = [(100.0, 100.0), (108.0, 120.0), (108.0, 0.0)]
     assert put(dots, [3], taken=around, branches=[own])         # its own branch is no obstacle
+
+
+def test_a_distant_branch_is_scanned_once_for_all_names():
+    class Branch(list):
+        scans = 0
+
+        def __iter__(self):
+            self.scans += 1
+            return super().__iter__()
+
+    dots = [(str(i), 100.0, y, 3, "g") for i, y in enumerate((80, 160, 240, 320))]
+    far = Branch([(500.0, 0.0), (450.0, 200.0), (500.0, 400.0)])
+    assert put(dots, [3] * 4, branches=[far]) == put(dots, [3] * 4)
+    assert far.scans == 1
 
 
 def test_a_longer_text_further_out_does_not_cross_a_branch_either():
