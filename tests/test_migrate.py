@@ -136,6 +136,20 @@ def test_migrate_refuses_a_clash_with_a_non_empty_english_folder(czech_ws):
     assert (czech_ws / "zdroje" / "r1.jpg").exists()
 
 
+@pytest.mark.parametrize("destination", ["parishes.json", "fary.json.before-migrate", "novinky.md.before-migrate"])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_migrate_never_replaces_existing_parishes_or_recovery_files(czech_ws, destination, dry_run):
+    if destination.endswith(".before-migrate"):
+        git(czech_ws, "rm", "--cached", "data/" + destination.split(".before-migrate")[0])
+        git(czech_ws, "commit", "-qm", "Leave the original outside Git")
+    write(czech_ws / "data" / destination, '{"Other": {"parish": "Brook"}}')
+    before = snapshot(czech_ws)
+    with pytest.raises(ValueError, match=destination):
+        migrate_workspace(str(czech_ws), dry_run=dry_run)
+    assert snapshot(czech_ws) == before
+    assert not git(czech_ws, "diff", "--cached", "--name-only")
+
+
 def test_migrate_refuses_while_the_engine_lock_is_held(czech_ws):
     write(czech_ws / "pracovni" / "engine.lock", "123\n")
     with pytest.raises(ValueError, match="engine.lock"):
