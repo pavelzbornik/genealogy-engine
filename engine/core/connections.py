@@ -9,11 +9,12 @@ from collections import Counter, defaultdict
 
 from .connection_index import GUESTS, Index
 from .connection_graph import Graph, explain, findings
+from .connection_gaps import gaps
 from .connection_leads import UNAVAILABLE, Leads
 from .reasoner import ABOUT_MARGIN, latest_year
 from .year_text import year_text
 
-GRAPH = {"explain": ("person_a", "person_b")}
+GRAPH = {"explain": ("person_a", "person_b"), "gaps": ()}
 MODES = {
     **GRAPH,
     "person": ("person",),
@@ -40,6 +41,11 @@ def _validate(mode, ids, options):
     ):
         raise ValueError(INVALID)
     allowed = {"limit", "offset", "evidence"}
+    if mode == "gaps":
+        filters = options.keys() & {"person", "record"}
+        if len(filters) > 1 or any(not isinstance(options[k], str) or not options[k] for k in filters):
+            raise ValueError(INVALID)
+        allowed.update(filters)
     if mode in DISCOVERY:
         allowed.update(("expand", "frequent_only"))
     if mode in CONTEXT:
@@ -108,7 +114,7 @@ class Report:
         self.end = self.offset + self.limit
         self.evidence = options.get("evidence")
         self.scope = {"ids": list(ids)}
-        for key in ("from_year", "to_year"):
+        for key in ("from_year", "to_year", "person", "record"):
             if key in options:
                 self.scope[key] = options[key]
         if options.get("expand"):
@@ -283,6 +289,8 @@ def query(con, mode, ids, **options):
         report = Report(Graph(con) if mode in GRAPH else Index(con), mode, ids, options)
         if mode == "explain":
             findings(report, explain(report.index, *ids))
+        elif mode == "gaps":
+            findings(report, gaps(con, report.index, report.scope))
         elif mode in DISCOVERY or mode == "between":
             report.discovery(con, options)
         else:

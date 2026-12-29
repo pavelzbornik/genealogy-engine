@@ -1,10 +1,12 @@
 """Query-local evidence and bounded paths over the eligible Connections index."""
 
+import json
 from collections import Counter, defaultdict
 
 from .connection_index import GUESTS, Index
 from .connection_leads import UNAVAILABLE, _paired
 from .ontology import load_ontology
+from . import restricted
 
 
 def findings(report, items):
@@ -42,6 +44,20 @@ class Graph(Index):
             self.by_record[row.record].add(row.event)
             self.parts[row.event].add((row.participant, row.role))
         self.parents = defaultdict(set)
+        self.rejected = {
+            (child, role, parent)
+            for child, role, parent in con.execute(
+                "SELECT to_person_id,role,from_person_id FROM relationships "
+                "WHERE kind='parent_child' AND status='rejected'"
+            )
+            if parent in self.names and child in self.names
+        }
+        self.copies = {}
+        for rid, raw in con.execute("SELECT id,extra_json FROM records WHERE extra_json != '{}'"):
+            if rid in self.records:
+                origin = json.loads(raw).get("copy_of")
+                if isinstance(origin, str) and origin in self.records:
+                    self.copies[rid] = origin
         ranks = load_ontology().confidence_rank
         self.rank = {}
         for rid, step in self.links.items():
@@ -55,6 +71,8 @@ class Graph(Index):
             )
 
     def observation(self, event, record, **fields):
+        if record in self.copies:
+            fields["copy_of"] = self.copies[record]
         return dict(
             self.events[event],
             event_id=event,
@@ -67,6 +85,17 @@ class Graph(Index):
     def require(self, *people):
         if any(pid not in self.names for pid in people):
             raise ValueError(UNAVAILABLE)
+
+    def prepare_text(self, con):
+        self.hidden = restricted._called(con, self.mask.persons) if self.mask else None
+        self.extras = {
+            pid: json.loads(raw)
+            for pid, raw in con.execute("SELECT id,extra_json FROM persons")
+            if pid in self.names
+        }
+
+    def safe(self, text):
+        return bool(text) and not (self.hidden and self.hidden.search(text))
 
 
 def _path(g, steps, route):
