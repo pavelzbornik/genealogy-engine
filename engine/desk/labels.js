@@ -9,11 +9,21 @@ steps|Next steps|Další kroky|Prochaines étapes
 plan|No plan|Bez plánu|Sans plan
 conflicts|Conflicts|Rozpory|Contradictions
 withStep|questions have a next step|otázek má další krok|questions avec une prochaine étape
-sentMail|Archive requests sent|Odeslané žádosti|Demandes envoyées
+sentMail|archive requests sent|odeslaných žádostí|demandes envoyées
+sentOne|archive request sent|odeslaná žádost|demande envoyée
+sentFew|archive requests sent|odeslané žádosti|demandes envoyées
+completeFields|All checked fields present|Všechny kontrolované údaje vyplněny|Tous les champs vérifiés sont renseignés
 affected|people affected|dotčených osob|personnes concernées
 manualReview|You decide which searches AI can take on.|O tom, co může prověřit AI, rozhodujete vy.|Vous décidez des recherches à confier à l’IA.
 progress|Progress|Postup|Avancement
 priority|Priority|Priorita|Priorité
+yourPriority|Your priority|Vaše priorita|Votre priorité
+ruleFindings|Rule findings|Nálezy pravidel|Résultats des contrôles
+lastActivity|Last activity|Poslední aktivita|Dernière activité
+personQuestions|Questions about this person|Otázky k této osobě|Questions sur cette personne
+questionRecords|Question evidence|Podklady k otázce|Preuves liées à la question
+savedDecision|Saved decision|Uložené rozhodnutí|Décision enregistrée
+changedList|Saved. The question moved out of this list or page.|Uloženo. Otázka se již na této stránce nezobrazuje.|Enregistré. La question ne figure plus dans cette liste ou sur cette page.
 unset|Unset|Neurčená|Non définie
 high|High|Vysoká|Haute
 normal|Normal|Běžná|Normale
@@ -28,6 +38,9 @@ reviewDraft|Draft restored. Check the refreshed evidence before saving.|Návrh o
 decision|Decision|Rozhodnutí|Décision
 saveDecision|Save assessment|Uložit posouzení|Enregistrer l’évaluation
 withdrawDecision|Withdraw assessment|Zrušit posouzení|Retirer l’évaluation
+withdrawReason|Reason for withdrawal|Důvod zrušení|Motif du retrait
+confirmWithdrawal|Confirm withdrawal|Potvrdit zrušení|Confirmer le retrait
+cancel|Cancel|Zpět|Annuler
 invalidDecision|Check the source, request status and required evidence.|Zkontrolujte zdroj, stav žádosti a požadované doklady.|Vérifiez la source, la demande et les preuves requises.
 saved|Saved|Uloženo|Enregistré
 changed|Evidence or queue changed. Keep your draft and refresh before saving again.|Podklady nebo fronta se změnily. Uložte si návrh a obnovte přehled.|Les données ou la file ont changé. Gardez votre brouillon et actualisez la vue.
@@ -102,7 +115,7 @@ questions|Worklist|Seznam úkolů|Liste de travail
 letters|Correspondence|Korespondence|Correspondance
 activity|Activity|Aktivita|Activité
 researchers|Researchers|Badatelé|Chercheurs
-queue|Next session|Příští sezení|Prochaine séance
+queue|Agent queue|Fronta pro agenta|File de l’agent
 fs|FamilySearch|FamilySearch|FamilySearch
 cases|Identity cases|Případy totožnosti|Identités à vérifier
 question|Question|Otázka|Question

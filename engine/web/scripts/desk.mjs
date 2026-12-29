@@ -122,6 +122,16 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   write("data/research/requests.json", {
     letter: { id: "letter", title: "Milltown register copies", item_ids: ["q41"], source_id: "office" },
   });
+  for (let i = 0; i < 17; i++)
+    fs.appendFileSync(
+      path.join(root, "data/research/events.jsonl"),
+      JSON.stringify({
+        id: "attempt-" + i,
+        date: "2000-01-" + String(i + 1).padStart(2, "0"),
+        kind: "pokus",
+        item_ids: ["q41"],
+      }) + "\n",
+    );
   write("assessment.json", {
     item_id: "q1",
     status: "ai",
@@ -130,18 +140,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     instruction: "Check the second register.",
     references: ["Register B"],
   });
-  run("desk", "assess", path.join(root, "assessment.json"));
-  run(
-    "desk",
-    "assess",
-    JSON.stringify({
-      item_id: "q41",
-      status: "manual",
-      source: "office",
-      actor: "Archivist",
-      reason: "The archive requires a signature.",
-    }),
-  );
+  run("desk", "state");
   const started = performance.now();
   const server = spawn("python3", [...cli, "desk", "serve"], { env, stdio: ["ignore", "pipe", "inherit"] });
   t.after(async () => {
@@ -179,7 +178,25 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     return JSON.parse(Buffer.from(bytes).toString());
   };
   headers.Authorization = "Bearer " + (await post("/session", { key })).token;
-  const home = await post("/api", { op: "home" });
+  const legacy = await post("/api", { op: "home" });
+  assert.equal(legacy.questions.unknown, legacy.questions.open);
+  assert.equal(legacy.questions.steps, 3);
+  assert.equal(legacy.questions.plan, legacy.questions.open - 3);
+  assert.equal(legacy.page.rows[0].next_step, "Follow up with Milltown");
+  assert.equal(legacy.queued, 0);
+  run("desk", "assess", path.join(root, "assessment.json"));
+  run(
+    "desk",
+    "assess",
+    JSON.stringify({
+      item_id: "q41",
+      status: "manual",
+      source: "office",
+      actor: "Archivist",
+      reason: "The archive requires a signature.",
+    }),
+  );
+  const home = await post("/api", { op: "refresh" });
   assert.equal(home.size, 10000);
   assert.equal(home.groups.rows.length, 3);
   assert.equal(home.summary.ontology.status, "full");
@@ -225,6 +242,11 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   };
   await open();
   await page.mouse.move(1, 1);
+  assert.match(await page.locator(".metric").last().innerText(), /Hard errors · [1-9]/);
+  const bars = await page
+    .locator(".pair .measure .track")
+    .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().x));
+  assert.ok(bars.length >= 2 && new Set(bars).size === 1, "branch bars must have a common baseline");
   if (process.env.DESK_SCREENSHOT)
     await page.screenshot({ path: process.env.DESK_SCREENSHOT, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -239,6 +261,22 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.getByRole("heading", { name: "Profile 82 Vale", exact: true }).waitFor();
   await page.goBack();
   await page.getByRole("heading", { name: "Profile 41 Vale", exact: true }).waitFor();
+  await page
+    .locator(".historyPanels summary")
+    .filter({ hasText: /^Events/ })
+    .click();
+  await page.locator(".historyPanels [data-action=next]").first().click();
+  await page.locator('main[aria-busy="false"]').waitFor();
+  assert.ok(
+    await page
+      .locator(".historyPanels details[open] summary")
+      .filter({ hasText: /^Events/ })
+      .count(),
+    "paging history must keep the selection open",
+  );
+  await page.goBack();
+  await page.locator(".historyPanels .returned[data-action=next]").waitFor();
+  assert.ok(await page.locator(".historyPanels details[open]").count());
   await page.goBack();
   await page.locator('[data-action="focus-overdue"][aria-pressed=true]').waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "step");
@@ -246,11 +284,31 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.locator(".resultsFirst [data-action=person]").first().click();
   await page.locator(".finding h2").first().waitFor();
   await act("people");
+  await page.fill("#search input", "No such profile");
+  await page.press("#search input", "Enter");
+  await page.locator(".empty").first().waitFor();
   await page.fill("#search input", "Profile 82 Vale");
   await page.press("#search input", "Enter");
   await page.getByRole("button", { name: "Profile 82 Vale", exact: true }).click();
   await page.locator("#decision").waitFor();
   assert.match(await page.locator("a.family").getAttribute("href"), /^https:\/\/family[.]invalid\//);
+  await act("relative");
+  await act("relative");
+  const pending = Promise.withResolvers();
+  await page.route(
+    "**/api",
+    async (route) => {
+      await pending.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.goBack();
+  await page.locator('main[aria-busy="true"]').waitFor();
+  await page.goBack();
+  pending.resolve();
+  await page.locator('main[aria-busy="false"]').waitFor();
+  await page.getByRole("heading", { name: "Profile 82 Vale", exact: true }).waitFor();
   await page.selectOption("#priority", "high");
   await page.selectOption("#decision", "ai");
   await page.selectOption("#source", "local");
@@ -269,8 +327,16 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await act("undo");
   await page.goBack();
   await page.locator("#decisionForm").waitFor();
-  await page.fill("#decisionForm [name=reason]", "New evidence");
+  assert.equal(await page.locator('#decision option[value=""]:enabled').count(), 0);
   await act("withdrawDecision");
+  assert.equal(await page.inputValue("#withdrawForm textarea"), "");
+  await page.fill("#withdrawForm textarea", "Discard this");
+  await act("cancelWithdrawal");
+  assert.equal(await page.inputValue("#decision"), "ai");
+  await act("withdrawDecision");
+  assert.equal(await page.inputValue("#withdrawForm textarea"), "");
+  await page.fill("#withdrawForm textarea", "New evidence");
+  await act("confirmWithdrawal");
   assert.equal(await page.inputValue("#decision"), "");
   assert.equal(await page.inputValue("#priority"), "low");
   await act("branches");
@@ -297,6 +363,12 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.locator("#group").waitFor();
   await page.locator('main[aria-busy="false"]').waitFor();
   assert.equal(await page.locator("tbody").innerText(), saved);
+  await act("questions");
+  await page.locator(".choice").nth(1).click();
+  await page.locator('main[aria-busy="false"]').waitFor();
+  await act("next");
+  assert.ok(await page.locator(".work .finding").count(), "a new page must select a question");
+  await act("branches");
   await act("group-label");
   await act("fs");
   await act("clear");

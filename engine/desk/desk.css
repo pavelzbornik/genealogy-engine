@@ -39,6 +39,9 @@ button {
   padding: 0;
   min-height: 36px;
 }
+a:focus-visible,
+summary:focus-visible,
+.tablewrap:focus-visible,
 button:focus-visible,
 textarea:focus-visible,
 input:focus-visible,
@@ -239,7 +242,7 @@ section > p {
   line-height: 1.5;
 }
 .link {
-  color: #764517;
+  color: var(--green);
   font-weight: 550;
   font-size: 13px;
   display: inline-flex;
@@ -361,10 +364,6 @@ label {
   margin-top: 8px;
 }
 summary {
-  cursor: pointer;
-  color: #754619;
-  font-weight: 550;
-  padding: 9px 0;
   font-size: 13px;
 }
 details p {
@@ -1165,8 +1164,27 @@ main[aria-busy="true"] {
 #view .cap .secondary svg {
   transform: rotate(90deg);
 }
-nav .more {
+nav:not(.expanded) .secondaryNav {
   display: none;
+}
+.recent .box {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 0;
+  margin: 0;
+}
+.recent .box p {
+  margin: 0;
+  max-width: none;
+}
+#withdrawForm {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+#withdrawForm button[type="submit"] {
+  color: var(--rust);
 }
 nav {
   flex-wrap: wrap;
@@ -1506,7 +1524,7 @@ summary {
   overflow-wrap: normal;
 }
 #view .measure:has(b) {
-  grid-template-columns: 1.4fr 1.6fr auto auto;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.6fr) 48px 56px;
 }
 #view .decisions .link,
 #view .totals .link {

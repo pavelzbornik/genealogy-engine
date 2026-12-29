@@ -39,10 +39,20 @@ let token,
   pages = [],
   position = 0,
   actions = [],
+  pendingBack = false,
   busy = false;
 const t = (key) => esc(label(key, lang));
 const n = (value) => (value == null ? "—" : value.toLocaleString(lang));
 const time = (value) => new Date(value).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" });
+function localDate(value) {
+  const local = /^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})$/.exec(value);
+  const iso = local ? [local[3], local[2].padStart(2, "0"), local[1].padStart(2, "0")].join("-") : value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return value;
+  const day = new Date(iso + "T00:00:00Z");
+  return Number.isFinite(day.getTime()) && day.toISOString().startsWith(iso)
+    ? day.toLocaleDateString(lang, { dateStyle: "medium", timeZone: "UTC" })
+    : value;
+}
 const hint = (text) => '<p class="caption">' + text + "</p>";
 const empty = () => '<p class="empty">' + t("empty") + "</p>";
 const pair = (a, b) => '<div class="pair">' + a + b + "</div>";
@@ -103,7 +113,20 @@ function pager(total, field = "offset") {
   if (!total) return empty();
   if (total <= 12 && !offset) return "";
   const turn = (key, at, disabled) =>
-    btn(key, t(key), () => navigate({ ...current, [field]: at }), "secondary", disabled ? "disabled" : "");
+    btn(
+      key,
+      t(key),
+      () => {
+        const next = { ...current, [field]: at };
+        if (field === "offset" && ["questions", "person"].includes(current.op)) {
+          delete next.question;
+          next.history_offset = 0;
+        }
+        return navigate(next);
+      },
+      "secondary",
+      disabled ? "disabled" : "",
+    );
   return (
     '<div class="pagebar">' +
     turn("previous", Math.max(0, offset - 12), !offset) +
@@ -366,9 +389,9 @@ function familySearch(full = false) {
     hint(
       n(f.eligible) +
         " " +
-        t("eligible") +
+        t("eligible").toLocaleLowerCase(lang) +
         " · " +
-        (f.last_sync ? t("last") + " " + esc(f.last_sync) : t("noSync")),
+        (f.last_sync ? t("last") + " " + esc(localDate(f.last_sync)) : t("noSync")),
     ) +
       keys
         .map((k) =>
@@ -408,7 +431,7 @@ function linkedPeople(row, context = {}) {
 const joinText = (values) => values.filter(Boolean).map(esc).join(" · ");
 function questionRow(row) {
   const detail = joinText([
-    row.date,
+    localDate(row.date),
     actorName(row.actor),
     row.activity && label(row.activity.kind, lang),
     row.next_step || row.instruction || row.access_reason,
@@ -436,7 +459,9 @@ const focusTabs = () =>
 function stepRow(r) {
   const names = r.person_ids.map((id) => report.names[id]).filter(Boolean);
   const primary = r.person_ids.find((id) => report.names[id]);
-  const status = r.overdue ? "overdue" : r.plans[0] || r.engine_status;
+  const status = r.overdue
+    ? "overdue"
+    : ["replied", "send_now", "sent"].find((k) => r.plans.includes(k)) || r.plans[0] || r.engine_status;
   return btn(
     "step",
     "<span><b>" +
@@ -450,9 +475,13 @@ function stepRow(r) {
       '</small></span><span class="stepState"><strong class="' +
       (r.overdue ? "warning" : "") +
       '">' +
-      t(status || "open") +
+      t(!status || status === "open" ? "k_provereni" : status) +
       "</strong><small>" +
-      (r.due ? t("due") + " " + esc(r.due) : esc(r.date)) +
+      (r.due
+        ? t("due") + " " + esc(localDate(r.due))
+        : r.date
+          ? t("lastActivity") + " " + esc(localDate(r.date))
+          : "") +
       '</small></span><span class="rank">' +
       t(r.priority || "unset") +
       "<small>" +
@@ -470,7 +499,7 @@ function dashboard() {
     m = report.mail;
   const totals =
     '<div class="totals">' +
-    jump("people", "<b>" + n(s.people) + "</b> " + t("people")) +
+    jump("people", "<b>" + n(s.people) + "</b> " + t("people").toLocaleLowerCase(lang)) +
     (Object.keys(scope()).length
       ? ""
       : "<span><b>" +
@@ -482,7 +511,7 @@ function dashboard() {
         "</b>" +
         t("records") +
         "</span>") +
-    jump("branches", n(s.unlinked) + " " + t("unlinked"), { by: "branch" }) +
+    jump("branches", n(s.unlinked) + " " + t("unlinked").toLocaleLowerCase(lang), { by: "branch" }) +
     "</div>";
   if (current.op === "branches") return totals + table() + pair(coverage(), checks()) + remaining();
   const stepCount = jump(
@@ -498,21 +527,22 @@ function dashboard() {
       '%"></i></span><small>' +
       n(q.plan) +
       " " +
-      t("plan") +
+      t("plan").toLocaleLowerCase(lang) +
       "</small>",
     { filters: { focus: "steps" } },
     "metric",
   );
+  const sent = new Intl.PluralRules(lang).select(m.sent || 0);
   const mail = jump(
     "letters",
     "<strong>" +
-      t("sentMail") +
-      " · " +
       n(m.sent || 0) +
+      " " +
+      t(sent === "one" ? "sentOne" : sent === "few" ? "sentFew" : "sentMail") +
       '</strong><small class="warning">' +
       n(m.overdue) +
       " " +
-      t("overdue") +
+      t("overdue").toLocaleLowerCase(lang) +
       '</small><small class="wide">' +
       n(m.send_now || 0) +
       " " +
@@ -528,15 +558,15 @@ function dashboard() {
   const check = jump(
     "ontology",
     "<strong>" +
-      (c.soft == null ? t("unavailable") : t("soft") + " · " + n(c.soft)) +
+      (s.flags == null ? t("unavailable") : t("ruleFindings") + " · " + n(s.flags)) +
       '</strong><small class="wide">' +
       n(c.affected) +
       " " +
       t("affected") +
       '</small><small class="warning">' +
       [
-        c.hard ? t("hard") + " · " + n(c.hard) : "",
-        c.status === "full" ? (c.hard ? "" : t("clean")) : t(c.status) + " " + esc(c.missing?.join(", ")),
+        s.flags == null ? "" : t("hard") + " · " + n(c.hard) + " · " + t("soft") + " · " + n(c.soft),
+        c.status === "full" ? "" : t(c.status) + " " + esc(c.missing?.join(", ")),
       ]
         .filter(Boolean)
         .join(" · ") +
@@ -568,7 +598,7 @@ function dashboard() {
     "</span><span>" +
     t("progress") +
     '</span><span class="rank">' +
-    t("priority") +
+    t("yourPriority") +
     "</span></div>" +
     (report.page.rows.map(stepRow).join("") || empty()) +
     "</section>";
@@ -584,7 +614,7 @@ function dashboard() {
               '</span><span class="track"><i style="width:' +
               r.birth_year +
               '%"></i></span><b>' +
-              n(r.birth_year) +
+              n(Math.round(r.birth_year)) +
               "%</b><small>/ " +
               n(r.people) +
               "</small>",
@@ -597,7 +627,11 @@ function dashboard() {
     jump("branches", t("compare") + arrow, { by: "branch" }),
   );
   const recent = report.activity.rows.length
-    ? panel("latest", report.activity.rows.map(questionRow).join(""), jump("activity", t("logLink") + arrow))
+    ? panel(
+        "latest",
+        '<div class="recent">' + report.activity.rows.map(questionRow).join("") + "</div>",
+        jump("activity", t("logLink") + arrow),
+      )
     : "";
   return (
     totals +
@@ -629,11 +663,11 @@ function evidence(value) {
     "</dl>"
   );
 }
-function details(key, value) {
+function details(key, value, open = false, total = value?.length) {
   return (
-    "<details><summary>" +
+    (open ? "<details open><summary>" : "<details><summary>") +
     t(key) +
-    (Array.isArray(value) ? " · " + n(value.length) : "") +
+    (Array.isArray(value) ? " · " + n(total) : "") +
     "</summary>" +
     evidence(value) +
     "</details>"
@@ -754,7 +788,7 @@ function person() {
   const facts = [
     ["birth_year", date("birth")],
     ["death_year", date("death")],
-    ["missing", p.missing.map(t).join(", ")],
+    ["missing", p.missing.map(t).join(", ") || t("completeFields")],
     ["fs", report.sync ? fsLabel(report.sync.status) + " " + esc(report.sync.fs) : "—"],
   ]
     .map(([k, v]) => '<div class="fact"><b>' + t(k) + "</b><span>" + (v || "—") + "</span></div>")
@@ -763,20 +797,25 @@ function person() {
     .map(([k, list]) =>
       list.total === 0
         ? ""
-        : panel(
-            k,
-            list.total == null
-              ? hint(t("unavailable"))
-              : list.rows
-                  .map((r) =>
-                    card(
-                      esc(r.message || r.group || r.child?.full_name + " → " + r.parent?.full_name),
-                      joinText([r.rule_id || r.code, r.level && label(r.level, lang)]),
-                      details("details", r),
-                    ),
-                  )
-                  .join("") + chunk(k, list.total, "section"),
-          ),
+        : "<details" +
+          (current.filters?.section === k ? " open" : "") +
+          "><summary>" +
+          t(k) +
+          " · " +
+          n(list.total) +
+          "</summary>" +
+          (list.total == null
+            ? hint(t("unavailable"))
+            : list.rows
+                .map((r) =>
+                  card(
+                    esc(r.message || r.group || r.child?.full_name + " → " + r.parent?.full_name),
+                    joinText([r.rule_id || r.code, r.level && label(r.level, lang)]),
+                    details("details", r),
+                  ),
+                )
+                .join("") + chunk(k, list.total, "section")) +
+          "</details>",
     )
     .join("");
   const sources = p.sources
@@ -820,7 +859,10 @@ function person() {
     (d ? questionFocus(d) : "") +
     panel("records", (sources || empty()) + chunk("sources", p.sources_total, "section")) +
     panel("related", (relatives || empty()) + chunk("related", p.related_total, "section"));
-  const right = panel("profileChecks", facts) + (d ? decisions(d) : "") + panel("questions", questions);
+  const right =
+    panel("profileChecks", facts) +
+    (d ? decisions(d) : "") +
+    (report.page.total > 1 ? panel("personQuestions", questions) : "");
   return (
     '<div class="cap">' +
     meta +
@@ -934,8 +976,8 @@ function letter(row) {
     esc(row.title || row.source_id || row.id),
     [
       row.recipient || row.id,
-      row.sent_date,
-      row.due && label("due", lang) + " " + row.due,
+      localDate(row.sent_date),
+      row.due && label("due", lang) + " " + localDate(row.due),
       row.channel?.kind,
       label(row.plan, lang),
       row.overdue && label("overdue", lang),
@@ -1000,7 +1042,7 @@ function listing() {
     return (
       hint(t("byActor")) +
       cards((r) =>
-        entry("actor", actorName(r.actor), r.date, n(r.count), () =>
+        entry("actor", actorName(r.actor), localDate(r.date), n(r.count), () =>
           go("questions", { filters: { actor: r.actor } }),
         ),
       )
@@ -1070,15 +1112,19 @@ function questionFocus(d) {
     linkedPeople(d, { question: d.id }) +
     (d.next_step ? "<b>" + t("next_step") + "</b><p>" + esc(d.next_step) + "</p>" : hint(t("plan"))) +
     hint(
-      [t(d.engine_status), d.due ? t("due") + " " + esc(d.due) : "", d.overdue ? t("overdue") : ""]
+      [t(d.engine_status), d.due ? t("due") + " " + esc(localDate(d.due)) : "", d.overdue ? t("overdue") : ""]
         .filter(Boolean)
         .join(" · "),
     ) +
     d.letters
       .map((l) =>
-        jump("letters", joinText([l.title || l.recipient || l.source_id, l.sent_date, label(l.plan, lang)]), {
-          filters: { id: l.id },
-        }),
+        jump(
+          "letters",
+          joinText([l.title || l.recipient || l.source_id, localDate(l.sent_date), label(l.plan, lang)]),
+          {
+            filters: { id: l.id },
+          },
+        ),
       )
       .join(" ") +
     (d.stalled ? hint(t("stalled")) : "") +
@@ -1112,7 +1158,7 @@ function decisionForm(d) {
     '<form id="decisionForm"><div class="action">' +
     select(
       "decision",
-      ["", "ai", "manual", "waiting", "exhausted"],
+      [...(a.status && a.status !== "unknown" ? [] : [""]), "ai", "manual", "waiting", "exhausted"],
       a.status === "unknown" ? "" : a.status || "",
     ) +
     select("priority", ["", "high", "normal", "low"], d.priority) +
@@ -1134,14 +1180,25 @@ function decisionForm(d) {
     area("reopen", a.reopen) +
     '<div class="action"><button class="primary" data-action="saveDecision">' +
     t("saveDecision") +
-    "</button>" +
+    '</button></div><p role="status" id="feedback"></p></form>' +
+    hint(t("separate")) +
     (d.assessment
-      ? '<button name="withdraw" class="secondary" data-action="withdrawDecision">' +
-        t("withdrawDecision") +
-        "</button>"
-      : "") +
-    '</div><p role="status" id="feedback"></p></form>' +
-    hint(t("separate"))
+      ? btn("withdrawDecision", t("withdrawDecision"), () => {
+          $("#withdrawForm").hidden = false;
+          $("#withdrawForm textarea").focus();
+        }) +
+        '<form hidden id="withdrawForm"><label>' +
+        t("withdrawReason") +
+        '<textarea required maxlength="6000"></textarea></label><div class="action"><button type="submit" class="secondary" data-action="confirmWithdrawal">' +
+        t("confirmWithdrawal") +
+        "</button>" +
+        btn("cancelWithdrawal", t("cancel"), () => {
+          $("#withdrawForm").reset();
+          $("#withdrawForm").hidden = true;
+          $('[data-action="withdrawDecision"]').focus();
+        }) +
+        "</div></form>"
+      : "")
   );
 }
 function showFields() {
@@ -1154,7 +1211,7 @@ function showFields() {
     source: !!status && status !== "manual",
     manualSource: status === "manual",
     instruction: status === "ai",
-    reason: !!report.detail.assessment || (!!status && status !== "ai"),
+    reason: !!status && status !== "ai",
     references: status === "exhausted" || status === "ai",
     reopen: status === "exhausted",
   };
@@ -1167,7 +1224,15 @@ function decisions(d) {
       .filter(Boolean)
       .join(" · "),
   );
-  if (d.assessment) html += details("assessment", d.assessment);
+  if (d.assessment)
+    html +=
+      "<details><summary>" +
+      t("savedDecision") +
+      " · " +
+      joinText([localDate(d.assessment.date), d.assessment.actor]) +
+      "</summary>" +
+      evidence(d.assessment) +
+      "</details>";
   if (!["answered", "closed"].includes(d.status)) html += report.stale ? hint(t("stale")) : decisionForm(d);
   if (task)
     html +=
@@ -1201,12 +1266,21 @@ function historyPanels(d) {
     show("logs", d.logs, (log) =>
       card(
         esc(log.volume_id || log.id),
-        joinText([log.date, log.match, log.outcome]),
+        joinText([localDate(log.date), log.match, log.outcome]),
         esc(log.text) + details("details", log),
       ),
     ) +
     ["events", "history", "records"]
-      .map((k) => (d[k].length ? details(k, d[k]) + chunk(k, d.totals[k]) : ""))
+      .map((k) =>
+        d[k].length
+          ? details(
+              k === "records" ? "questionRecords" : k,
+              d[k],
+              current.filters?.history === k,
+              d.totals[k],
+            ) + chunk(k, d.totals[k])
+          : "",
+      )
       .join("") +
     "</div>"
   );
@@ -1234,18 +1308,18 @@ async function decide(form, withdraw) {
     a &&
     decision === a.status &&
     [...form.elements]
-      .filter((el) => el.name && el.name !== "priority" && el.name !== "withdraw")
+      .filter((el) => el.name && el.name !== "priority")
       .every((el) =>
         el.tagName === "SELECT"
-          ? el.value === [...el.options].find((o) => o.defaultSelected)?.value
+          ? el.value === ([...el.options].find((o) => o.defaultSelected)?.value ?? "")
           : el.value === el.defaultValue,
       );
-  const status =
-    withdraw || (!decision && a && a.status !== "unknown")
-      ? "withdraw"
-      : (same && (!d.stale || priority !== d.priority)) || !decision
-        ? "priority"
-        : decision;
+  const status = withdraw
+    ? "withdraw"
+    : (same && (!d.stale || priority !== d.priority)) || !decision
+      ? "priority"
+      : decision;
+  if (withdraw) fields.reason = $("#withdrawForm textarea").value.trim();
   if (status === "ai") fields.reason = "";
   else fields.instruction = "";
   if (status !== "exhausted") fields.reopen = "";
@@ -1256,12 +1330,13 @@ async function decide(form, withdraw) {
       revision: report.revision,
       item_id: d.id,
       fingerprint: d.fingerprint,
-      priority,
+      priority: withdraw ? d.priority : priority,
       status,
       ...fields,
     });
-    await navigate(current, "replace");
-    showNotice(result.stale ? "refreshFailed" : "saved");
+    const next = ["person", "questions"].includes(current.op) ? { ...current, question: d.id } : current;
+    await navigate(next, "replace");
+    showNotice(result.stale ? "refreshFailed" : report.detail?.id === d.id ? "saved" : "changedList");
   } catch (err) {
     if (!token) throw err;
     $("#feedback").textContent = label(
@@ -1356,7 +1431,7 @@ function draw() {
           k,
           t(k),
           k === "branches" ? { by: "branch" } : k === "questions" ? { filters: { status: "open" } } : {},
-          i >= 3 ? "extra" : "",
+          i >= 7 ? "extra secondaryNav" : i >= 3 ? "extra" : "",
           k,
           k === op ? 'aria-current="page"' : "",
         ),
@@ -1412,7 +1487,11 @@ function draw() {
     '<div class="cap"><h1 tabindex="-1">' +
     title +
     "</h1>" +
-    (position ? btn("back", "← " + t("back"), () => history.back()) : "") +
+    (position
+      ? btn("back", "← " + (op === "person" ? t(pages[position - 1].next.op) : t("back")), () =>
+          history.back(),
+        )
+      : "") +
     "</div>" +
     (op === "home" && !Object.keys(scope()).length
       ? ""
@@ -1483,6 +1562,7 @@ async function run(fn) {
   } finally {
     busy = false;
     $("main").setAttribute("aria-busy", "false");
+    if (pendingBack) restoreLocation();
   }
 }
 history.scrollRestoration = "manual";
@@ -1501,6 +1581,7 @@ async function navigate(next, mode = "push", result = null) {
   if (mode === "push") remember();
   const { finding, rule, explanation, ...query } = next;
   const data = result || (await request("/api", query));
+  if (pendingBack && mode === "push") return;
   // Only opaque navigation IDs enter browser history. All search terms stay in memory.
   if (mode === "push") {
     if (current) position++;
@@ -1534,6 +1615,8 @@ async function navigate(next, mode = "push", result = null) {
     target?.classList.add("returned");
     if ($(".tablewrap")) $(".tablewrap").scrollLeft = restored.x || 0;
     window.scrollTo(0, restored.y || 0);
+  } else if (mode === "push" && next.filters?.history && $(".historyPanels details[open]")) {
+    $(".historyPanels details[open] summary").focus();
   } else if (mode === "push" && pages[position - 1]?.next.op === next.op && next.op !== "person") {
     const target = $("button.stepRow") || $(".choice") || $("tbody button") || $(".box button");
     if (target) {
@@ -1548,15 +1631,19 @@ async function navigate(next, mode = "push", result = null) {
 function go(op, opts = {}) {
   return navigate({ op, scope: scope(), ...opts });
 }
-window.addEventListener("popstate", (event) => {
-  const index = pages.findIndex((p) => p.id === event.state);
+function restoreLocation() {
+  // A second Back can arrive while the first profile is still loading.
+  pendingBack = busy;
+  if (busy) return;
+  const index = pages.findIndex((p) => p.id === history.state);
   if (!token || index < 0) return reset();
   run(async () => {
     remember();
     position = index;
     await navigate(pages[index].next, "restore");
   });
-});
+}
+window.addEventListener("popstate", restoreLocation);
 async function refresh() {
   const draft =
     $("#decisionForm") && $("#feedback")?.textContent
@@ -1656,7 +1743,8 @@ $("main").addEventListener("submit", (event) => {
       token = (await request("/session", { key })).token;
       return navigate({ op: "home" });
     }
-    if (form.id === "decisionForm") return decide(form, event.submitter?.name === "withdraw");
+    if (form.id === "withdrawForm") return decide($("#decisionForm"), true);
+    if (form.id === "decisionForm") return decide(form, false);
     if (form.id === "search")
       return go(current.op, { filters: { ...current.filters, search: form.querySelector("input").value } });
     const { op, item, claim } = form.dataset;
