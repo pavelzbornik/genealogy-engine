@@ -292,6 +292,9 @@ class Analytics:
             self._reports["weak_links"] = _Rows(weak)
             self._reports["line_ends"] = _Rows(_line_ends(con))
 
+    def branches(self, ids):
+        return sorted({name for pid in ids for name in self._people.get(pid, {}).get("branches", [])})
+
     def names(self, ids):
         return {pid: self._people[pid]["full_name"] or pid for pid in ids if pid in self._people}
 

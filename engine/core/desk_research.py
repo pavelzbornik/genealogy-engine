@@ -252,6 +252,7 @@ class Research:
         history = read_jsonl(path)
         events = sorted(research.latest_events(history), key=_order)
         self.letters = _correspondence(view, events)
+        self.recipients = {key: value.get("name") for key, value in registry.items()}
         self.cases = _cases(con, root, view["items"])
         letters_by_item = _by_item(self.letters)
         cases_by_item = _by_item(self.cases)
@@ -305,6 +306,11 @@ class Research:
             self._search[key] = " ".join([key, row["title"], row["actor"], item.get("next_step") or "",
                                           *(names.get(pid, pid) for pid in people),
                                           *(s.get("name") or s["id"] for s in sources)]).casefold()
+
+    def mail_info(self, row):
+        date = row.get("sent_date") if row["plan"] == "sent" else None
+        due = (datetime.date.fromisoformat(date) + datetime.timedelta(days=30)).isoformat() if date else None
+        return dict(recipient=row.get("recipient") or self.recipients.get(row.get("source_id")), due=due)
 
     @staticmethod
     def focus(row):

@@ -60,3 +60,8 @@ def test_invalid_snapshot_is_unknown(db, tmp_path):
     snapshot(tmp_path, ["unreadable"])
     stats = FamilySearch(db, str(tmp_path)).summary(None)
     assert stats["read"] is None and stats["invalid"]
+
+
+def test_latest_sync_uses_work_dates(db, tmp_path):
+    db.execute("INSERT INTO search_log(id,log_date,source_file) VALUES ('fs_sync_old','31. 1. 2026','')")
+    assert FamilySearch(db, str(tmp_path)).summary(None)["last_sync"] == "2026-05-01"

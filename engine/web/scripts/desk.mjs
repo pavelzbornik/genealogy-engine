@@ -12,7 +12,11 @@ import { chromium } from "playwright";
 test("private workspace, from a local assessment to a persisted handoff", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "desk-"));
   const key = randomBytes(32).toString("hex");
-  const env = { ...process.env, GENEALOGY_DESK_KEY: key };
+  const env = {
+    ...process.env,
+    GENEALOGY_DESK_KEY: key,
+    GENEALOGY_DESK_FAMILY_ORIGIN: "https://family.invalid",
+  };
   delete env.GENEALOGY_ENGINE_DB;
   const cli = ["-I", "-X", "utf8", "cli.py", "--root", root];
   const run = (...args) => execFileSync("python3", [...cli, ...args], { env, encoding: "utf8" });
@@ -34,7 +38,15 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     events = {},
     records = {},
     snapshots = {};
-  const items = { q1: { id: "q1", title: "Where was Ada baptized?", source_ids: ["local"], person_ids: ["p1"] } };
+  const items = {
+    q1: { id: "q1", title: "Where was Ada baptized?", source_ids: ["local"], person_ids: ["p1"] },
+  };
+  const born = (i) =>
+    i <= 511
+      ? 1900 - 25 * Math.floor(Math.log2(i))
+      : i <= 3500
+        ? born(Math.floor(i / 10)) + 25
+        : 1790 + Math.floor((i - 1) / 100) + (i % 100 === 1 ? 0 : 30);
   for (let i = 1; i <= 10000; i++) {
     const id = "p" + i,
       name = i === 1 ? "Ada" : "Profile " + i,
@@ -63,12 +75,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
         id: "b" + i,
         kind: "birth",
         date: {
-          year:
-            i <= 511
-              ? 1900 - 25 * Math.floor(Math.log2(i))
-              : i <= 3500
-                ? 1950
-                : (i % 100 === 1 ? 1790 : 1820) + Math.floor(i / 100),
+          year: born(i),
           precision: "year",
         },
         participants: [{ person_id: id, role: "principal" }],
@@ -80,7 +87,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
       events["d" + i] = {
         id: "d" + i,
         kind: "death",
-        date: { year: (events["b" + i]?.date.year || 1820) + 62, precision: "year" },
+        date: { year: born(i) + (i === 8 ? -1 : 62), precision: "year" },
         participants: [{ person_id: id, role: "principal" }],
         place_id: i % 4 ? "town" : null,
       };
@@ -97,7 +104,21 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     local: { id: "local", name: "Local copies", kind: "local" },
     office: { id: "office", name: "Town archive" },
   });
+  items.q1.next_step = "Read the second register";
+  items.q41.next_step = "Follow up with Milltown";
+  items.q82.next_step = "Review the local index";
+  items.q82.source_ids = ["local"];
   write("data/research/items.json", items);
+  fs.writeFileSync(
+    path.join(root, "data/research/events.jsonl"),
+    JSON.stringify({
+      id: "sent",
+      date: "2001-02-01",
+      kind: "odeslani",
+      item_ids: ["q41"],
+      request_id: "letter",
+    }) + "\n",
+  );
   write("data/research/requests.json", {
     letter: { id: "letter", title: "Milltown register copies", item_ids: ["q41"], source_id: "office" },
   });
@@ -140,7 +161,9 @@ test("private workspace, from a local assessment to a persisted handoff", async 
       }
     });
   });
-  t.diagnostic("10,000 profiles, startup including snapshot " + Math.round(performance.now() - started) + " ms");
+  t.diagnostic(
+    "10,000 profiles, startup including snapshot " + Math.round(performance.now() - started) + " ms",
+  );
   const headers = { "Content-Type": "application/json", Origin: base };
   const post = async (path, payload) => {
     const start = performance.now();
@@ -169,6 +192,12 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   assert.equal(pageOfPeople.page.rows.length, 12);
   assert.equal(pageOfPeople.page.total, 100);
   assert.equal((await post("/api", { op: "fs", scope })).fs.eligible, 100);
+  assert.equal(home.questions.steps, 3);
+  assert.equal(home.questions.overdue, 1);
+  assert.equal((await post("/api", { op: "people", filters: { search: "Ada Vale" } })).page.total, 1);
+  const person = await post("/api", { op: "person", value: "p1" });
+  assert.equal(person.person.related.length, 2);
+  assert.equal(person.person.sources[0].title, "Register entry 1");
   await post("/logout", {});
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -185,6 +214,9 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     await page.getByRole("heading", { name: "Research overview" }).waitFor();
   };
   const act = async (name) => {
+    const hidden = page.locator('nav [data-action="' + name + '"]');
+    if ((await hidden.count()) && !(await hidden.isVisible()))
+      await page.locator('[data-action="more"]').click();
     await page
       .locator('[data-action="' + name + '"]')
       .first()
@@ -192,8 +224,59 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     await page.locator('main[aria-busy="false"]').waitFor();
   };
   await open();
-  if (process.env.DESK_SCREENSHOT) await page.screenshot({ path: process.env.DESK_SCREENSHOT, fullPage: true });
+  await page.mouse.move(1, 1);
+  if (process.env.DESK_SCREENSHOT)
+    await page.screenshot({ path: process.env.DESK_SCREENSHOT, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
+  const firstStep = page.locator("button.stepRow").first();
+  assert.ok((await firstStep.boundingBox()).y < 800);
+  if (process.env.DESK_PHONE) await page.screenshot({ path: process.env.DESK_PHONE, fullPage: true });
+  await act("focus-overdue");
+  await act("step");
+  await page.getByRole("heading", { name: "Profile 41 Vale", exact: true }).waitFor();
+  if (process.env.DESK_PROFILE) await page.screenshot({ path: process.env.DESK_PROFILE, fullPage: true });
+  await act("relative");
+  await page.getByRole("heading", { name: "Profile 82 Vale", exact: true }).waitFor();
+  await page.goBack();
+  await page.getByRole("heading", { name: "Profile 41 Vale", exact: true }).waitFor();
+  await page.goBack();
+  await page.locator('[data-action="focus-overdue"][aria-pressed=true]').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "step");
+  await act("ontology");
+  await page.locator(".resultsFirst [data-action=person]").first().click();
+  await page.locator(".finding h2").first().waitFor();
+  await act("people");
+  await page.fill("#search input", "Profile 82 Vale");
+  await page.press("#search input", "Enter");
+  await page.getByRole("button", { name: "Profile 82 Vale", exact: true }).click();
+  await page.locator("#decision").waitFor();
+  assert.match(await page.locator("a.family").getAttribute("href"), /^https:\/\/family[.]invalid\//);
+  await page.selectOption("#priority", "high");
+  await page.selectOption("#decision", "ai");
+  await page.selectOption("#source", "local");
+  await page.fill("#decisionForm [name=instruction]", "Inspect the index");
+  await act("saveDecision");
+  await page.locator('[data-action="add"]').waitFor();
+  assert.equal(await page.inputValue("#priority"), "high");
+  assert.equal(JSON.parse(run("desk", "state")).tasks.length, 0);
+  await act("add");
+  await page.selectOption("#priority", "low");
+  await act("saveDecision");
+  assert.equal(await page.inputValue("#priority"), "low");
+  await page.locator("#decisionForm").getByText("Save assessment").waitFor();
+  await act("queue");
+  await page.getByText("Inspect the index", { exact: true }).first().waitFor();
+  await act("undo");
+  await page.goBack();
+  await page.locator("#decisionForm").waitFor();
+  await page.fill("#decisionForm [name=reason]", "New evidence");
+  await act("withdrawDecision");
+  assert.equal(await page.inputValue("#decision"), "");
+  assert.equal(await page.inputValue("#priority"), "low");
+  await act("branches");
+  await page.locator("tbody button").first().focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "group-people");
   const firstCell = page.locator("tbody td").first();
   const x = (await firstCell.boundingBox()).x;
   await page.locator(".tablewrap").evaluate((el) => {
@@ -204,7 +287,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.locator(".tablewrap").evaluate((el) => {
     el.scrollLeft = 0;
   });
-  if (process.env.DESK_PHONE) await page.screenshot({ path: process.env.DESK_PHONE, fullPage: true });
+
   await page.setViewportSize({ width: 1280, height: 900 });
   await act("branches");
   await act("next");
@@ -222,7 +305,8 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await act("home");
   await act("ai");
   await page.getByText("Where was Ada baptized?", { exact: true }).first().click();
-  await page.fill("textarea", "<img src=x> Check the duplicate.");
+  await page.locator('main[aria-busy="false"]').waitFor();
+  await page.fill(".editor textarea", "<img src=x> Check the duplicate.");
   await act("add");
   await page.getByText("<img src=x> Check the duplicate.", { exact: true }).first().waitFor();
   assert.equal(await page.locator("img").count(), 0);
@@ -256,6 +340,10 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     assert.equal(await page.locator("html").getAttribute("lang"), lang);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   }
+  await page.route("**/api", (route) => route.fulfill({ status: 401, body: "{}" }), { times: 1 });
+  await act("home");
+  await page.locator('[data-action="reopen"]').waitFor();
+  await open();
   await act("signout");
   assert.doesNotMatch(await page.content(), /Check the duplicate|Vale family/);
   assert.deepEqual(errors, []);

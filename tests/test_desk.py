@@ -388,3 +388,23 @@ def test_decision_rejects_stale_or_incomplete_writes(family):
     write_json_atomic(path, items)
     assert decision(app)["error"] == "conflict"
     assert DeskQueue(family).state()["revision"] == 0
+
+
+def test_priority_survives_without_a_linked_source(family):
+    app = Desk(family, default_db_path(family))
+    question = app({"op": "question", "value": "u"})["detail"]
+    assert decision(app, item_id="u", fingerprint=question["fingerprint"], status="manual",
+                    reason="Ask for permission", source="Town office")["revision"] == 1
+    assert app({"op": "question", "value": "u"})["detail"]["status"] == "manual"
+
+
+def test_person_overview_pages_history_and_letters(family):
+    from engine.core.storage import append_jsonl
+    directory = Path(CanonicalStore(family).research_dir())
+    write_json_atomic(directory / "requests.json", {"letter": {"id": "letter", "source_id": "local", "item_ids": ["q"]}})
+    for i in range(19):
+        append_jsonl(directory / "events.jsonl", dict(id=str(i), kind="pokus", date="2025-02-01", item_ids=["q"]))
+    app = Desk(family, default_db_path(family))
+    detail = app({"op": "person", "value": "p1", "history_offset": 12, "filters": {"history": "events"}})["detail"]
+    assert len(detail["events"]) == 7 and detail["totals"]["events"] == 19
+    assert app({"op": "letters"})["page"]["rows"][0]["recipient"] == "Copies"

@@ -254,7 +254,8 @@ class Desk:
             if action == "assess":
                 if (status not in ("ai", "manual", "waiting", "exhausted")
                         or not all(isinstance(data.get(k, ""), str) for k in ("instruction", "reason", "reopen", "source"))
-                        or not any(s["id"] == data.get("source") and not s.get("missing") for s in item["sources"])
+                        or (status != "manual" and not any(s["id"] == data.get("source") and not s.get("missing")
+                                                           for s in item["sources"]))
                         or _classify(item, item["sources"], item["letters"], data, False) != status):
                     return {"error": "invalidDecision"}
             try:
@@ -350,6 +351,7 @@ class Desk:
             if op == "home":
                 focus = filters.get("focus") or ("steps" if out["questions"]["steps"] else "plan")
                 out["focus"] = focus
+                out["branches"] = _groups(self.analytics, self.research, scope, {"by": "branch"}, 0)["rows"][:3]
                 out["page"] = self.research.page(ids, "questions", {"focus": focus}, offset, 3)
             out["cases"] = self.research.page(ids, "cases", {}, 0, 3)
             out["activity"] = self.research.page(ids, "activity", {}, 0, 3)
@@ -381,7 +383,7 @@ class Desk:
         elif op in ("questions", "letters", "researchers", "cases", "activity"):
             if filters.get("unassigned"):
                 filters = dict(filters, unassigned=True)
-            out["page"] = self.research.page(None if op == "letters" else ids, op, filters, offset, PAGE)
+            out["page"] = self.research.page(None if op == "letters" and not args.get("linked") else ids, op, filters, offset, PAGE)
         elif op == "question":
             out["detail"] = self.research.detail(value)
             out["task"] = next((t for t in tasks if t["item_id"] == value), None)
@@ -391,6 +393,9 @@ class Desk:
         elif op not in ("home", "branches"):
             raise ValueError("Unknown action")
         rows = out.get("page", {}).get("rows", [])
+        if op == "home":
+            for i, row in enumerate(rows):
+                rows[i] = dict(row, branches=self.analytics.branches(row["person_ids"]))
         if op in ("person", "questions") and rows:
             key = args.get("question") or rows[0]["id"]
             if any(row["id"] == key for row in rows) or (
@@ -404,6 +409,8 @@ class Desk:
                 for key in row["item_ids"]:
                     people.update(self.research.items.get(key, {}).get("person_ids", []))
                 rows[i] = dict(row, person_ids=sorted(people))
+                if op == "letters":
+                    rows[i].update(self.research.mail_info(row))
         ids_to_show = {pid for r in rows for pid in r.get("person_ids", [])}
         if "detail" in out:
             ids_to_show.update(out["detail"]["person_ids"])
@@ -414,6 +421,7 @@ class Desk:
                 start = history_offset if field == key else 0
                 detail["totals"][key] = len(detail[key])
                 detail[key] = detail[key][start:start + PAGE]
+            detail["letters"] = [dict(r, **self.research.mail_info(r)) for r in detail["letters"]]
             out["detail"] = detail
         out["names"] = self.analytics.names(ids_to_show)
         return out
