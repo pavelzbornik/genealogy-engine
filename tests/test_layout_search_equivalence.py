@@ -133,6 +133,15 @@ def test_names_take_and_give_back_the_same_cells(seed):
             assert got.is_free(*box) == plain_is_free(plain, *box)
 
 
+@pytest.mark.parametrize("held,by", [(255, 1), (0, -1)])
+def test_a_count_that_leaves_its_byte_is_an_error(held, by):
+    for add in (_Counts.add, plain_add):
+        counts = _Counts(Box(0, 0, 6, 6), 1.0)
+        counts.taken[2][3] = held
+        with pytest.raises(ValueError):
+            add(counts, [(2, 2, 4, 2)], by)
+
+
 @pytest.mark.parametrize("box", [(3.4, 0, 9, 4), (4, -2.1, 9, 4), (4, 0, 63.6, 4), (4, 0, 9, 38.1)])
 def test_a_place_over_any_edge_is_not_free(box):
     for kind in (Free, _Counts):

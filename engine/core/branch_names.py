@@ -344,11 +344,13 @@ class _Counts(Free):
     def add(self, boxes: Sequence[Tuple[float, float, float, float]], by: int) -> None:
         """Count each cell once, however many of the boxes cover it. The first box is the name, the others are its
         hairline."""
-        table = _ONE_MORE if by > 0 else _ONE_LESS
+        table, last = (_ONE_MORE, 255) if by > 0 else (_ONE_LESS, 0)
         i0, j0, i1, j1 = self._inside(boxes[0])
         if i1 >= i0:
             for j in range(j0, j1 + 1):             # empty for a name above the sheet, where a slice would wrap
                 row = self.taken[j]
+                if row.find(last, i0, i1 + 1) >= 0:
+                    raise ValueError("a cell counts from 0 to 255 names")
                 row[i0:i1 + 1] = row[i0:i1 + 1].translate(table)
         cells: Set[Tuple[int, int]] = set()
         for box in boxes[1:]:

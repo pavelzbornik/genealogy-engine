@@ -17,8 +17,10 @@ started as soon as the first ended. Other work on the machine kept the load betw
 
 Every earlier case ran in both, with the same outcome and the same skip reason. The 110 new cases belong to the changes.
 
-An earlier run of the same changes took 311.2 s, against 441.6 s for `3a1be6ee` about 90 minutes before it. The spread
-comes from the machine. Tests that the changes do not touch ran 11% slower in the second run of the pair above.
+An earlier run of the same changes took 311.2 s, against 441.6 s for `3a1be6ee` about 90 minutes before it. Load
+from other work on the machine may explain the spread, but these runs do not measure its share. Outside the
+chart modules and the six publication modules below, the median test over 0.3 s ran 11% slower in the second run of the
+pair above.
 
 The target is 240 s on an idle machine. The best run missed it by 71 s. No run had the machine to itself.
 
