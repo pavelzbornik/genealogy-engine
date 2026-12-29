@@ -123,9 +123,11 @@ def _ontology(con, project, population):
         return check, []
     check["missing"] = sorted(set(adapters) - ont.adapters.keys())
     if not isinstance(result, dict) or any(
-            not isinstance(result.get(key), list) or result.get(key + "_count") != len(result[key])
+            not isinstance(result.get(key), list) or type(result.get(key + "_count")) is not int
+            or result[key + "_count"] != len(result[key])
             or any(not isinstance(row, dict) or not isinstance(row.get("rule_id"), str)
                    or not isinstance(row.get("message"), str) or "exception_id" not in row
+                   or (row["exception_id"] is not None and not isinstance(row["exception_id"], str))
                    or not isinstance(row.get("entity_ids"), list)
                    or not all(isinstance(v, str) for v in row["entity_ids"]) for row in result[key])
             for key in _BUCKETS):

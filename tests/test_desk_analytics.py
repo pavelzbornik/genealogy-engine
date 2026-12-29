@@ -340,9 +340,11 @@ def test_partial_rules_keep_valid_findings(family, tmp_path):
     assert check["status"] == "partial" and check["missing"] == ["absent"]
     assert check["soft"] == check["affected"] == 1
     assert desk.page(None, "ontology", "soft", 0, 5)["total"] == 1
-    result["soft"] = [None]
-    with patch.object(reasoner, "run_reasoner", return_value=result):
-        assert Analytics(family, str(tmp_path)).summary(None)["flags"] is None
+    valid = result["soft"][0]
+    for bad in (None, dict(valid, exception_id=[]), dict(valid, exception_id=4)):
+        result["soft"] = [bad]
+        with patch.object(reasoner, "run_reasoner", return_value=result):
+            assert Analytics(family, str(tmp_path)).summary(None)["flags"] is None
 
 
 def test_private_profile_relationships_and_family_visibility(family, tmp_path, monkeypatch):

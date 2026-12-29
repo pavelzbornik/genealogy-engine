@@ -398,11 +398,13 @@ class Desk:
                 rows[i] = dict(row, branches=self.analytics.branches(row["person_ids"]))
         if op in ("person", "questions") and rows:
             key = args.get("question") or rows[0]["id"]
-            if any(row["id"] == key for row in rows) or (
-                    op == "person" and isinstance(key, str) and key in self.research.items
-                    and value in self.research.items[key]["person_ids"]):
-                out["detail"] = self.research.detail(key)
-                out["task"] = next((t for t in tasks if t["item_id"] == key), None)
+            linked = (op == "person" and isinstance(key, str) and key in self.research.items
+                      and value in self.research.items[key]["person_ids"])
+            if not linked and not any(row["id"] == key for row in rows):
+                key = rows[0]["id"]
+                history_offset = 0
+            out["detail"] = self.research.detail(key)
+            out["task"] = next((t for t in tasks if t["item_id"] == key), None)
         if op in ("letters", "cases"):
             for i, row in enumerate(rows):
                 people = set(row.get("person_ids", []))

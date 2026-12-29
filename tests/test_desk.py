@@ -341,6 +341,8 @@ def test_person_search_profile_and_questions(family, monkeypatch):
     assert profile["person"]["family_url"] is None
     assert profile["page"]["rows"][0]["id"] == "q"
     assert profile["detail"]["id"] == "q"
+    work = app({"op": "questions", "question": "gone"})
+    assert work["detail"]["id"] == work["page"]["rows"][0]["id"]
     with pytest.raises(ValueError):
         app({"op": "person", "value": "missing"})
     assert app({"op": "home"})["names"]["p1"] == "Ada Vale"
