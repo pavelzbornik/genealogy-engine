@@ -72,6 +72,7 @@ def _participants(g, events):
 
 
 def _review(g, pid, role, candidates, rows):
+    readings = {row.pop("_reading", None) for row in rows}
     flags = g.extras[pid].get("unnamed_parents")
     mark = flags.get(role) if isinstance(flags, dict) else None
     if isinstance(mark, dict) and mark and (not mark.get("record_id") or mark["record_id"] in g.records):
@@ -79,7 +80,11 @@ def _review(g, pid, role, candidates, rows):
     roles = PARENTS if role == "parent" else {role}
     known = set().union(*(g.parents[pid, r] for r in roles))
     available = sum(not g.parents[pid, r] for r in roles)
-    if not available or any(
+    if not available:
+        if candidates or "different_parent" in readings:
+            return "different_parent"
+        return "uncertain_reading"
+    if any(
         sum(bool(match) and known.isdisjoint(match) for match in row.get("matches", [])) > available
         for row in rows
     ):
@@ -159,7 +164,9 @@ def gaps(con, g, scope):
         unmatched = any(not match for match in row.get("matches", []))
         if row["candidates"] and set(candidates) <= known and (not unmatched or not candidates):
             continue
-        if not candidates and len(row.get("matches", [])) < 2 and all(g.parents[pid, r] for r in roles):
+        if not candidates and not row.get("_reading") and len(row.get("matches", [])) < 2 and all(
+            g.parents[pid, r] for r in roles
+        ):
             continue
         row["candidates"] = candidates
         groups[pid, role].append(row)

@@ -3,6 +3,7 @@
 import json
 import re
 from collections import defaultdict
+from difflib import SequenceMatcher
 
 from .connection_index import GUESTS
 from .consistency import name_stems
@@ -32,6 +33,8 @@ SPOUSE_CUES = {
 }
 CS_PREFIXES = {"pana", "pani", "zemreleho", "zemrele", "zesnuleho", "zesnule", "sedlaka"}
 CS_BAPTIZED = {"krten", "krtena", "pokrten", "pokrtena", "pokrteno"}
+FR_STATUS = re.compile(r"(?:feue?|deff?unc?te?|vivante?)")
+FR_ELISION = ("d'", "d’")
 
 
 def _tokens(form):
@@ -55,12 +58,15 @@ def _recorded(con, g):
 
 def _passages(source, language):
     # Tokenize before folding so indices still refer to the unmodified field.
-    for segment in re.finditer(r"[^;.!?]+", source):
+    segments = re.sub(r"(?i)(?<=\broz)\.(?=\s+\w)", " ", source) if language in ("cs", "") else source
+    for segment in re.finditer(r"[^;.!?]+", segments):
         tokens = list(WORD.finditer(source, segment.start(), segment.end()))
         words = tuple(fold_name(m.group()) for m in tokens)
         for i in range(len(words)):
             for length in (2, 1):
                 cue = words[i : i + length]
+                if len(cue) == 2 and cue[0] in ("fille", "fils") and cue[1].startswith(FR_ELISION):
+                    cue, length = (cue[0], "de"), 1
                 lang = RULES.get(cue)
                 if not lang or (language and lang != language):
                     continue
@@ -110,38 +116,75 @@ def _mention(source, tokens, words, pos, names, lengths, lang):
         )
 
     if boundary(pos + 1):
-        return words[pos : pos + 1], pos + 1
-    if lang == "cs" and words[pos + 1] in ("rozene", "rozena") and not boundary(pos + 2):
-        return (words[pos], words[pos + 2]), pos + 3
+        return words[pos : pos + 1], pos + 1, False
+    marker = words[pos + 1]
+    abbreviated = marker == "roz" and source.startswith(".", tokens[pos + 1].end())
+    if (lang == "cs" and (marker in ("rozene", "rozena") or abbreviated)) or (lang == "fr" and marker == "nee"):
+        if boundary(pos + 2):
+            return words[pos : pos + 1], pos + 2, False
+        return (words[pos], words[pos + 2]), pos + 3, boundary(pos + 3)
     for size in lengths:
         key = words[pos : pos + size]
         if len(key) == size and key in names:
-            return key, pos + size
-    return words[pos : pos + 2], pos + 2
+            return key, pos + size, True
+    return words[pos : pos + 2], pos + 2, boundary(pos + 2)
+
+
+def _reading(mention, lang, known, ont, complete):
+    """Assess an unmatched name against links only. Similarity never supplies an ID."""
+    if not complete or len(mention) != 2:
+        return "uncertain_reading"
+    given, surname = mention
+    shared = False
+    for forms in known.values():
+        for form in forms:
+            if not form:
+                continue
+            same = given == form[0] or (lang == "cs" and _same_given(given, form[0], ont))
+            if same and (
+                len(form) != 2 or form[1].startswith(surname) or surname.startswith(form[1])
+                or SequenceMatcher(None, surname, form[1]).ratio() >= 2 / 3
+            ):
+                return "uncertain_reading"
+            shared |= same or surname == form[-1]
+    return "different_parent" if shared else "unanchored"
 
 
 def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
     """Match only names starting at the complement of the cue or its conjunction."""
     matches = []
     linked = []
+    readings = []
     conjunction = AND[lang]
     end = pos
-    while pos < len(words):
-        if lang == "fr" and matches and words[pos] == "de":
+    while True:
+        if lang == "fr" and matches and pos < len(words) and words[pos] == "de":
             pos += 1
-        if lang == "fr" and words[pos : pos + 1] in (("feu",), ("feue",)):
-            pos += 1
+        if lang == "fr" and pos < len(words):
+            if words[pos].startswith(FR_ELISION):
+                words = words[:pos] + (words[pos][2:],) + words[pos + 1 :]
+            if FR_STATUS.fullmatch(words[pos]):
+                pos += 1
         if lang == "cs" and matches:
             pos = _cs_name_start(source, tokens, words, pos, ont)
         if pos == len(words):
+            if matches:
+                matches.append(set())
+                linked.append(set())
+                readings.append("uncertain_reading")
+                end = pos
             break
-        mention, end = _mention(source, tokens, words, pos, names, lengths, lang)
-        hits = names.get(mention, set())
+        mention, end, bounded = _mention(source, tokens, words, pos, names, lengths, lang)
+        initial = any(len(w) < 2 for w in mention)
+        hits = set() if initial else names.get(mention, set())
         covered = hits & known.keys() if hits else {
             pid for pid, forms in known.items() if any(_repeats(mention, lang, f, ont) for f in forms)
         }
         linked.append(covered)
         matches.append(set() if covered else hits)
+        if known and not covered and not hits:
+            complete = bounded and not initial and all(tokens[i].group()[0].isupper() for i in (pos, end - 1))
+            readings.append(_reading(mention, lang, known, ont, complete))
         if (
             end >= len(words)
             or words[end] != conjunction
@@ -151,9 +194,14 @@ def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
             break
         pos = end + 1
     # At most two names. Each needs a match and the pair needs two distinct links.
-    if all(linked) and len(set().union(*linked)) >= len(matches):
-        return [], end
-    return matches, end
+    if all(linked):
+        if len(set().union(*linked)) >= len(matches):
+            return [], end, None
+        return matches, end, "different_parent"
+    # A complete second name beside a linked parent can conflict even without a profile.
+    if "different_parent" in readings or (any(linked) and "unanchored" in readings):
+        return matches, end, "different_parent"
+    return matches, end, "uncertain_reading" if "uncertain_reading" in readings else None
 
 
 def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, ont, discovery):
@@ -211,7 +259,7 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, o
         if discovery:
             for parent in g.parents[pid, "father"] | g.parents[pid, "mother"]:
                 known[parent] = [_tokens(form) for form in g.forms[parent]]
-        parents, end = _parents(source, tokens, words, pos, names, lengths, lang, known, ont)
+        parents, end, reading = _parents(source, tokens, words, pos, names, lengths, lang, known, ont)
         if not parents:
             continue
         hits = set().union(*parents) - {pid}
@@ -219,7 +267,7 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, o
         different = key != _tokens(fold_name(g.names[pid])) or any(
             _tokens(fold_name(g.names[p])) not in spellings for p in hits
         )
-        yield g.observation(
+        row = g.observation(
             eid,
             rid,
             type="clause",
@@ -233,6 +281,9 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, o
             spelling_difference=different,
             span=[tokens[i - len(key)].start(), tokens[end - 1].end()],
         )
+        if discovery and g.parents[pid, "father"] and g.parents[pid, "mother"]:
+            row["_reading"] = reading
+        yield row
 
 
 def clauses(con, g, records, *, discovery=False):
@@ -266,7 +317,7 @@ def clauses(con, g, records, *, discovery=False):
                 g, rid, recorded, names, lengths, source, language, confidence not in ("", "clear"), field,
                 ont, discovery,
             ):
-                key = (row["subject_id"], tuple(row["candidates"]))
+                key = (row["subject_id"], tuple(row["candidates"]), row.get("_reading"))
                 if key not in seen:
                     seen.add(key)
                     yield row

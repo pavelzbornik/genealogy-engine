@@ -239,6 +239,91 @@ def test_french_pair_repeats_two_links(names):
         assert not gaps(c, person="ada")
 
 
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "de Max Doe et de défunte Ella Fern",
+        "de Max Doe et de deffuncte Ella Fern",
+        "de vivant Max Doe et de vivante Ella Fern",
+        "de Max Doe et d'Ella Fern",
+        "de Max Doe et d’Ella Fern",
+        "d’Ella Fern et de défunt Max Doe",
+    ],
+)
+def test_french_status_and_elision_repeat_linked_parents(phrase):
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        text(c, f"Ada Fern fille {phrase}.", "fr")
+        assert not gaps(ready(c), person="ada")
+
+
+@pytest.mark.parametrize(
+    "reading",
+    ["Ella Fenn", "Ella F.", "Ella Fe", "Ella Ferne", "Elise", "la nommée Ella Fern", "son épouse", "défunte"],
+)
+def test_uncertain_parent_reading_keeps_the_act_without_a_conflict(reading):
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        c.execute("UPDATE persons SET full_name='Ella F' WHERE id='bram'")
+        text(c, f"Ada Fern fille de Max Doe et de {reading}.", "fr")
+        (item,) = gaps(ready(c), person="ada")
+        assert item["reasons"][0] == "uncertain_reading"
+        assert not item["candidates"] and reading not in json.dumps(item, ensure_ascii=False)
+        assert item["observations"][0]["matches"] == [[], []]
+
+
+def test_unresolved_names_keep_stronger_evidence_in_the_same_act():
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        ready(c)
+        weak = "Ada Fern fille de Max Doe et de Ella Fenn"
+        for name in ("Elise Fern", "Ella Bois", "Ella née Bois", "Rose Pin"):
+            strong = f"Ada Fern fille de Max Doe et de {name}"
+            source = f"{weak}. {strong}."
+            text(c, source, "fr")
+            (item,) = gaps(c, person="ada")
+            assert item["reasons"][0] == "different_parent" and not item["candidates"]
+            assert item["record_count"] == 1
+            assert [source[slice(*r["span"])] for r in item["observations"]] == [weak, strong]
+
+
+def test_single_parent_reading_with_a_linked_given_name():
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        ready(c)
+        text(c, "Ada Fern fille de Ella Fern et de Max Dae.", "fr")
+        assert gaps(c, person="ada")[0]["reasons"][0] == "uncertain_reading"
+        text(c, "Ada Fern fille de Max Doe et ...", "fr")
+        assert gaps(c, person="ada")[0]["reasons"][0] == "uncertain_reading"
+        text(c, "Ada Fern fille de Ella Fenn.", "fr")
+        assert gaps(c, person="ada")[0]["reasons"][0] == "uncertain_reading"
+        text(c, "Ada Fern fille de Ella Bois.", "fr")
+        assert gaps(c, person="ada")[0]["reasons"][0] == "different_parent"
+        c.execute("UPDATE persons SET full_name='Ella' WHERE id='ella'")
+        (item,) = gaps(ready(c), person="ada")
+        assert item["reasons"][0] == "uncertain_reading" and not item["candidates"]
+
+
+def test_elision_preserves_missing_parent_and_original_span():
+    with closing(family()) as c:
+        clause = "Ada Fern fille d’Iris\nLark et de défunte Ella Fern"
+        text(c, "À. " + clause + ".", "fr")
+        (item,) = gaps(ready(c), person="ada")
+        assert item["candidates"] == ["iris", "other"] and item["role"] == "parent"
+        assert item["reasons"][0] == "competing_candidates"
+        (row,) = item["observations"]
+        assert row["span"] == [3, len(clause) + 3] and row["matches"] == [["iris", "other"], []]
+        text(c, "Ada Fern fille de Ella Fern et de vivant Max Doe.", "fr")
+        (item,) = gaps(c, person="ada")
+        assert item["reasons"][0] == "missing_link" and item["candidates"] == ["max"]
+        text(c, "Ada Fern fille de Ella Fern et de Luc F.", "fr")
+        (item,) = gaps(c, person="ada")
+        assert item["reasons"][0] == "missing_link" and not item["candidates"]
+        c.execute("UPDATE persons SET living_override=1 WHERE id='iris'")
+        text(c, clause, "fr")
+        assert not gaps(ready(c), person="ada")
+
+
 def test_french_short_name_clears_only_one_link_and_keeps_other_leads():
     with closing(family()) as c:
         link(c, "max", "ada", "father")
@@ -302,14 +387,15 @@ def test_distinct_czech_given_names_can_share_a_stem():
         assert gaps(ready(c), person="ada")
 
 
-def test_czech_prefixes_and_maiden_name_keep_unresolved_second_name():
+@pytest.mark.parametrize("marker", ["rozené", "roz."])
+def test_czech_prefixes_and_maiden_name_keep_unresolved_second_name(marker):
     with closing(family()) as c:
         c.execute("UPDATE persons SET full_name='Jan Novák' WHERE id='max'")
         c.execute("UPDATE persons SET full_name='Marie Dvořáková' WHERE id='ella'")
         link(c, "max", "ada", "father")
-        text(c, "Ada Fern syn Jana Nováka a Marie rozené Dvořákové", "cs")
+        text(c, f"Ada Fern syn Jana Nováka a Marie {marker} Dvořákové", "cs")
         assert not gaps(ready(c), person="ada")
-        clause = "Ada Fern syn zemřelého sedláka Jana Nováka a Marie rozené\nPolní"
+        clause = f"Ada Fern syn zemřelého sedláka Jana Nováka a Marie {marker}\nPolní"
         text(c, "À. " + clause + ", svědek.", "cs")
         (item,) = gaps(c, person="ada")
         assert item["reasons"][0] == "different_parent" and not item["candidates"]
