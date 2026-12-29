@@ -138,7 +138,7 @@ def gaps(con, g, scope):
     groups = defaultdict(list)
     pointers = {}
     records = {record} if record else {r for e in events for r in g.confidence[e]} if person else g.records
-    for row in chain(_participants(g, events), clauses(con, g, records)):
+    for row in chain(_participants(g, events), clauses(con, g, records, discovery=True)):
         pid, role = row["subject_id"], row["role"]
         if (person and pid != person) or (record and record != row["record_id"]):
             continue
@@ -159,7 +159,7 @@ def gaps(con, g, scope):
         unmatched = any(not match for match in row.get("matches", []))
         if row["candidates"] and set(candidates) <= known and (not unmatched or not candidates):
             continue
-        if not candidates and all(g.parents[pid, r] for r in roles):
+        if not candidates and len(row.get("matches", [])) < 2 and all(g.parents[pid, r] for r in roles):
             continue
         row["candidates"] = candidates
         groups[pid, role].append(row)

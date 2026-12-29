@@ -5,6 +5,9 @@ import re
 from collections import defaultdict
 
 from .connection_index import GUESTS
+from .consistency import name_stems
+from .extraction_coverage import occupations_for
+from .ontology import load_ontology
 from .restricted import fold_name
 
 ACTS = {"birth", "baptism", "marriage", "death", "burial"}
@@ -20,6 +23,12 @@ CUES = {
 RULES = {tuple(cue.split()): lang for lang, cues in CUES.items() for cue in cues}
 WORD = re.compile(r"[\w\u0300-\u036f]+(?:[-’'][\w\u0300-\u036f]+)*")
 AND = {"en": "and", "cs": "a", "fr": "et", "la": "et", "it": "e", "de": "und"}
+WIDOW = {
+    ("widow", "of"), ("widower", "of"), ("veuve", "de"), ("veuf", "de"),
+    ("vedova", "di"), ("vedovo", "di"), ("vedova", "del", "fu"),
+    ("witwe", "des"), ("witwer", "der"), ("witwe", "von"), ("witwe", "des", "verstorbenen"),
+    ("vdova", "po"), ("vidua",),
+}
 
 
 def _tokens(form):
@@ -59,20 +68,50 @@ def _passages(source, language):
                 break
 
 
-def _parents(source, tokens, words, pos, names, lengths, conjunction):
+def _repeats(words, lang, late, form, ont):
+    """Check a linked parent's spelling without creating a candidate from a partial name."""
+    if lang == "fr" and late and len(words) == 1:
+        return form[:1] == words
+    if lang == "cs" and len(words) == len(form) == 2:
+        return all(
+            any(not key.startswith("#") for key in name_stems(a, kind, ont) & name_stems(b, kind, ont))
+            for a, b, kind in zip(words, form, ("given", "surname"))
+        )
+    return False
+
+
+def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
     """Match only names starting at the complement of the cue or its conjunction."""
     matches = []
+    linked = []
+    conjunction = AND[lang]
     end = pos
     while pos < len(words):
+        if lang == "fr" and matches and words[pos] == "de":
+            pos += 1
+        late = lang == "fr" and words[pos : pos + 1] in (("feu",), ("feue",))
+        if late:
+            pos += 1
+        if pos == len(words):
+            break
         for size in lengths:
             key = words[pos : pos + size]
             if len(key) == size and key in names:
-                matches.append(names[key])
+                hits = names[key]
                 end = pos + size
                 break
         else:
-            matches.append(set())
+            hits = set()
             end = min(pos + 2, len(words))
+            if end > pos + 1 and (
+                words[pos + 1] == conjunction or "," in source[tokens[pos].end() : tokens[pos + 1].start()]
+            ):
+                end = pos + 1
+        covered = hits & known.keys() if hits else {
+            pid for pid, forms in known.items() if any(_repeats(words[pos:end], lang, late, f, ont) for f in forms)
+        }
+        linked.append(covered)
+        matches.append(set() if covered else hits)
         if (
             end >= len(words)
             or words[end] != conjunction
@@ -81,11 +120,15 @@ def _parents(source, tokens, words, pos, names, lengths, conjunction):
         ):
             break
         pos = end + 1
+    # At most two names. Each needs a match and the pair needs two distinct links.
+    if all(linked) and len(set().union(*linked)) >= len(matches):
+        return [], end
     return matches, end
 
 
-def _act(g, rid, recorded, names, lengths, source, language, uncertain, field):
+def _act(g, rid, recorded, names, lengths, source, language, uncertain, field, ont, discovery):
     actors = defaultdict(list)
+    mothers = set()
     events = sorted(g.by_record[rid])
     for eid in events:
         for pid, role in sorted(g.parts[eid]):
@@ -94,10 +137,30 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field):
                     key = _tokens(form)
                     if len(key) >= 2:
                         actors[key].append((pid, role, eid))
+                        if role == "mother":
+                            mothers.add(key[0])
     sizes = sorted({len(k) for k in actors}, reverse=True)
     for tokens, words, i, pos, rule in _passages(source, language):
+        lang = rule[:2]
+        if lang == "cs" and occupations_for(ont).term(words[pos]):
+            pos += 1
+            if pos == len(words) or "," in source[tokens[pos - 1].end() : tokens[pos].start()]:
+                continue
         key = next((words[i - n : i] for n in sizes if i >= n and words[i - n : i] in actors), None)
         matches = actors.get(key, [])
+        if key:
+            start = i - len(key)
+            maternal = (
+                lang == "cs" and g.kinds[rid] in ("birth", "baptism")
+                and (key[0] in mothers or (start and words[start - 1] == "matka"))
+                and any(role == "principal" for _, role, _ in matches)
+            )
+            if words[max(0, start - 2) : start] == ("the", "late"):
+                start -= 2
+            elif start and words[start - 1] in ("feu", "feue", "defunt", "defunte"):
+                start -= 1
+            if maternal or any(words[max(0, start - len(cue)) : start] == cue for cue in WIDOW):
+                matches = []
         if matches and all(role in GUESTS for _, role, _ in matches):
             continue
         if uncertain or len({pid for pid, _, _ in matches}) != 1 or any(role in GUESTS for _, role, _ in matches):
@@ -113,7 +176,13 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field):
             }
             continue
         pid, role, eid = matches[0]
-        parents, end = _parents(source, tokens, words, pos, names, lengths, AND[rule[:2]])
+        known = {}
+        if discovery:
+            for parent in g.parents[pid, "father"] | g.parents[pid, "mother"]:
+                known[parent] = [_tokens(form) for form in g.forms[parent]]
+        parents, end = _parents(source, tokens, words, pos, names, lengths, lang, known, ont)
+        if not parents:
+            continue
         hits = set().union(*parents) - {pid}
         spellings = {words[j : j + n] for j in range(pos, end) for n in lengths if j + n <= end}
         different = key != _tokens(fold_name(g.names[pid])) or any(
@@ -135,7 +204,8 @@ def _act(g, rid, recorded, names, lengths, source, language, uncertain, field):
         )
 
 
-def clauses(con, g, records):
+def clauses(con, g, records, *, discovery=False):
+    ont = load_ontology(["cz"])
     names = defaultdict(set)
     for pid, forms in g.forms.items():
         for form in forms:
@@ -162,7 +232,8 @@ def clauses(con, g, records):
             if not g.safe(source):
                 continue
             for row in _act(
-                g, rid, recorded, names, lengths, source, language, confidence not in ("", "clear"), field
+                g, rid, recorded, names, lengths, source, language, confidence not in ("", "clear"), field,
+                ont, discovery,
             ):
                 key = (row["subject_id"], tuple(row["candidates"]))
                 if key not in seen:

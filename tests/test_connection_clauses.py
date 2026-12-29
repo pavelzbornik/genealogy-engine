@@ -178,3 +178,105 @@ def test_unassigned_act_without_participation():
         c.execute("UPDATE event_participants SET recorded_json='{}' WHERE event_id='a'")
         text(c, "Ada Fern daughter of Max Doe")
         assert not gaps(c, record="fern_42")
+
+
+def test_accepted_inflected_parent_only_clears_its_own_clause():
+    with closing(family()) as c:
+        c.execute("UPDATE persons SET full_name='Jan Hájek' WHERE id='max'")
+        c.execute("UPDATE persons SET full_name='Anna Hájková' WHERE id='ella'")
+        text(c, "Ada Fern, dcera Anny Hájkové.", "cs")
+        assert not gaps(ready(c), person="ada")
+        # A single link cannot account for both parents, even when both stems agree.
+        c.execute("UPDATE persons SET full_name='Jana Hájková' WHERE id='ella'")
+        text(c, "Ada Fern, dcera Jana Hájka a Jany Hájkové.", "cs")
+        assert gaps(c, person="ada")[0]["reasons"][0] == "missing_link"
+        link(c, "max", "ada", "father")
+        assert not gaps(ready(c), person="ada")
+        text(c, "Ada Fern, dcera Jana Hájka a Marie Polní.", "cs")
+        # No profile can settle the second name. Keep the citation for review.
+        assert gaps(c, person="ada")
+        text(c, "Ada Fern, dcera Iris Lark a Cora Pool.", "cs")
+        assert gaps(c, person="ada")[0]["reasons"][0] == "different_parent"
+
+
+def test_french_partial_name_does_not_identify_a_profile():
+    with closing(family()) as c:
+        act(c, "wed", "max", kind="marriage", subject_role="groom")
+        c.execute("UPDATE persons SET full_name='Luc Pin' WHERE id='bram'")
+        text(c, "Max Doe, fils de feu Luc.", "fr", rid="r_wed")
+        (item,) = gaps(ready(c), person="max")
+        assert not item["candidates"] and "Luc" not in json.dumps(item)
+        link(c, "bram", "max", "father")
+        assert not gaps(c, person="max")
+        text(c, "Max Doe, fils de feu Luc et de Cora Pool.", "fr", rid="r_wed")
+        assert gaps(c, person="max")[0]["candidates"] == ["cora"]
+        text(c, "Max Doe, fils de feu Luc Bois.", "fr", rid="r_wed")
+        assert gaps(c, person="max")
+
+
+def test_french_namesakes_and_an_unresolved_second_parent():
+    with closing(family()) as c:
+        link(c, "iris", "ada", "father")
+        text(c, "Ada Fern, fille de Iris Lark et de Ella Fern.", "fr")
+        assert not gaps(ready(c), person="ada")
+        text(c, "Ada Fern, fille de Iris Lark et de Max Doe.", "fr")
+        (item,) = gaps(c, person="ada")
+        assert item["candidates"] == ["max"] and item["reasons"][0] == "different_parent"
+        text(c, "Ada Fern, fille de feu Max Doe et de Ella Fern.", "fr")
+        assert gaps(c, person="ada")[0]["candidates"] == ["max"]
+        text(c, "Ada Fern, fille de Ella Fern et de Rose Pin.", "fr")
+        assert gaps(c, person="ada")
+
+
+@pytest.mark.parametrize(
+    "language,phrase",
+    [
+        ("en", "widow of Peter Reed, daughter of"),
+        ("en", "widow of the late Peter Reed, daughter of"),
+        ("fr", "veuve de Peter Reed, fille de"),
+        ("fr", "veuve de feu Peter Reed, fille de"),
+        ("fr", "veuve de défunt Peter Reed, fille de"),
+        ("fr", "veuf de feue Petra Reed, fils de"),
+        ("fr", "veuf de défunte Petra Reed, fils de"),
+        ("it", "vedova di Peter Reed, figlia di"),
+        ("it", "vedova del fu Peter Reed, figlia di"),
+        ("de", "Witwe des Peter Reed, Tochter des"),
+        ("de", "Witwe von Peter Reed, Tochter des"),
+        ("de", "Witwe des verstorbenen Peter Reed, Tochter des"),
+        ("cs", "vdova po Peter Reed, dcera"),
+        ("la", "vidua Peter Reed, filia"),
+    ],
+)
+def test_widows_clause_never_supplies_the_husbands_parents(language, phrase):
+    with closing(family()) as c:
+        act(c, "end", "ada", "bram", kind="death", role="spouse")
+        speaker, spouse = ("Louis Fern", "Petra Reed") if "Petra" in phrase else ("Louisa Fern", "Peter Reed")
+        c.execute("UPDATE persons SET full_name=? WHERE id='ada'", (speaker,))
+        c.execute("UPDATE persons SET full_name=? WHERE id='bram'", (spouse,))
+        text(c, f"{speaker}, {phrase} Max Doe.", language, rid="r_end")
+        (item,) = gaps(ready(c), record="r_end")
+        assert item["kind"] == "pointer" and "max" not in json.dumps(item)
+        assert not gaps(c, person="bram")
+
+
+def test_czech_baptism_shared_given_name_and_occupations():
+    with closing(family()) as c:
+        c.execute("UPDATE persons SET full_name='Anna Polní' WHERE id='ada'")
+        c.execute("UPDATE persons SET full_name='Anna Hájková' WHERE id='ella'")
+        c.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES ('a','ella','mother','')")
+        text(c, "Křtěna Anna, matka Anna Polní, dcera Max Doe.", "cs")
+        (item,) = gaps(ready(c), record="fern_42")
+        assert item["kind"] == "pointer"
+        for phrase in ("syn podruha", "dcera učitele"):
+            text(c, f"Anna Hájková, {phrase}.", "cs")
+            assert not gaps(c, record="fern_42")
+        text(c, "Anna Hájková, dcera učitele Max Doe.", "cs")
+        (item,) = gaps(c, record="fern_42")
+        assert item["subject_id"] == "ella" and item["candidates"] == ["max"]
+
+
+def test_czech_mother_label_without_a_structured_mother():
+    with closing(family()) as c:
+        text(c, "Křtěna Ada. Matka Ada Fern, dcera Max Doe.", "cs")
+        (item,) = gaps(ready(c), record="fern_42")
+        assert item["kind"] == "pointer"
