@@ -41,6 +41,8 @@ A transcription string edits only `orig`. An object such as `{"transcription":{"
 
 Use `record apply` for a full extraction. It refuses a bundle that omits stored metadata, including review notes, causes of death, and crop details. Copy those fields from `record show` or clear them explicitly. Re-extraction clears verification. Relocating events with an unchanged record keeps it.
 
+When the record has `kind: "index"`, new event and relationship citations of that record default to `prob` (GEDCOM `QUAY 2`). This applies whether you omit `evidence` or leave `confidence` out of the citation. An explicit confidence wins. Reapplying the record without a confidence keeps the one already stored. For other record kinds, omitting `evidence` still gives a new citation `doc` (`QUAY 3`).
+
 ### Dates as text
 
 `record apply`, `record update`, `person correct-event` and `event update` read a date text such as `1716`, `4. 1716`, `May 1716`, `5 May 1716` or `1716-05-05`. A word in front keeps the uncertainty:
