@@ -9,6 +9,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -197,28 +198,61 @@ STOPPABLE = [
 ]
 
 
-@pytest.mark.parametrize("fetch", STOPPABLE)
-def test_a_stopped_site_is_refused_before_any_connection(monkeypatch, fetch):
+PROXY = ("proxy.invalid", 3128)
+# An http:// request through a proxy is missing: the brake sees only the proxy's host there.
+ROUTES = [("http", False), ("https", False), ("https", True)]
+
+
+class Contacted(Exception):
+    """A request got as far as opening a connection."""
+
+
+@pytest.fixture
+def route(monkeypatch, request):
+    """Send urllib through the given route, whatever proxy the shell or system sets, and stop it at the socket."""
     import socket
 
+    scheme, proxied = request.param
+    proxies = {scheme: "http://%s:%d" % PROXY} if proxied else {}
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
+    monkeypatch.setattr(urllib.request, "_opener", opener)   # urlopen() keeps its first opener for the whole process
+
+    def connect(address, *args, **kwargs):
+        raise Contacted(address)
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    return scheme, proxied
+
+
+@pytest.mark.parametrize("route", ROUTES, indirect=True)
+@pytest.mark.parametrize("fetch", STOPPABLE)
+def test_a_stopped_site_is_refused_before_any_connection(route, fetch):
     from engine.adapters.common import brake
-    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: pytest.fail("contacted the site"))
     host = "archivinazionali.cultura.gov.it"
     with pytest.raises(brake.Stopped):   # recording a stop raises too
         brake.stop_site(host, "refused in a test")
     with pytest.raises(SystemExit) as refused:
-        fetch(f"http://{host}/a")
+        fetch(f"{route[0]}://{host}/a")
     assert refused.value.code == 3
 
 
-def test_a_script_ban_is_refused_before_any_connection(monkeypatch):
-    import socket
-
+@pytest.mark.parametrize("route", ROUTES, indirect=True)
+def test_a_script_ban_is_refused_before_any_connection(route):
     from engine.adapters.common.polite_fetch import polite_get
-    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: pytest.fail("contacted the site"))
     with pytest.raises(SystemExit) as refused:
-        polite_get("http://digi.archives.cz/a", headers={}, timeout=5)
+        polite_get(f"{route[0]}://digi.archives.cz/a", headers={}, timeout=5)
     assert refused.value.code == 3
+
+
+@pytest.mark.parametrize("route", ROUTES, indirect=True)
+def test_an_allowed_site_is_contacted_over_the_same_route(route):
+    """Without a stop the request reaches the socket, so the refusals above come from the brake."""
+    from engine.adapters.common.polite_fetch import polite_get
+    scheme, proxied = route
+    with pytest.raises(Contacted) as contacted:
+        polite_get(f"{scheme}://archive.invalid/a", headers={}, timeout=5)
+    direct = ("archive.invalid", 443 if scheme == "https" else 80)
+    assert contacted.value.args[0] == (PROXY if proxied else direct)
 
 
 def test_polite_get_loads_the_brake_and_raises_http_errors_once(tmp_path):
