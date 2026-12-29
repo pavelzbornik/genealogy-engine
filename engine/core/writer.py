@@ -1128,8 +1128,7 @@ def validate_record_bundle(
                             (ev["id"], part["person_id"], part["role"], part.get("occupation"), part.get("age_text"),
                              json.dumps(part["recorded"], ensure_ascii=False) if part.get("recorded") else None, "__bundle__"),
                         )
-                    ev_srcs = ev.get("evidence") or [{"record_id": rec_id, "confidence": "doc"}]
-                    for src in ev_srcs:
+                    for src in ev["evidence"]:   # complete since _add_to_stored
                         con.execute(
                             "INSERT INTO event_evidence(event_id, record_id, confidence, source_file) VALUES (?,?,?,?)",
                             (ev["id"], src.get("record_id", rec_id), src.get("confidence", "doc"), "__bundle__"),
@@ -1185,14 +1184,17 @@ _EMPTY = (None, "", [], {})
 _UNLINKED = "evidence without a record"
 
 
-def _merge_evidence(stored: Any, new: Any, rec_id: str) -> Tuple[List[Dict[str, Any]], List[str], List[str]]:
+def _merge_evidence(stored: Any, new: Any, record: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str], List[str]]:
     """Stored evidence with the bundle's entries added, and the records added and replaced. An entry replaces the one of
     the same record, but what it leaves out stays. An entry that names no record means the bundle's record. One with
     `record_id: null` is evidence without a record."""
+    rec_id = record["id"]
+    is_index = record.get("kind") == "index"
     out = [dict(entry) for entry in stored or [] if isinstance(entry, dict)]
     added, replaced = [], []
     cited = any(entry.get("record_id") == rec_id for entry in out)
-    for entry in new or ([] if cited else [{"record_id": rec_id, "confidence": "doc", "note": ""}]):
+    implicit = {"record_id": rec_id, "confidence": "prob" if is_index else "doc", "note": ""}
+    for entry in new or ([] if cited else [implicit]):
         if "record_id" in entry and entry["record_id"] is None:
             if entry not in out:
                 out.append(dict(entry))
@@ -1201,6 +1203,8 @@ def _merge_evidence(stored: Any, new: Any, rec_id: str) -> Tuple[List[Dict[str, 
         entry = dict(entry, record_id=entry.get("record_id") or rec_id)
         old = next((e for e in out if e.get("record_id") == entry["record_id"]), None)
         if old is None:
+            if is_index and entry["record_id"] == rec_id and not entry.get("confidence"):
+                entry["confidence"] = "prob"
             out.append(entry)
             added.append(entry["record_id"])
             continue
@@ -1211,7 +1215,7 @@ def _merge_evidence(stored: Any, new: Any, rec_id: str) -> Tuple[List[Dict[str, 
     return out, added, replaced
 
 
-def _merge_relationship(stored: Dict[str, Any], rel: Dict[str, Any], rec_id: str
+def _merge_relationship(stored: Dict[str, Any], rel: Dict[str, Any], record: Dict[str, Any]
                         ) -> Tuple[Dict[str, Any], Dict[str, Any], List[Tuple[str, str]]]:
     """A stored relationship with what the bundle adds, a report, and the fields in which the two contradict each other.
 
@@ -1238,7 +1242,7 @@ def _merge_relationship(stored: Dict[str, Any], rel: Dict[str, Any], rec_id: str
                 filled.append(key)
         else:
             kept.append(key)
-    merged["evidence"], added, replaced = _merge_evidence(stored.get("evidence"), rel.get("evidence"), rec_id)
+    merged["evidence"], added, replaced = _merge_evidence(stored.get("evidence"), rel.get("evidence"), record)
     if merged != stored:
         report["action"] = "updated"
     if (stored.get("status") or "accepted") != "accepted":
@@ -1248,7 +1252,7 @@ def _merge_relationship(stored: Dict[str, Any], rel: Dict[str, Any], rec_id: str
     return merged, report, clashes
 
 
-def _merge_event(stored: List[Dict[str, Any]], raw: Dict[str, Any], rec_id: str
+def _merge_event(stored: List[Dict[str, Any]], raw: Dict[str, Any], record: Dict[str, Any]
                  ) -> Tuple[Dict[str, Any], List[str], List[Dict[str, Any]]]:
     """The bundle's event with what it leaves out of the stored one, what was kept, and the participants kept.
 
@@ -1256,6 +1260,7 @@ def _merge_event(stored: List[Dict[str, Any]], raw: Dict[str, Any], rec_id: str
     omitted details stay as well. While another source proves the event, no bundle takes a participant away. The only
     record of an event can, because it lists them all again.
     """
+    rec_id = record["id"]
     old, ev, kept, stay = stored[-1], dict(raw), [], []
     # Some fields only describe another one. They go when the bundle changes that one.
     changed = {key for key in ("date", "organization_id", "place_id") if key in ev and ev[key] not in ("", old.get(key))}
@@ -1292,7 +1297,7 @@ def _merge_event(stored: List[Dict[str, Any]], raw: Dict[str, Any], rec_id: str
     for p in stay:
         p["joined"] = len(parts) > 1
     given = {(e.get("record_id") or rec_id) if e.get("record_id", rec_id) is not None else _UNLINKED for e in ev.get("evidence") or [{}] if isinstance(e, dict)}
-    ev["evidence"], _, _ = _merge_evidence(_stored_proofs(stored), ev.get("evidence"), rec_id)
+    ev["evidence"], _, _ = _merge_evidence(_stored_proofs(stored), ev.get("evidence"), record)
     kept += [r if r == _UNLINKED else f"evidence {r}" for r in others if r not in given]
     return ev, kept, stay
 
@@ -1364,7 +1369,8 @@ def _add_to_stored(store: CanonicalStore, bundle: Dict[str, Any], relocate: bool
     A bundle describes one record. It adds to relationships and events that other records have proved, and never takes
     their proofs away. Relocation has its own rules for events.
     """
-    rec_id = bundle["record"]["id"]
+    record = bundle["record"]
+    rec_id = record["id"]
     out, errors = dict(bundle), []
     reports: Dict[str, Dict[str, Any]] = {}
     rels: Dict[str, Dict[str, Any]] = {}
@@ -1378,11 +1384,11 @@ def _add_to_stored(store: CanonicalStore, bundle: Dict[str, Any], relocate: bool
         stored = rels.get(rid) or (read_json(store.relationship_shard_path(rid), {}) or {}).get(rid)
         if stored is None:
             rel = dict(raw)
-            rel["evidence"], added, _ = _merge_evidence([], rel.get("evidence"), rec_id)
+            rel["evidence"], added, _ = _merge_evidence([], rel.get("evidence"), record)
             rel.setdefault("status", "accepted")
             rels[rid], reports[rid] = rel, {"id": rid, "action": "created", "evidence_added": added}
             continue
-        rels[rid], report, clashes = _merge_relationship(stored, raw, rec_id)
+        rels[rid], report, clashes = _merge_relationship(stored, raw, record)
         before = reports.get(rid)
         if before and before["action"] != "unchanged":   # listed twice in this bundle
             report = {**before, **{k: [*before.get(k, []), *v] for k, v in report.items() if isinstance(v, list)}}
@@ -1396,11 +1402,14 @@ def _add_to_stored(store: CanonicalStore, bundle: Dict[str, Any], relocate: bool
     kept: Dict[str, List[str]] = {}
     stay: List[Dict[str, Any]] = []
     events = [ev for ev in bundle.get("events") or []]
-    if events and not relocate:
-        copies = _stored_events(store, {ev.get("id") for ev in events if isinstance(ev, dict) and ev.get("id")}, volumes)
+    if events:
+        ids = {ev.get("id") for ev in events if isinstance(ev, dict) and ev.get("id")}
+        copies = {} if relocate else _stored_events(store, ids, volumes)
         for n, ev in enumerate(events):
-            if isinstance(ev, dict) and ev.get("id") in copies:
-                events[n], kept[ev["id"]], more = _merge_event([e for _, e in copies[ev["id"]]], ev, rec_id)
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("id") in copies:
+                events[n], kept[ev["id"]], more = _merge_event([e for _, e in copies[ev["id"]]], ev, record)
                 stay += more
                 known = [e for _, e in copies[ev["id"]]]
                 if ev.get("kind") and ev["kind"] != known[-1].get("kind") and _other_sources(known, rec_id):
@@ -1408,6 +1417,9 @@ def _add_to_stored(store: CanonicalStore, bundle: Dict[str, Any], relocate: bool
                                    "message": f"Event '{ev['id']}' is stored as {known[-1].get('kind')!r}, and another source "
                                               f"proves it, but the bundle says {ev['kind']!r}. Give a new event its own ID, or "
                                               f"correct the stored one first with `event update {ev['id']}`."})
+            elif not relocate or not ev.get("evidence"):
+                evidence, _, _ = _merge_evidence([], ev.get("evidence"), record)
+                events[n] = dict(ev, evidence=evidence)
         out["events"] = events
     return out, list(reports.values()), {eid: names for eid, names in kept.items() if names}, stay, errors
 
@@ -1539,8 +1551,6 @@ def apply_record_bundle(
             ev = dict(raw_ev)
             ev["date"] = _normalize_date_field(ev.get("date"))
             stored_copies = stored_events.get(ev["id"], [])
-            if not ev.get("evidence") or not (stored_copies or relocate_events):
-                ev["evidence"], _, _ = _merge_evidence([], ev.get("evidence"), rec_id)
             ev.setdefault("status", "accepted")
             # A stored event stays in the volume its first record picks, where `check` expects it.
             ep = store.event_shard_path(ev, volumes if stored_copies and not relocate_events else {rec_id: vol_id})

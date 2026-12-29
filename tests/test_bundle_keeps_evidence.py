@@ -15,8 +15,10 @@ if str(ROOT) not in sys.path:
 
 from test_coverage_warnings import _workspace
 from engine.core.batch import run_manifest
+from engine.core.db import connect_db, default_db_path
 from engine.core.edits import edit_relationship, remove_event_participant, set_participant_role
 from engine.core.event_copies import event_copies
+from engine.core.export_gedcom import export_gedcom
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 from engine.core.writer import ValidationError, apply_record_bundle
 
@@ -43,6 +45,51 @@ def _rel(root, rid="rel_mum"):
 
 def _cited(root):
     return [e["record_id"] for e in _rel(root)["evidence"]]
+
+
+@pytest.mark.parametrize("kind, evidence, confidence, quality", [
+    ("index", None, "prob", "2"),
+    ("index", [{"note": "Listed"}], "prob", "2"),
+    ("index", [{"record_id": "rec_baptism"}], "prob", "2"),
+    ("index", [{"confidence": "doc"}], "doc", "3"),
+    ("baptism", None, "doc", "3"),
+])
+def test_record_confidence_in_both_proofs_and_gedcom(tmp_path, kind, evidence, confidence, quality):
+    root = _workspace(tmp_path)
+    bundle = _bundle(new=True)
+    bundle["record"]["kind"] = kind
+    if evidence is not None:
+        for item in (bundle["events"][0], bundle["relationships"][0]):
+            item["evidence"] = evidence
+    apply_record_bundle(root, bundle)
+    event = read_json(CanonicalStore(root).event_shard_path({"volume_id": "vol_x"}))["ev_baptism"]
+    for item in (event, _rel(root)):
+        proof, = item["evidence"]
+        assert proof["record_id"] == "rec_baptism" and proof.get("confidence") == confidence
+    con = connect_db(default_db_path(root), read_only=True)
+    try:
+        for table in ("event_evidence", "relationship_evidence"):
+            assert con.execute(f"SELECT confidence FROM {table} WHERE record_id='rec_baptism'").fetchone()[0] == confidence
+        ged = export_gedcom(con, only_main_component=False, privacy="full")
+        assert {line for line in ged.splitlines() if " QUAY " in line} == {f"2 QUAY {quality}", f"3 QUAY {quality}"}
+    finally:
+        con.close()
+
+
+def test_index_adds_to_stored_proofs_and_keeps_corrections_on_reapply(tmp_path):
+    root = _workspace(tmp_path)
+    apply_record_bundle(root, _bundle(new=True))
+    bundle = _bundle()
+    bundle["record"].update(id="rec_list", kind="index")
+    path = CanonicalStore(root).event_shard_path({"volume_id": "vol_x"})
+    for entry, expected in [(None, "prob"), ({"confidence": "fam"}, "fam"), ({"note": "Listed"}, "fam")]:
+        if entry is not None:
+            for item in (bundle["events"][0], bundle["relationships"][0]):
+                item["evidence"] = [entry, {"record_id": "rec_baptism", "note": "Other source"}]
+        apply_record_bundle(root, bundle)
+        for item in (read_json(path)["ev_baptism"], _rel(root)):
+            assert [(e["record_id"], e["confidence"]) for e in item["evidence"]] == [
+                ("rec_baptism", "doc"), ("rec_list", expected)]
 
 
 @pytest.mark.parametrize("order", list(itertools.permutations(ACTS)))
