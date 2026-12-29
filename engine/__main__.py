@@ -1649,6 +1649,7 @@ def _io_failure(operation: str, exc: OSError) -> int:
 
 
 def _iiif(args, adapter, **volume_options) -> int:
+    from .adapters.common import brake  # noqa: F401 - install before the manifest and image requests
     from .adapters.fr.iiif import InvalidCanvasError
 
     try:
@@ -3592,7 +3593,6 @@ def _main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(res, ensure_ascii=False, indent=2) if args.as_json else it_mod.format_holdings(res), end="\n" if args.as_json else "")
             return 0
         if args.it_cmd == "iiif":
-            from .adapters.common import brake  # noqa: F401 – manifest and images go through the shared brake
             from .adapters.fr import iiif as iiif_mod
             return _iiif(args, iiif_mod, archive=args.archive)
         if args.it_cmd == "inventory":

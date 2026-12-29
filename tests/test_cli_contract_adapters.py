@@ -62,7 +62,8 @@ RESPONSES = {
                         "optional emitted_files for report, batch and org_refs. 2 blocked or failed",
 }
 for country in ("fr", "it"):
-    RESPONSES[f"{country} iiif"] = "0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. 1 I/O failure, 2 timeout"
+    RESPONSES[f"{country} iiif"] = ("0 JSON title, api_version, canvas_count, optional volume_entry and downloaded[]. "
+                                    "1 I/O failure or invalid image, 2 timeout, 3 stopped")
 for country in ("cz", "it", "at", "fr"):
     RESPONSES[f"{country} explain"] = "0 JSON original, terms[]"
     for action in ("property", "emigration", "succession"):

@@ -10,6 +10,10 @@ The [country guides](../README.md#archive-research-skills) cover five countries.
 
 ## Checking downloaded scans
 
+Both IIIF commands use the shared brake for the manifest and each image.
+`--delay` controls the extra wait between canvases. Even with `--delay 0`,
+the archive's limits apply. A stop exits 3. Do not retry while the stop is active.
+
 `fr iiif` and `it iiif` check each image before saving it and check existing
 files before skipping them on resume. An error page or incomplete image stops
 the download with exit 1. Earlier scans stay in place. If the error names a
