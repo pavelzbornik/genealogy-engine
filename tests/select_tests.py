@@ -1,0 +1,349 @@
+"""Pick the tests for the files a branch changes, for quick checks while editing. See docs/testing.md.
+
+The repository gate in AGENTS.md still decides what may be pushed. Anything this file does not understand selects
+that gate and the website suites. selection_map.json records which test files ran each engine file.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MAP = "tests/selection_map.json"
+PYTEST = ["uvx", "--from", "pytest", "--with", "pytest-xdist", "pytest", "-q", "-n", "4"]
+GATE = PYTEST
+WEB = (["npm", "test"], ["npm", "run", "test:privacy"])
+DOC_TESTS = ("tests/test_docs_lint.py", "tests/test_cli_lifecycle.py", "tests/test_engine_extract.py")
+DOCS = {"README.md", "AGENTS.md", "CLAUDE.md", "PRODUCT.md"}
+OWN = {"justfile", MAP, "tests/select_tests.py"}
+GROUPS = {
+    "charts": ("test_*chart*.py", "test_branch*.py", "test_canopy_*.py", "test_couple_*.py", "test_organic_*.py",
+               "test_lifelines_hourglass.py"),
+    "publishing": ("test_publication*.py", "test_book_*.py", "test_export_book.py", "test_gedcom_clearance.py",
+                   "test_gedcom_images.py", "test_gedcom_package.py", "test_gedcom_privacy.py"),
+}
+NOT_IN_GROUP = {"test_layout.py", "test_brake_browser_book.py"}   # workspace folders, the request brake
+BROAD = 60   # a file that more test files than this ran selects the gate
+
+
+def _git(root, *args):
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    return done.stdout.decode("utf-8", "surrogateescape") if done.returncode == 0 else None
+
+
+def changed_paths(root, base):
+    """Every path that differs from where the branch left `base`: committed, staged, unstaged, removed or new.
+
+    None when Git cannot tell. That is not the same as no changes, and callers must select everything.
+    """
+    start = _git(root, "merge-base", base, "HEAD")
+    if start is None:
+        return None
+    # A renamed file counts under both names. The index is read too: it can differ from the folder and the base.
+    diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", "-z")
+    listings = (_git(root, *diff, start.strip(), "--"), _git(root, *diff, "--cached", start.strip(), "--"),
+                _git(root, "ls-files", "--others", "--exclude-standard", "--full-name", "-z"))
+    if None in listings:
+        return None
+    return {path for listing in listings for path in listing.split("\0") if path}
+
+
+@dataclass
+class Choice:
+    full: bool = False
+    web: bool = False
+    tests: set = field(default_factory=set)
+    reasons: dict = field(default_factory=dict)
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12]
+
+
+def load_map(root):
+    try:
+        return json.loads((Path(root) / MAP).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _stem(path):
+    return Path(path).stem
+
+
+class _Sources:
+    """The text of the tests and the engine, to see who names whom."""
+
+    def __init__(self, root):
+        self.root = root = Path(root)
+        self.text = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8", errors="replace")
+                     for path in [*root.glob("tests/*.py"), *root.glob("engine/**/*.py")]
+                     if "node_modules" not in path.parts}
+        helpers = [p for p in self.text if p.startswith("tests/") and not _stem(p).startswith("test_") and p not in OWN]
+        words = {p: set(re.findall(r"\w+", text)) for p, text in self.text.items()}
+        self.tests = {p for p in self.text if p.startswith("tests/test_")}
+        # A test also names what its helpers name, and what their helpers name.
+        reach = {p: {h for h in helpers if h != p and _stem(h) in words[p]} for p in self.text if p.startswith("tests/")}
+        for _ in helpers:
+            for p in reach:
+                reach[p] = reach[p].union(*(reach[h] for h in reach[p]))
+        self.words = {p: words[p].union(*(words[h] for h in reach.get(p, ()))) for p in self.text}
+        self.full_text = {p: "\n".join([self.text[p], *(self.text[h] for h in reach[p])]) for p in self.tests}
+
+    def tests_naming(self, stems):
+        return {t for t in self.tests if self.words[t] & set(stems)}
+
+    def tests_matching(self, pattern):
+        return {t for t in self.tests if re.search(pattern, self.full_text[t])}
+
+    def callers(self, path):
+        return {p for p in self.text if p.startswith("engine/") and p != path and _stem(path) in self.words[p]}
+
+    def web_names(self, name):
+        return any(name in path.read_text(encoding="utf-8", errors="replace")
+                   for folder in ("scripts", "src") for path in (self.root / "engine/web" / folder).rglob("*")
+                   if path.suffix in (".mjs", ".js", ".ts", ".astro"))
+
+
+def select(root, changed, recording):
+    """What to run for the changed paths. Every path gets a reason."""
+    choice = Choice()
+
+    def full(path, why):
+        choice.full = choice.web = True
+        choice.reasons[path] = f"full gate and website: {why}"
+
+    if changed is None:
+        full("(changes)", "Git cannot compare this branch with the base")
+        return choice
+    if not changed:
+        return choice
+    if recording is None:
+        full(MAP, "the map is missing or unreadable")
+        return choice
+    root, sources = Path(root), _Sources(root)
+    recorded, runs = recording["recorded"], recording["runs"]
+    drifted = {p for p in sources.text if recorded.get(p) not in (None, digest(root / p))}
+    unrecorded = {t for t in sources.tests if t not in recorded}
+
+    def add(path, tests, why, web=False):
+        choice.tests |= tests
+        choice.web |= web
+        choice.reasons[path] = f"{len(tests)} test files{' and website' if web else ''}: {why}"
+
+    for path in sorted(changed):
+        if path in DOCS or path.startswith("docs/"):
+            add(path, set(DOC_TESTS), "documents")
+        elif path in OWN:
+            add(path, {"tests/test_select_tests.py"} & sources.tests, "the focused checks themselves")
+        elif path.startswith("engine/web/"):
+            if runs.get(path) == "all":
+                full(path, f"more than {BROAD} test files run it")
+            else:
+                readers = sources.tests_matching(r"engine/web|\bweb/(?:src|scripts)|[\"']web[\"']")
+                add(path, readers | set(runs.get(path, ())) & sources.tests, "website, and tests that use its folder", web=True)
+        elif re.fullmatch(r"tests/test_\w+\.py", path):
+            add(path, {path} & sources.tests, "the test itself" if path in sources.tests else "removed test")
+        elif re.fullmatch(r"tests/(?!conftest)\w+\.py", path):
+            users = sources.tests_naming([_stem(path)])
+            add(path, users, "tests that use this helper") if users else full(path, "no test names this helper")
+        elif path.startswith("tests/fixtures/"):
+            parts = path.split("/")
+            name = re.escape(parts[2])
+            users = sources.tests_matching(name if len(parts) == 3 else rf"fixtures/{name}\b|[\"']{name}[\"']")
+            web = sources.web_names("fixtures/" + parts[2])
+            add(path, users, "readers of this fixture", web) if users or web else full(path, "nothing names this fixture")
+        elif path.endswith(".py") and path in runs:
+            if path not in sources.text:
+                full(path, "removed engine file")
+            elif runs[path] == "all":
+                full(path, f"more than {BROAD} test files run it")
+            else:
+                callers = sources.callers(path)
+                stems = {_stem(p) for p in {path, *callers} - {"engine/__main__.py"}}
+                moved = {t for caller in callers & drifted if runs.get(caller, "all") != "all" for t in runs[caller]}
+                late = sources.tests_naming(stems) & drifted
+                tests = (set(runs[path]) | sources.tests_naming([_stem(path)]) | moved | late | unrecorded) & sources.tests
+                add(path, tests, "ran it when recorded, name it, or are newer than the map",
+                    path in recording["web"] or sources.web_names(path.removeprefix("engine/")))
+        else:
+            full(path, "no rule or recording covers it")
+    return choice
+
+
+def group_tests(root, group):
+    return sorted({f"tests/{path.name}" for glob in GROUPS[group] for path in (Path(root) / "tests").glob(glob)})
+
+
+def run(command, cwd):
+    print("+", " ".join(command), flush=True)
+    return subprocess.call([shutil.which(command[0]) or command[0], *command[1:]], cwd=cwd)
+
+
+def web_problem(root):
+    web = Path(root) / "engine/web"
+    if not (shutil.which("node") and shutil.which("npm")):
+        return "Node.js is missing"
+    if not (web / "node_modules").is_dir():
+        return "run `npm ci` in engine/web first"
+    need = re.findall(r"\d+", json.loads((web / "package.json").read_text(encoding="utf-8"))["engines"]["node"])
+    have = re.findall(r"\d+", subprocess.run(["node", "--version"], capture_output=True, text=True).stdout)
+    if [int(n) for n in have] < [int(n) for n in need]:
+        return f"Node {'.'.join(have)} is older than {'.'.join(need)}"
+    return None
+
+
+def execute(root, choice):
+    """Run every part, also after a failure. A part that cannot run is a failure."""
+    failed = 0
+    if choice.full:
+        failed |= run(GATE, root) != 0
+    elif choice.tests:
+        failed |= run([*PYTEST, *sorted(choice.tests)], root) != 0
+    if choice.web:
+        problem = web_problem(root)
+        if problem:
+            print(f"The website checks did not run: {problem}. This check is incomplete.")
+            failed = 1
+        else:
+            for command in WEB:
+                failed |= run(command, Path(root) / "engine/web") != 0
+    return int(failed)
+
+
+def explain(choice):
+    for path, why in choice.reasons.items():
+        print(f"{path}\n    {why}")
+    print("\nSelected:", "the full gate" if choice.full else f"{len(choice.tests)} test files",
+          "and the website suites" if choice.web else "")
+    for test in [] if choice.full else sorted(choice.tests):
+        print("   ", test)
+    print("The gate in AGENTS.md still applies before a push.")
+
+
+# Recording the map
+
+def _body_lines(path):
+    """Lines inside functions. The rest of a module runs whenever something imports it."""
+    return {line for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            for line in range(node.body[0].lineno, node.end_lineno + 1)}
+
+
+def _values(path):
+    """Module-level names that are not functions or classes."""
+    targets = [t for node in ast.parse(path.read_text(encoding="utf-8")).body
+               for t in (node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else [])]
+    return {name.id for t in targets for name in ast.walk(t) if isinstance(name, ast.Name)}
+
+
+def build_map(root, data):
+    """Read the coverage in data/<test file stem>/ and data/web/."""
+    from coverage import CoverageData
+
+    root, data = Path(root).resolve(), Path(data)
+    engine = {p.relative_to(root).as_posix(): p for p in root.glob("engine/**/*.py") if "node_modules" not in p.parts}
+    bodies = {name: _body_lines(path) for name, path in engine.items()}
+    ran = {name: set() for name in engine}
+    for folder in data.iterdir():
+        for part in folder.glob("data*"):
+            coverage = CoverageData(basename=str(part))
+            coverage.read()
+            for measured in coverage.measured_files():
+                name = os.path.relpath(measured, root).replace(os.sep, "/")
+                if bodies.get(name, set()) & set(coverage.lines(measured) or ()):
+                    ran[name].add(folder.name)
+    # A constant is read without running its module, so its readers count for the module as well.
+    direct = {name: set(users) for name, users in ran.items()}
+    words = {name: set(re.findall(r"\w+", path.read_text(encoding="utf-8"))) for name, path in engine.items()}
+    for name, path in engine.items():
+        values = _values(path)
+        for other in engine:
+            if other != name and _stem(name) in words[other] and values & words[other]:
+                ran[name] |= direct[other]
+    tests = sorted(p.relative_to(root).as_posix() for p in root.glob("tests/test_*.py"))
+    runs = {name: (lambda t: "all" if len(t) > BROAD else t)(sorted(f"tests/{u}.py" for u in users - {"web"}))
+            for name, users in sorted(ran.items()) if users}
+    return {"recorded": {name: digest(root / name) for name in [*tests, *sorted(engine)]}, "runs": runs,
+            "web": sorted(name for name, users in ran.items() if "web" in users)}
+
+
+def record(root, workers):
+    """Run every test file on its own under coverage, then the website suites. Takes about 20 minutes."""
+    problem = web_problem(root)
+    if problem:
+        print(f"Cannot record the website: {problem}.")
+        return 1
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+
+        def rc(name, extra=""):
+            (folder / name).mkdir()
+            path = folder / f"{name}.ini"
+            path.write_text(f"[run]\nparallel = True\nsource = {root}\ndata_file = {folder / name / 'data'}\n{extra}",
+                            encoding="utf-8")
+            return str(path)
+
+        def one(test):
+            done = subprocess.run([sys.executable, "-m", "coverage", "run", f"--rcfile={rc(test.stem, 'patch = subprocess')}",
+                                   "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)], cwd=root, capture_output=True)
+            print(test.name, "ok" if done.returncode in (0, 5) else "FAILED", flush=True)   # 5: all skipped
+            return done.returncode in (0, 5)
+
+        with ThreadPoolExecutor(workers) as pool:
+            good = all(list(pool.map(one, sorted((root / "tests").glob("test_*.py")))))
+        env = {**os.environ, "COVERAGE_PROCESS_START": rc("web"),
+               "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]])}
+        for command in WEB:
+            good &= subprocess.call([shutil.which(command[0]), *command[1:]], cwd=root / "engine/web", env=env) == 0
+        if not good:
+            print("The map was not written, because a test failed.")
+            return 1
+        write_map(root, build_map(root, folder))
+    return 0
+
+
+def write_map(root, recording):
+    with open(Path(root) / MAP, "w", encoding="utf-8", newline="\n") as out:
+        out.write(json.dumps(recording, indent=1) + "\n")
+
+
+def main(argv=None, root=ROOT):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("what", choices=["changed", *GROUPS, "web", "full", "record"])
+    parser.add_argument("--base", default="origin/main", help="branch to compare with (default: origin/main)")
+    parser.add_argument("--explain", action="store_true", help="show the selection and the reasons, run nothing")
+    parser.add_argument("--workers", type=int, default=2, help="test files recorded at once (default: 2)")
+    args = parser.parse_args(argv)
+    if args.what == "record":
+        return record(Path(root), args.workers)
+    if args.what == "changed":
+        choice = select(root, changed_paths(root, args.base), load_map(root))
+    elif args.what in GROUPS:
+        choice = Choice(tests=set(group_tests(root, args.what)))
+    else:
+        choice = Choice(full=args.what == "full", web=args.what == "web")
+    if args.explain:
+        explain(choice)
+        return 0
+    for path, why in choice.reasons.items():
+        print(f"{path}: {why}")
+    if not (choice.full or choice.tests or choice.web):
+        print("No changes, so no tests were selected.")
+        return 0
+    return execute(root, choice)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
