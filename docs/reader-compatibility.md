@@ -53,6 +53,9 @@ installing renderer packages. To cover the optional cases too, install the
 native libraries for WeasyPrint and ImageMagick 7 (`magick` on PATH).
 Run this selection from the repository root. WeasyPrint 70.0 also exercises
 the book layout optimizations tied to that version.
+Run the image and PDF checks together. Importing WeasyPrint 70.0 tells
+Pillow to accept truncated images. The [GEDCOM decoder tests](../tests/test_gedcom_images.py)
+must still reject damaged PNGs in that process.
 
 ```sh
 uvx --from pytest --with pytest-xdist --with weasyprint==70.0 --with pymupdf \
@@ -80,7 +83,8 @@ The regular website suite skips four workspace checks without a database.
 Use the [Vale fixture](../engine/web/scripts/fixtures/living_family.py) and
 add a place item so the news reader sees both close and broad family news.
 Run the privacy suite separately with its own families. Start at the
-repository root with a supported Node version.
+repository root with a supported Node version. The Playwright setting
+keeps other browser versions in a shared cache during installation.
 
 ```sh
 set -e
@@ -91,7 +95,7 @@ printf '%s\n' '- New map of [Brookford](/place/pl_brookford/).' >> "$family/data
 python3 -m engine.web.scripts.fixtures.living_family "$family" en true
 cd engine/web
 npm ci --no-audit
-npx playwright install chromium
+PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install chromium
 GENEALOGY_ENGINE_DB="$family/work/engine.sqlite" npm test
 npm run test:privacy
 ```
