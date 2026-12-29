@@ -51,11 +51,13 @@ RESPONSES = {
     "date": "0 JSON iso, year, month, day, precision, orig_text, orig_calendar. Unknown words warn on stderr",
     "ontology describe": "0 JSON kind, roles, required_roles, structured_fields, enabled_adapters. 2 unknown event",
     "sync": "0 JSON db_path, changed_files, deleted_files, total_files, full_rebuild",
-    "check": "0 --json hard, soft, info and counts, optional audit or fixed_event_copies. 1 findings, 2 staged check failed",
+    "check": "0 --json hard, soft, info and counts, optional audit or fixed_event_copies. "
+             "With --staged, ok, errors, checked_files, elapsed_s. 1 findings, 2 staged check failed",
     "audit": "0 --json summary and findings, 1 errors or strict warnings, 2 database error",
     "search": "0 JSON hits with entity type, ID and snippet",
     "web-check": "0 --json broken_count, broken, visited_paths or comparison counts and lists. 1 broken links",
-    "coverage": "0 JSON summary, snapshots, queue_total, queue or archives. Diff gives changes and totals. 2 invalid options",
+    "coverage": "0 JSON summary, snapshots, queue_total, queue. --json returns the full queue or, with --by, archives. "
+                "Diff gives nove_zapisy, nove_fs, splnene_kroky, souhrn_pred, souhrn_po. 2 invalid options",
     "ideas": "0 --json categories of suggestions",
     "consistency export": "0 JSON out, records plus JSONL with record_id and participants. 2 I/O or database error",
     "consistency import": "0 JSON dry_run, participants_filled, values_written, refused. 2 unreadable or malformed file",

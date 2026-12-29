@@ -84,6 +84,8 @@ def test_access(tmp_path, monkeypatch):
     assert run_cli(tmp_path, ["access", "done", "vale-missing"], 2) == ""
     assert run_cli(tmp_path, ["access", "block", "vale", "test refusal"], 3) == ""
     assert run_cli(tmp_path, take, 3) == ""
+    assert run_cli(tmp_path, ["access", "next", queued["ticket"]], 3) == ""
+    assert run_cli(tmp_path, ["access", "take", "unknown", "--count", "1"], 1) == ""
     assert run_cli(tmp_path, ["access", "block", "localhost", "invalid"], 1) == ""
     assert run_cli(tmp_path, ["access", "status", "unknown"], 1) == ""
     assert run_cli(tmp_path, ["access", "check-env"]).strip() == "ok"
@@ -160,7 +162,7 @@ def test_browser_and_page(tmp_path, monkeypatch):
     assert refused["status"] == 403 and {"text", "title", "html"}.isdisjoint(refused)
 
 
-def test_page_permissions(tmp_path):
+def test_page_permissions(tmp_path, monkeypatch):
     for name in ("gate", "load-check", "layers", "robots", "override"):
         key = "overrides" if name in ("robots", "override") else "allowances"
         assert json_cli(tmp_path, ["page", name, "--list"])[key] == []
@@ -174,6 +176,15 @@ def test_page_permissions(tmp_path):
     assert "browser" in {row["layer"] for row in report["layers"]} and "next" in report
     denied = json_cli(tmp_path, layers + ["--check", "browser"], 2)
     assert denied["site"] == "vale.example.org" and denied["layer"] == "browser"
+    monkeypatch.setattr(brake, "stopped_until", lambda host: 12345)
+    monkeypatch.setattr(brake, "stop_holds", lambda host, layer: True)
+    assert json_cli(tmp_path, layers + ["--check", "browser"], 3)["stopped_until"] == 12345
+    portal = sources.Source("vale", ("vale.example.org",), group="arkotheque")
+    monkeypatch.setattr(sources, "source_for", lambda host: portal)
+    monkeypatch.setattr(page_reader, "_project", lambda root: {"gate_click": "ask", "load_check": "ask"})
+    for action, permission in (("gate", "click"), ("load-check", "load")):
+        stopped = json_cli(tmp_path, ["page", action, "vale.example.org"], 3)
+        assert stopped[permission] is False and stopped["stopped_until"] == 12345
 
 
 def test_downloads(tmp_path):
@@ -258,11 +269,13 @@ def test_hooks(tmp_path, monkeypatch):
     for action in ("install", "uninstall"):
         assert run_cli(tmp_path, ["hook", action], 2) == ""
         assert path.read_text(encoding="utf-8") == "unmanaged"
-    monkeypatch.setattr(hooks, "_git_staged_changes", Mock(side_effect=[[], RuntimeError("unavailable")]))
+    monkeypatch.setattr(hooks, "_git_staged_changes", Mock(side_effect=[[], [], RuntimeError(), RuntimeError()]))
     monkeypatch.setattr(hooks, "_skills_drift_findings", lambda *args, **kwargs: ([], []))
     check = ["hook", "check", "--json"]
     staged = json_cli(tmp_path, check)
     assert staged["ok"] is True and staged["checked_files"] == 0 and not staged["errors"] and staged["elapsed_s"] >= 0
+    assert json_cli(tmp_path, ["check", "--staged", "--json"])["ok"] is True
+    assert run_cli(tmp_path, ["check", "--staged", "--json"], 2) == ""
     (tmp_path / "project.json").write_text("{", encoding="utf-8")
     failed = json_cli(tmp_path, check + ["--all"], 1)
     assert failed["ok"] is False and failed["errors"]
