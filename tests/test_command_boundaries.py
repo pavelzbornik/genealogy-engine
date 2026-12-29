@@ -33,6 +33,7 @@ def test_top_level_help_order():
     ("publishing", ["publish", "mcp"], 2, "publish mcp needs --host"),
     ("archives", ["it", "window", "--age", "27"], 2, "--age needs --on"),
     ("access", ["brake"], 2, "brake: give status"),
+    ("desk", ["desk", "assess", "{"], 2, "The inline JSON argument is not valid JSON"),
 ])
 def test_family_alone(family, argv, code, message, tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -55,7 +56,7 @@ def test_import_direction():
     subprocess.run([sys.executable, "-I", "-c", """
 import sys
 sys.path.insert(0, sys.argv[1])
-from engine.cli import records, access, archives, publishing, reports, research
+from engine.cli import records, desk, access, archives, publishing, reports, research
 assert 'engine.__main__' not in sys.modules
 """, str(ROOT)], check=True)
 

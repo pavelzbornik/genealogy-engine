@@ -9,7 +9,7 @@ import sys
 from typing import List, Optional
 
 from . import __version__
-from .cli import access, archives, publishing, records, research
+from .cli import access, archives, desk, publishing, records, research
 from .cli import reports as report_commands
 from .cli.archives import _iiif
 from .cli.common import _io_failure, _json_arg
@@ -74,18 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    desk = sub.add_parser("desk", help="Private research dashboard and next-session queue")
-    desk_commands = desk.add_subparsers(dest="action", required=True)
-    desk.set_defaults(payload=None, port=0)
-    serve = desk_commands.add_parser("serve", help="Open the loopback dashboard")
-    serve.add_argument("--port", type=int, default=0, help="Local port (default: choose a free port)")
-    desk_commands.add_parser("state", help="Read the queue and history without claiming work")
-    for action, help_text in (
-        ("assess", "Record or replace a source assessment"), ("withdraw", "Withdraw an assessment"),
-        ("claim", "Claim the first eligible task"), ("release", "Return an interrupted task"),
-        ("result", "Record the result of a claim"), ("correct", "Append a correction to history"),
-    ):
-        desk_commands.add_parser(action, help=help_text).add_argument("payload", help="JSON file or object")
+    desk.register(sub)
 
     # sync
     p_sync = sub.add_parser("sync", help="Incrementally sync canonical data files into SQLite")
@@ -756,13 +745,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
     db_path = args.db or default_db_path(root)
 
     if args.cmd == "desk":
-        from .core.desk import command
-        try:
-            command(root, db_path, args.action, _json_arg(args.payload) if args.payload else {}, args.port)
-            return 0
-        except (ValueError, OSError, sqlite3.Error, TimeoutError) as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
+        return desk.run(args, root, db_path, parser)
 
     if args.cmd == 'connections':
         if not args.no_sync:
