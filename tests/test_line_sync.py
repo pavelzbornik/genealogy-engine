@@ -40,6 +40,22 @@ def read(db, table):
         return sorted(con.execute(f"SELECT * FROM {table}").fetchall())
 
 
+def test_pedigree_shared_with_the_website(tmp_path):
+    from engine.web.scripts.fixtures.pedigree import sync_family
+
+    db = sync_family(tmp_path)
+    expected = read_json(Path(__file__).parent / "fixtures" / "pedigree.json")
+    for table in ("parent_steps", "line_ends"):
+        assert read(db, table) == sorted(map(tuple, expected[table]))
+    with sqlite3.connect(db) as con:
+        # A private chart can explain a search or question that the site cannot.
+        reasons = line_end_reasons(con, str(tmp_path))
+        assert reasons["cara"]["code"] == "in_progress"
+        assert reasons["faye"] == {"missing": ["father", "mother"], "code": "not_found", "years": "1821"}
+        assert reasons["jill"]["code"] is None and not reasons["jill"]["years"]
+        assert "iris" not in reasons
+
+
 def search(root, db, lid, *people, years="1838-1846", outcome="not_found"):
     writer.append_search_log(root, {"id": lid, "date": "2026-11-01", "text": "Looked", "outcome": outcome,
                                     "persons": [{"id": p, "role": "searched", "how": "id"} for p in people],

@@ -8,6 +8,8 @@ Run `uvx --from pytest --with pytest-xdist pytest -q -n 4` before you push. Ther
 
 A change that touches only `README.md`, `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md` or files under `docs/` needs only the tests that read them: `uvx --from pytest pytest -q tests/test_docs_lint.py tests/test_cli_lifecycle.py tests/test_engine_extract.py`. Check its links and images too. Files under `engine/skills/` ship with the engine and need the full gate.
 
+For changes to the website or its inputs, including the SQLite schema, sync and visibility rules, also run `npm test` and `npm run test:privacy` in `engine/web`. Run both if the impact is unclear. Use Node 22.12 or newer, install dependencies with `npm ci` and install Chromium with `npx playwright install chromium`. The tests use `python3` to sync invented families. Report missing prerequisites or skipped privacy tests as unverified. The full Python gate still applies.
+
 ## Merging a PR
 
 Every PR gets a cross-family review through the `cross-review` skill, with a merge-risk verdict on its final head. The agent merges by squash, titled "<title> (#N)", once the review loop ends approved, the branch is rebased on `main` and the gate passes. What happens next depends on the verdict:

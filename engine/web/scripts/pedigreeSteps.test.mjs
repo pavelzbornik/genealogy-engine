@@ -1,9 +1,14 @@
 // How well each step of a pedigree is known, as the profile shows it. All people are invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { hasSteps, pedigreeSteps, weakestStep } from '../src/lib/pedigreeSteps.ts';
+import { getDictionary } from '../src/i18n/index.ts';
+import { isRestrictedId, releaseCopy, withFilteredCopy } from '../src/lib/restricted.ts';
+import { hasSteps, pedigreeSteps, publicStep, weakestStep } from '../src/lib/pedigreeSteps.ts';
 
 const make = (rows, ends = []) => {
   const db = new DatabaseSync(':memory:');
@@ -62,13 +67,39 @@ test('a person whose own line stops has something to show, one without ancestors
     [true, false, true, false, false]);
 });
 
-test('every reason the sync can give has words in every language', async () => {
-  const codes = fs.readFileSync(new URL('../../core/reports.py', import.meta.url), 'utf8').match(/def line_end_reasons[\s\S]*?return out/)[0].matchAll(/code = '(\w+)'/g);
-  const found = new Set([...codes].map((m) => m[1]));
-  assert.ok(found.size >= 7);
+test('the site reads the synced pedigree and can word every step and reason', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-pedigree-'));
+  t.after(() => {
+    releaseCopy();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  execFileSync('python3', ['-m', 'engine.web.scripts.fixtures.pedigree', root], { cwd: new URL('../../../', import.meta.url) });
+  const expected = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/pedigree.json', import.meta.url), 'utf8'));
+  const file = path.join(root, 'engine.sqlite');
+  const db = new DatabaseSync(file, { readOnly: true });
+  const { up, ends } = pedigreeSteps(db, 'lea');
+  db.close();
+  const links = [...up].flatMap(([child, parents]) => parents.map(({ parent, step }) => [child, parent, step]));
+  assert.deepEqual(links.sort(), expected.parent_steps.sort());
+  assert.deepEqual(ends, new Map(expected.line_ends.map(([id, missing, code, years]) => [id, { missing: missing.split(','), code, years }])));
+
+  const keys = new Set(links.map(([, , step]) => step));
+  for (const { code } of ends.values()) if (code) keys.add(code);
   for (const locale of ['en', 'cs', 'fr']) {
-    const { steps } = Object.values(await import(`../src/i18n/${locale}.ts`))[0];
-    for (const code of found) assert.ok(steps[code], `${locale}: ${code}`);
-    for (const step of ['doc', 'known', 'prob', 'fam', 'mh', 'none']) assert.ok(steps[step], `${locale}: ${step}`);
+    const { steps } = getDictionary(locale);
+    for (const key of [...keys, 'unnamedFather', 'unnamedMother', 'docShort', 'probShort', 'mhShort']) {
+      assert.ok(steps[key]?.trim(), `${locale}: ${key}`);
+    }
+    assert.ok(steps.not_found_years?.includes('{years}'), `${locale}: not_found_years`);
   }
+
+  withFilteredCopy(file, () => ({ private: 'Private', living: 'Living' }), (filtered) => {
+    const visible = pedigreeSteps(filtered, 'lea');
+    assert.deepEqual(visible.ends, ends);
+    assert.ok(!visible.uncertain.has('dean')); // a second, certain route
+    assert.ok(!visible.ancestors.has('iris'));
+    const hidden = visible.up.get('ben').find(({ parent }) => isRestrictedId(parent));
+    assert.equal(publicStep(hidden.step), 'hidden');
+    assert.ok(visible.uncertain.has('jill')); // behind the hidden weak step
+  });
 });
