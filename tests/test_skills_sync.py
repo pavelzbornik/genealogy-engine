@@ -196,5 +196,5 @@ def test_scan_marks_guide_is_packaged_synced_and_linked(tmp_path: Path):
     sync_skills(str(tmp_path))
     core = tmp_path / ".agents" / "skills" / "genealogy-core"
     assert (core / "scan-marks.md").is_file()
-    for name in ("briefs.md", "page-text.md"):
+    for name in ("SKILL.md", "briefs.md", "page-text.md"):
         assert "`scan-marks.md`" in (core / name).read_text(encoding="utf-8")
