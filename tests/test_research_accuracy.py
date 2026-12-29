@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -155,3 +156,17 @@ def test_saved_baseline_cannot_be_overwritten(tmp_path):
         evaluate.main(["--save", str(saved)])
     assert error.value.code == 2
     assert saved.read_bytes() == b"keep"
+
+
+def test_identity_uses_firm_death_evidence():
+    api = evaluate.open_data
+    with patch.object(api, "_match_existing_person", wraps=api._match_existing_person) as match:
+        evaluate.predict("identity", {"given_name": "Léa", "surname": "Brume"})
+    person, = match.call_args.args[1]
+    assert person["firm_death_years"] == {1899}
+    assert person["firm_death_dates"] == {"1899-01-03"}
+
+
+def test_similar_names_alone_do_not_match():
+    assert evaluate.predict("name", ["Marek", "Marcel"]) == []
+    assert evaluate.predict("identity", {"given_name": "Rose", "surname": "Brume", "birth_date": "1841-02-04"}) == []

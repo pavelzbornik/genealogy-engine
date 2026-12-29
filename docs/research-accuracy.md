@@ -37,24 +37,28 @@ same script. Give new cases unique IDs and keep expected answers independent of
 engine output. Use a new version for a different set of questions or scoring rules.
 
 Without a baseline, a completed run exits 0 even if the engine made mistakes.
-With a baseline, exit 1 means at least one case regressed. Check `regressions`
-and `improvements` by ID. Correcting a case or removing errors without adding
-any counts as an improvement. Other changed answers count as regressions.
+With a baseline, exit 1 with a JSON report means at least one case regressed.
+Exit 1 with a traceback and no report means the evaluation crashed.
+Check `regressions` and `improvements` by ID. Correcting a case or removing
+errors without adding any counts as an improvement. Other changed answers
+count as regressions.
 Identical answers have no effect. A gain elsewhere cannot cancel a regression.
 An incompatible suite, missing case, inconsistent result row or file error exits 2.
 The comparison recomputes each baseline row and ignores saved summary totals.
 
 ## What counts
 
-Each case asks for a set of answers. An empty list means a definite negative,
-such as no match. A null means the engine abstained. It counts as correct only
-when the case calls for abstention. For example, the French namesakes warrant
+Each case asks for a set of answers. An empty list means nothing was reported.
+For text, that can mean the engine missed a clause. Coverage counts this as
+an answer even when the expected parent is missing. A null means the engine
+explicitly abstained. It counts as correct only when the case calls for
+abstention. For example, the French namesakes warrant
 no single parent choice. A positive answer withheld still counts as a miss.
 
 | Task | Answer checked |
 | --- | --- |
 | Parent | Connections gaps must return the right child and parent IDs. A pointer, competing candidates or an uncertain reading counts as abstention. These are leads for review, never changes to a tree. |
-| Identity | The French open-data matcher compares each candidate with Léa Brume of Orivelle, born 1841-02-04. Her death record gives 1899-01-03, or just 1899 in the year-only case. A tentative match counts as abstention. |
+| Identity | The French open-data matcher compares each candidate with Léa Brume of Orivelle, born 1841-02-04. The fixture supplies the matcher with a firm death date of 1899-01-03, or just 1899 in the year-only case. This bypasses workspace loading. A tentative match counts as abstention. |
 | Contradiction | Check parent clauses against accepted links, compare lifespans, flag two conflicting birth years and distinguish namesakes through their fathers' names in the duplicate audit. The first birth is in 1820. |
 | Calendar | Check the original calendar, Gregorian value, precision and range end. The sixth complementary day of Republican year III immediately precedes 1 Vendémiaire IV. |
 | Name | Check the extraction coverage spelling keys and token matcher. Similar spellings alone cannot identify a person. |
@@ -91,7 +95,9 @@ positive answers. The serious links are a subset of the false positives.
 | `3a1be6ee` | 36/38 | 2 | 0 | 4 | 2 |
 | `eaf00542` | 38/38 | 0 | 0 | 4 | 0 |
 
-The first change resolved `contradiction-cs-marriage`, `confidence-index`
-and `confidence-copy-error`. The last revision stopped matching namesakes
+Coverage rose from 33/38 to 34/38 when the engine flagged the conflict in
+`contradiction-cs-marriage` instead of abstaining. The two index labels
+also changed in `confidence-index` and `confidence-copy-error`.
+The last revision kept that coverage and stopped matching namesakes
 in `identity-death-conflict` and `identity-death-year-conflict`. Running the
 oldest snapshot against the newest report returned exit 1 with all five IDs.
