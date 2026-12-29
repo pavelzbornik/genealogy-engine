@@ -131,16 +131,39 @@ def test_real_decoder_accepts_valid_images(tmp_path, name, data):
     assert res["status"] == "ok" and res["decoded"] is True and (res["width"], res["height"]) == (3, 2)
 
 
+CUT_PNG = png(width=40, height=30, rows=bytes(range(256)) * 15)[:-60]  # pixel data cut short
+BAD_PNG = png(rows=b"\x09" * 20)  # pixel rows that do not match the header
+
+
 @pytest.mark.parametrize("name,data", [
     ("cut.jpg", JPEG[:-60]),
-    ("cut.png", png(width=40, height=30, rows=bytes(range(256)) * 15)[:-60]),   # pixel data cut short
-    ("bad.png", png(rows=b"\x09" * 20)),          # pixel rows that do not match the header
+    ("cut.png", CUT_PNG),
+    ("bad.png", BAD_PNG),
 ])
 def test_real_decoder_refuses_images_a_header_check_passes(tmp_path, name, data):
     pytest.importorskip("PIL")
     path = _write(tmp_path, name, data)
     assert check_image(path)["status"] == "unsupported_format"
     assert check_image(path, profile="local")["status"] == "unsupported_format"
+
+
+@pytest.mark.parametrize("profile", ["local", "publication"])
+@pytest.mark.parametrize("data,status", [
+    (CUT_PNG, "unsupported_format"),
+    (BAD_PNG, "unsupported_format"),
+    (png(), "ok"),
+], ids=["cut", "bad", "valid"])
+def test_real_decoder_stays_strict_and_restores_pillow_settings(tmp_path, monkeypatch, profile, data, status):
+    image = pytest.importorskip("PIL.Image")
+    image_file = pytest.importorskip("PIL.ImageFile")
+    # WeasyPrint enables truncated images for the whole process.
+    monkeypatch.setattr(image_file, "LOAD_TRUNCATED_IMAGES", True)
+    monkeypatch.setattr(image, "MAX_IMAGE_PIXELS", None)
+    res = check_image(_write(tmp_path, "photo.png", data), profile=profile)
+    assert res["status"] == status
+    assert res["decoded"] is (status == "ok")
+    assert image_file.LOAD_TRUNCATED_IMAGES is True
+    assert image.MAX_IMAGE_PIXELS is None
 
 
 def test_jpeg_frame_header_after_large_metadata_is_found(tmp_path, no_decoder):
