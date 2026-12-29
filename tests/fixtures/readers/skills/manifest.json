@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {"name": "genealogy-core", "group": "common", "description": "Family research"},
+    {"name": "archives-fr", "group": "fr", "description": "French archives"}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "report_version": 1,
+  "layout": "poster",
+  "unsupported": null,
+  "generations": 3,
+  "recorded_generations": {"a": 5, "b": 3},
+  "audience": "shared",
+  "clearance": [],
+  "warnings": ["The chart uses only a small part of the poster."],
+  "print": {"trim_mm": [700, 500], "bleed_mm": 3, "pages": 1, "pdf": "poster.pdf"}
+}
