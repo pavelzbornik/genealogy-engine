@@ -14,6 +14,8 @@ _UNITS = {
     "neuf": 9, "dix": 10, "onze": 11, "douze": 12, "treize": 13, "quatorze": 14, "quinze": 15, "seize": 16,
     "vingt": 20, "vingts": 20, "trente": 30, "quarante": 40, "cinquante": 50, "soixante": 60, "septante": 70,
     "octante": 80, "huitante": 80, "nonante": 90, "cent": 100,
+    # Older French spellings, including u for v in quatre uingt.
+    "huict": 8, "neufs": 9, "uingt": 20, "uint": 20, "vingte": 20, "trante": 30, "quarente": 40, "soisante": 60,
     # Czech (accent-folded)
     "jeden": 1, "jedna": 1, "jedno": 1, "dva": 2, "dve": 2, "tri": 3, "ctyri": 4, "pet": 5, "sest": 6, "sedm": 7,
     "osm": 8, "devet": 9, "deset": 10, "jedenact": 11, "dvanact": 12, "trinact": 13, "ctrnact": 14, "patnact": 15,

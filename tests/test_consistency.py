@@ -107,8 +107,8 @@ def test_person_set_recorded_replaces_and_clears(tmp_path, capsys):
 
 # --- Task 2: comparison ---------------------------------------------------------------------------
 
-from engine.core.consistency import (age_birth_range, expand_readings, inconsistent, name_groups, name_stems,
-                                     person_conflicts)
+from engine.core.consistency import (_flagged, _person_groups, age_birth_range, expand_readings, inconsistent,
+                                     name_groups, name_stems, person_conflicts)
 from engine.core.db import connect_db, sync_db
 from engine.core.ontology import load_ontology
 
@@ -261,6 +261,67 @@ def test_age_birth_range(age, year, expected):
 
 
 ALL_LANGS = load_ontology(["global"])
+
+
+def _disagrees(part, readings, **profile):
+    person = dict(given="Anna", surname="", maiden="", sex="F")
+    person.update(profile)
+    rows = [(role, age, json.dumps(rec), str(i), kind, year, str(i))
+            for i, (year, kind, role, age, rec) in enumerate(readings)]
+    return any(_flagged(key, groups) for key, groups, _ in _person_groups(person, rows, [], {}, ONT)
+               if key == part)
+
+
+@pytest.mark.parametrize("text, years", [
+    ("4 neděle", 28 / 365.25), ("9 neděl", 63 / 365.25), ("2 letie, 26 Nediel", 2 + 182 / 365.25),
+    ("31 J. 2 Mon. 12 Tg.", 31 + 2 / 12 + 12 / 365.25), ("dix neufs jours", 19 / 365.25),
+    ("quatre uingt deux ans", 82), ("quatre uint ans", 80), ("soisante quinze ans", 75),
+    ("quarente cinq ans", 45), ("trante deux ans", 32), ("vingte huit ans", 28), ("dix huict ans", 18),
+])
+def test_historical_age_against_birth(text, years):
+    def conflict(born):
+        return _disagrees("birth_year", [(born, "birth", "principal", None, {}),
+                                         (1800, "death", "principal", text, {})])
+
+    assert age_birth_range(text, 1800, ONT)[2] == pytest.approx(years)
+    assert not conflict(1800 - int(years))
+    assert conflict(1790 - int(years))
+
+
+@pytest.mark.parametrize("kind, role, surname", [
+    ("marriage", "bride", "vdova po Josefu Bílém"), ("other", "mentioned", "Matěje Malého"),
+    ("other", "bride", "White"), ("property", "mentioned", "White"), ("succession", "heir", "White"),
+])
+def test_general_surname_of_widow_or_heir_does_not_prove_birth_name(kind, role, surname):
+    def conflict(key):
+        return _disagrees("birth_surname", [(1800, kind, role, None, {key: surname})], maiden="Harper")
+
+    assert not conflict("surname")
+    assert conflict("birth_surname")
+
+
+@pytest.mark.parametrize("kind, role, place", [
+    ("residence", "resident", "Rivière"), ("marriage", "witness", "Rivière"),
+    ("birth", "mother", "Le Moulin, Valmont"), ("birth", "mother", "Valmont, le bourg"),
+    ("birth", "mother", "Valmont-sous-Bois"), ("birth", "mother", "bourg de Valmont"),
+])
+def test_origin_compares_distinct_places(kind, role, place):
+    def conflict(middle):
+        return _disagrees("origin", [(1800, "marriage", "bride", None, {"origin": "Valmont"}),
+                                     middle, (1810, "birth", "mother", None, {"origin": "Valmont"}),
+                                     (1820, "death", "principal", None, {"origin": "Belrive"})])
+
+    assert not conflict((1805, kind, role, None, {"origin": place}))
+    assert conflict((1805, "birth", "mother", None, {"origin": "Rivière"}))
+
+
+def test_short_origin_needs_one_matching_long_form():
+    def conflict(names):
+        return _disagrees("origin", [(1800 + i, "census", "resident", None, {"origin": name})
+                                     for i, name in enumerate(names)])
+
+    assert not conflict(["Valmont St Georges", "Valmont (It)", "Valmont St Georges", "Belrive"])
+    assert conflict(["Valmont-sous-Bois", "Valmont-sur-Mer", "Valmont-sous-Bois", "Valmont", "Belrive"])
 
 
 @pytest.mark.parametrize("age, year, years, expected", [
@@ -422,6 +483,21 @@ def _reasoner(root):
         return run_reasoner(con)
     finally:
         con.close()
+
+
+@pytest.mark.parametrize("death, expected", [
+    ("2000-09-11", None), ("2001-01-03", 101), ("2001-09-12", 102), ("2001", 102),
+])
+def test_age_at_death_uses_completed_years_for_exact_dates(tmp_path, death, expected):
+    root = _person_ws(tmp_path)
+    _apply(root, "b", "birth", "1899-09-12", [
+        {"new": {"id": "P_old", "full_name": "Agnes Bramwell", "sex": "F"}, "person_id": "P_old", "role": "principal"}])
+    parts = [{"person_id": "P_old", "role": "principal"}]
+    if expected is None:
+        _apply(root, "d", "death", death, parts)
+    else:
+        with pytest.raises(ValidationError, match=f"max_age_soft.*age {expected} "):
+            _apply(root, "d", "death", death, parts)
 
 
 def test_reasoner_lists_conflict_as_info(tmp_path):

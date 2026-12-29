@@ -5,7 +5,7 @@
   ],
   "units": {"jahr": "year", "jahre": "year", "jahren": "year", "monat": "month", "monate": "month",
             "monaten": "month", "woche": "week", "wochen": "week", "tag": "day", "tage": "day", "tagen": "day",
-            "mon": "month", "stunde": "hour", "stunden": "hour", "std": "hour", "minute": "minute",
+            "j": "year", "mon": "month", "tg": "day", "stunde": "hour", "stunden": "hour", "std": "hour", "minute": "minute",
             "minuten": "minute", "min": "minute"},
   "occupations": [
     "bauer", "hausler", "kleinhausler", "inwohner", "taglohner", "kaufmann", "wirt", "gastwirt", "muller",

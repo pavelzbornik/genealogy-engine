@@ -541,6 +541,36 @@ def _fold_place_text(text: str, ont: Ontology) -> FrozenSet[str]:
     return frozenset(keys)
 
 
+def _add_origin_aliases(forms: List[Dict[str, Any]], ont: Ontology) -> None:
+    """Match locality descriptions to a single attested commune without joining ambiguous short names."""
+    known = {key for f in forms if not f["_id"] for key in f["_keys"]}
+    qualified = {}
+    for f in forms:
+        if f["_id"]:
+            continue
+        text = f["value"]
+        parts = re.split(r"-(?:sous|sur|les)-", text, maxsplit=1, flags=re.I)
+        if len(parts) == 2:
+            for key in _place_text_keys(parts[0], ont) & known:
+                qualified.setdefault(key, set()).update(f["_keys"])
+        elif "," in text or re.match(r"bourg de ", text, re.I):
+            parts = re.sub(r"^bourg de ", "", text, flags=re.I).split(",")
+            matches = {k for part in parts for k in _place_text_keys(part, ont)} & known
+            if len(matches) == 1:
+                f["_keys"].update(matches)
+        elif short := re.fullmatch(r"(.+?)\s+\([A-Za-z]{2}\)", text):
+            # A census may shorten the name and add a country code.
+            prefixes = tuple(k + " " for k in _place_text_keys(short[1], ont))
+            matches = {k for k in known if k.startswith(prefixes)} - f["_keys"]
+            if len(matches) == 1:
+                f["_keys"].update(matches)
+    for f in forms:
+        if not f["_id"]:
+            for key in list(f["_keys"]):
+                if len(qualified.get(key, ())) == 1:
+                    f["_keys"].update(qualified[key])
+
+
 def _house_keys(text: str) -> Set[str]:
     keys = set()
     for reading in expand_readings(text):
@@ -685,7 +715,8 @@ def _person_groups(person: Dict[str, Any], rows: Sequence[Tuple[Any, ...]], spou
               for p in mine if p["recorded"].get("given")]
     found.append(("given", name_groups(given, "given", ont), _name_signature))
 
-    # Surnames: a woman's surname that matches a husband's is her married name; the rest is her birth surname.
+    # Surnames matching a husband's are married names. A passing mention or a bride in an
+    # unclassified act can be identified through a husband even without a link to him.
     female = person["sex"] == "F"
     spouse_stems: Set[str] = set()
     for v in spouse_names:
@@ -714,7 +745,9 @@ def _person_groups(person: Dict[str, Any], rows: Sequence[Tuple[Any, ...]], spou
             form = {"value": sn, "record_id": p["record_id"], "year": p["year"]}
             if not female:
                 surnames.append(form)
-            elif not married(sn):
+            elif p["kind"] in ("property", "succession", "other") and p["role"] in ("mentioned", "bride", "heir", "spouse"):
+                continue
+            elif not married(sn) and not re.search(r"\bvdova\s+po\b", sn, re.I):
                 births.append(form)
     for part, forms in (("surname", surnames), ("birth_surname", births)):
         found.append((part, name_groups(forms, "surname", ont), _name_signature))
@@ -751,15 +784,21 @@ def _person_groups(person: Dict[str, Any], rows: Sequence[Tuple[Any, ...]], spou
         if place_id and places.get(place_id):
             keys |= _place_text_keys(places[place_id], ont)
         origins.append({"value": rec.get("origin") or places.get(place_id) or place_id, "record_id": p["record_id"],
-                        "year": p["year"], "_id": place_id, "_keys": keys, "_house": rec.get("house")})
+                        "year": p["year"], "_id": place_id, "_keys": keys, "_house": rec.get("house"),
+                        "_residence": p["kind"] == "residence" or (p["role"] == "witness" and not place_id)})
 
     def same_origin(a, b):
         if a["_id"] and b["_id"]:
             return a["_id"] == b["_id"]
         return _similar(a["_keys"], b["_keys"])
 
-    groups = _union_groups(origins, same_origin)
-    found.append(("origin", groups, lambda g: min(f["_id"] or min(f["_keys"] or {""}) for f in g)))
+    # House numbers still belong to the actual locality, including a residence.
+    groups = _union_groups(origins, same_origin) if any(f["_house"] for f in origins) else []
+    comparable = [f for f in origins if not f["_residence"]]
+    if len(comparable) > 1:
+        _add_origin_aliases(comparable, ont)
+    origin_groups = _union_groups(comparable, same_origin)
+    found.append(("origin", origin_groups, lambda g: min(f["_id"] or min(f["_keys"] or {""}) for f in g)))
     for group in groups:
         houses = [dict(f, value=f["_house"], _hk=_house_keys(f["_house"])) for f in group if f["_house"]]
         found.append(("house", _union_groups(houses, lambda a, b: bool(a["_hk"] & b["_hk"])),

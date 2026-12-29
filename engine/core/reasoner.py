@@ -516,6 +516,8 @@ def run_reasoner(
 
         if b_yr is not None and d_yr is not None:
             age = d_yr - b_yr
+            if b_dt and d_dt and death_event == "death" and (d_dt.month, d_dt.day) < (b_dt.month, b_dt.day):
+                age -= 1
             if age > max_age_hard:
                 add_finding("max_age_hard", [pid], f"{p['full_name']} ({pid}): age {age} exceeds {max_age_hard}")
             elif age > max_age_soft:

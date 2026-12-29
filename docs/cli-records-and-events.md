@@ -292,9 +292,11 @@ A word ending in `.`, `:`, or `…` (`Joh.`, `Nepom:`, `Brun[…]`) matches any 
 A majority reading with one outlier is normal. Three groups, or two groups of one record each, is listed as an `info` finding:
 
 - `cross_record_name`
-- `cross_record_birth_surname` (a woman's surname that matches her husband's counts as her married name)
+- `cross_record_birth_surname` (a woman's surname that matches her husband's counts as her married name. A widow's "vdova po" description and a general surname for a bride, spouse, heir or other mention in a property, succession or unclassified event do not establish a birth surname. Use `birth_surname` when the record gives it.)
 - `cross_record_birth_year` (from the stated age, with months, weeks, days, hours, and minutes as parts of a year and `32 10/12` or `24½` as fractions; 2 years of tolerance, 5 over age 60)
-- `cross_record_origin` (place or house number; origins and house numbers change over a life, so they are listed only when a reading comes back after another had replaced it: A, B, A by year)
+- `cross_record_origin` (place or house number, only when an earlier reading returns after a different one in another year)
+
+The origin comparison skips residence events and witness addresses without an `origin_place_id`. It can match a hamlet and commune written together to the commune alone, in either order. House numbers stay with the locality as written.
 
 `audit --section consistency` lists these findings, direct ancestors first, and `record apply` warns when the new record starts a group of its own. These findings never block a write.
 
