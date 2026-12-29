@@ -4,9 +4,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import sqlite3
 import sys
 from typing import List, Optional
+from urllib.error import HTTPError, URLError
 
 from . import __version__
 from .adapters.fr import research_cli
@@ -68,6 +70,20 @@ def _json_arg(value: str):
         return read_json(value)
     except json.JSONDecodeError as exc:
         raise ValueError(f"{value} is not valid JSON ({exc})") from exc
+
+
+def _object_file(path: str) -> dict:
+    """Read a file-only argument before passing it to a workspace writer."""
+    missing = object()
+    try:
+        value = read_json(path, missing)
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc})") from exc
+    if value is missing:
+        raise ValueError(f"File not found: {path}")
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return value
 
 
 class _RecordCommandParser(argparse.ArgumentParser):
@@ -1617,6 +1633,34 @@ def _publish_step(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
     return 0
 
 
+def _io_failure(operation: str, exc: OSError) -> int:
+    # urllib wraps connection timeouts. On Python 3.9 socket.timeout is a separate class.
+    cause = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(cause, (TimeoutError, socket.timeout)):
+        print(f"{operation} timed out.", file=sys.stderr)
+        return 2
+    # Exception messages can include the full request URL.
+    detail = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
+    print(f"{operation} failed ({detail}). Check the source and local file access.", file=sys.stderr)
+    return 1
+
+
+def _iiif(args, adapter, **volume_options) -> int:
+    try:
+        manifest = adapter.fetch_manifest(args.manifest_url)
+        out_obj = {"title": manifest.title, "api_version": manifest.api_version,
+                   "canvas_count": len(manifest.canvases)}
+        if args.volume_id:
+            out_obj["volume_entry"] = adapter.manifest_to_volume_entry(manifest, args.volume_id, **volume_options)
+        if args.out:
+            out_obj["downloaded"] = adapter.download_canvases(
+                manifest, args.out, start=args.start, end=args.end, delay_sec=args.delay)
+    except OSError as exc:
+        return _io_failure("IIIF download", exc)
+    print(json.dumps(out_obj, ensure_ascii=False, indent=2))
+    return 0
+
+
 def _main(argv: Optional[List[str]] = None) -> int:
     _configure_stdio()
     parser = build_parser()
@@ -2104,7 +2148,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "record" and args.rec_cmd == "apply":
-        bundle = read_json(args.bundle)
+        try:
+            bundle = _object_file(args.bundle)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         try:
             res = apply_record_bundle(
                 root, bundle, db_path=db_path, allow_homonym=args.allow_homonym,
@@ -2139,7 +2187,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "log" and args.log_cmd == "add":
         from .core.batch import log_entry_with_persons
-        entry = log_entry_with_persons(read_json(args.entry), args.person, args.outcome, args.same_attempt)
+        try:
+            data = _object_file(args.entry)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        entry = log_entry_with_persons(data, args.person, args.outcome, args.same_attempt)
         try:
             res = append_search_log(root, entry, db_path=db_path)
         except ValueError as exc:
@@ -2596,13 +2649,19 @@ def _main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "upstream" and args.up_cmd == "check":
-        since = args.since or read_baseline_tag(root)
-        res = check_upstream(since_tag=since)
+        try:
+            since = args.since or read_baseline_tag(root)
+            res = check_upstream(since_tag=since)
+        except OSError as exc:
+            return _io_failure("Upstream check", exc)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "export" and args.exp_cmd == "engine-package":
         from .extract import extract_engine_repo
+        if not args.overwrite and os.path.exists(args.target_dir):
+            print(f"Target directory already exists: {args.target_dir}", file=sys.stderr)
+            return 2
         res = extract_engine_repo(root, args.target_dir, overwrite=args.overwrite)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
@@ -2619,6 +2678,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 replace_existing=not args.merge,
                 approved_media=[{"path": p, "rights": "permitted"} for p in args.approve_media],
             )
+        except FileNotFoundError as exc:
+            if exc.filename == args.gedcom_path:
+                print(f"GEDCOM input not found: {args.gedcom_path}", file=sys.stderr)
+            elif exc.filename is None and not CanonicalStore(root).load_project():
+                print("Missing project.json. Run engine init first.", file=sys.stderr)
+            else:
+                raise
+            return 2
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -3020,6 +3087,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "init":
         from .core.scaffold import init_workspace
+        project_file = os.path.join(os.path.realpath(args.target_dir), "project.json")
+        if not args.overwrite and os.path.exists(project_file):
+            print(f"Workspace already initialized: {project_file}", file=sys.stderr)
+            return 2
         res = init_workspace(
             args.target_dir,
             project_id=args.project_id,
@@ -3252,20 +3323,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 print(res["body"], end="")
             return 0
         if args.fr_cmd == "iiif":
-            manifest = fr_mod.fetch_manifest(args.manifest_url)
-            out_obj = {
-                "title": manifest.title,
-                "api_version": manifest.api_version,
-                "canvas_count": len(manifest.canvases),
-            }
-            if args.volume_id:
-                out_obj["volume_entry"] = fr_mod.manifest_to_volume_entry(manifest, args.volume_id)
-            if args.out:
-                out_obj["downloaded"] = fr_mod.download_canvases(
-                    manifest, args.out, start=args.start, end=args.end, delay_sec=args.delay
-                )
-            print(json.dumps(out_obj, ensure_ascii=False, indent=2))
-            return 0
+            return _iiif(args, fr_mod)
         if args.fr_cmd == "ligeo":
             import urllib.error
             from .adapters.fr import ligeo as ligeo_mod
@@ -3528,20 +3586,13 @@ def _main(argv: Optional[List[str]] = None) -> int:
         if args.it_cmd == "iiif":
             from .adapters.common import brake  # noqa: F401 – manifest and images go through the shared brake
             from .adapters.fr import iiif as iiif_mod
-            manifest = iiif_mod.fetch_manifest(args.manifest_url)
-            out_obj = {"title": manifest.title, "api_version": manifest.api_version,
-                       "canvas_count": len(manifest.canvases)}
-            if args.volume_id:
-                out_obj["volume_entry"] = iiif_mod.manifest_to_volume_entry(manifest, args.volume_id,
-                                                                            archive=args.archive)
-            if args.out:
-                out_obj["downloaded"] = iiif_mod.download_canvases(
-                    manifest, args.out, start=args.start, end=args.end, delay_sec=args.delay)
-            print(json.dumps(out_obj, ensure_ascii=False, indent=2))
-            return 0
+            return _iiif(args, iiif_mod, archive=args.archive)
         if args.it_cmd == "inventory":
-            path = it_mod.fetch_document(args.source)
-            hits = it_mod.search_pages(it_mod.load_pages(path), args.terms, context=args.context)
+            try:
+                path = it_mod.fetch_document(args.source)
+                hits = it_mod.search_pages(it_mod.load_pages(path), args.terms, context=args.context)
+            except OSError as exc:
+                return _io_failure("Inventory search", exc)
             if args.as_json:
                 print(json.dumps({"source": args.source, "file": path, "hits": hits}, ensure_ascii=False, indent=2))
             else:
@@ -3577,7 +3628,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if args.age is not None:
                 if not args.on:
                     parser.error("--age needs --on")
-                lo, hi = it_mod.birth_window(args.age, args.on)
+                try:
+                    lo, hi = it_mod.birth_window(args.age, args.on)
+                except (ValueError, OverflowError):
+                    print("Give a valid --on date (YYYY-MM-DD) and an age within the calendar range.", file=sys.stderr)
+                    return 2
                 out_obj["birth_window"] = {"from": lo, "to": hi}
             if args.given:
                 out_obj["given_name_variants"] = it_mod.given_name_variants(args.given)

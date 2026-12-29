@@ -69,3 +69,30 @@ def test_pedigree_page_says_when_it_uses_compact_cards(fr):
     report = render_chart(con, root, str(root / "compact.html"), kind="pedigree", person=fx.person_id(con, "fr", "A"),
                           layout="page", audience="shared")
     assert any("compact cards" in w for w in report["warnings"]), report["warnings"]
+
+
+RESPONSES = {
+    "export chart " + kind:
+        "0 JSON report_version 1, kind, layout, path, print, warnings. 2 unsupported report or error, no file"
+    for kind in {kind for kind, _, _ in RENDERS} | {"branch-tree"}
+}
+
+
+def test_default_exports_and_refusals(fr, tmp_path):
+    import json
+    from cli_contract import json_cli
+
+    root, con = fr
+    person = fx.person_id(con, "fr", "A")
+    lineage = json.loads((root / "project.json").read_text(encoding="utf-8"))["lineages"][0]["slug"]
+    for route in sorted(RESPONSES):
+        kind = route.split()[-1]
+        out = tmp_path / f"{kind}.html"
+        args = [*route.split(), lineage if kind == "branch-tree" else person, "--no-sync", "-o", str(out)]
+        refusal = json_cli(root, args + ["--variant", "unknown"], 2)
+        assert refusal["report_version"] == 1 and refusal["kind"] == kind
+        assert refusal["unsupported"] and refusal["path"] is None and not out.exists()
+        report = json_cli(root, args)
+        assert report["report_version"] == 1 and report["kind"] == kind and report["unsupported"] is None
+        assert report["layout"] == "poster" and report["print"]["trim_mm"] == [700, 500]
+        assert report["path"] == str(out) and out.is_file()
