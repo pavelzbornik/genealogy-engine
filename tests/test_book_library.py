@@ -154,8 +154,8 @@ def test_an_unknown_guard_fails_closed(workspace):
         good = library.build_guard(con, root, [])
         assert library.guard_problem(con, root, good) is None
         for guard in ({}, "x", {"version": 0}, {**good, "version": True}, {"version": 99}, 
-                      # Sets from before the posters have no `living_events`.
-                      *({k: v for k, v in good.items() if k != key} for key in good if key != "living_events"),
+                      {**good, "version": 1},
+                      *({k: v for k, v in good.items() if k != key} for key in good),
                       {**good, "people": 7}, {**good, "people": ""}, {**good, "images": ""}, {**good, "restricted_events": 7}):
             assert library.guard_problem(con, root, guard)
 

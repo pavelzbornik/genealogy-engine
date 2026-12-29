@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, parse } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { restrictedKinds as expandedKinds } from './restricted.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { resolveDbPath, resolveMediaRoot, withUnfilteredDb } from './db.ts';
 
@@ -36,10 +38,12 @@ interface Guard {
   living: string[];
   restricted_events: Record<string, string[]>;
   records: string[];
+  facts: string[];
+  research: Record<string, string>;
   images: {path: string; record: string | null; withheld: string[]}[];
-  living_events?: Record<string, string[]>;
-  old_ids?: Record<string, string[]>;
-  unclear_ids?: string[];
+  living_events: Record<string, string[]>;
+  old_ids: Record<string, string[]>;
+  unclear_ids: string[];
 }
 
 const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -47,9 +51,11 @@ const lists = (value: unknown) => value !== null && typeof value === 'object' &&
   && Object.values(value).every(strings);
 
 function wellFormed(guard: any): guard is Guard {
-  return guard?.version === 1 && [guard.people, guard.living, guard.records].every(strings)
-    && lists(guard.restricted_events) && (!('living_events' in guard) || lists(guard.living_events))
-    && ((!('old_ids' in guard) && !('unclear_ids' in guard)) || (lists(guard.old_ids) && strings(guard.unclear_ids)))
+  return guard?.version === 2 && Object.hasOwn(guard, 'living_policy')
+    && [guard.people, guard.living, guard.records, guard.facts, guard.unclear_ids].every(strings)
+    && [guard.restricted_events, guard.living_events, guard.old_ids].every(lists)
+    && guard.research && typeof guard.research === 'object' && !Array.isArray(guard.research)
+    && Object.values(guard.research).every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))
     && Array.isArray(guard.images) && guard.images.every((image: any) => typeof image?.path === 'string'
       && strings(image.withheld) && (image.record === null || typeof image.record === 'string'));
 }
@@ -139,6 +145,71 @@ function restoredPeople(db: DatabaseSync, oldIds: Record<string, string[]>): {ow
   });
 }
 
+/** Closing a question doesn't revoke the wording already printed. Withdrawal, edits and hidden links do. */
+function researchAllowed(db: DatabaseSync, guard: Guard) {
+  const ids = Object.keys(guard.research);
+  if (!ids.length) return true;
+  const keys = JSON.stringify(ids);
+  const rows = db.prepare(`SELECT id, public_title, extra_json FROM research_items
+    WHERE public_flag = 1 AND id IN (SELECT value FROM json_each(?))`).all(keys);
+  if (rows.length !== ids.length) return false;
+  for (const row of rows) {
+    if (typeof row.public_title !== 'string' || !row.public_title.trim()) return false;
+    const extra = JSON.parse(String(row.extra_json || '{}'));
+    if (!extra || typeof extra !== 'object' || Array.isArray(extra)) return false;
+    const detail = extra.public_remaining;
+    const words = JSON.stringify([row.public_title, typeof detail === 'string' ? detail : '']);
+    if (createHash('sha256').update(words).digest('hex') !== guard.research[String(row.id)]) return false;
+  }
+  const links = db.prepare(`SELECT p.extra_json, ${WITHHELD} withheld FROM research_item_persons ip
+    LEFT JOIN persons p ON p.id = ip.person_id LEFT JOIN person_computed c ON c.person_id = p.id
+    WHERE ip.item_id IN (SELECT value FROM json_each(?))`).all(keys);
+  return links.every(row => !row.withheld &&
+    (!String(row.extra_json).includes('restricted_events') || expandedKinds(row.extra_json) !== null));
+}
+
+/** Recheck the source marks used by restricted_evidence in core/restricted.py. The site's living
+ *  setting cannot decide which records a book may print. */
+function evidenceAllowed(db: DatabaseSync, guard: Guard) {
+  if (!guard.records.length && !guard.facts.length) return true;
+  const hidden: string[] = [], marks: [string, string][] = [];
+  for (const row of db.prepare(`SELECT id, extra_json, ${RESTRICTED} restricted FROM persons p
+    WHERE ${RESTRICTED} OR instr(extra_json, 'restricted_events') > 0`).all()) {
+    const kinds = expandedKinds(row.extra_json);
+    if (row.restricted || kinds === null) hidden.push(String(row.id));
+    for (const kind of kinds ?? []) marks.push([String(row.id), kind]);
+  }
+  if (!hidden.length && !marks.length) return true;
+  const blocked = db.prepare(`WITH
+    hidden(id) AS (SELECT value FROM json_each(?)),
+    marks(id, kind) AS (SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?)),
+    subjects(event_id, person_id, kind) AS (
+      SELECT e.id, ep.person_id, e.kind FROM event_participants ep JOIN events e ON e.id = ep.event_id
+      WHERE ep.role IN ('principal','bride','groom','resident','household_head')
+        OR (ep.role = 'spouse' AND e.kind IN ('marriage','banns','divorce'))),
+    excluded(event_id) AS (
+      SELECT s.event_id FROM subjects s JOIN marks m ON s.person_id = m.id AND s.kind = m.kind
+      UNION SELECT event_id FROM subjects GROUP BY event_id HAVING min(person_id IN (SELECT id FROM hidden))),
+    links(person_id, record_id) AS (
+      SELECT person_id, record_id FROM person_records
+      UNION SELECT rel.to_person_id, re.record_id FROM relationship_evidence re JOIN relationships rel
+        ON rel.id = re.relationship_id WHERE rel.kind = 'parent_child'),
+    blocked_records(id) AS (
+      SELECT record_id FROM person_records WHERE person_id IN (SELECT id FROM hidden)
+      UNION SELECT record_id FROM event_evidence WHERE event_id IN (SELECT event_id FROM excluded) AND record_id IS NOT NULL
+      UNION SELECT r.id FROM marks m JOIN links l ON l.person_id = m.id JOIN records r ON r.id = l.record_id AND r.kind = m.kind
+        WHERE NOT EXISTS (SELECT 1 FROM event_evidence ee JOIN subjects s ON s.event_id = ee.event_id
+          WHERE ee.record_id = r.id AND s.person_id <> m.id AND s.kind IN (SELECT kind FROM marks WHERE id = m.id))),
+    dependent(event_id) AS (
+      SELECT s.event_id FROM subjects s JOIN event_evidence ee ON ee.event_id = s.event_id
+      WHERE s.person_id IN (SELECT id FROM marks) GROUP BY s.event_id
+      HAVING min(coalesce(ee.record_id IN (SELECT id FROM blocked_records), 0)))
+    SELECT 1 FROM json_each(?) WHERE value IN (SELECT id FROM blocked_records)
+    UNION ALL SELECT 1 FROM json_each(?) WHERE value IN (SELECT event_id FROM excluded UNION SELECT event_id FROM dependent)
+    LIMIT 1`).get(JSON.stringify(hidden), JSON.stringify(marks), JSON.stringify(guard.records), JSON.stringify(guard.facts));
+  return !blocked;
+}
+
 /** True while the current database still allows all that the set shows. Same rules as guard_problem in
  *  core/book_library.py; a guard that is missing, damaged or from another version hides the set. */
 function allowed(db: DatabaseSync, guard: unknown, root: string) {
@@ -148,22 +219,20 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
 
   // SQLite looks up only the listed ids: this runs on every request.
   const any = (sql: string, ids: string[]) => db.prepare(sql + ' LIMIT 1').get(JSON.stringify(ids)) !== undefined;
-  // Sets from before `old_ids` follow no old id.
-  const follow = guard.old_ids !== undefined;
   const unclear = new Set(guard.unclear_ids);
-  const now = (id: string) => (follow ? currentId(db, id, unclear) : null);
+  const now = (id: string) => currentId(db, id, unclear);
   // Ids that are no person any more, or that someone else has as an old id. All others are who they were.
-  const moved = (ids: string[]) => (follow ? db.prepare(`SELECT g.value id FROM json_each(?) g
+  const moved = (ids: string[]) => db.prepare(`SELECT g.value id FROM json_each(?) g
     LEFT JOIN persons p ON p.id = g.value WHERE p.id IS NULL
       OR EXISTS (SELECT 1 FROM person_legacy_ids l WHERE l.legacy_id = g.value AND l.person_id <> g.value)`)
-    .all(JSON.stringify(ids)).map(row => String(row.id)) : []);
+    .all(JSON.stringify(ids)).map(row => String(row.id));
   const person = db.prepare(`SELECT p.extra_json, ${WITHHELD} withheld, ${RESTRICTED} restricted FROM persons p
     LEFT JOIN person_computed c ON c.person_id = p.id WHERE p.id = ?`);
   const newKinds = (extra: unknown, known: string[]) => restrictedKinds(extra).some(kind => !known.includes(kind));
 
   const movedPeople = moved(guard.people);
   const movedLiving = moved(guard.living);
-  const restored = follow ? restoredPeople(db, guard.old_ids!) : [];
+  const restored = restoredPeople(db, guard.old_ids);
   const shown = new Set(guard.people), living = new Set(guard.living);
   for (const { owner, id } of [...movedPeople.map(owner => ({ owner, id: now(owner) })),
     ...restored.filter(({ owner }) => shown.has(owner))]) {
@@ -174,15 +243,15 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
     ...restored.filter(({ owner }) => living.has(owner))]) {
     const row = id === null ? undefined : person.get(id);
     if (!row || row.restricted) return false;
-    if ((id !== owner || guard.living_events) && newKinds(row.extra_json, guard.living_events?.[owner] ?? [])) return false;
+    if (newKinds(row.extra_json, guard.living_events[owner] ?? [])) return false;
   }
   const followed = new Set([...movedPeople, ...movedLiving]);
   const people = guard.people.filter(id => !followed.has(id));
   if (any(`SELECT 1 FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value
     LEFT JOIN person_computed c ON c.person_id = p.id WHERE ${WITHHELD}`, people)) return false;
-  // A poster prints the birth year of a living person. A set from before the posters prints none.
+  // A poster prints the birth year of a living person.
   const unmoved = guard.living.filter(id => !followed.has(id));
-  for (const [ids, known] of [[people, guard.restricted_events], [guard.living_events ? unmoved : [], guard.living_events ?? {}]] as const) {
+  for (const [ids, known] of [[people, guard.restricted_events], [unmoved, guard.living_events]] as const) {
     for (const p of db.prepare(`SELECT p.id, p.extra_json FROM json_each(?) g JOIN persons p ON p.id = g.value
       WHERE p.extra_json LIKE '%restricted_events%'`).all(JSON.stringify(ids))) {
       if (newKinds(p.extra_json, known[String(p.id)] ?? [])) return false;
@@ -191,9 +260,10 @@ function allowed(db: DatabaseSync, guard: unknown, root: string) {
   // A restricted person's records and lineage are left out, a living person's are not.
   if (any(`SELECT 1 FROM json_each(?) g LEFT JOIN persons p ON p.id = g.value WHERE p.id IS NULL OR ${RESTRICTED}`,
     unmoved)) return false;
-  if (any('SELECT 1 FROM json_each(?) g JOIN records r ON r.id = g.value WHERE r.private', guard.records)) return false;
-  if (any(`SELECT 1 FROM json_each(?) g JOIN person_records pr ON pr.record_id = g.value
-    JOIN persons p ON p.id = pr.person_id WHERE ${RESTRICTED}`, guard.records)) return false;
+  if (any('SELECT 1 FROM json_each(?) g LEFT JOIN records r ON r.id = g.value WHERE r.id IS NULL OR r.private', guard.records)) return false;
+  if (guard.facts.length && any(`SELECT 1 FROM json_each(?) g LEFT JOIN events e ON e.id = g.value
+    AND e.status = 'accepted' AND (e.occupation <> '' OR e.address_id <> '') WHERE e.id IS NULL`, guard.facts)) return false;
+  if (!researchAllowed(db, guard) || !evidenceAllowed(db, guard)) return false;
 
   const maps = new Set(db.prepare("SELECT maps_json FROM places WHERE maps_json LIKE '%img%'").all()
     .flatMap(r => JSON.parse(String(r.maps_json)) ?? []).map(item => item.img));
@@ -231,7 +301,6 @@ function listed(data: any): Volume[] {
 
 /** Posters may name living people, so they need a guard that watches the events of the living. */
 function posters(data: any): Poster[] {
-  if (!data.guard.living_events) return [];
   return (data.posters ?? []).map((p: Poster) => ({
     ...p, file: data.id + '/' + p.file, image: data.id + '/' + p.image, list: data.id + '/' + p.list,
   }));
