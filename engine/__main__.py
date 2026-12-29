@@ -176,8 +176,10 @@ def build_parser() -> argparse.ArgumentParser:
     # search
     p_search = sub.add_parser(
         "search", help="Diacritic-insensitive FTS5 search",
-        description="Diacritic-insensitive FTS5 search. When no entry has every word, entries with any of them are "
-                    "listed, each marked \"match\": \"any_word\".")
+        description="Diacritic-insensitive FTS5 search. If no entry has every word, "
+                    "search shows partial matches marked \"match\": \"any_word\". "
+                    "Without --type, search mixes partial matches across types and "
+                    "also shows them after stories when only stories have every word.")
     p_search.add_argument("query")
     p_search.add_argument("--type", dest="entity_type", choices=["person", "record", "private_record", "log", "story", "research"])
     p_search.add_argument("-n", "--limit", type=int, default=20)
