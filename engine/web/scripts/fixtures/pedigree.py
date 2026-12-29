@@ -36,11 +36,15 @@ def sync_family(folder):
         for child, parent, role, conf in links
     })
     questions = {"cara": "probiha", "gus": "cekame", "hank": "probiha", "kate": "uzavreno", "nell": "k_provereni"}
-    write_json_atomic(Path(store.research_dir()) / "items.json", [
+    items = [
         {"id": "q_" + pid, "title": "Private notes", "person_ids": [pid], "status": status,
          "public": pid != "cara", "public_title": "Who were the parents?"}
         for pid, status in questions.items()
-    ])
+    ]
+    # Even a published question cannot supply a reason when it names Iris.
+    items.append({"id": "q_faye", "title": "Notes", "person_ids": ["faye", "iris"], "status": "k_provereni",
+                  "public": True, "public_title": "Where did the family live?"})
+    write_json_atomic(Path(store.research_dir()) / "items.json", items)
     append_jsonl(Path(store.research_dir()) / "events.jsonl", {
         "id": "closed", "kind": "uzavreni", "item_ids": ["q_kate"], "date": "2026-01-01", "reason": "vycerpano",
     })
