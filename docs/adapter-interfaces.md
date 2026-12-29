@@ -37,8 +37,9 @@ Use `polite_get(url, headers=..., timeout=...)` from
 [polite_fetch.py](../engine/adapters/common/polite_fetch.py) for a plain GET.
 It loads the brake, sends one request and returns the body. On a stopped or
 script-banned site the brake ends the command with exit code 3 before any
-connection. HTTP errors reach the caller. Catch only what you handle, and never
-retry a refusal.
+connection. It also records a stop and exits when the site answers 429 or 503,
+or 403 to anything but an image. Other HTTP errors, such as 404, reach the
+caller. Catch only what you handle, and never retry a refusal.
 
 Each adapter passes its own user agent and timeout. Keep a separate function
 when the tool needs cookies, a POST, response headers or a download streamed to

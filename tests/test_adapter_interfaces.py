@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -97,9 +98,12 @@ def test_a_session_closes_its_connection_after_an_error(tmp_path, provider_class
     path, provider = build(tmp_path), provider_class()
     with pytest.raises(RuntimeError):
         with provider.session(path):
+            with provider._connection(path) as con:
+                assert con.execute("SELECT 1").fetchone()[0] == 1
             raise RuntimeError("stop")
-    Path(path).unlink()
-    assert provider.lookup_by_name(name, index_path=path) == []
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        con.execute("SELECT 1")
+    assert provider.lookup_by_name(name, index_path=path)   # a new connection, not the closed one
 
 
 def test_cz_candidates_keep_their_fields(tmp_path):
