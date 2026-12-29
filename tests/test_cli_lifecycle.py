@@ -282,6 +282,7 @@ def test_public_reference():
 
 def test_usage_errors_on_every_route(capsys):
     import pytest
+    from cli_reference import required_args
 
     parser = cli.build_parser()
     groups = set()
@@ -291,7 +292,7 @@ def test_usage_errors_on_every_route(capsys):
         assert {"-h", "--help"} <= leaf._option_string_actions.keys(), route
         # A missing operand exercises required arguments. On routes without
         # any, put the unknown flag first, before even a REMAINDER argument.
-        if not any(a.required for a in leaf._actions):
+        if not list(required_args(leaf)):
             names.append("--unknown-option")
         with pytest.raises(SystemExit) as exc:
             parser.parse_args(names)

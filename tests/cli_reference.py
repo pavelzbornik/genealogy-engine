@@ -5,6 +5,12 @@ import json
 from test_cli_lifecycle import ROOT, cli, leaves
 
 
+def required(action):
+    # Older argparse versions mark zero-or-more positionals as required,
+    # even though omitting them produces an empty list.
+    return action.required and (bool(action.option_strings) or action.nargs not in ("*", argparse.REMAINDER))
+
+
 def argument(action, default):
     if action.option_strings:
         name = "/".join(sorted(action.option_strings))
@@ -26,7 +32,7 @@ def argument(action, default):
         name += f"×{action.nargs}" if isinstance(action.nargs, int) else action.nargs
     if action.choices is not None:
         name += "{" + ",".join(sorted(map(str, action.choices))) + "}"
-    if not action.required and default is not None:
+    if not required(action) and default is not None:
         value = "unset" if default == argparse.SUPPRESS else json.dumps(default, ensure_ascii=False)
         name += (" (default " + value + ")") if action.nargs == 0 else "=" + value
     return name
@@ -35,7 +41,7 @@ def argument(action, default):
 def required_args(parser):
     """Supply only mandatory arguments. No dispatch or workspace access."""
     for action in parser._actions:
-        if action.required:
+        if required(action):
             yield from action.option_strings[:1]
             if action.nargs != 0:
                 yield str(next(iter(action.choices))) if action.choices else "1"
