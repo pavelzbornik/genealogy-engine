@@ -189,6 +189,8 @@ async function checkIndex(browser, out, published) {
   await page.locator('.pagefind-ui__search-input').fill('Lukasz Soren Grossheim');
   if (published) {
     const first = page.locator('.pagefind-ui__result').first();
+    // Pagefind shows a placeholder until the result fragment supplies the link and excerpt.
+    await first.locator('.pagefind-ui__result-link').first().waitFor({ timeout: 8000 });
     assert.match(await first.innerText(), /Łukasz, Søren and Großheim/);
   } else {
     await page.getByText(/no results for/i).first().waitFor({ timeout: 8000 });
