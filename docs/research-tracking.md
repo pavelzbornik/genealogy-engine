@@ -31,6 +31,36 @@ Add `--connections` to `report person`, `report record`, `report branches`, `rep
 
 Copy a suggested note into the usual research workflow only after checking its citations. Separate uncited tree links from what an act says. A second citation may point to a copy. Connections never changes the tree, creates tasks or contacts anyone.
 
+### Check missing parents and namesakes
+
+Start with a person whose parents are unknown. A child's baptism may say who the child's father was and also name his parents. Check which adult the clause describes before following names into another generation.
+
+```bash
+genealogy-engine connections gaps --json
+genealogy-engine connections gaps --person bram --json
+genealogy-engine connections gaps --record fern_42 --json
+genealogy-engine connections explain ada bram --json
+genealogy-engine connections compare bram --candidate leon_a --candidate leon_b --role father --json
+```
+
+`gaps` lists explicit birth and baptism participants, then checks parent clauses in those acts and in marriages, deaths and burials. Give one filter or neither. Look at both the event kind and the citing record kind. An agent may have dated a birth from a marriage. Check straightforward omissions first, then conflicting links and ambiguous names. A linked parent or other documented children can raise a finding within its group. The number of people a link might connect breaks ties.
+
+The reader recognizes a limited set of Czech, French, Italian, German, Latin and English phrases. It looks for a participant's full name immediately before the phrase. It can miss inflected names and intervening words. A clause with no clear speaker or an uncertain reading gives a record pointer. Each list inside `matches` holds the eligible profiles for one name in the clause. An empty list means no match. A match alone cannot assign a father or mother. Inspect `field` at the zero-based character range `[start, end)` in `span`, including line breaks. Translations count toward the same record. Check `copy_of` when the record identifies another eligible act as its source. Notes can point to an act, house or death date. They supply no proof.
+
+When the act leaves the role open, `gaps` counts the missing parent links. It never uses sex or name order to assign a role. Check the original wording even when only one link is missing. For death hints, use a separate label such as `Death: 1901`. The reader skips narrative phrases such as “she died” because a note can describe several people.
+
+`explain` follows accepted relationships in either direction. A second path appears if its weakest step has better evidence. Each link uses its strongest eligible citation. Uncited links come last. Check `weakest` and `shared_records` before relying on a path. For disconnected families the command can show a witness or godparent through one or two cited events. This establishes a social connection only.
+
+`compare` takes two to ten different candidate IDs. Omit `--role` to compare identities, or choose `father` or `mother` to check a proposed parent. Read the support, differences, conflicts and unknowns for each candidate. Two siblings may share a name and both parents. A dated burial before a marriage can help distinguish them. Check the suggested act or search window and review any earlier attempts. The command only reads decisions tied to exact IDs in the projection. A disputed or superseded relationship alone conveys no rejection. Saved case labels remain separate.
+
+Each group previews five observations. Keep the scope, candidates and role when paging with `--evidence`. The Python equivalents use the same synchronized connection.
+
+```python
+query(con, "gaps", [], person="bram")
+query(con, "explain", ["ada", "bram"])
+query(con, "compare", ["bram"], candidate=["leon_a", "leon_b"], role="father")
+```
+
 ## Private research dashboard
 
 Start one local dashboard per workspace. Store a random password of at least 20 characters in 1Password. Replace the example item reference with yours. Run this from an environment with the engine installed and `GENEALOGY_ENGINE_DB` unset.
