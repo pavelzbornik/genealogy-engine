@@ -10,14 +10,14 @@ if (Object.hasOwn(languages, browserLanguage)) {
 const view = $("#view");
 const routes = [
   "home",
+  "questions",
   "branches",
   "quality",
-  "ontology",
-  "fs",
-  "questions",
-  "cases",
   "letters",
+  "fs",
   "activity",
+  "ontology",
+  "cases",
   "researchers",
 ];
 const fields = ["birth_year", "birth_place", "death_year", "death_place", "parents", "source"];
@@ -39,10 +39,20 @@ let token,
   pages = [],
   position = 0,
   actions = [],
+  pendingBack = false,
   busy = false;
 const t = (key) => esc(label(key, lang));
 const n = (value) => (value == null ? "—" : value.toLocaleString(lang));
 const time = (value) => new Date(value).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" });
+function localDate(value) {
+  const local = /^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})$/.exec(value);
+  const iso = local ? [local[3], local[2].padStart(2, "0"), local[1].padStart(2, "0")].join("-") : value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return value;
+  const day = new Date(iso + "T00:00:00Z");
+  return Number.isFinite(day.getTime()) && day.toISOString().startsWith(iso)
+    ? day.toLocaleDateString(lang, { dateStyle: "medium", timeZone: "UTC" })
+    : value;
+}
 const hint = (text) => '<p class="caption">' + text + "</p>";
 const empty = () => '<p class="empty">' + t("empty") + "</p>";
 const pair = (a, b) => '<div class="pair">' + a + b + "</div>";
@@ -103,7 +113,20 @@ function pager(total, field = "offset") {
   if (!total) return empty();
   if (total <= 12 && !offset) return "";
   const turn = (key, at, disabled) =>
-    btn(key, t(key), () => navigate({ ...current, [field]: at }), "secondary", disabled ? "disabled" : "");
+    btn(
+      key,
+      t(key),
+      () => {
+        const next = { ...current, [field]: at };
+        if (field === "offset" && ["questions", "person"].includes(current.op)) {
+          delete next.question;
+          next.history_offset = 0;
+        }
+        return navigate(next);
+      },
+      "secondary",
+      disabled ? "disabled" : "",
+    );
   return (
     '<div class="pagebar">' +
     turn("previous", Math.max(0, offset - 12), !offset) +
@@ -162,7 +185,18 @@ function table() {
   const by = current.by || "connection",
     sort = current.sort || "people",
     desc = current.desc !== false;
-  const cols = ["label", "people", "birth_year", "birth_place", "parents", "source", "flags", "open", "ai"];
+  const cols = [
+    "label",
+    "people",
+    "birth_year",
+    "birth_place",
+    "parents",
+    "source",
+    "flags",
+    "open",
+    "steps",
+    "ai",
+  ];
   const title = (k) => t(k === "ai" ? "ready" : k);
   const headers = cols
     .map(
@@ -195,6 +229,7 @@ function table() {
           if (k === "label") return navigate({ ...current, scope: selected, offset: 0 });
           if (k === "people") return go("people", { scope: selected });
           if (rate) return go("quality", { scope: selected, kind: "missing", value: k });
+          if (k === "steps") return go("questions", { scope: selected, filters: { focus: "steps" } });
           if (k === "flags") return go("ontology", { scope: selected, value: "flags" });
           return go("questions", { scope: selected, filters: { status: k } });
         };
@@ -207,7 +242,14 @@ function table() {
             content,
             open,
             "",
-            'aria-label="' + groupName(row) + ", " + title(k) + " " + content + '"',
+            (k === "label" ? "" : 'tabindex="-1" ') +
+              'aria-label="' +
+              groupName(row) +
+              ", " +
+              title(k) +
+              " " +
+              content +
+              '"',
           ) +
           "</td>"
         );
@@ -226,7 +268,9 @@ function table() {
     head("compare", selector) +
     '<div class="scrollHint">' +
     t("scroll") +
-    '</div><div class="tablewrap" tabindex="0"><table><thead><tr>' +
+    '</div><div class="tablewrap" role="region" aria-label="' +
+    t("compare") +
+    '" tabindex="0"><table><thead><tr>' +
     headers +
     "</tr></thead><tbody>" +
     rows +
@@ -269,7 +313,9 @@ function coverage(full = false) {
             "measure",
             "gap-" + key,
             'aria-pressed="' +
-              (full && key === (current.value || "birth_place") && (!current.kind || current.kind === "missing")) +
+              (full &&
+                key === (current.value || "birth_place") &&
+                (!current.kind || current.kind === "missing")) +
               '"',
           );
         })
@@ -287,7 +333,8 @@ function checks(full = false) {
       time(c.checked_at) +
       (c.population == null ? "" : " · " + n(c.population) + " " + t("people")),
   );
-  if (c.status === "full")
+  if (c.missing?.length) text += hint(t("missingRules") + " · " + esc(c.missing.join(", ")));
+  if (c.population != null)
     text +=
       levels
         .map((k, i) =>
@@ -342,9 +389,9 @@ function familySearch(full = false) {
     hint(
       n(f.eligible) +
         " " +
-        t("eligible") +
+        t("eligible").toLocaleLowerCase(lang) +
         " · " +
-        (f.last_sync ? t("last") + " " + esc(f.last_sync) : t("noSync")),
+        (f.last_sync ? t("last") + " " + esc(localDate(f.last_sync)) : t("noSync")),
     ) +
       keys
         .map((k) =>
@@ -369,91 +416,236 @@ function familySearch(full = false) {
   );
 }
 const actorName = (name) => (name === "Unknown" ? label(name, lang) : name);
+const personLink = (id, name, context = {}, key = "person") =>
+  jump("person", esc(name || id), { value: id, ...context }, "link", key);
+function linkedPeople(row, context = {}) {
+  return (
+    '<div class="action">' +
+    (row.person_ids || [])
+      .filter((id) => current.op !== "person" || id !== current.value)
+      .map((id) => (report.names[id] ? personLink(id, report.names[id], context) : esc(id)))
+      .join("") +
+    "</div>"
+  );
+}
+const joinText = (values) => values.filter(Boolean).map(esc).join(" · ");
 function questionRow(row) {
-  const detail = [
-    row.date,
+  const detail = joinText([
+    localDate(row.date),
     actorName(row.actor),
     row.activity && label(row.activity.kind, lang),
-    row.instruction || row.access_reason,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return entry("question", row.title, detail, label(row.status, lang), () => go("question", { value: row.id }));
+    row.next_step || row.instruction || row.access_reason,
+  ]);
+  return card(
+    jump("question", esc(row.title), { value: row.id }),
+    detail,
+    linkedPeople(row, { question: row.id }),
+  );
+}
+const focusTabs = () =>
+  '<div class="focusTabs">' +
+  ["steps", "plan", "overdue", "conflicts"]
+    .map((k) =>
+      btn(
+        "focus-" + k,
+        t(k) + " · " + n(report.questions[k]),
+        () => go(current.op, { filters: { focus: k } }),
+        "",
+        'aria-pressed="' + ((report.focus || current.filters?.focus) === k) + '"',
+      ),
+    )
+    .join("") +
+  "</div>";
+function stepRow(r) {
+  const names = r.person_ids.map((id) => report.names[id]).filter(Boolean);
+  const primary = r.person_ids.find((id) => report.names[id]);
+  const status = r.overdue
+    ? "overdue"
+    : ["replied", "send_now", "sent"].find((k) => r.plans.includes(k)) || r.plans[0] || r.engine_status;
+  return btn(
+    "step",
+    "<span><b>" +
+      esc(names[0] || label("unassigned", lang)) +
+      "</b><small>" +
+      esc(names.slice(1).join(", ") || r.branches?.join(", ") || primary) +
+      '</small></span><span class="stepText">' +
+      esc(r.next_step || r.title) +
+      "<small>" +
+      (r.next_step ? esc(r.title) : t("plan")) +
+      '</small></span><span class="stepState"><strong class="' +
+      (r.overdue ? "warning" : "") +
+      '">' +
+      t(!status || status === "open" ? "k_provereni" : status) +
+      "</strong><small>" +
+      (r.due
+        ? t("due") + " " + esc(localDate(r.due))
+        : r.date
+          ? t("lastActivity") + " " + esc(localDate(r.date))
+          : "") +
+      '</small></span><span class="rank">' +
+      t(r.priority || "unset") +
+      "<small>" +
+      t(r.status) +
+      "</small></span>" +
+      arrow,
+    () => (primary ? go("person", { value: primary, question: r.id }) : go("question", { value: r.id })),
+    "stepRow",
+  );
 }
 function dashboard() {
   const s = report.summary,
-    q = report.questions;
-  const totals = {
-    people: s.people,
-    ...(Object.keys(scope()).length ? {} : { events: s.events, records: s.records }),
-    unlinked: s.unlinked,
-    open: q.open,
-  };
-  let html =
+    q = report.questions,
+    c = s.ontology,
+    m = report.mail;
+  const totals =
     '<div class="totals">' +
-    Object.entries(totals)
-      .map(([k, v]) => "<span><b>" + n(v) + "</b>" + t(k === "open" ? "openQuestions" : k) + "</span>")
-      .join("") +
+    jump("people", "<b>" + n(s.people) + "</b> " + t("people").toLocaleLowerCase(lang)) +
+    (Object.keys(scope()).length
+      ? ""
+      : "<span><b>" +
+        n(s.events) +
+        "</b>" +
+        t("events") +
+        "</span><span><b>" +
+        n(s.records) +
+        "</b>" +
+        t("records") +
+        "</span>") +
+    jump("branches", n(s.unlinked) + " " + t("unlinked").toLocaleLowerCase(lang), { by: "branch" }) +
     "</div>";
-  const hard = s.ontology.hard;
-  const warning =
-    hard == null
-      ? jump("ontology", t(s.ontology.status))
-      : hard
-        ? jump("ontology", t("review") + " (" + n(hard) + ").", { value: "hard" }, "warning")
-        : t("clean");
-  html +=
-    '<div class="summary">' +
-    jump("questions", t("can") + " (" + n(q.ai) + ")", { filters: { status: "ai" } }, "summaryLink", "ai") +
-    " · " +
-    ["manual", "waiting", "unknown"].map((k) => t(k) + " (" + n(q[k]) + ")").join(" · ") +
-    ". " +
-    warning +
-    "</div>" +
-    table();
-  const cases = panel(
-    "cases",
-    report.cases.rows
-      .map((c) => entry("case", c.subject || c.id, c.notes, "", () => go("cases", { filters: { case_id: c.id } })))
-      .join("") || hint(t("noCases")),
-    jump("cases", t("all") + " " + n(report.cases.total) + arrow),
+  if (current.op === "branches") return totals + table() + pair(coverage(), checks()) + remaining();
+  const stepCount = jump(
+    "questions",
+    "<strong>" +
+      n(q.steps) +
+      " / " +
+      n(q.open) +
+      " " +
+      t("withStep") +
+      '</strong><span class="track"><i style="width:' +
+      (q.open ? (100 * q.steps) / q.open : 0) +
+      '%"></i></span><small>' +
+      n(q.plan) +
+      " " +
+      t("plan").toLocaleLowerCase(lang) +
+      "</small>",
+    { filters: { focus: "steps" } },
+    "metric",
   );
-  if (current.op === "branches") return html + pair(cases, remaining()) + pair(coverage(), checks());
-  const letters = panel(
+  const sent = new Intl.PluralRules(lang).select(m.sent || 0);
+  const mail = jump(
     "letters",
-    report.letters.rows
-      .map((l) =>
-        entry(
-          "letter",
-          l.title || l.source_id || l.id,
-          l.sent_date || l.source_id,
-          label(l.overdue ? "overdue" : l.plan, lang),
-          () => go("letters", { filters: { id: l.id } }),
-        ),
+    "<strong>" +
+      n(m.sent || 0) +
+      " " +
+      t(sent === "one" ? "sentOne" : sent === "few" ? "sentFew" : "sentMail") +
+      '</strong><small class="warning">' +
+      n(m.overdue) +
+      " " +
+      t("overdue").toLocaleLowerCase(lang) +
+      '</small><small class="wide">' +
+      n(m.send_now || 0) +
+      " " +
+      t("send_now") +
+      " · " +
+      n(m.replied || 0) +
+      " " +
+      t("replied") +
+      "</small>",
+    { linked: true },
+    "metric",
+  );
+  const check = jump(
+    "ontology",
+    "<strong>" +
+      (s.flags == null ? t("unavailable") : t("ruleFindings") + " · " + n(s.flags)) +
+      '</strong><small class="wide">' +
+      n(c.affected) +
+      " " +
+      t("affected") +
+      '</small><small class="warning">' +
+      [
+        s.flags == null ? "" : t("hard") + " · " + n(c.hard) + " · " + t("soft") + " · " + n(c.soft),
+        c.status === "full" ? "" : t(c.status) + " " + esc(c.missing?.join(", ")),
+      ]
+        .filter(Boolean)
+        .join(" · ") +
+      "</small>",
+    { value: "flags" },
+    "metric",
+  );
+  const status = [...statuses, "stale", "access_reason"]
+    .filter((k) => q[k])
+    .map((k) =>
+      jump(
+        "questions",
+        n(q[k]) + " " + t(k === "stale" ? "staleDecision" : k),
+        { filters: statuses.includes(k) ? { status: k } : { focus: k } },
+        "link",
+        k,
+      ),
+    )
+    .join(" · ");
+  const review = jump("questions", t("worklist") + arrow, { filters: { focus: report.focus } });
+  const steps =
+    '<section class="nextSteps">' +
+    head("openQuestions", review) +
+    focusTabs() +
+    '<div class="stepRow headings"><span>' +
+    t("people") +
+    "</span><span>" +
+    t("next_step") +
+    "</span><span>" +
+    t("progress") +
+    '</span><span class="rank">' +
+    t("yourPriority") +
+    "</span></div>" +
+    (report.page.rows.map(stepRow).join("") || empty()) +
+    "</section>";
+  const groups = panel(
+    "branchCoverage",
+    hint(t("birth_year")) +
+      report.branches
+        .map((r) =>
+          jump(
+            "branches",
+            "<span>" +
+              groupName(r) +
+              '</span><span class="track"><i style="width:' +
+              r.birth_year +
+              '%"></i></span><b>' +
+              n(Math.round(r.birth_year)) +
+              "%</b><small>/ " +
+              n(r.people) +
+              "</small>",
+            { by: "branch", scope: { ...scope(), branch: r.key } },
+            "measure",
+          ),
+        )
+        .join("") +
+      (report.branches.length ? "" : hint(t("noBranches"))),
+    jump("branches", t("compare") + arrow, { by: "branch" }),
+  );
+  const recent = report.activity.rows.length
+    ? panel(
+        "latest",
+        '<div class="recent">' + report.activity.rows.map(questionRow).join("") + "</div>",
+        jump("activity", t("logLink") + arrow),
       )
-      .join("") || hint(t("noMail")),
-    jump("letters", t("allMail") + arrow),
-  );
-  const recent = panel(
-    "latest",
-    report.activity.rows.map(questionRow).join("") || hint(t("noActivity")),
-    jump("activity", t("logLink") + arrow),
-  );
-  const queue = panel(
-    "queue",
-    report.tasks
-      .map((r, i) =>
-        entry("task", i + 1 + ". " + r.title, r.instruction, label(r.status, lang), () => go("queue")),
-      )
-      .join("") || hint(t("noQueue")),
-    jump("queue", t("queueLink") + arrow),
-  );
+    : "";
   return (
-    html +
-    pair(coverage(), checks()) +
-    pair(remaining(), letters) +
-    pair(familySearch(), cases) +
-    pair(recent, queue)
+    totals +
+    '<div class="metrics">' +
+    stepCount +
+    mail +
+    check +
+    '</div><div class="decisions">' +
+    status +
+    (q.unknown ? " " + t("manualReview") : "") +
+    "</div>" +
+    steps +
+    pair(groups, familySearch()) +
+    recent
   );
 }
 
@@ -471,11 +663,11 @@ function evidence(value) {
     "</dl>"
   );
 }
-function details(key, value) {
+function details(key, value, open = false, total = value?.length) {
   return (
-    "<details><summary>" +
+    (open ? "<details open><summary>" : "<details><summary>") +
     t(key) +
-    (Array.isArray(value) ? " · " + n(value.length) : "") +
+    (Array.isArray(value) ? " · " + n(total) : "") +
     "</summary>" +
     evidence(value) +
     "</details>"
@@ -487,33 +679,199 @@ function cards(format) {
 function card(title, subtitle, content = "") {
   return '<article class="box"><h3>' + title + "</h3>" + hint(subtitle) + content + "</article>";
 }
+function searchForm(key = "search") {
+  return (
+    '<form class="filters" id="search"><input aria-label="' +
+    t(key) +
+    '" placeholder="' +
+    t(key) +
+    '" value="' +
+    esc(current.filters?.search) +
+    '" type="search"><button class="secondary">' +
+    t("search") +
+    "</button></form>"
+  );
+}
 function profile(row) {
   return card(
-    esc(row.full_name || row.name || row.id),
-    [row.id, row.birth_year, row.birth_place].filter(Boolean).map(esc).join(" · "),
-    details("details", row),
+    personLink(row.id, row.full_name, {
+      finding:
+        current.kind === "missing" || current.op === "quality"
+          ? label("missing", lang) + " · " + label(current.value || "birth_place", lang)
+          : "",
+    }),
+    joinText([row.id, row.birth_year, row.birth_place, row.death_year, row.branches?.join(", ")]),
   );
 }
 function detailRow(row) {
+  const finding =
+    row.message || row.group || (row.child ? row.child.full_name + " → " + row.parent.full_name : "");
+  const context = { finding, rule: row.rule_id || row.code, explanation: row.explanation_chain };
   if (row.person)
     return card(
-      esc(row.person.full_name),
+      personLink(row.person.id, row.person.full_name, context),
       esc(row.group),
       questionLinks(row.items.map((i) => i.id)) + details("details", row),
     );
   if (row.child)
     return card(
-      esc(row.child.full_name) + " → " + esc(row.parent.full_name),
+      personLink(row.child.id, row.child.full_name, context) +
+        " → " +
+        personLink(row.parent.id, row.parent.full_name, context),
       t("direct") + " · " + n(row.ancestors_behind),
       details("details", row),
     );
   if (row.rule_id || row.code)
     return card(
       esc(row.message),
-      t(row.level || (row.severity === "error" ? "hard" : row.severity)) + " · " + esc(row.rule_id || row.code),
-      esc(row.exception_reason) + details("details", row),
+      t(row.level || (row.severity === "error" ? "hard" : row.severity)) +
+        " · " +
+        esc(row.rule_id || row.code),
+      linkedPeople(row, context) + esc(row.exception_reason) + details("details", row),
     );
   return profile(row);
+}
+function chunk(key, total, kind = "history") {
+  if (!total || total <= 12) return "";
+  const at = current.filters?.[kind] === key ? current.history_offset || 0 : 0;
+  const turn = (k, to, off) =>
+    btn(
+      k,
+      t(k),
+      () =>
+        navigate({
+          ...current,
+          history_offset: to,
+          filters: { ...current.filters, history: "", section: "", [kind]: key },
+        }),
+      "secondary",
+      off ? "disabled" : "",
+    );
+  return (
+    '<div class="pagebar">' +
+    turn("previous", Math.max(0, at - 12), !at) +
+    n(at + 1) +
+    "–" +
+    n(Math.min(at + 12, total)) +
+    " / " +
+    n(total) +
+    turn("next", at + 12, at + 12 >= total) +
+    "</div>"
+  );
+}
+function person() {
+  const p = report.person,
+    d = report.detail;
+  const date = (k) =>
+    joinText([
+      p[k + "_date"] || p[k + "_year"],
+      p[k + "_year_end"],
+      p[k + "_precision"] !== "year" && p[k + "_precision"],
+      p[k + "_place"],
+    ]);
+  const meta = hint([date("birth"), joinText([p.branches?.join(", "), p.id])].filter(Boolean).join(" · "));
+  const origin = current.finding
+    ? '<div class="finding"><h2>' +
+      esc(current.finding) +
+      "</h2>" +
+      hint(esc(current.rule)) +
+      (current.explanation ? evidence(current.explanation) : "") +
+      "</div>"
+    : "";
+  const family = p.family_url
+    ? '<a class="family secondary" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank" href="' +
+      esc(p.family_url) +
+      '">' +
+      t("family") +
+      "</a>"
+    : hint(t("noFamily"));
+  const facts = [
+    ["birth_year", date("birth")],
+    ["death_year", date("death")],
+    ["missing", p.missing.map(t).join(", ") || t("completeFields")],
+    ["fs", report.sync ? fsLabel(report.sync.status) + " " + esc(report.sync.fs) : "—"],
+  ]
+    .map(([k, v]) => '<div class="fact"><b>' + t(k) + "</b><span>" + (v || "—") + "</span></div>")
+    .join("");
+  const issues = Object.entries(p.issues)
+    .map(([k, list]) =>
+      list.total === 0
+        ? ""
+        : "<details" +
+          (current.filters?.section === k ? " open" : "") +
+          "><summary>" +
+          t(k) +
+          " · " +
+          n(list.total) +
+          "</summary>" +
+          (list.total == null
+            ? hint(t("unavailable"))
+            : list.rows
+                .map((r) =>
+                  card(
+                    esc(r.message || r.group || r.child?.full_name + " → " + r.parent?.full_name),
+                    joinText([r.rule_id || r.code, r.level && label(r.level, lang)]),
+                    details("details", r),
+                  ),
+                )
+                .join("") + chunk(k, list.total, "section")) +
+          "</details>",
+    )
+    .join("");
+  const sources = p.sources
+    .map(
+      (r) =>
+        "<details><summary>" +
+        esc(r.title || r.record_id) +
+        "</summary>" +
+        hint(joinText([r.volume_id, r.scan, r.confidence, r.role])) +
+        esc(r.summary) +
+        "</details>",
+    )
+    .join("");
+  const relatives = p.related
+    .map(
+      (r) =>
+        '<div class="fact">' +
+        personLink(r.id, r.name, {}, "relative") +
+        "<span>" +
+        joinText([r.year, label(r.role, lang), label(r.status, lang), r.confidence.join(", ")]) +
+        "</span></div>",
+    )
+    .join("");
+  const questions =
+    report.page.rows
+      .map((r) =>
+        btn(
+          "selectQuestion",
+          esc(r.title) + " · " + t(r.status),
+          () =>
+            r.id === report.detail?.id
+              ? $(".finding").scrollIntoView({ block: "nearest" })
+              : navigate({ ...current, question: r.id, history_offset: 0 }),
+          "choice",
+          'aria-pressed="' + (d?.id === r.id) + '"',
+        ),
+      )
+      .join("") + pager(report.page.total);
+  const left =
+    origin +
+    (d ? questionFocus(d) : "") +
+    panel("records", (sources || empty()) + chunk("sources", p.sources_total, "section")) +
+    panel("related", (relatives || empty()) + chunk("related", p.related_total, "section"));
+  const right =
+    panel("profileChecks", facts) +
+    (d ? decisions(d) : "") +
+    (report.page.total > 1 ? panel("personQuestions", questions) : "");
+  return (
+    '<div class="cap">' +
+    meta +
+    family +
+    "</div>" +
+    pair("<div>" + left + "</div>", "<div>" + right + "</div>") +
+    issues +
+    (d ? historyPanels(d) : "")
+  );
 }
 function quality() {
   const s = report.summary,
@@ -546,7 +904,15 @@ function quality() {
   const summary =
     kind === "missing"
       ? hint(
-          t(field) + " · " + t("filled") + " " + n(s.fields[field]) + " / " + n(s.people) + " · " + t(definition),
+          t(field) +
+            " · " +
+            t("filled") +
+            " " +
+            n(s.fields[field]) +
+            " / " +
+            n(s.people) +
+            " · " +
+            t(definition),
         )
       : "";
   return pair(
@@ -575,7 +941,11 @@ function ontology() {
   const value = current.value || "all";
   return pair(
     "<div>" + checks(true) + selector + "</div>",
-    panel("ontology", hint(value.split(":").map(t).join(" · ")) + cards(detailRow), jump("ontology", t("all"))),
+    panel(
+      "ontology",
+      hint(value.split(":").map(t).join(" · ")) + cards(detailRow),
+      jump("ontology", t("all")),
+    ),
   );
 }
 function fs() {
@@ -586,7 +956,7 @@ function fs() {
       hint(fsLabel(current.value || "eligible")) +
         cards((row) =>
           card(
-            esc(row.name || row.id),
+            personLink(row.id, row.name, { finding: "FamilySearch · " + label(row.status, lang) }),
             esc(row.id) + " · " + esc(row.fs || "—") + " · " + fsLabel(row.status),
             esc(row.channels.join(", ")),
           ),
@@ -604,11 +974,19 @@ function questionLinks(ids) {
 function letter(row) {
   return card(
     esc(row.title || row.source_id || row.id),
-    [row.id, row.sent_date, row.channel?.kind, label(row.plan, lang), row.overdue && label("overdue", lang)]
+    [
+      row.recipient || row.id,
+      localDate(row.sent_date),
+      row.due && label("due", lang) + " " + localDate(row.due),
+      row.channel?.kind,
+      label(row.plan, lang),
+      row.overdue && label("overdue", lang),
+    ]
       .filter(Boolean)
       .map(esc)
       .join(" · "),
     row.warnings.map((w) => '<p class="warning">' + esc(w) + "</p>").join("") +
+      linkedPeople(row, { finding: row.title || row.source_id, question: row.item_ids[0] }) +
       questionLinks(row.item_ids) +
       details("history", row),
   );
@@ -617,7 +995,8 @@ function caseRow(row) {
   return card(
     esc(row.subject || row.id),
     esc(row.notes),
-    questionLinks(row.item_ids) +
+    linkedPeople(row, { finding: row.subject }) +
+      questionLinks(row.item_ids) +
       evidence({ candidates: row.candidates, tasks: row.tasks }) +
       details("details", row.anchors),
   );
@@ -628,14 +1007,14 @@ function filters() {
     btn(
       key,
       t(key),
-      () => go(current.op, { filters: filter }),
+      () => go(current.op, { filters: filter, linked: current.linked }),
       "",
       'aria-pressed="' +
         (JSON.stringify(filter) ===
           JSON.stringify(Object.fromEntries(Object.entries(f).filter(([key]) => key !== "search")))) +
         '"',
     );
-  let tabs = tab("all");
+  let tabs = tab("all") + (current.op === "letters" ? tab("overdue", { overdue: "yes" }) : "");
   if (current.op === "letters")
     tabs += ["send_now", "sent", "blocked", "replied", "closed", "unclear"]
       .map((plan) => tab(plan, { plan }))
@@ -656,27 +1035,53 @@ function filters() {
 }
 function listing() {
   const op = current.op;
-  if (op === "letters") return filters() + cards(letter);
+  if (op === "letters")
+    return (current.linked ? jump("letters", t("allMail")) : hint(t("project"))) + filters() + cards(letter);
   if (op === "cases") return filters() + cards(caseRow);
   if (op === "researchers")
     return (
       hint(t("byActor")) +
       cards((r) =>
-        entry("actor", actorName(r.actor), r.date, n(r.count), () =>
+        entry("actor", actorName(r.actor), localDate(r.date), n(r.count), () =>
           go("questions", { filters: { actor: r.actor } }),
         ),
       )
     );
+  if (op === "activity") return cards(questionRow);
+  const list =
+    report.page.rows
+      .map((r) =>
+        btn(
+          "selectQuestion",
+          "<b>" +
+            esc(r.title) +
+            "</b><small>" +
+            joinText([r.next_step, label(r.status, lang), r.priority && label(r.priority, lang)]) +
+            "</small>",
+          () =>
+            r.id === report.detail?.id
+              ? $(".finding").scrollIntoView({ block: "nearest" })
+              : navigate({ ...current, question: r.id, history_offset: 0 }),
+          "choice",
+          'aria-pressed="' + (r.id === report.detail?.id) + '"',
+        ),
+      )
+      .join("") + pager(report.page.total);
+  const active = current.filters?.status || current.filters?.reason || current.filters?.actor;
   return (
-    (op === "questions" ? filters() : "") +
-    '<form class="filters" id="search"><input aria-label="' +
-    t("search") +
-    '" value="' +
-    esc(current.filters?.search) +
-    '" type="search"><button class="secondary">' +
-    t("search") +
-    "</button></form>" +
-    cards(questionRow)
+    focusTabs() +
+    '<details class="other"><summary>' +
+    t("moreFilters") +
+    (active ? " · " + t(active) : "") +
+    "</summary>" +
+    filters() +
+    "</details>" +
+    searchForm() +
+    '<div class="work"><aside>' +
+    list +
+    "</aside><div>" +
+    (report.detail ? question() : "") +
+    "</div></div>"
   );
 }
 function editor(row, action) {
@@ -699,61 +1104,270 @@ function editor(row, action) {
     "</button></form>"
   );
 }
-function question() {
-  const d = report.detail,
-    r = report.task;
-  let task = "";
-  if (r)
-    task = panel(
-      "queue",
-      hint(t(r.status) + " · " + esc(r.source)) +
-        (r.status === "claimed" ? esc(r.instruction) : editor(r, "edit")),
-      jump("queue", t("queue") + arrow),
-    );
-  else if (d.status === "ai" && !report.stale) task = panel("queue", hint(esc(d.source)), editor(d, "add"));
-  const assessment = d.assessment
-    ? evidence({
-        actor: d.assessment.actor,
-        date: d.assessment.date,
-        source: d.assessment.source,
-        reason: d.assessment.reason,
-        references: d.assessment.references,
-        reopen: d.assessment.reopen,
-      })
-    : hint(t("unknown"));
-  const summary = panel(
-    "assessment",
-    "<b>" +
-      t(d.status) +
-      "</b>" +
-      hint([d.engine_status, d.reason, d.next_step, d.access_reason].filter(Boolean).map(esc).join(" · ")) +
-      (d.stale ? hint(t("stale")) : "") +
-      assessment,
+function questionFocus(d) {
+  return (
+    '<div class="finding"><h2>' +
+    esc(d.title) +
+    "</h2>" +
+    linkedPeople(d, { question: d.id }) +
+    (d.next_step ? "<b>" + t("next_step") + "</b><p>" + esc(d.next_step) + "</p>" : hint(t("plan"))) +
+    hint(
+      [t(d.engine_status), d.due ? t("due") + " " + esc(localDate(d.due)) : "", d.overdue ? t("overdue") : ""]
+        .filter(Boolean)
+        .join(" · "),
+    ) +
+    d.letters
+      .map((l) =>
+        jump(
+          "letters",
+          joinText([l.title || l.recipient || l.source_id, localDate(l.sent_date), label(l.plan, lang)]),
+          {
+            filters: { id: l.id },
+          },
+        ),
+      )
+      .join(" ") +
+    (d.stalled ? hint(t("stalled")) : "") +
+    "</div>"
   );
-  const people = d.people.map((p) => esc(p.name) + " · " + esc(p.id)).join("<br>");
-  const searches = d.logs
-    .map((log) =>
+}
+function decisionForm(d) {
+  const a = d.assessment || {},
+    sources = d.sources.filter((s) => !s.missing);
+  const select = (key, values, v) =>
+    "<label>" +
+    t(key) +
+    '<select id="' +
+    key +
+    '" name="' +
+    key +
+    '">' +
+    values.map((x) => option(x, t(x || (key === "decision" ? "unknown" : "unset")), x === v)).join("") +
+    "</select></label>";
+  const area = (key, v) =>
+    '<label data-field="' +
+    key +
+    '">' +
+    t(key) +
+    '<textarea name="' +
+    key +
+    '" maxlength="6000">' +
+    esc(v) +
+    "</textarea></label>";
+  return (
+    '<form id="decisionForm"><div class="action">' +
+    select(
+      "decision",
+      [...(a.status && a.status !== "unknown" ? [] : [""]), "ai", "manual", "waiting", "exhausted"],
+      a.status === "unknown" ? "" : a.status || "",
+    ) +
+    select("priority", ["", "high", "normal", "low"], d.priority) +
+    "</div>" +
+    '<label data-field="source">' +
+    t("sources") +
+    '<select id="source" name="source"><option value="">—</option>' +
+    sources.map((s) => option(s.id, esc(s.name || s.id), a.source === s.id)).join("") +
+    "</select></label>" +
+    '<p class="warning" id="sourceAccess" role="status" hidden></p>' +
+    '<label data-field="manualSource">' +
+    t("manualSource") +
+    '<input name="manualSource" value="' +
+    esc(a.status === "manual" ? a.source : "") +
+    '"></label>' +
+    (!sources.length ? hint(t("noSource")) : "") +
+    area("instruction", a.instruction) +
+    area("reason", a.status === "ai" ? "" : a.reason) +
+    area("references", a.references?.join("\n")) +
+    area("reopen", a.reopen) +
+    '<div class="action"><button class="primary" data-action="saveDecision">' +
+    t("saveDecision") +
+    '</button></div><p role="status" id="feedback"></p></form>' +
+    hint(t("separate")) +
+    (d.assessment
+      ? btn("withdrawDecision", t("withdrawDecision"), () => {
+          $("#withdrawForm").hidden = false;
+          $("#withdrawForm textarea").focus();
+        }) +
+        '<form hidden id="withdrawForm"><label>' +
+        t("withdrawReason") +
+        '<textarea required maxlength="6000"></textarea></label><div class="action"><button type="submit" class="secondary" data-action="confirmWithdrawal">' +
+        t("confirmWithdrawal") +
+        "</button>" +
+        btn("cancelWithdrawal", t("cancel"), () => {
+          $("#withdrawForm").reset();
+          $("#withdrawForm").hidden = true;
+          $('[data-action="withdrawDecision"]').focus();
+        }) +
+        "</div></form>"
+      : "")
+  );
+}
+function showFields() {
+  const form = $("#decisionForm");
+  if (!form) return;
+  const status = $("#decision").value;
+  const reason = report.detail.sources.find((s) => s.id === form.elements.source.value)?.access_reason;
+  const warning = $("#sourceAccess");
+  warning.hidden = status !== "ai" || !reason;
+  warning.textContent = warning.hidden ? "" : label(reason, lang);
+  if (status === "manual" && !form.elements.manualSource.value)
+    form.elements.manualSource.value = form.elements.source.value;
+  const show = {
+    source: !!status && status !== "manual",
+    manualSource: status === "manual",
+    instruction: status === "ai",
+    reason: !!status && status !== "ai",
+    references: status === "exhausted" || status === "ai",
+    reopen: status === "exhausted",
+  };
+  for (const el of form.querySelectorAll("[data-field]")) el.hidden = !show[el.dataset.field];
+}
+function decisions(d) {
+  const task = report.task;
+  let html = hint(
+    [
+      t(d.status),
+      d.priority ? t(d.priority) : "",
+      d.access_reason && t(d.access_reason),
+      d.stale ? t("staleDecision") : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  );
+  if (d.assessment)
+    html +=
+      "<details><summary>" +
+      t("savedDecision") +
+      " · " +
+      joinText([localDate(d.assessment.date), d.assessment.actor]) +
+      "</summary>" +
+      evidence(d.assessment) +
+      "</details>";
+  if (!["answered", "closed"].includes(d.status)) html += report.stale ? hint(t("stale")) : decisionForm(d);
+  if (task)
+    html +=
+      jump("queue", t("queue") + " · " + t(task.status) + arrow) +
+      "<p>" +
+      esc(task.instruction) +
+      "</p>" +
+      (task.status === "claimed"
+        ? ""
+        : "<details><summary>" + t("edit") + "</summary>" + editor(task, "edit") + "</details>");
+  else if (d.status === "ai" && !report.stale) html += editor(d, "add");
+  return panel("assessment", html);
+}
+function historyPanels(d) {
+  const show = (key, rows, render) =>
+    rows.length ? panel(key, rows.map(render).join("") + chunk(key, d.totals[key])) : "";
+  const sources = d.sources
+    .map((s) =>
       card(
-        esc(log.volume_id || log.id),
-        [log.date, log.match, log.outcome].filter(Boolean).map(esc).join(" · "),
-        esc(log.text) + details("details", log),
+        esc(s.name || s.id),
+        joinText([s.status && label(s.status, lang), s.next_step, s.missing && label("unavailable", lang)]),
+        details("details", s),
       ),
     )
     .join("");
-  return pair(
-    "<div>" +
-      summary +
-      task +
-      panel("people", people + details("records", d.records)) +
-      panel("letters", d.letters.map(letter).join("") || empty()) +
-      "</div>",
-    "<div>" +
-      panel("sources", evidence(d.sources) + evidence(d.source_errors)) +
-      panel("logs", (d.stalled ? hint(t("stalled")) : "") + (searches || empty())) +
-      panel("cases", d.cases.map(caseRow).join("") || empty()) +
-      panel("history", details("events", d.events) + details("history", d.history)) +
-      "</div>",
+  return (
+    '<div class="historyPanels">' +
+    (sources || d.source_errors?.length ? panel("sources", sources + evidence(d.source_errors)) : "") +
+    show("letters", d.letters, letter) +
+    show("cases", d.cases, caseRow) +
+    show("logs", d.logs, (log) =>
+      card(
+        esc(log.volume_id || log.id),
+        joinText([localDate(log.date), log.match, log.outcome]),
+        esc(log.text) + details("details", log),
+      ),
+    ) +
+    ["events", "history", "records"]
+      .map((k) =>
+        d[k].length
+          ? details(
+              k === "records" ? "questionRecords" : k,
+              d[k],
+              current.filters?.history === k,
+              d.totals[k],
+            ) + chunk(k, d.totals[k])
+          : "",
+      )
+      .join("") +
+    "</div>"
   );
+}
+function question() {
+  const d = report.detail;
+  return questionFocus(d) + decisions(d) + historyPanels(d);
+}
+async function decide(form, withdraw) {
+  const d = report.detail,
+    a = d.assessment,
+    data = Object.fromEntries(new FormData(form));
+  const { decision, priority, source, reason, instruction, reopen, references } = data;
+  const fields = {
+    source: decision === "manual" ? data.manualSource.trim() : source,
+    reason: reason.trim(),
+    instruction: instruction.trim(),
+    reopen: reopen.trim(),
+    references: references
+      .split("\n")
+      .map((v) => v.trim())
+      .filter(Boolean),
+  };
+  const same =
+    a &&
+    decision === a.status &&
+    [...form.elements]
+      .filter((el) => el.name && el.name !== "priority")
+      .every((el) =>
+        el.tagName === "SELECT"
+          ? el.value === ([...el.options].find((o) => o.defaultSelected)?.value ?? "")
+          : el.value === el.defaultValue,
+      );
+  const status = withdraw
+    ? "withdraw"
+    : (same && (!d.stale || priority !== d.priority)) || !decision
+      ? "priority"
+      : decision;
+  if (withdraw) fields.reason = $("#withdrawForm textarea").value.trim();
+  if (status === "ai") fields.reason = "";
+  else fields.instruction = "";
+  if (status !== "exhausted") fields.reopen = "";
+  if (!["ai", "exhausted"].includes(status)) fields.references = [];
+  try {
+    const result = await request("/api", {
+      op: "decide",
+      revision: report.revision,
+      item_id: d.id,
+      fingerprint: d.fingerprint,
+      priority: withdraw ? d.priority : priority,
+      status,
+      ...fields,
+    });
+    const next = ["person", "questions"].includes(current.op) ? { ...current, question: d.id } : current;
+    await navigate(next, "replace");
+    showNotice(result.stale ? "savedStale" : report.detail?.id === d.id ? "saved" : "changedList");
+  } catch (err) {
+    if (!token) throw err;
+    $("#feedback").textContent = label(
+      err.message === "conflict"
+        ? "changed"
+        : err.message === "invalidDecision"
+          ? "invalidDecision"
+          : "error",
+      lang,
+    );
+    $("#feedback").scrollIntoView({ block: "nearest" });
+  }
+}
+function showNotice(key, undo = false) {
+  const el = document.createElement("div");
+  el.className = "notice";
+  el.setAttribute("role", "status");
+  el.innerHTML = t(key) + (undo ? " " + btn("undo", t("undo"), () => write("undo")) : "");
+  const anchor = $("#decisionForm") || view;
+  anchor.prepend(el);
+  el.scrollIntoView({ block: "nearest" });
 }
 function job(row, index) {
   const position = (current.offset || 0) + index;
@@ -799,11 +1413,9 @@ function queue() {
         ),
       )
       .join("") + pager(report.history.total, "history_offset");
-  return (
-    pair(
-      panel("queue", tasks, report.can_undo ? btn("undo", t("undo"), () => write("undo")) : ""),
-      panel("history", history),
-    )
+  return pair(
+    panel("queue", tasks, report.can_undo ? btn("undo", t("undo"), () => write("undo")) : ""),
+    panel("history", history),
   );
 }
 function draw() {
@@ -819,12 +1431,34 @@ function draw() {
     "</strong><small>" +
     t("private") +
     '</small><span class="space"></span>' +
+    jump("people", t("people"), {}, "") +
     jump("queue", t("queue") + " · " + n(report.queued), {}, "");
-  $("nav").innerHTML = routes
-    .map((k) =>
-      jump(k, t(k), k === "branches" ? { by: "branch" } : {}, "", k, k === op ? 'aria-current="page"' : ""),
-    )
-    .join("");
+  $("nav").classList.remove("expanded");
+  $("nav").innerHTML =
+    routes
+      .map((k, i) =>
+        jump(
+          k,
+          t(k),
+          k === "branches" ? { by: "branch" } : k === "questions" ? { filters: { status: "open" } } : {},
+          i >= 7 ? "extra secondaryNav" : i >= 3 ? "extra" : "",
+          k,
+          k === op ? 'aria-current="page"' : "",
+        ),
+      )
+      .join("") +
+    btn(
+      "more",
+      t("more"),
+      () => {
+        const on = $("nav").classList.toggle("expanded");
+        const button = $('[data-action="more"]');
+        button.textContent = label(on ? "less" : "more", lang);
+        button.setAttribute("aria-expanded", on);
+      },
+      "more",
+      'aria-expanded="false"',
+    );
   $("#session").innerHTML =
     "<span>" +
     t("snapshot") +
@@ -842,18 +1476,48 @@ function draw() {
     "</select>" +
     btn("signout", t("signout"), signout);
   const page =
-    { home: dashboard, branches: dashboard, people: () => cards(profile), quality, ontology, fs, question, queue }[
-      op
-    ] || listing;
-  const title = op === "question" ? esc(report.detail.title) : t(op === "home" ? "overview" : op);
+    {
+      home: dashboard,
+      branches: dashboard,
+      person,
+      people: () => searchForm("find") + cards(profile),
+      quality,
+      ontology,
+      fs,
+      question,
+      queue,
+    }[op] || listing;
+  const title =
+    op === "person"
+      ? esc(report.person.full_name || report.person.id)
+      : op === "question"
+        ? esc(report.detail.title)
+        : t(op === "home" ? "overview" : op);
   view.innerHTML =
     '<div class="cap"><h1 tabindex="-1">' +
     title +
     "</h1>" +
-    (position ? btn("back", "← " + t("back"), () => history.back()) : "") +
+    (position
+      ? btn("back", "← " + (op === "person" ? t(pages[position - 1].next.op) : t("back")), () =>
+          history.back(),
+        )
+      : "") +
     "</div>" +
-    scopeBar() +
+    (op === "home" && !Object.keys(scope()).length
+      ? ""
+      : op === "person" && !Object.keys(scope()).length
+        ? ""
+        : scopeBar()) +
     page();
+  if (op === "home" && !Object.keys(scope()).length)
+    view
+      .querySelector(".cap")
+      .insertAdjacentHTML(
+        "beforeend",
+        jump("branches", t("whole") + arrow, { by: "branch" }, "secondary", "scope"),
+      );
+  if (["quality", "ontology", "fs"].includes(op)) view.querySelector(".pair")?.classList.add("resultsFirst");
+  showFields();
 }
 function reset() {
   token = lang = current = report = null;
@@ -877,8 +1541,9 @@ async function request(path, data) {
     cache: "no-store",
   });
   if (response.status === 401) {
+    const expired = !!token;
     reset();
-    throw new Error("auth");
+    throw new Error(expired ? "expired" : "auth");
   }
   if (!response.ok) throw new Error("error");
   const result = await response.json();
@@ -895,17 +1560,38 @@ async function run(fn) {
   } catch (err) {
     $("#error").hidden = false;
     $("#error").textContent = label(
-      ["auth", "conflict", "refreshFailed"].includes(err.message) ? err.message : "error",
+      ["auth", "expired", "conflict", "refreshFailed"].includes(err.message) ? err.message : "error",
       lang || "en",
     );
+    if (err.message === "expired")
+      $("#error").insertAdjacentHTML(
+        "beforeend",
+        btn("reopen", t("reopenSession"), () => location.reload(), "secondary"),
+      );
     $("#error").scrollIntoView();
   } finally {
     busy = false;
     $("main").setAttribute("aria-busy", "false");
+    if (pendingBack) restoreLocation();
   }
 }
+history.scrollRestoration = "manual";
+function remember() {
+  const entry = pages[position];
+  if (!entry) return;
+  const active = document.activeElement;
+  entry.y = window.scrollY;
+  entry.x = $(".tablewrap")?.scrollLeft;
+  entry.index = active?.dataset.idx;
+  entry.action = active?.dataset.action;
+  entry.text = active?.textContent;
+  entry.open = [...view.querySelectorAll("details")].map((el) => el.open);
+}
 async function navigate(next, mode = "push", result = null) {
-  const data = result || (await request("/api", next));
+  if (mode === "push") remember();
+  const { finding, rule, explanation, ...query } = next;
+  const data = result || (await request("/api", query));
+  if (pendingBack && mode === "push") return;
   // Only opaque navigation IDs enter browser history. All search terms stay in memory.
   if (mode === "push") {
     if (current) position++;
@@ -922,27 +1608,71 @@ async function navigate(next, mode = "push", result = null) {
   draw();
   $("#login").hidden = true;
   $("#app").hidden = false;
-  view.querySelector("h1").focus({ preventScroll: true });
-  window.scrollTo(0, 0);
+  const restored = mode === "restore" && pages[position];
+  if (restored) {
+    view.querySelectorAll("details").forEach((el, i) => (el.open = !!restored.open?.[i]));
+    const choices = [...document.querySelectorAll("[data-idx]")].filter(
+      (el) => el.dataset.action === restored.action,
+    );
+    const target =
+      choices.find((el) => el.textContent === restored.text && el.dataset.idx === restored.index) ||
+      choices.find((el) => el.textContent === restored.text) ||
+      choices.find((el) => el.dataset.idx === restored.index) ||
+      choices[0];
+    if (restored.action && (!target || target.textContent !== restored.text))
+      view.insertAdjacentHTML("afterbegin", '<p role="status">' + t("updated") + "</p>");
+    (target || view.querySelector("h1")).focus({ preventScroll: true });
+    target?.classList.add("returned");
+    if ($(".tablewrap")) $(".tablewrap").scrollLeft = restored.x || 0;
+    window.scrollTo(0, restored.y || 0);
+  } else if (mode === "push" && next.filters?.history && $(".historyPanels details[open]")) {
+    $(".historyPanels details[open] summary").focus();
+  } else if (mode === "push" && pages[position - 1]?.next.op === next.op && next.op !== "person") {
+    const target = $("button.stepRow") || $(".choice") || $("tbody button") || $(".box button");
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "nearest" });
+    }
+  } else if (mode === "push") {
+    view.querySelector("h1").focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
 }
 function go(op, opts = {}) {
   return navigate({ op, scope: scope(), ...opts });
 }
-window.addEventListener("popstate", (event) => {
-  const index = pages.findIndex((p) => p.id === event.state);
+function restoreLocation() {
+  // A second Back can arrive while the first profile is still loading.
+  pendingBack = busy;
+  if (busy) return;
+  const index = pages.findIndex((p) => p.id === history.state);
   if (!token || index < 0) return reset();
   run(async () => {
+    remember();
     position = index;
-    await navigate(pages[index].next, "replace");
+    await navigate(pages[index].next, "restore");
   });
-});
+}
+window.addEventListener("popstate", restoreLocation);
 async function refresh() {
+  const draft =
+    $("#decisionForm") && $("#feedback")?.textContent
+      ? Object.fromEntries(new FormData($("#decisionForm")))
+      : null;
+  const previous = report.detail?.id;
   const button = $('[data-action="refresh"]');
   button.disabled = true;
   button.textContent = label("refreshing", lang);
   try {
     const updated = await request("/api", { op: "refresh" });
-    if (current.op === "home" && !Object.keys(scope()).length && !current.by && !current.sort && !current.offset) {
+    if (
+      current.op === "home" &&
+      !Object.keys(scope()).length &&
+      !current.filters &&
+      !current.by &&
+      !current.sort &&
+      !current.offset
+    ) {
       await navigate(current, "replace", updated);
       $("#session span").prepend(label("updated", lang) + " · ");
       return;
@@ -956,11 +1686,27 @@ async function refresh() {
   } catch {
     await navigate({ op: "home" }, "replace");
   }
+  if (draft && $("#decisionForm") && previous === report.detail?.id) {
+    for (const [key, value] of Object.entries(draft))
+      $("#decisionForm").elements.namedItem(key).value = value;
+    showFields();
+    showNotice("reviewDraft");
+  }
   $("#session span").prepend(label("updated", lang) + " · ");
 }
 async function write(op, payload = {}) {
   const data = await request("/api", { op, ...payload, revision: report.revision });
-  await navigate({ op: "queue", scope: scope() }, current.op === "queue" ? "replace" : "push", data);
+  if (current.op === "queue")
+    return navigate(
+      {
+        op: "queue",
+        scope: scope(),
+        offset: Math.min(current.offset || 0, Math.max(0, Math.floor((data.queued - 1) / 12) * 12)),
+      },
+      "replace",
+    );
+  await navigate(current, "replace");
+  showNotice("saved", op !== "undo" && data.can_undo);
 }
 async function signout() {
   const logout = request("/logout", {});
@@ -968,11 +1714,28 @@ async function signout() {
   await logout;
 }
 $("main").addEventListener("click", (event) => {
+  const cell = event.target.closest("tbody td");
+  if (cell)
+    cell.parentElement.querySelectorAll("button").forEach((b) => (b.tabIndex = b === event.target ? 0 : -1));
   const button = event.target.closest("[data-idx]");
   if (button) run(actions[button.dataset.idx]);
 });
+$("main").addEventListener("keydown", (event) => {
+  const cell = event.target.closest("tbody td");
+  if (!cell || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+  const target = (
+    event.key === "ArrowLeft" ? cell.previousElementSibling : cell.nextElementSibling
+  )?.querySelector("button");
+  if (target) {
+    event.preventDefault();
+    event.target.tabIndex = -1;
+    target.tabIndex = 0;
+    target.focus();
+  }
+});
 $("main").addEventListener("change", (event) => {
   const el = event.target;
+  if (el.id === "decision" || el.id === "source") showFields();
   if (el.id === "lang")
     run(() => {
       lang = el.value;
@@ -990,6 +1753,8 @@ $("main").addEventListener("submit", (event) => {
       token = (await request("/session", { key })).token;
       return navigate({ op: "home" });
     }
+    if (form.id === "withdrawForm") return decide($("#decisionForm"), true);
+    if (form.id === "decisionForm") return decide(form, false);
     if (form.id === "search")
       return go(current.op, { filters: { ...current.filters, search: form.querySelector("input").value } });
     const { op, item, claim } = form.dataset;

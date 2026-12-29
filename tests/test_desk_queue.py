@@ -58,6 +58,12 @@ def test_linked_checkout_uses_private_main_work_folder(tmp_path):
         assert private.stat().st_mode & 0o077 == 0
     (private.parent / "projection.sqlite3").write_bytes(b"rebuilt")
     assert DeskQueue(workspace).state() == other.state() == saved
+    change(other, "assess", item_id="Q1", status="manual", source="Index", reason="Paper only",
+           actor="Pat", fingerprint="v1", priority="high")
+    assert DeskQueue(workspace).priorities() == {"Q1": "high"}
+    assert DeskQueue(workspace).assessments()["Q1"]["reason"] == "Paper only"
+    change(DeskQueue(workspace), "withdraw", item_id="Q1", actor="Pat", reason="New index")
+    assert other.assessments() == {} and other.priorities() == {"Q1": "high"}
     assert DeskQueue(tmp_path).state()["tasks"] == []
 
 
@@ -243,3 +249,11 @@ def test_every_change_requires_revision(queue):
     for payload in ({}, {"revision": False}, None):
         with pytest.raises(ValueError):
             queue.change("undo", payload)
+
+
+def test_priority_history_is_separate_from_assessment(tmp_path):
+    queue = DeskQueue(str(tmp_path))
+    queue.change("priority", dict(revision=0, item_id="q", priority="high", actor="Ina"))
+    assert queue.priorities() == {"q": "high"} and queue.assessments() == {}
+    queue.change("priority", dict(revision=1, item_id="q", priority="", actor="Ina"))
+    assert queue.priorities() == {}

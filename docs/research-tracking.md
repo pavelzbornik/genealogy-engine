@@ -71,6 +71,10 @@ GENEALOGY_DESK_KEY='op://Private/Genealogy desk/password' op run -- genealogy-en
 
 Open the printed loopback address and fill in the password from 1Password. The session lasts eight hours or until sign-out. Reloading asks for the password again. To use an SSH tunnel, set `desk serve --port 8765` and forward the same port on both ends. Open `http://127.0.0.1:8765` on your machine. Keep the port private. A family invite cannot open this app.
 
+The overview separates questions with a recorded next step from those that need a plan. **Overdue** counts questions linked to late requests. **Correspondence** counts the requests themselves. One letter can cover several questions. A partial ontology result lists the regional rules that did not run. You can still inspect the findings from completed checks.
+
+Open a finding or use **People** to search by name, ID or place. The private profile shows related people, evidence and questions. Back restores the list and its filters. To enable **View family page**, set `GENEALOGY_DESK_FAMILY_ORIGIN` in the local service environment to the family site's origin, including its scheme and any port. Leave it unset to hide links. The desk uses the profile path from the projection and omits links to people the site hides.
+
 The overview starts with everyone, including unconnected families and people mentioned only as witnesses. Use **Compare groups** to group by connection, surname or branch. Choose a group name to narrow the selection. Choose a percentage for the missing profiles or a flag count for the underlying findings. A surname can overlap another group. The totals count each person and question once. **Clear scope** restores the whole database.
 
 **Refresh** syncs the local projection, checks the full population and reads local FamilySearch snapshots. The last project sync date comes from recorded sync entries. Linked IDs, duplicate IDs and coverage of the available snapshot channels are separate measures. Only deceased profiles qualify. The dashboard never signs in to FamilySearch, checks for remote changes or uploads data.
@@ -81,7 +85,11 @@ An open question can still have a lead while a letter is pending. A confirmed, p
 
 Link a source to the research question first. Use `kind: "local"` without a URL only for material already available locally. For an online source use its registered URL. The engine checks its access policy, path and current availability. An assessment grants no consent, ticket or right to contact an archive.
 
-Save an assessment in a private working file, for example `work/assessment.json` in the workspace.
+In **Worklist** or on the private profile, select a question. Set its priority and save. To mark a search as suitable for AI, choose a linked source and give instructions. For manual work, name the source or office and give a reason. Waiting needs a sent request. To mark all known options exhausted, cite the searches and describe what would reopen the question. Use **Withdraw assessment** with a reason to clear the decision. Set priority to **Unset** to clear it.
+
+**Save assessment** leaves the task list alone. Use **Add to next session** to queue eligible work. If evidence changes, refresh the desk and review the question again. A new priority alone leaves the task eligible and in the same position.
+
+To use the CLI, save an assessment in a private working file, for example `work/assessment.json` in the workspace.
 
 ```json
 {

@@ -334,3 +334,28 @@ def test_pending_draft_prevents_exhaustion_and_unknown_update_keeps_contributor(
     assert report.items["a"]["actor"] == "Ina"
     assert report.items["a"]["date"] == "2026-01-05"
     assert build({"a": assessment(report, "a", "exhausted")}).items["a"]["status"] == "unknown"
+
+
+def test_steps_and_shared_overdue_questions_are_independent(workspace):
+    _, data, build, event, _ = workspace
+    data["requests"]["shared"] = {"source_id": "office", "item_ids": ["a", "b"]}
+    event("s", "odeslani", ("a", "b"), date="2000-01-01", request_id="shared")
+    desk = build()
+    assert [r["id"] for r in page(desk, focus="steps")] == ["c"]
+    assert {r["id"] for r in page(desk, focus="plan")} == {"a", "b"}
+    assert len(page(desk, focus="overdue")) == 2
+    assert len(page(desk, "letters", overdue="yes")) == 1
+    assert desk.items["a"]["due"] == "2000-01-31"
+    assert desk.items["c"]["next_step"] == "Try an online search"
+
+
+def test_latest_work_uses_calendar_order(workspace):
+    from engine.core.desk_research import _latest, _researchers
+    events = [dict(id=str(n), date=d, kind="pokus", actor="Ina")
+              for n, d in enumerate(["31. 10. 2026", "2026-12-28", "unknown"])]
+    assert _latest(events, [], None)[0]["date"] == "2026-12-28"
+    assert _researchers(events)[0]["date"] == "2026-12-28"
+    desk = workspace[2]()
+    for row, event in zip(desk.items.values(), events):
+        row["date"] = event["date"]
+    assert page(desk, "activity")[0]["id"] == "b"

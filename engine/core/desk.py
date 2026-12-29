@@ -16,7 +16,7 @@ from ..adapters.common import access, sources
 from .db import connect_db, sync_db
 from .desk_fs import FamilySearch
 from .desk_queue import DeskQueue, QueueConflict
-from .desk_research import Research
+from .desk_research import Research, _classify
 from .storage import CanonicalStore, workspace_lock
 
 
@@ -39,20 +39,26 @@ def check_access(source):
     return ""
 
 
+def _source_portal(source):
+    if source.get("url"):
+        return source["url"]
+    if source.get("kind") == "local":
+        return "local"
+    return source["id"] if source["id"] != "local" else ""
+
+
 def _portal(row, detail):
     for source in detail["sources"]:
         if source["id"] == row["source"]:
-            if source.get("url"):
-                return source["url"]
-            if source.get("kind") == "local":
-                return "local"
-            if row["source"] != "local":
-                return row["source"]
+            return _source_portal(source)
     return ""
 
 
 def _research(con, root, queue):
     report = Research(con, root, queue.assessments())
+    for key, priority in queue.priorities().items():
+        if key in report.items:
+            report.items[key]["priority"] = report.detail(key)["priority"] = priority
     decisions = {}
     for key, row in report.items.items():
         if row["status"] != "ai":
@@ -164,7 +170,10 @@ def _counts(report, ids):
     for item in report.items.values():
         if ids is None or not ids.isdisjoint(item["person_ids"]):
             result[item["status"]] += 1
-    result["open"] = sum(result.values()) - result["closed"] - result["answered"]
+            result.update(report.focus(item))
+    result["open"] = result["steps"] + result["plan"]
+    for key in ("steps", "plan", "overdue", "conflicts", "stale", "access_reason"):
+        result.setdefault(key, 0)
     return result
 
 
@@ -180,14 +189,14 @@ def _groups(analytics, research, scope, args, offset):
     by = args.get("by", "connection")
     sort = args.get("sort", "people")
     if by not in DIMENSIONS or sort not in ("people", "label", "birth_year", "birth_place", "parents", "source",
-                                             "flags", "open", "ai"):
+                                             "flags", "open", "ai", "steps"):
         raise ValueError("Invalid grouping")
     rows = []
     for group in analytics.groups(scope, by):
         ids = group.pop("ids")
         data = analytics.summary(ids)
         questions = _counts(research, ids)
-        row = dict(group, people=len(ids), flags=data["flags"], open=questions["open"], ai=questions["ai"])
+        row = dict(group, people=len(ids), flags=data["flags"], open=questions["open"], steps=questions["steps"], ai=questions["ai"])
         row.update({name: round(100 * n / len(ids), 1) for name, n in data["fields"].items()})
         rows.append(row)
     rows.sort(key=lambda r: r[sort] if r[sort] is not None else -1, reverse=args.get("desc", True) is True)
@@ -224,6 +233,47 @@ class Desk:
     def close(self):
         # The report objects own no open file handles or persistent connections.
         self.analytics = self.research = self.fs = None
+
+    def _decide(self, args):
+        """Check the displayed evidence against a fresh snapshot before a revisioned write."""
+        key = args.get("item_id")
+        if self.stale or self.research.detail(key)["fingerprint"] != args.get("fingerprint"):
+            return {"error": "conflict"}
+        with workspace_lock(self.root):
+            sync_db(self.root, db_path=self.db)
+            with closing(connect_db(self.db, read_only=True)) as con:
+                fresh = _research(con, self.root, self.queue)
+            if key not in fresh.items or fresh.detail(key)["fingerprint"] != args["fingerprint"]:
+                self.stale = True
+                return {"error": "conflict"}
+            item = fresh.detail(key)
+            status = args.get("status")
+            action = status if status in ("priority", "withdraw") else "assess"
+            data = {k: args[k] for k in ("revision", "priority", "source", "status", "reason",
+                                         "instruction", "references", "reopen") if k in args}
+            data.update(item_id=key, actor="Researcher", fingerprint=item["fingerprint"])
+            if item["status"] in ("closed", "answered") or "priority" not in data:
+                return {"error": "invalidDecision"}
+            if action == "assess":
+                if (status not in ("ai", "manual", "waiting", "exhausted")
+                        or not all(isinstance(data.get(k, ""), str) for k in ("instruction", "reason", "reopen", "source"))
+                        or (status != "manual" and not any(s["id"] == data.get("source") and not s.get("missing")
+                                                           for s in item["sources"]))
+                        or _classify(item, item["sources"], item["letters"], data, False) != status):
+                    return {"error": "invalidDecision"}
+            try:
+                state = self.queue.change(action, data)
+            except QueueConflict:
+                return {"error": "conflict"}
+            except ValueError:
+                return {"error": "invalidDecision"}
+        # A committed decision must never be reported as a failed write if refresh fails.
+        self.stale = True
+        try:
+            self._refresh()
+        except (ValueError, KeyError, TypeError, sqlite3.Error, OSError, RuntimeError):
+            pass
+        return dict(revision=state["revision"], stale=self.stale)
 
     def _write(self, op, args):
         payload = {k: args[k] for k in ("revision", "item_id", "instruction", "position", "claim_id", "reason")
@@ -263,10 +313,19 @@ class Desk:
             scope = {}
         state = self.queue.state(history_after=0 if op == "queue" else self.seen_revision)
         if state["revision"] != self.seen_revision:
-            if any(e["action"] in ("assess", "withdraw", "result") and e["revision"] > self.seen_revision
-                   for e in state["history"]):
-                self.stale = True
+            for event in state["history"]:
+                if event["revision"] <= self.seen_revision:
+                    continue
+                if event["action"] in ("assess", "withdraw", "result"):
+                    self.stale = True
+                elif event["action"] == "priority":
+                    # Ordering changes do not invalidate evidence or queued work.
+                    key = event["item_id"]
+                    if key in self.research.items:
+                        self.research.items[key]["priority"] = self.research.detail(key)["priority"] = event["priority"]
             self.seen_revision = state["revision"]
+        if op == "decide":
+            return self._decide(args)
         if op in OPERATIONS:
             try:
                 state = self._write(op, args)
@@ -274,7 +333,13 @@ class Desk:
                 return {"error": "conflict"}
             op = "queue"
         ids = self.analytics.members(scope) if scope else None
-        tasks = state["tasks"]
+        tasks = []
+        for task in state["tasks"]:
+            row = self.research.items.get(task["item_id"])
+            if task["status"] != "claimed" and (self.stale or not row or row["status"] != "ai"
+                    or task["fingerprint"] != _task_revision(self.research.detail(task["item_id"]))):
+                task = dict(task, status="blocked", reason=task.get("reason") or "Reassess this search")
+            tasks.append(task)
         out = dict(project=self.project.get("name") or self.project.get("id"), locale=self.project.get("locale"),
                    as_of=self.as_of, stale=self.stale, revision=state["revision"], queued=len(tasks),
                    tasks=tasks[:3], can_undo=state["can_undo"])
@@ -289,7 +354,15 @@ class Desk:
             out["questions"] = _counts(self.research, ids)
         if op in ("home", "branches"):
             out["groups"] = _groups(self.analytics, self.research, scope, args, offset)
-            out["letters"] = self.research.page(ids, "letters", {}, 0, 3)
+            letters = self.research.page(ids, "letters", {}, 0, max(1, len(self.research.letters)))
+            out["mail"] = dict(Counter(r["plan"] for r in letters["rows"]),
+                               overdue=sum(r["overdue"] for r in letters["rows"]))
+            out["letters"] = dict(letters, rows=letters["rows"][:3])
+            if op == "home":
+                focus = filters.get("focus") or ("steps" if out["questions"]["steps"] else "plan")
+                out["focus"] = focus
+                out["branches"] = _groups(self.analytics, self.research, scope, {"by": "branch"}, 0)["rows"][:3]
+                out["page"] = self.research.page(ids, "questions", {"focus": focus}, offset, 3)
             out["cases"] = self.research.page(ids, "cases", {}, 0, 3)
             out["activity"] = self.research.page(ids, "activity", {}, 0, 3)
             # Keep long reply chains, draft text and case evidence off the overview.
@@ -299,19 +372,28 @@ class Desk:
                 preview["rows"] = [{k: row.get(k) for k in columns} for row in preview["rows"]]
         if op in ("home", "fs"):
             out["fs"] = self.fs.summary(ids)
-        if op == "fs":
+        if op == "person":
+            out["person"] = self.analytics.profile(value, filters.get("section"), history_offset, PAGE)
+            out["sync"] = next(iter(self.fs.page({value}, "eligible", 0, 1)["rows"]), None)
+            out["page"] = self.research.page({value}, "questions", {}, offset, PAGE)
+            out["selection"] = self.analytics.selection(scope)
+            out["size"] = len(self.analytics.members(scope))
+            out["population"] = len(self.analytics.members({}))
+        elif op == "fs":
             out["page"] = self.fs.page(ids, value or "eligible", offset, PAGE)
         elif op in ("quality", "ontology", "people"):
             default = {"quality": "missing", "ontology": "ontology", "people": "people"}[op]
             kind = args.get("kind") or default
             if kind not in ("missing", "people", "ontology", "line_ends", "weak_links", "audit"):
                 raise ValueError("Invalid detail report")
+            if kind == "people":
+                value = filters.get("search", "")
             out["page"] = self.analytics.page(ids, kind, value or ("birth_place" if kind == "missing" else ""),
                                                 offset, PAGE)
         elif op in ("questions", "letters", "researchers", "cases", "activity"):
             if filters.get("unassigned"):
                 filters = dict(filters, unassigned=True)
-            out["page"] = self.research.page(None if op == "letters" else ids, op, filters, offset, PAGE)
+            out["page"] = self.research.page(None if op == "letters" and not args.get("linked") else ids, op, filters, offset, PAGE)
         elif op == "question":
             out["detail"] = self.research.detail(value)
             out["task"] = next((t for t in tasks if t["item_id"] == value), None)
@@ -320,4 +402,44 @@ class Desk:
             out["history"] = _page(list(reversed(state["history"])), history_offset)
         elif op not in ("home", "branches"):
             raise ValueError("Unknown action")
+        rows = out.get("page", {}).get("rows", [])
+        if op == "home":
+            for i, row in enumerate(rows):
+                rows[i] = dict(row, branches=self.analytics.branches(row["person_ids"]))
+        if op in ("person", "questions") and rows:
+            key = args.get("question") or rows[0]["id"]
+            linked = (op == "person" and isinstance(key, str) and key in self.research.items
+                      and value in self.research.items[key]["person_ids"])
+            if not linked and not any(row["id"] == key for row in rows):
+                key = rows[0]["id"]
+                history_offset = 0
+            out["detail"] = self.research.detail(key)
+            out["task"] = next((t for t in tasks if t["item_id"] == key), None)
+        if op in ("letters", "cases"):
+            for i, row in enumerate(rows):
+                people = set(row.get("person_ids", []))
+                for key in row["item_ids"]:
+                    people.update(self.research.items.get(key, {}).get("person_ids", []))
+                rows[i] = dict(row, person_ids=sorted(people))
+                if op == "letters":
+                    rows[i].update(self.research.mail_info(row))
+        ids_to_show = {pid for r in rows for pid in r.get("person_ids", [])}
+        if "detail" in out:
+            ids_to_show.update(out["detail"]["person_ids"])
+            detail = dict(out["detail"])
+            # Preview current restrictions only on the selected question. They are
+            # transient and must not become part of the evidence fingerprint.
+            detail["sources"] = [
+                dict(source, access_reason=check_access(_source_portal(source))) if not source.get("missing")
+                else source for source in detail["sources"]
+            ]
+            field = filters.get("history", "")
+            detail["totals"] = {}
+            for key in ("events", "logs", "history", "records", "letters", "cases"):
+                start = history_offset if field == key else 0
+                detail["totals"][key] = len(detail[key])
+                detail[key] = detail[key][start:start + PAGE]
+            detail["letters"] = [dict(r, **self.research.mail_info(r)) for r in detail["letters"]]
+            out["detail"] = detail
+        out["names"] = self.analytics.names(ids_to_show)
         return out

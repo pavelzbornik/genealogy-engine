@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections import defaultdict
 
-from . import cases, research
+from . import cases, reports, research
 from .db import _INTERNAL_LOG_KINDS
 from .history import validate_coverage
 from .storage import read_jsonl
@@ -15,8 +15,16 @@ def _fingerprint(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _date(value):
+    raw = reports._log_date_key(value)
+    try:
+        return datetime.date.fromisoformat(raw).isoformat()
+    except ValueError:
+        return ""
+
+
 def _order(event):
-    return event.get("date") or "", event.get("recorded_at") or "", event["id"]
+    return _date(event.get("date")), event.get("recorded_at") or "", event["id"]
 
 
 def _correspondence(view, events):
@@ -219,7 +227,7 @@ def _latest(events, logs, assessment):
     if assessment:
         updates.append(dict(id=assessment["item_id"], kind="assessment", date=assessment["date"],
                             actor=assessment.get("actor"), text=assessment.get("reason")))
-    dated = sorted((u for u in updates if u.get("date")), key=_order, reverse=True)
+    dated = sorted((u for u in updates if _date(u.get("date"))), key=_order, reverse=True)
     return (dated[0] if dated else None), next((u["actor"] for u in dated if u.get("actor")), "Unknown")
 
 
@@ -229,7 +237,8 @@ def _researchers(rows):
         actor = row["actor"]
         group = groups.setdefault(actor, {"actor": actor, "count": 0, "date": None})
         group["count"] += 1
-        group["date"] = max(group["date"] or "", row["date"] or "") or None
+        if _date(row["date"]) > _date(group["date"]):
+            group["date"] = row["date"]
     return list(groups.values())
 
 
@@ -243,6 +252,7 @@ class Research:
         history = read_jsonl(path)
         events = sorted(research.latest_events(history), key=_order)
         self.letters = _correspondence(view, events)
+        self.recipients = {key: value.get("name") for key, value in registry.items()}
         self.cases = _cases(con, root, view["items"])
         letters_by_item = _by_item(self.letters)
         cases_by_item = _by_item(self.cases)
@@ -251,6 +261,7 @@ class Research:
         names = dict(con.execute("SELECT id, full_name FROM persons"))
         person_ids = {pid for item in view["items"].values() for pid in item.get("person_ids") or []}
         records = {pid: _records(con, pid) for pid in person_ids}
+        conflicts = {r[0] for r in con.execute("SELECT person_id FROM person_computed WHERE has_conflict=1")}
         self.items = {}
         self._details = {}
         self._search = {}
@@ -277,18 +288,36 @@ class Research:
             activity, actor = _latest(evidence["events"], searches, valid)
             attempts = {log["same_attempt"] or log["id"] for log in searches
                         if log["searched"] and log["outcome"] in ("limited", "not_found")}
-            row = dict(id=key, title=item.get("title") or key, person_ids=people, status=status,
+            sent = sorted(letter["sent_date"] for letter in letters
+                          if letter["plan"] == "sent" and letter.get("sent_date"))
+            due = (datetime.date.fromisoformat(sent[0]) + datetime.timedelta(days=30)).isoformat() if sent else None
+            row = dict(next_step=(item.get("next_step") or "").strip(), due=due,
+                       overdue=any(letter["overdue"] for letter in letters),
+                       plans=sorted({letter["plan"] for letter in letters}),
+                       conflicts=bool(conflicts.intersection(people)), priority="", id=key, title=item.get("title") or key, person_ids=people, status=status,
                        engine_status=item.get("status") or "", reason=item.get("reason"), fingerprint=fingerprint,
                        source=(valid or {}).get("source") or "",
                        instruction=valid["instruction"] if status == "ai" else "",
                        actor=actor, date=(activity or {}).get("date"),
                        case_ids=[case["id"] for case in related], stale=stale)
             self.items[key] = row
-            self._details[key] = dict(row, **evidence, assessment=assessment, next_step=item.get("next_step"),
+            self._details[key] = dict(row, **evidence, assessment=assessment,
                                       activity=activity, stalled=len(attempts) >= 2)
             self._search[key] = " ".join([key, row["title"], row["actor"], item.get("next_step") or "",
                                           *(names.get(pid, pid) for pid in people),
                                           *(s.get("name") or s["id"] for s in sources)]).casefold()
+
+    def mail_info(self, row):
+        date = row.get("sent_date") if row["plan"] == "sent" else None
+        due = (datetime.date.fromisoformat(date) + datetime.timedelta(days=30)).isoformat() if date else None
+        return dict(recipient=row.get("recipient") or self.recipients.get(row.get("source_id")), due=due)
+
+    @staticmethod
+    def focus(row):
+        if row["status"] in ("answered", "closed"):
+            return ()
+        return ("steps" if row["next_step"] else "plan", *(
+            k for k in ("overdue", "conflicts", "stale", "access_reason") if row.get(k)))
 
     def detail(self, item_id):
         if not isinstance(item_id, str) or item_id not in self.items:
@@ -302,6 +331,7 @@ class Research:
         if kind == "letters":
             rows = [r for r in self.letters.values() if (ids is None or selected.intersection(r["item_ids"]))
                     and (not filters.get("id") or r["id"] == filters["id"])
+                    and (not filters.get("overdue") or r["overdue"])
                     and (not filters.get("plan") or r["plan"] == filters["plan"])]
         elif kind == "cases":
             rows = [r for r in self.cases.values()
@@ -313,6 +343,7 @@ class Research:
             rows = [r for key, r in self.items.items() if key in selected
                     and (not status or r["status"] == status or
                          (status == "open" and r["status"] not in ("answered", "closed")))
+                    and (not filters.get("focus") or filters["focus"] in self.focus(r))
                     and (not filters.get("reason") or filters["reason"] == r["reason"])
                     and (not filters.get("actor") or filters["actor"] == r["actor"])
                     and (not filters.get("case_id") or filters["case_id"] in r["case_ids"])
@@ -322,7 +353,11 @@ class Research:
                 rows = _researchers(rows)
             elif kind == "activity":
                 rows = [dict(r, activity=self._details[r["id"]]["activity"]) for r in rows if r["date"]]
-                rows.sort(key=lambda r: r["date"], reverse=True)
+                rows.sort(key=_order, reverse=True)
+            else:
+                ranks = {"high": 0, "normal": 1, "": 1, "low": 2}
+                rows.sort(key=lambda r: _date(r["date"]), reverse=True)
+                rows.sort(key=lambda r: (ranks[r["priority"]], r["due"] if r["overdue"] else "9999"))
         else:
             raise ValueError("Unknown research view")
         return {"total": len(rows), "rows": rows[offset:offset + limit]}

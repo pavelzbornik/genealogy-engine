@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from .coverage import find_snapshots, read_snapshots
 from .fs_bridge import fs_id_duplicates
+from .desk_research import _date
 
 
 class FamilySearch:
     def __init__(self, con, root):
-        self.last_sync = con.execute(
-            "SELECT max(log_date) FROM search_log WHERE id GLOB 'fs_sync_*'"
-        ).fetchone()[0]
+        dates = con.execute("SELECT log_date FROM search_log WHERE id GLOB 'fs_sync_*'")
+        self.last_sync = max((_date(row[0]) for row in dates), default="") or None
         self.files = 0
         self.invalid = False
         snapshots = {}

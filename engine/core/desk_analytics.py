@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import sqlite3
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
-from . import audit, history, reasoner, reports
+from . import audit, history, reasoner, reports, restricted
 from .ontology import load_ontology
 
 
@@ -119,12 +121,19 @@ def _ontology(con, project, population):
         # A broken check must not hide field coverage or expose filesystem paths.
         check["error"] = type(error).__name__
         return check, []
-    if set(adapters) - ont.adapters.keys() or not isinstance(result, dict) or any(
-            not isinstance(result.get(key), list) or result.get(key + "_count") != len(result[key])
+    check["missing"] = sorted(set(adapters) - ont.adapters.keys())
+    if not isinstance(result, dict) or any(
+            not isinstance(result.get(key), list) or type(result.get(key + "_count")) is not int
+            or result[key + "_count"] != len(result[key])
+            or any(not isinstance(row, dict) or not isinstance(row.get("rule_id"), str)
+                   or not isinstance(row.get("message"), str) or "exception_id" not in row
+                   or (row["exception_id"] is not None and not isinstance(row["exception_id"], str))
+                   or not isinstance(row.get("entity_ids"), list)
+                   or not all(isinstance(v, str) for v in row["entity_ids"]) for row in result[key])
             for key in _BUCKETS):
-        check["status"] = "partial"
+        check["error"] = "Invalid rule output"
         return check, []
-    check.update(status="full", population=population)
+    check.update(status="partial" if check["missing"] else "full", population=population)
     reasons = dict(con.execute("SELECT id,reason FROM exceptions"))
     rows = []
     for bucket in _BUCKETS:
@@ -155,8 +164,11 @@ def _audit(con, root):
 
 def _profiles(con):
     people = {}
+    origin = os.environ.get("GENEALOGY_DESK_FAMILY_ORIGIN", "").rstrip("/")
+    configured = re.fullmatch(r"https?://[a-zA-Z0-9.-]+(?::[0-9]+)?", origin)
+    hidden = restricted._marks(con)[0] | restricted.living_ids(con) if configured else set()
     for row in con.execute("""
-        SELECT p.id, p.full_name, p.extra_json, c.person_id, c.is_direct_ancestor, c.in_main_component,
+        SELECT c.birth_date, c.death_date, c.has_conflict, c.profile_url, p.id, p.full_name, p.extra_json, c.person_id, c.is_direct_ancestor, c.in_main_component,
                c.is_living, c.all_kekules_json, c.derived_status,
                c.birth_year, c.birth_precision, c.birth_year_end, b.name AS birth_place, c.birth_place_derived,
                c.death_year, c.death_precision, c.death_year_end, d.name AS death_place, c.death_place_derived
@@ -167,6 +179,9 @@ def _profiles(con):
         person = dict(row)
         if person.pop("person_id") is None:
             raise ValueError("Incomplete person projection")
+        path = person.pop("profile_url") or ""
+        safe = re.fullmatch(r"(?:/[\w~-][\w.~-]*)+/", path)
+        person["family_url"] = origin + path if configured and safe and row["id"] not in hidden else None
         person["kekules"] = json.loads(person.pop("all_kekules_json"))
         person["unnamed"] = json.loads(person.pop("extra_json")).get("unnamed_parents") or {}
         person.update(parents={}, disputed={}, sources=[])
@@ -184,6 +199,21 @@ def _profiles(con):
         if pid in people:
             people[pid]["sources"].append(dict(record_id=rid, via=via, role=role, confidence=confidence))
     return people
+
+
+def _relatives(con, people):
+    proofs = defaultdict(list)
+    for rid, confidence in con.execute("SELECT relationship_id, confidence FROM relationship_evidence"):
+        proofs[rid].append(confidence)
+    related = defaultdict(list)
+    for rid, kind, a, b, role, status in con.execute(
+            "SELECT id,kind,from_person_id,to_person_id,role,status FROM relationships ORDER BY id"):
+        if a in people and b in people:
+            for pid, other, label in ((a, b, "child" if kind == "parent_child" else kind),
+                                      (b, a, role if kind == "parent_child" else kind)):
+                related[pid].append(dict(id=other, name=people[other]["full_name"], role=label,
+                                         year=people[other]["birth_year"], status=status, confidence=proofs[rid]))
+    return related
 
 
 def _generations(people, ids):
@@ -219,6 +249,13 @@ class Analytics:
         self._records = con.execute("SELECT count(*) FROM records").fetchone()[0]
         self._people = _profiles(con)
         self._all = set(self._people)
+        self._related = _relatives(con, self._people)
+        self._titles = {r["id"]: dict(r) for r in con.execute("""
+            SELECT r.id, COALESCE(p.title, r.title) AS title, r.volume_id, r.scan,
+                   substr(COALESCE(p.summary, r.summary),1,500) AS summary
+            FROM records r LEFT JOIN private_record_texts p ON p.record_id=r.id""")}
+        self._search = {pid: " ".join((pid, person["full_name"] or "", person["birth_place"] or "",
+                                       person["death_place"] or "")).casefold() for pid, person in self._people.items()}
         self._order = {pid: n for n, pid in enumerate(self._people)}
         self._filled = {field: set() for field in FIELDS}
         connections = {key: dict(key=key, label=label, ids=set()) for key, label in (
@@ -235,6 +272,10 @@ class Analytics:
                 self._filled["source"].add(pid)
         lines, branches, self._unlinked = _branch_groups(con, project, self._all)
         self._groups = dict(connection=connections, lineage=lines, branch=branches)
+        for group in branches.values():
+            if group["kind"] != "part":
+                for pid in group["ids"]:
+                    self._people[pid].setdefault("branches", []).append(group["label"])
 
         participants = _participants(con)
         self._check, findings = _ontology(con, project, len(self._all))
@@ -252,6 +293,26 @@ class Analytics:
                 weak.append(dict(link, person_ids=[link["child"]["id"], link["parent"]["id"]]))
             self._reports["weak_links"] = _Rows(weak)
             self._reports["line_ends"] = _Rows(_line_ends(con))
+
+    def branches(self, ids):
+        return sorted({name for pid in ids for name in self._people.get(pid, {}).get("branches", [])})
+
+    def names(self, ids):
+        return {pid: self._people[pid]["full_name"] or pid for pid in ids if pid in self._people}
+
+    def profile(self, pid, section="", offset=0, limit=12):
+        if pid not in self._people:
+            raise ValueError("Unknown person")
+        person = self._people[pid]
+        issues = {key: self.page({pid}, key, "", offset if section == key else 0, limit)
+                  for key in ("ontology", "audit", "weak_links", "line_ends")}
+        result = dict(person, issues=issues, missing=[k for k in FIELDS if pid not in self._filled[k]])
+        for key, rows in (("sources", person["sources"]), ("related", self._related.get(pid, []))):
+            start = offset if section == key else 0
+            result[key + "_total"] = len(rows)
+            result[key] = rows[start:start + limit]
+        result["sources"] = [dict(row, **self._titles.get(row["record_id"], {})) for row in result["sources"]]
+        return result
 
     def members(self, scope: dict) -> set:
         try:
@@ -277,7 +338,7 @@ class Analytics:
         scope = None if selected == self._all else selected
         check = dict(self._check)
         flags = None
-        if check["status"] == "full":
+        if check["population"] is not None:
             findings = self._findings.selected(scope)
             levels = Counter(f["level"] for f in findings)
             rules = Counter((f["rule_id"], f["level"]) for f in findings)
@@ -285,6 +346,8 @@ class Analytics:
             check["rules"] = [dict(rule_id=rule, severity=level, count=count)
                               for (rule, level), count in sorted(rules.items())]
             flags = levels["hard"] + levels["soft"]
+            check["affected"] = len({pid for f in findings if f["level"] in ("hard", "soft")
+                                     for pid in f["person_ids"] if pid in selected})
         else:
             check.update(dict.fromkeys(_LEVELS))
             check["rules"] = None
@@ -300,6 +363,9 @@ class Analytics:
         scope = None if ids == self._all else ids
         if kind in ("people", "missing"):
             selected = self._all if scope is None else scope
+            if kind == "people" and value.strip():
+                query = value.strip().casefold()
+                selected = {pid for pid in selected if query in self._search[pid]}
             if kind == "missing":
                 if value not in self._filled:
                     raise ValueError("Unknown field")
@@ -307,7 +373,7 @@ class Analytics:
             keys = sorted(selected, key=self._order.__getitem__)[offset:offset + limit]
             return dict(total=len(selected), rows=[self._people[pid] for pid in keys])
         if kind == "ontology":
-            if self._check["status"] != "full":
+            if self._check["population"] is None:
                 return dict(total=None, rows=[])
             rows = self._findings.selected(scope)
             if value == "flags":

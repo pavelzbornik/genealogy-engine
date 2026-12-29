@@ -2,6 +2,75 @@
 export const languages = { en: "English", cs: "Čeština", fr: "Français" };
 const labels = new Map(
   `
+worklist|Review in worklist|Projít seznam|Examiner la liste
+more|More|Další|Plus
+less|Less|Méně|Moins
+steps|Next steps|Další kroky|Prochaines étapes
+plan|No plan|Bez plánu|Sans plan
+conflicts|Conflicts|Rozpory|Contradictions
+withStep|questions have a next step|otázek má další krok|questions avec une prochaine étape
+sentMail|archive requests sent|odeslaných žádostí|demandes envoyées
+sentOne|archive request sent|odeslaná žádost|demande envoyée
+sentFew|archive requests sent|odeslané žádosti|demandes envoyées
+completeFields|All checked fields present|Všechny kontrolované údaje vyplněny|Tous les champs vérifiés sont renseignés
+affected|people affected|dotčených osob|personnes concernées
+manualReview|You decide which searches AI can take on.|O tom, co může prověřit AI, rozhodujete vy.|Vous décidez des recherches à confier à l’IA.
+progress|Progress|Postup|Avancement
+priority|Priority|Priorita|Priorité
+yourPriority|Your priority|Vaše priorita|Votre priorité
+ruleFindings|Rule findings|Nálezy pravidel|Résultats des contrôles
+lastActivity|Last activity|Poslední aktivita|Dernière activité
+personQuestions|Questions about this person|Otázky k této osobě|Questions sur cette personne
+questionRecords|Question evidence|Podklady k otázce|Preuves liées à la question
+savedDecision|Saved decision|Uložené rozhodnutí|Décision enregistrée
+changedList|Saved. The question moved out of this list or page.|Uloženo. Otázka se již na této stránce nezobrazuje.|Enregistré. La question ne figure plus dans cette liste ou sur cette page.
+unset|Unset|Neurčená|Non définie
+high|High|Vysoká|Haute
+normal|Normal|Běžná|Normale
+low|Low|Nízká|Basse
+due|Due|Termín|Échéance
+branchCoverage|Branch coverage|Úplnost větví|Couverture des branches
+noBranches|No branches recorded in this selection.|Ve výběru nejsou žádné větve.|Aucune branche dans cette sélection.
+missingRules|Missing regional rules|Chybějící místní pravidla|Règles régionales absentes
+manualSource|Source or office|Zdroj nebo úřad|Source ou service
+access_reason|Access blocked|Přístup blokován|Accès bloqué
+Unknown archive access|Unknown archive access|Přístup k archivu není znám|Accès aux archives inconnu
+Unknown source|Unknown source|Neznámý zdroj|Source inconnue
+Archive stopped or busy|Archive stopped or busy|Archiv je pozastavený nebo obsazený|Accès aux archives suspendu ou occupé
+Archive requires a separate access decision|Archive requires a separate access decision|Přístup k archivu je třeba schválit zvlášť|L’accès aux archives nécessite une autorisation distincte
+reviewDraft|Draft restored. Check the refreshed evidence before saving.|Návrh obnoven. Před uložením zkontrolujte podklady.|Brouillon restauré. Vérifiez les données avant d’enregistrer.
+decision|Decision|Rozhodnutí|Décision
+saveDecision|Save assessment|Uložit posouzení|Enregistrer l’évaluation
+withdrawDecision|Withdraw assessment|Zrušit posouzení|Retirer l’évaluation
+withdrawReason|Reason for withdrawal|Důvod zrušení|Motif du retrait
+confirmWithdrawal|Confirm withdrawal|Potvrdit zrušení|Confirmer le retrait
+cancel|Cancel|Zpět|Annuler
+invalidDecision|Check the source, request status and required evidence.|Zkontrolujte zdroj, stav žádosti a požadované doklady.|Vérifiez la source, la demande et les preuves requises.
+saved|Saved|Uloženo|Enregistré
+savedStale|Saved. Refresh failed. Showing the previous snapshot.|Uloženo. Obnovení selhalo. Zobrazen předchozí snímek.|Enregistré. Échec de l’actualisation. Instantané précédent affiché.
+changed|Evidence or queue changed. Keep your draft and refresh before saving again.|Podklady nebo fronta se změnily. Uložte si návrh a obnovte přehled.|Les données ou la file ont changé. Gardez votre brouillon et actualisez la vue.
+separate|Saving leaves the queue order unchanged. Add eligible work separately.|Uložení nezmění pořadí ve frontě. Vhodné úkoly přidejte zvlášť.|L’enregistrement conserve l’ordre de la file. Ajoutez les tâches admissibles séparément.
+related|Related people|Příbuzní|Proches
+person|Private profile|Soukromý profil|Profil privé
+family|View family page|Rodinná stránka|Voir la fiche familiale
+noFamily|Family page unavailable|Rodinná stránka není dostupná|Fiche familiale indisponible
+profileChecks|Profile checks|Kontroly profilu|Vérifications du profil
+find|Name, ID or place|Jméno, ID nebo místo|Nom, identifiant ou lieu
+moreFilters|Other filters|Další filtry|Autres filtres
+father|Father|Otec|Père
+mother|Mother|Matka|Mère
+child|Child|Dítě|Enfant
+spouse|Spouse|Partner|Conjoint
+accepted|Accepted|Přijato|Accepté
+disputed|Disputed|Sporné|Contesté
+k_provereni|To investigate|K prověření|À vérifier
+probiha|In progress|Probíhá|En cours
+cekame|Waiting|Čekáme|En attente
+uzavreno|Closed|Uzavřeno|Clos
+reopenSession|Reopen workspace|Znovu otevřít|Rouvrir l’espace
+expired|Session expired. Your last action was not retried.|Relace vypršela. Poslední akce se neopakovala.|Session expirée. La dernière action n’a pas été répétée.
+staleDecision|Reassess this question|Posoudit znovu|Réévaluer cette question
+noSource|Link a research source before assigning a search.|Nejprve propojte otázku se zdrojem.|Reliez une source avant d’attribuer une recherche.
 key|Private workspace key|Klíč k pracovnímu prostoru|Clé de l’espace privé
 login|Sign in|Přihlásit se|Se connecter
 warning|Warning|Varování|Avertissement
@@ -47,11 +116,11 @@ overview|Research overview|Přehled výzkumu|État des recherches
 branches|Branches|Větve|Branches
 quality|Data quality|Kvalita dat|Qualité des données
 ontology|Ontology|Ontologie|Ontologie
-questions|Research|Výzkum|Recherches
+questions|Worklist|Seznam úkolů|Liste de travail
 letters|Correspondence|Korespondence|Correspondance
 activity|Activity|Aktivita|Activité
 researchers|Researchers|Badatelé|Chercheurs
-queue|Next session|Příští sezení|Prochaine séance
+queue|Agent queue|Fronta pro agenta|File de l’agent
 fs|FamilySearch|FamilySearch|FamilySearch
 cases|Identity cases|Případy totožnosti|Identités à vérifier
 question|Question|Otázka|Question

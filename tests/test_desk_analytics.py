@@ -252,7 +252,7 @@ def test_missing_regional_rules_are_partial(snapshot, tmp_path):
     snapshot.execute("""INSERT INTO _meta VALUES ('project_json','{"adapters":["absent"]}')""")
     summary = Analytics(snapshot, str(tmp_path)).summary(None)
     assert summary["ontology"]["status"] == "partial"
-    assert summary["flags"] is None
+    assert summary["flags"] == 0 and summary["ontology"]["missing"] == ["absent"]
     assert summary["ontology"]["source_revision"] is None
 
 
@@ -267,7 +267,7 @@ def test_unavailable_audit_is_separate_from_ontology(family, tmp_path):
 
 @pytest.mark.parametrize("kwargs,status", [
     ({"side_effect": RuntimeError("unavailable")}, "failed"),
-    ({"return_value": {"hard": [], "soft": []}}, "partial"),
+    ({"return_value": {"hard": [], "soft": []}}, "failed"),
 ])
 def test_unknown_check_is_not_clean(snapshot, tmp_path, kwargs, status):
     with patch.object(reasoner, "run_reasoner", **kwargs):
@@ -327,3 +327,44 @@ def test_surname_comparison_does_not_normalize_every_pair(snapshot):
     with patch.object(audit, "fold_ascii", wraps=audit.fold_ascii) as normalize:
         assert audit.check_duplicates(snapshot) == []
         assert normalize.call_count <= 240
+
+
+def test_partial_rules_keep_valid_findings(family, tmp_path):
+    family.execute("""UPDATE _meta SET value='{"adapters":["fr","absent"]}' WHERE key='project_json'""")
+    result = reasoner.run_reasoner(family, write_results=False)
+    result["soft"] = [reasoner.Finding("soft", "check_link", ["r1"], "Check").to_dict()]
+    result["soft_count"] = 1
+    with patch.object(reasoner, "run_reasoner", return_value=result):
+        desk = Analytics(family, str(tmp_path))
+    check = desk.summary({"p1"})["ontology"]
+    assert check["status"] == "partial" and check["missing"] == ["absent"]
+    assert check["soft"] == check["affected"] == 1
+    assert desk.page(None, "ontology", "soft", 0, 5)["total"] == 1
+    valid = result["soft"][0]
+    for bad in (None, dict(valid, exception_id=[]), dict(valid, exception_id=4)):
+        result["soft"] = [bad]
+        with patch.object(reasoner, "run_reasoner", return_value=result):
+            assert Analytics(family, str(tmp_path)).summary(None)["flags"] is None
+
+
+def test_private_profile_relationships_and_family_visibility(family, tmp_path, monkeypatch):
+    monkeypatch.setenv("GENEALOGY_DESK_FAMILY_ORIGIN", "https://family.invalid")
+    family.execute("UPDATE persons SET privacy='restricted' WHERE id='p3'")
+    family.execute("UPDATE person_computed SET profile_url='//elsewhere.invalid/' WHERE person_id='p4'")
+    family.execute("UPDATE records SET title='Birth book' WHERE id='rec'")
+    desk = Analytics(family, str(tmp_path))
+    assert desk.page(None, "people", "ToWN", 0, 10)["total"] == 1
+    assert desk.page({"p1"}, "people", "Town", 0, 10)["total"] == 0
+    profile = desk.profile("p2")
+    assert profile["family_url"].startswith("https://family.invalid/")
+    assert any(r["id"] == "p5" and r["status"] == "disputed" for r in profile["related"])
+    assert any(r["id"] == "p1" and r["role"] == "child" for r in profile["related"])
+    assert desk.profile("p1")["sources"][0]["title"] == "Birth book"
+    for pid in ("p1", "p3", "p4"):
+        assert not desk.profile(pid)["family_url"]
+    assert desk.profile("p12")["issues"]["audit"]["rows"][0]["code"] == "incomplete_search"
+    family.execute("""UPDATE _meta SET value=json_set(value, '$.living_policy.show_on_web', json('true'))
+                      WHERE key='project_json'""")
+    visible = Analytics(family, str(tmp_path))
+    assert visible.profile("p1")["family_url"].startswith("https://family.invalid/")
+    assert not visible.profile("p3")["family_url"]

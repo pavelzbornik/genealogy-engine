@@ -208,6 +208,10 @@ def test_portal_ownership_and_missing_sources(family, monkeypatch):
     url = "https://" + source.hosts[0] + "/index"
     write_json_atomic(folder / "sources.json", {"index": {"id": "index", "name": "Index", "url": url}})
     write_json_atomic(folder / "items.json", {"q": {"id": "q", "source_ids": ["index"], "title": "Baptism?"}})
+    monkeypatch.setattr(access, "status", lambda _: [dict(policy="manual_only", stopped=None, queue=[])])
+    preview = Desk(family, db)({"op": "question", "value": "q"})["detail"]
+    assert preview["assessment"] is None
+    assert preview["sources"][0]["access_reason"] == "Archive requires a separate access decision"
     assess(family, source="index")
     monkeypatch.setattr(access, "status", lambda _: [dict(policy="scripts_allowed", stopped=None, queue=[])])
     app = Desk(family, db)
@@ -315,3 +319,103 @@ def test_handoff_does_not_depend_on_queue_initialization(family):
         assert not path.stat().st_size
         DeskQueue(family)
         assert reports.handoff_report(con, family)["desk"]["revision"] == 0
+
+
+def test_home_focus_counts_and_scope(family):
+    path = Path(CanonicalStore(family).research_dir()) / "items.json"
+    items = json.loads(path.read_text())
+    items["q"]["next_step"] = "Read a scan"
+    write_json_atomic(path, items)
+    app = Desk(family, default_db_path(family))
+    home = app({"op": "home"})
+    assert home["questions"]["steps"] == home["questions"]["plan"] == 1
+    assert home["page"]["rows"][0]["next_step"] == "Read a scan"
+    scoped = app({"op": "home", "scope": {"connection": "direct"}, "filters": {"focus": "plan"}})
+    assert scoped["page"]["total"] == scoped["questions"]["plan"] == 0
+    assert scoped["groups"]["rows"][0]["steps"] == 1
+
+
+def test_person_search_profile_and_questions(family, monkeypatch):
+    monkeypatch.delenv("GENEALOGY_DESK_FAMILY_ORIGIN", raising=False)
+    app = Desk(family, default_db_path(family))
+    assert app({"op": "people", "filters": {"search": "missing"}})["page"]["total"] == 0
+    assert app({"op": "people", "filters": {"search": "AdA"}})["page"]["total"] == 1
+    profile = app({"op": "person", "value": "p1"})
+    assert profile["person"]["full_name"] == "Ada Vale"
+    assert profile["person"]["family_url"] is None
+    assert profile["page"]["rows"][0]["id"] == "q"
+    assert profile["detail"]["id"] == "q"
+    work = app({"op": "questions", "question": "gone"})
+    assert work["detail"]["id"] == work["page"]["rows"][0]["id"]
+    with pytest.raises(ValueError):
+        app({"op": "person", "value": "missing"})
+    assert app({"op": "home"})["names"]["p1"] == "Ada Vale"
+
+
+def decision(app, **values):
+    view = app({"op": "question", "value": "q"})
+    args = dict(op="decide", item_id="q", revision=view["revision"], fingerprint=view["detail"]["fingerprint"],
+                priority="high", status="ai", source="local", instruction="Compare baptism scans")
+    return app(dict(args, **values))
+
+
+def test_web_decision_priority_and_withdrawal(family):
+    db = default_db_path(family)
+    app = Desk(family, db)
+    assert decision(app)["revision"] == 1
+    view = Desk(family, db)({"op": "question", "value": "q"})
+    assert not view["queued"] and view["detail"]["priority"] == "high"
+    assert view["detail"]["status"] == "ai"
+    task = app({"op": "add", "revision": 1, "item_id": "q", "instruction": "Compare baptism scans"})["tasks"][0]
+    other = Desk(family, db)
+    decision(app, status="priority", priority="low")
+    assert app({"op": "question", "value": "q"})["detail"]["priority"] == "low"
+    assert app({"op": "queue"})["tasks"][0] == task
+    assert other({"op": "queue"})["tasks"][0] == task
+    assert other({"op": "question", "value": "q"})["detail"]["priority"] == "low"
+    decision(app, status="priority", priority="")
+    assert other({"op": "questions"})["detail"]["priority"] == ""
+    claim = change(family, db, "claim", {"session": "agent"})["claimed"]
+    assert claim["item_id"] == "q"
+    change(family, db, "release", dict(item_id="q", claim_id=claim["claim_id"], reason="Later", actor="Ina"))
+    decision(app, status="manual", reason="Paper only")
+    assert app({"op": "queue"})["tasks"][0]["status"] == "blocked"
+    decision(app, status="withdraw", reason="Corrected", priority="")
+    detail = app({"op": "question", "value": "q"})["detail"]
+    assert detail["assessment"] is None and not detail["priority"]
+    assert change(family, db, "claim", {"session": "agent"})["claimed"] is None
+
+
+def test_decision_rejects_stale_or_incomplete_writes(family):
+    app = Desk(family, default_db_path(family))
+    for edit in (dict(revision=7), dict(fingerprint="old")):
+        assert decision(app, **edit)["error"] == "conflict"
+    for edit in (dict(status="waiting", reason="No request"), dict(source="unknown"),
+                 dict(priority="urgent"), dict(status="exhausted", reason="No proof")):
+        assert decision(app, **edit)["error"] == "invalidDecision"
+    path = Path(CanonicalStore(family).research_dir()) / "items.json"
+    items = json.loads(path.read_text())
+    items["q"]["next_step"] = "Read a scan"
+    write_json_atomic(path, items)
+    assert decision(app)["error"] == "conflict"
+    assert DeskQueue(family).state()["revision"] == 0
+
+
+def test_priority_survives_without_a_linked_source(family):
+    app = Desk(family, default_db_path(family))
+    question = app({"op": "question", "value": "u"})["detail"]
+    assert decision(app, item_id="u", fingerprint=question["fingerprint"], status="manual",
+                    reason="Ask for permission", source="Town office")["revision"] == 1
+    assert app({"op": "question", "value": "u"})["detail"]["status"] == "manual"
+
+
+def test_person_overview_pages_history_and_letters(family):
+    from engine.core.storage import append_jsonl
+    directory = Path(CanonicalStore(family).research_dir())
+    write_json_atomic(directory / "requests.json", {"letter": {"id": "letter", "source_id": "local", "item_ids": ["q"]}})
+    for i in range(19):
+        append_jsonl(directory / "events.jsonl", dict(id=str(i), kind="pokus", date="2025-02-01", item_ids=["q"]))
+    app = Desk(family, default_db_path(family))
+    detail = app({"op": "person", "value": "p1", "history_offset": 12, "filters": {"history": "events"}})["detail"]
+    assert len(detail["events"]) == 7 and detail["totals"]["events"] == 19
+    assert app({"op": "letters"})["page"]["rows"][0]["recipient"] == "Copies"
