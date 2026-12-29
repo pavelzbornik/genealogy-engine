@@ -151,6 +151,12 @@ def test_parent_names_need_agreement_across_all_parts(tmp_path):
     assert {f["entity_ids"][0] for f in _name_sex_hits(run_reasoner(ws))} == {"p_father", "p_mother"}
 
 
+def test_parent_full_name_fallback_omits_only_the_known_surname(tmp_path):
+    ws = _setup_family(tmp_path, "Anna Josef", "Josef")
+    ws.execute("UPDATE persons SET given_name = ''")
+    assert [f["entity_ids"] for f in _name_sex_hits(run_reasoner(ws))] == [["p_mother"]]
+
+
 # German and Austrian women's names that the Czech ending rule takes for men's names.
 GERMAN_WOMEN = (
     "Gertraud Gertraut Gerdraut Gertrudis Waltraud Waltraut Edeltraud Irmtraud Ehrentraud Hiltrud Ermentrud "

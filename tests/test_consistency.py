@@ -263,12 +263,12 @@ def test_age_birth_range(age, year, expected):
 ALL_LANGS = load_ontology(["global"])
 
 
-def _disagrees(part, readings, **profile):
+def _disagrees(part, readings, places=None, **profile):
     person = dict(given="Anna", surname="", maiden="", sex="F")
     person.update(profile)
     rows = [(role, age, json.dumps(rec), str(i), kind, year, str(i))
             for i, (year, kind, role, age, rec) in enumerate(readings)]
-    return any(_flagged(key, groups) for key, groups, _ in _person_groups(person, rows, [], {}, ONT)
+    return any(_flagged(key, groups) for key, groups, _ in _person_groups(person, rows, [], places or {}, ONT)
                if key == part)
 
 
@@ -304,6 +304,7 @@ def test_general_surname_of_widow_or_heir_does_not_prove_birth_name(kind, role, 
     ("residence", "resident", "Rivière"), ("marriage", "witness", "Rivière"),
     ("birth", "mother", "Le Moulin, Valmont"), ("birth", "mother", "Valmont, le bourg"),
     ("birth", "mother", "Valmont-sous-Bois"), ("birth", "mother", "bourg de Valmont"),
+    ("birth", "mother", "Valmont-lès-Bois"),
 ])
 def test_origin_compares_distinct_places(kind, role, place):
     def conflict(middle):
@@ -321,7 +322,18 @@ def test_short_origin_needs_one_matching_long_form():
                                      for i, name in enumerate(names)])
 
     assert not conflict(["Valmont St Georges", "Valmont (It)", "Valmont St Georges", "Belrive"])
+    assert not conflict(["Valmont-sur-Mer", "Le Moulin, Valmont-sur-Mer", "Valmont-sur-Mer", "Belrive"])
     assert conflict(["Valmont-sous-Bois", "Valmont-sur-Mer", "Valmont-sous-Bois", "Valmont", "Belrive"])
+
+
+def test_hamlet_matches_a_commune_named_by_place_id():
+    def conflict(middle):
+        readings = [{"origin_place_id": "pl_v"}, middle, {"origin_place_id": "pl_v"}, {"origin": "Belrive"}]
+        return _disagrees("origin", [(1800 + i, "birth", "mother", None, rec) for i, rec in enumerate(readings)],
+                          places={"pl_v": "Valmont", "pl_m": "Le Moulin, Valmont"})
+
+    assert not conflict({"origin": "Le Moulin, Valmont"})
+    assert conflict({"origin_place_id": "pl_m"})
 
 
 @pytest.mark.parametrize("age, year, years, expected", [
@@ -692,6 +704,11 @@ def test_accept_and_remove_name_parts_separately(tmp_path):
     assert len(_xrec_exceptions(root)) == 2
     assert main(cmd + ["--part", "given", "--remove"]) == 0
     assert [ex["id"] for ex in _xrec_exceptions(root)] == [surname_id]
+    assert main(cmd + ["--part", "given", "--reason", "verified"]) == 0
+    _apply(root, "b2", "birth", "1840-01-02", [
+        {"person_id": "P_b", "role": "father", "recorded": {"given": "Pierre"}}])
+    assert main(cmd + ["--part", "given", "--reason", "new reading"]) == 0
+    assert {ex["reason"] for ex in _xrec_exceptions(root)} == {"both checked", "new reading"}
 
 
 # --- Task 7: backfill ---------------------------------------------------------------------------

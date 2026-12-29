@@ -318,7 +318,7 @@ def run_reasoner(
     persons: Dict[str, Dict[str, Any]] = {}
     scope_ids: Set[str] = set()
     for row in con.execute("""
-        SELECT p.id, p.given_name, p.full_name, p.sex,
+        SELECT p.id, p.given_name, p.surname, p.full_name, p.sex,
                COALESCE(pc.in_main_component, 0) AS in_main,
                COALESCE(pc.is_living, 0) AS is_living,
                pc.birth_year, pc.birth_date, pc.death_year, pc.death_date
@@ -402,10 +402,8 @@ def run_reasoner(
             p = persons[parent_id]
             if p["sex"] not in ("M", "F"):
                 continue
-            inferred = _inferred_given_name_sex(
-                p.get("given_name") or p.get("full_name") or "",
-                name_languages,
-            )
+            given = p["given_name"] or p["full_name"].removesuffix(" " + p["surname"])
+            inferred = _inferred_given_name_sex(given, name_languages)
             if inferred and inferred != p["sex"]:
                 add_finding(
                     "parent_name_sex_mismatch",

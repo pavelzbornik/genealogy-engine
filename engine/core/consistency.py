@@ -543,21 +543,20 @@ def _fold_place_text(text: str, ont: Ontology) -> FrozenSet[str]:
 
 def _add_origin_aliases(forms: List[Dict[str, Any]], ont: Ontology) -> None:
     """Match locality descriptions to a single attested commune without joining ambiguous short names."""
-    known = {key for f in forms if not f["_id"] for key in f["_keys"]}
+    known = {key for f in forms for key in f["_keys"]}
     qualified = {}
     for f in forms:
         if f["_id"]:
             continue
         text = f["value"]
-        parts = re.split(r"-(?:sous|sur|les)-", text, maxsplit=1, flags=re.I)
-        if len(parts) == 2:
-            for key in _place_text_keys(parts[0], ont) & known:
-                qualified.setdefault(key, set()).update(f["_keys"])
-        elif "," in text or re.match(r"bourg de ", text, re.I):
+        if "," in text or re.match(r"bourg de ", text, re.I):
             parts = re.sub(r"^bourg de ", "", text, flags=re.I).split(",")
             matches = {k for part in parts for k in _place_text_keys(part, ont)} & known
             if len(matches) == 1:
                 f["_keys"].update(matches)
+        elif qualified_name := re.match(r"(.+?)-(?:sous|sur|l[eè]s)-", text, re.I):
+            for key in _place_text_keys(qualified_name[1], ont) & known:
+                qualified.setdefault(key, set()).update(f["_keys"])
         elif short := re.fullmatch(r"(.+?)\s+\([A-Za-z]{2}\)", text):
             # A census may shorten the name and add a country code.
             prefixes = tuple(k + " " for k in _place_text_keys(short[1], ont))

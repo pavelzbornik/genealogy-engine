@@ -2235,20 +2235,24 @@ def accept_conflict(root, person_id, kind, reason=None, remove=False, db_path=No
                 others = {c.digest for c in conflicts if c.part != part}
                 conflicts = [c for c in conflicts if c.part == part]
                 if any(c.digest in others for c in conflicts):
-                    raise ValueError("Both name parts have the same forms and cannot be accepted separately")
-            if not conflicts:
+                    raise ValueError("Both name parts have the same forms and cannot be managed separately")
+            if not conflicts and not remove:
                 raise ValueError(f"{person_id} has no {part or kind} conflict")
-        selected = {"forms:" + c.digest for c in conflicts} if part else set()
+        # A digest alone identifies only a current reading. Remember the part on new
+        # decisions so a later reading can replace it without dropping the other part.
+        selected = {"forms:" + c.digest for c in conflicts}
         kept = [ex for ex in items if not (isinstance(ex, dict) and ex.get("rule_id") == rule_id
                                            and person_id in (ex.get("entity_ids") or [])
-                                           and (not part or selected.intersection(ex["entity_ids"])))]
+                                           and (not part or ex.get("part") == part
+                                                or selected.intersection(ex["entity_ids"])))]
         if not remove:
             today = datetime.date.today().isoformat()
             added = [{"id": f"exc_xrec_{person_id}_{kind}_{c.digest}", "rule_id": rule_id,
                       "entity_ids": sorted([person_id, "forms:" + c.digest]), "reason": reason.strip(),
+                      **({"part": c.part} if kind == "name" else {}),
                       "approved_at": today} for c in conflicts]
         elif len(kept) == len(items):
-            raise ValueError(f"{person_id} has no accepted {kind} conflict")
+            raise ValueError(f"{person_id} has no accepted {part or kind} conflict")
         write_json_atomic(exc_path, kept + added)
         return dict({"person_id": person_id, "rule_id": rule_id, "accepted": [a["id"] for a in added],
                      "removed": len(items) - len(kept)}, **_sync_result(root, db_path, reasoner=True))
