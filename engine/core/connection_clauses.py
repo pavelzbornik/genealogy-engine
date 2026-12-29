@@ -4,6 +4,7 @@ import json
 import re
 from collections import defaultdict
 from difflib import SequenceMatcher
+from functools import cache
 
 from .connection_index import GUESTS
 from .consistency import name_stems
@@ -93,17 +94,46 @@ def _same_given(a, b, ont):
     return bool(classes & other if classes and other else left & right)
 
 
-def _repeats(words, lang, form, ont):
+@cache
+def _french_given_groups():
+    return load_ontology(["fr"]).given_name_groups()
+
+
+def _ambiguous_given(a, b, lang):
+    """Keep ambiguous spellings local to reading checks, outside the shared name equivalences."""
+    if a in b.split("-") or b in a.split("-"):
+        return True
+    if {a, b} in ({"marie", "marianna"}, {"franka", "franz"}):
+        return True
+    if lang == "fr":
+        forms = {"magdeleine" if w == "magdelaine" else w for w in (a, b)}
+        return any(forms.issubset(group) for group in _french_given_groups())
+    return False
+
+
+def _cs_surname(surname, linked, ont, *, require_case):
+    if surname.endswith("eho") and linked.endswith("y"):
+        return surname[:-3] == linked[:-1]
+    # A shared stem alone (Nováková and Novák) cannot establish a conflict
+    # or displace another profile. Look for a genitive ending as well.
+    if require_case:
+        if surname == linked or linked.endswith("y"):
+            return False
+        if linked.endswith("a"):
+            return surname in (linked[:-1] + "e", linked[:-1] + "y")
+        if not surname.endswith(("a", "e")) or surname.endswith(("ova", "ove")):
+            return False
+    return bool(name_stems(surname, "surname", ont) & name_stems(linked, "surname", ont))
+
+
+def _repeats(words, lang, form, ont, *, exact_match):
     """Check a linked parent's spelling without creating a candidate from a partial name."""
     if lang == "fr" and len(words) == 1:
         return len(form) >= 2 and form[:1] == words
     if lang == "cs" and len(words) == len(form) == 2:
         if not _same_given(words[0], form[0], ont):
             return False
-        surname = words[1]
-        if surname.endswith("eho") and form[1].endswith("y"):
-            return surname[:-3] == form[1][:-1]
-        return bool(name_stems(surname, "surname", ont) & name_stems(form[1], "surname", ont))
+        return _cs_surname(words[1], form[1], ont, require_case=exact_match)
     return False
 
 
@@ -146,7 +176,12 @@ def _reading(mention, lang, known, ont, complete):
                 or SequenceMatcher(None, surname, form[1]).ratio() >= 2 / 3
             ):
                 return "uncertain_reading"
-            shared |= same or surname == form[-1]
+            shared_surname = len(form) >= 2 and (
+                surname == form[-1] or (lang == "cs" and _cs_surname(surname, form[-1], ont, require_case=True))
+            )
+            if shared_surname and _ambiguous_given(given, form[0], lang):
+                return "uncertain_reading"
+            shared |= same or shared_surname
     return "different_parent" if shared else "unanchored"
 
 
@@ -179,11 +214,14 @@ def _parents(source, tokens, words, pos, names, lengths, lang, known, ont):
         spellings.add(mention)
         initial = any(len(w) < 2 for w in mention)
         hits = set() if initial else names.get(mention, set())
-        covered = hits & known.keys() if hits else {
-            pid for pid, forms in known.items() if any(_repeats(mention, lang, f, ont) for f in forms)
+        covered = hits & known.keys() or {
+            pid for pid, forms in known.items()
+            if any(_repeats(mention, lang, f, ont, exact_match=bool(hits)) for f in forms)
         }
         linked.append(covered)
         matches.append(set() if covered else hits)
+        if not bounded and lang == "cs" and end + 1 < len(words) and words[end] in ("z", "ze"):
+            bounded = tokens[end + 1].group()[0].isupper()
         if known and not covered and not hits and bounded:
             given = tokens[pos].group()
             if lang == "fr" and given.lower().startswith(FR_ELISION):

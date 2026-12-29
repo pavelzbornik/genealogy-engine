@@ -293,6 +293,32 @@ def test_unresolved_names_keep_stronger_evidence_in_the_same_act(names):
         assert [source[slice(*r["span"])] for r in item["observations"]] == [weak, strong]
 
 
+@pytest.mark.parametrize("linked,reading", [
+    ("Magdeleine", "Magdelaine"), ("Madeleine", "Magdeleine"), ("Jehan", "Jean"),
+    ("Jean-Baptiste", "Baptiste"), ("Baptiste", "Jean-Baptiste"),
+    ("Marie", "Marianna"), ("Franka", "Franz"),
+])
+def test_possible_given_name_variant_does_not_identify_a_parent(linked, reading):
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        c.execute("UPDATE persons SET full_name=? WHERE id='ella'", (linked + " Pool",))
+        text(c, f"Ada Fern fille de Max et de {reading} Pool.", "fr")
+        (item,) = gaps(ready(c), person="ada")
+        assert item["reasons"][0] == "uncertain_reading"
+        assert not item["candidates"] and item["observations"][0]["matches"] == [[], []]
+
+
+def test_compound_name_keeps_distinct_given_names_and_exact_leads():
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        c.execute("UPDATE persons SET full_name='Jean-Baptiste Pool' WHERE id='max'")
+        text(c, "Ada Fern fille de Jean-Pierre Pool et de Ella Fern.", "fr")
+        assert gaps(ready(c), person="ada")[0]["reasons"][0] == "different_parent"
+        c.execute("UPDATE persons SET full_name='Baptiste Pool' WHERE id='bram'")
+        text(c, "Ada Fern fille de Baptiste Pool et de Ella Fern.", "fr")
+        assert gaps(ready(c), person="ada")[0]["candidates"] == ["bram"]
+
+
 def test_single_parent_reading_with_a_linked_given_name():
     with closing(family()) as c:
         text(c, "Ada Fern fille de Max Doe et ...", "fr")
@@ -387,6 +413,56 @@ def test_czech_single_linked_repeat(parent, phrase):
         assert not gaps(ready(c), person="ada")
         text(c, f"Ada Fern syn Petra {phrase.split()[-1]}", "cs")
         assert gaps(c, person="ada")
+
+
+@pytest.mark.parametrize("names,tail,reason", [
+    ("Anny Dvořákové", "", "different_parent"),
+    ("Jana Nováka a Anny roz. Dvořákové", "", "different_parent"),
+    ("Jana Nováka a Anny roz. Dvořákové", " z Lhoty", "different_parent"),
+    ("Anny Dvořákové", " ze Zálesí", "different_parent"),
+    ("Anny Dvořákové", ", z neznámé obce", "different_parent"),
+    ("Jana Nováka a Anny roz. Dvořákové", " další slova", "uncertain_reading"),
+    ("Jana Nováka a A Dvořákové", " z Lhoty", "uncertain_reading"),
+])
+def test_czech_inflected_surname_at_a_boundary(names, tail, reason):
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        c.execute("UPDATE persons SET full_name='Jan Novák' WHERE id='max'")
+        c.execute("UPDATE persons SET full_name='Alžběta Dvořáková' WHERE id='ella'")
+        clause = f"Ada Fern dcera {names}"
+        text(c, clause + tail + ".", "cs")
+        (item,) = gaps(ready(c), person="ada")
+        assert item["reasons"][0] == reason and not item["candidates"]
+        assert item["observations"][0]["span"] == [0, len(clause)]
+
+
+def test_linked_czech_inflections_take_precedence_over_exact_namesakes():
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        c.execute("UPDATE persons SET full_name='Jan Novák' WHERE id='max'")
+        c.execute("UPDATE persons SET full_name='Kateřina Dvořáková' WHERE id='ella'")
+        text(c, "Ada Fern dcera Jana Nováka a Kateřiny roz. Dvořákové.", "cs")
+        assert not gaps(ready(c), person="ada")
+        c.execute("UPDATE persons SET full_name='Jana Nováka' WHERE id='bram'")
+        c.execute("UPDATE persons SET full_name='Kateřiny Dvořákové' WHERE id='cora'")
+        assert not gaps(ready(c), person="ada")
+        text(c, "Ada Fern dcera Jana Nováka a Iris Lark.", "cs")
+        assert gaps(c, person="ada")[0]["candidates"] == ["iris", "other"]
+        for linked, lead in [("Novák", "Nováková"), ("Růže", "Růže"), ("Malý", "Malá")]:
+            c.execute("UPDATE persons SET full_name=? WHERE id='max'", ("Jan " + linked,))
+            c.execute("UPDATE persons SET full_name=? WHERE id='bram'", ("Jana " + lead,))
+            text(c, f"Ada Fern dcera Jana {lead}.", "cs")
+            assert gaps(ready(c), person="ada")[0]["candidates"] == ["bram"]
+
+
+@pytest.mark.parametrize("linked,reading", [("Hájek", "Hájka"), ("Černý", "Černého")])
+def test_czech_single_conflict_uses_the_linked_surname_stem(linked, reading):
+    with closing(family()) as c:
+        link(c, "max", "ada", "father")
+        c.execute("UPDATE persons SET full_name=? WHERE id='max'", ("Jan " + linked,))
+        text(c, f"Ada Fern dcera Petra {reading}.", "cs")
+        (item,) = gaps(ready(c), person="ada")
+        assert item["reasons"][0] == "different_parent" and not item["candidates"]
 
 
 def test_distinct_czech_given_names_can_share_a_stem():
