@@ -11,7 +11,6 @@ Clean-room Python stdlib implementation implementing :class:`PlaceIndexProvider`
 """
 from __future__ import annotations
 
-import contextlib
 import csv
 import datetime
 import json
@@ -19,14 +18,14 @@ import os
 import sqlite3
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ...core.place_index import (
     PlaceCandidate,
     PlaceIndexMeta,
-    PlaceIndexProvider,
     fold_place_name,
 )
+from ..common.sqlite_place_index import SqlitePlaceIndexProvider
 
 COG_SOURCE_NAME = "INSEE Code Officiel Géographique (COG)"
 COG_SOURCE_URL = "https://www.insee.fr/fr/information/2560452"
@@ -147,7 +146,7 @@ def _resolve_movement_target(code: str, mvt_map: Dict[str, str]) -> str:
     return cur
 
 
-class FrCogProvider(PlaceIndexProvider):
+class FrCogProvider(SqlitePlaceIndexProvider):
     """Offline French place index built from official INSEE COG CSVs + optional GPS centroids."""
 
     country = "FR"
@@ -157,42 +156,6 @@ class FrCogProvider(PlaceIndexProvider):
     attribution = COG_ATTRIBUTION
     source_name = COG_SOURCE_NAME
     source_url = COG_SOURCE_URL
-
-    def __init__(self) -> None:
-        self._active_con: Optional[sqlite3.Connection] = None
-        self._active_path: Optional[str] = None
-
-    @contextlib.contextmanager
-    def session(self, index_path: Optional[str] = None) -> Iterator["FrCogProvider"]:
-        path = os.path.abspath(index_path or self.default_index_path())
-        if not os.path.isfile(path):
-            yield self
-            return
-        con = sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True)
-        con.row_factory = sqlite3.Row
-        prev_con, prev_path = self._active_con, self._active_path
-        self._active_con, self._active_path = con, path
-        try:
-            yield self
-        finally:
-            self._active_con, self._active_path = prev_con, prev_path
-            con.close()
-
-    @contextlib.contextmanager
-    def _open_ro(self, index_path: Optional[str] = None) -> Iterator[Optional[sqlite3.Connection]]:
-        path = os.path.abspath(index_path or self.default_index_path())
-        if self._active_con is not None and self._active_path == path:
-            yield self._active_con
-            return
-        if not os.path.isfile(path):
-            yield None
-            return
-        con = sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True)
-        con.row_factory = sqlite3.Row
-        try:
-            yield con
-        finally:
-            con.close()
 
     def status(self, index_path: Optional[str] = None) -> Dict[str, Any]:
         path = os.path.abspath(index_path or self.default_index_path())
@@ -205,7 +168,7 @@ class FrCogProvider(PlaceIndexProvider):
                 "size_bytes": 0,
             }
         try:
-            with self._open_ro(path) as con:
+            with self._connection(path) as con:
                 meta = dict(con.execute("SELECT key, value FROM meta").fetchall()) if con else {}
         except sqlite3.DatabaseError:
             return {
@@ -417,39 +380,33 @@ class FrCogProvider(PlaceIndexProvider):
         folded = fold_place_name(name)
         if not folded:
             return []
-        with self._open_ro(index_path) as con:
-            if con is None:
-                return []
-            rows = con.execute(
-                "SELECT * FROM places WHERE folded_name = ? ORDER BY is_current DESC, has_coords DESC, code",
-                (folded,),
-            ).fetchall()
-            # Deduplicate by (code, municipality_code), preferring current entry
-            seen = set()
-            out: List[PlaceCandidate] = []
-            for r in rows:
-                key = (r["code"], r["municipality_code"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                out.append(self._row_to_candidate(r))
-            return out
+        rows = self._rows(
+            index_path,
+            "SELECT * FROM places WHERE folded_name = ? ORDER BY is_current DESC, has_coords DESC, code",
+            (folded,),
+        )
+        # Deduplicate by (code, municipality_code), preferring current entry
+        seen = set()
+        out: List[PlaceCandidate] = []
+        for r in rows:
+            key = (r["code"], r["municipality_code"])
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(self._row_to_candidate(r))
+        return out
 
     def lookup_by_code(self, code: str, *, index_path: Optional[str] = None) -> List[PlaceCandidate]:
         c = str(code or "").strip().upper()
         if not c:
             return []
-        with self._open_ro(index_path) as con:
-            if con is None:
-                return []
-            rows = con.execute(
-                "SELECT * FROM places WHERE code = ? ORDER BY is_current DESC, date_fin DESC, has_coords DESC, name",
-                (c,),
-            ).fetchall()
-            if not rows:
-                return []
-            # Return the most recent canonical name for this code first
-            return [self._row_to_candidate(rows[0])]
+        rows = self._rows(
+            index_path,
+            "SELECT * FROM places WHERE code = ? ORDER BY is_current DESC, date_fin DESC, has_coords DESC, name",
+            (c,),
+        )
+        # Only the most recent canonical name for this code
+        return [self._row_to_candidate(r) for r in rows[:1]]
 
     def known_districts(self, *, index_path: Optional[str] = None) -> Dict[str, str]:
         out: Dict[str, str] = {}

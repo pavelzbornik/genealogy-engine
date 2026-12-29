@@ -12,24 +12,22 @@ Licence and attribution (verified at ČÚZK Geoportal / Atom feed):
 """
 from __future__ import annotations
 
-import contextlib
 import datetime
 import io
 import math
 import os
-from pathlib import Path
 import sqlite3
 import tempfile
-import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
-from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from ..common import brake
+from ..common.polite_fetch import polite_get
+from ..common.sqlite_place_index import SqlitePlaceIndexProvider
 from ...core.place_index import (
     PlaceCandidate,
     PlaceIndexMeta,
-    PlaceIndexProvider,
     fold_place_name,
 )
 
@@ -133,9 +131,7 @@ def sjtsk_to_wgs84(x_epsg5514: float, y_epsg5514: float) -> Tuple[float, float]:
 def _fetch_bytes(url: str, timeout: int = 120) -> bytes:
     """Download bytes from ČÚZK over HTTP, respecting brake.wait_turn."""
     brake.wait_turn(url)
-    req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+    return polite_get(url, headers={"User-Agent": DEFAULT_USER_AGENT}, timeout=timeout)
 
 
 def discover_latest_ruian_zip_url(fetcher: Callable[[str], bytes] = _fetch_bytes) -> Tuple[str, Optional[str]]:
@@ -379,12 +375,7 @@ def _write_sqlite_index(
         raise
 
 
-def _ro_uri(path: str) -> str:
-    """Encode an OS path safely as a read-only SQLite URI (handles Windows paths and '#', '%', '?')."""
-    return Path(path).resolve().as_uri() + "?mode=ro"
-
-
-class CzRuianProvider(PlaceIndexProvider):
+class CzRuianProvider(SqlitePlaceIndexProvider):
     """Offline Czech place index backed by official ČÚZK RÚIAN data."""
 
     country = "CZ"
@@ -394,43 +385,6 @@ class CzRuianProvider(PlaceIndexProvider):
     attribution = RUIAN_ATTRIBUTION
     source_name = RUIAN_SOURCE_NAME
     source_url = RUIAN_DATASET_FEED_URL
-
-    def __init__(self) -> None:
-        self._conns: Dict[str, sqlite3.Connection] = {}
-
-    @contextlib.contextmanager
-    def session(self, index_path: Optional[str] = None) -> Iterator["CzRuianProvider"]:
-        path = os.path.abspath(index_path or self.default_index_path())
-        opened_here = False
-        if path not in self._conns and os.path.isfile(path) and os.path.getsize(path) > 0:
-            con = sqlite3.connect(_ro_uri(path), uri=True)
-            con.row_factory = sqlite3.Row
-            self._conns[path] = con
-            opened_here = True
-        try:
-            yield self
-        finally:
-            if opened_here:
-                con = self._conns.pop(path, None)
-                if con is not None:
-                    con.close()
-
-    @contextlib.contextmanager
-    def _connection(self, index_path: Optional[str]) -> Iterator[Optional[sqlite3.Connection]]:
-        path = os.path.abspath(index_path or self.default_index_path())
-        cached = self._conns.get(path)
-        if cached is not None:
-            yield cached
-            return
-        if not os.path.isfile(path) or os.path.getsize(path) == 0:
-            yield None
-            return
-        con = sqlite3.connect(_ro_uri(path), uri=True)
-        con.row_factory = sqlite3.Row
-        try:
-            yield con
-        finally:
-            con.close()
 
     def _unbuilt_status(self, path: str) -> Dict[str, Any]:
         return {
@@ -573,42 +527,29 @@ class CzRuianProvider(PlaceIndexProvider):
         fn = fold_place_name(name)
         if not fn:
             return []
-        with self._connection(index_path) as con:
-            if con is None:
-                return []
-            rows = con.execute(
-                "SELECT * FROM places WHERE folded_name = ?",
-                (fn,),
-            ).fetchall()
-            return [self._row_to_candidate(r) for r in rows]
+        rows = self._rows(index_path, "SELECT * FROM places WHERE folded_name = ?", (fn,))
+        return [self._row_to_candidate(r) for r in rows]
 
     def lookup_by_genitive(self, name: str, *, index_path: Optional[str] = None) -> List[PlaceCandidate]:
         fn = fold_place_name(name)
         if not fn:
             return []
-        with self._connection(index_path) as con:
-            if con is None:
-                return []
-            rows = con.execute(
-                """SELECT p.* FROM places p
-                   JOIN place_genitives g ON g.place_id = p.id
-                   WHERE g.genitive_folded = ?""",
-                (fn,),
-            ).fetchall()
-            return [self._row_to_candidate(r) for r in rows]
+        rows = self._rows(
+            index_path,
+            """SELECT p.* FROM places p
+               JOIN place_genitives g ON g.place_id = p.id
+               WHERE g.genitive_folded = ?""",
+            (fn,),
+        )
+        return [self._row_to_candidate(r) for r in rows]
 
     def lookup_by_code(self, code: str, *, index_path: Optional[str] = None) -> List[PlaceCandidate]:
         cleaned = str(code or "").strip()
         if not cleaned:
             return []
-        with self._connection(index_path) as con:
-            if con is None:
-                return []
-            rows = con.execute(
-                "SELECT * FROM places WHERE municipality_code = ? OR part_code = ?",
-                (cleaned, cleaned),
-            ).fetchall()
-            return [self._row_to_candidate(r) for r in rows]
+        rows = self._rows(
+            index_path, "SELECT * FROM places WHERE municipality_code = ? OR part_code = ?", (cleaned, cleaned))
+        return [self._row_to_candidate(r) for r in rows]
 
     def known_districts(self, *, index_path: Optional[str] = None) -> Dict[str, str]:
         out: Dict[str, str] = {}
