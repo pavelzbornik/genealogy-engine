@@ -280,7 +280,7 @@ def test_iiif(tmp_path, monkeypatch, country):
     url = "https://example.invalid/manifest"
     canvas = {"items": [{"items": [{"body": {"id": "https://example.invalid/scan"}}]}]}
     manifest = json.dumps({"label": "Book", "items": [canvas]}).encode()
-    monkeypatch.setattr("urllib.request.urlopen", Mock(side_effect=[BytesIO(manifest), BytesIO(b"image")]))
+    monkeypatch.setattr("urllib.request.urlopen", Mock(side_effect=[BytesIO(manifest), BytesIO(b"\xff\xd8\xff\xff\xd9")]))
     result = json_cli(tmp_path, [country, "iiif", url, "--volume-id", "v", "--out", str(tmp_path)])
     assert result["title"] == "Book" and result["api_version"] == 3 and result["canvas_count"] == 1
     assert result["volume_entry"]["id"] == "v" and result["downloaded"][0]["bytes"] == 5

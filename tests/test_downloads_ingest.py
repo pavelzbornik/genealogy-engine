@@ -28,6 +28,49 @@ def _touch(path: Path, data: bytes, mtime: float) -> Path:
     return path
 
 
+@pytest.mark.parametrize("name", ["scan.JPG", "page.pdf", "page.png", "scan.tiff", "page.jp2", "page.webp"])
+def test_error_page_is_not_a_scan_even_with_a_suffix(tmp_path, name):
+    root = tmp_path / "downloads"
+    source = _touch(root / name, b"<html>blocked</html>", time.time())
+    target = tmp_path / "out"
+    assert list_downloads(root) == []
+    with pytest.raises(ValueError):
+        ingest_downloads(target, downloads_dir=root, move=True)
+    assert source.exists() and not target.exists()
+
+
+def test_all_files_allows_notes_but_cannot_turn_an_error_into_a_scan(tmp_path):
+    root = tmp_path / "downloads"
+    note = _touch(root / "notes.txt", b"notes", time.time())
+    target = tmp_path / "scan.jpg"
+    with pytest.raises(ValueError):
+        ingest_downloads(target, downloads_dir=root, all_files=True, move=True)
+    assert note.exists() and not target.exists()
+    ingest_downloads(tmp_path / "notes.txt", downloads_dir=root, all_files=True)
+    assert (tmp_path / "notes.txt").read_bytes() == b"notes"
+
+
+def test_ingest_does_not_substitute_or_move_an_older_scan_on_error(tmp_path):
+    root = tmp_path / "downloads"
+    older = _touch(root / "old.jpg", b"\xff\xd8\xffold", 100)
+    latest = _touch(root / "new.jpg", b'{"error":"unavailable"}', 200)
+    for options in ({}, {"count": 2}, {"all_files": True}):
+        with pytest.raises(ValueError):
+            ingest_downloads(tmp_path / "out", downloads_dir=root, move=True, **options)
+        assert latest.exists() and older.exists() and not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("suffix,header", [
+    ("jpg", b"\xff\xd8\xff"), ("png", b"\x89PNG\r\n\x1a\n"), ("tif", b"MM\x00*"),
+    ("webp", b"RIFF1234WEBP"), ("jp2", b"\x00\x00\x00\x0cjP  "), ("pdf", b"%PDF-1.7"),
+])
+def test_prefix_uses_scan_format_despite_misleading_suffix(tmp_path, suffix, header):
+    root = tmp_path / "downloads"
+    _touch(root / "page.png" if suffix == "jpg" else root / "page.jpeg", header, time.time())
+    ingest_downloads(tmp_path / "out", downloads_dir=root, prefix="page")
+    assert (tmp_path / "out" / f"page-01.{suffix}").read_bytes() == header
+
+
 def test_resolve_downloads_dir_prefers_explicit_then_env(tmp_path, monkeypatch):
     explicit = tmp_path / "explicit"
     env_dir = tmp_path / "from_env"
@@ -42,7 +85,7 @@ def test_resolve_downloads_dir_prefers_explicit_then_env(tmp_path, monkeypatch):
 def test_list_downloads_walks_nested_dirs_and_filters_incomplete(tmp_path):
     now = time.time()
     _touch(tmp_path / "sess1" / "uuid-a" / "scan1.jpg", b"\xff\xd8\xff\xe0one", now - 30)
-    _touch(tmp_path / "sess2" / "uuid-b" / "scan2.png", b"\x89PNGtwo", now - 10)
+    _touch(tmp_path / "sess2" / "uuid-b" / "scan2.png", b"\x89PNG\r\n\x1a\ntwo", now - 10)
     _touch(tmp_path / "sess2" / "uuid-c" / "partial.jpg.crdownload", b"partial", now - 5)
     _touch(tmp_path / "sess2" / "uuid-d" / "empty.jpg", b"", now - 4)
     _touch(tmp_path / "sess2" / "uuid-e" / "notes.txt", b"hello", now - 3)
@@ -64,13 +107,13 @@ def test_list_downloads_walks_nested_dirs_and_filters_incomplete(tmp_path):
 def test_ingest_single_latest_scan_to_target_file(tmp_path):
     dl_dir = tmp_path / "downloads"
     now = time.time()
-    older = _touch(dl_dir / "s1" / "a.jpg", b"older-bytes", now - 20)
-    newer = _touch(dl_dir / "s2" / "b.jpg", b"newer-bytes", now - 5)
+    older = _touch(dl_dir / "s1" / "a.jpg", b"\xff\xd8\xff\xe0older-bytes", now - 20)
+    newer = _touch(dl_dir / "s2" / "b.jpg", b"\xff\xd8\xff\xe0newer-bytes", now - 5)
 
     target_file = tmp_path / "work" / "trebon_sn042.jpg"
     res = ingest_downloads(target_file, downloads_dir=dl_dir, move=True)
     assert res["count"] == 1
-    assert target_file.read_bytes() == b"newer-bytes"
+    assert target_file.read_bytes() == b"\xff\xd8\xff\xe0newer-bytes"
     assert not newer.exists()
     assert older.exists()
 
@@ -78,22 +121,22 @@ def test_ingest_single_latest_scan_to_target_file(tmp_path):
 def test_ingest_batch_with_prefix_preserves_chronological_order(tmp_path):
     dl_dir = tmp_path / "downloads"
     now = time.time()
-    _touch(dl_dir / "a" / "first.jpg", b"111", now - 30)
-    _touch(dl_dir / "b" / "second.jpg", b"222", now - 20)
-    _touch(dl_dir / "c" / "third.png", b"333", now - 10)
+    _touch(dl_dir / "a" / "first.jpg", b"\xff\xd8\xff\xe0111", now - 30)
+    _touch(dl_dir / "b" / "second.jpg", b"\xff\xd8\xff\xe0222", now - 20)
+    _touch(dl_dir / "c" / "third.png", b"\x89PNG\r\n\x1a\n333", now - 10)
 
     dest_dir = tmp_path / "work" / "scans"
     res = ingest_downloads(dest_dir, downloads_dir=dl_dir, count=2, prefix="praha")
     assert res["count"] == 2
     assert [Path(item["dest"]).name for item in res["ingested"]] == ["praha-01.jpg", "praha-02.png"]
-    assert (dest_dir / "praha-01.jpg").read_bytes() == b"222"
-    assert (dest_dir / "praha-02.png").read_bytes() == b"333"
+    assert (dest_dir / "praha-01.jpg").read_bytes() == b"\xff\xd8\xff\xe0222"
+    assert (dest_dir / "praha-02.png").read_bytes() == b"\x89PNG\r\n\x1a\n333"
 
 
 def test_ingest_dry_run_writes_nothing(tmp_path):
     dl_dir = tmp_path / "downloads"
     now = time.time()
-    src = _touch(dl_dir / "a" / "scan.jpg", b"abc", now - 5)
+    src = _touch(dl_dir / "a" / "scan.jpg", b"\xff\xd8\xff\xe0abc", now - 5)
     dest_dir = tmp_path / "work" / "out"
 
     res = ingest_downloads(dest_dir, downloads_dir=dl_dir, count=1, move=True, dry_run=True)
@@ -106,7 +149,7 @@ def test_ingest_dry_run_writes_nothing(tmp_path):
 def test_cli_downloads_list_and_ingest(tmp_path, capsys):
     dl_dir = tmp_path / "downloads"
     now = time.time()
-    _touch(dl_dir / "sub" / "page_10.jpg", b"scan-data", now - 5)
+    _touch(dl_dir / "sub" / "page_10.jpg", b"\xff\xd8\xff\xe0scan-data", now - 5)
 
     rc = main(["downloads", "list", "--dir", str(dl_dir), "--json"])
     assert rc == 0
@@ -119,7 +162,7 @@ def test_cli_downloads_list_and_ingest(tmp_path, capsys):
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["count"] == 1
-    assert dest.read_bytes() == b"scan-data"
+    assert dest.read_bytes() == b"\xff\xd8\xff\xe0scan-data"
 
 
 def test_ingest_overwrite_rejects_duplicate_basenames_in_same_batch(tmp_path):

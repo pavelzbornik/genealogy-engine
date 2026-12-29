@@ -3,13 +3,20 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..common import cache
+
 DEFAULT_USER_AGENT = "genealogy-engine/1.0 (+https://github.com/pavelzbornik/genealogy-engine)"
+
+
+class InvalidCanvasError(OSError):
+    """A safe diagnostic for a missing or incomplete image."""
 
 
 @dataclass
@@ -207,15 +214,24 @@ def download_canvases(
         else:
             continue
         dest = out_path / f"{prefix}_{cv.index:04d}.jpg"
-        if not dest.exists():
+        if dest.exists() or dest.is_symlink():
+            if not dest.is_file() or not cache.is_complete_file(dest):
+                raise InvalidCanvasError(f"Invalid saved image for canvas {cv.index}. Move it aside before resuming.")
+        else:
             if i > 0 and delay_sec > 0:
                 time.sleep(delay_sec)
             req = urllib.request.Request(img_url, headers={"User-Agent": user_agent})
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = resp.read()
-            tmp = dest.with_suffix(".jpg.tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, dest)
+            if not cache.is_complete(data):
+                raise InvalidCanvasError(f"Expected a complete image for canvas {cv.index}.")
+            tmp = tempfile.NamedTemporaryFile(dir=out_path, suffix=".tmp", delete=False)
+            try:
+                with tmp:
+                    tmp.write(data)
+                os.replace(tmp.name, dest)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
         downloaded.append({
             "index": cv.index,
             "label": cv.label,

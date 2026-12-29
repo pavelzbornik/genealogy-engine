@@ -8,6 +8,20 @@ The [country guides](../README.md#archive-research-skills) cover five countries.
 - [France](workspaces.md#french-research-from-the-cli) has IIIF 2.0 and 3.0 downloads, Arkothèque viewers, FamilySearch film lookup (`fr fsfilm`), ten-year indexes and census windows. Search the Centre Généalogique du Dauphiné index (`fr cgd`), check GeneaBank coverage (`fr geneabank`) or follow FranceArchives links. Use `fr classe` for French and Italian conscription classes. Compare local files from Mémoire des hommes (`fr mdh`), INSEE (`fr insee`) or a Geneanet GEDCOM. The [French guide](../engine/skills/archives-fr/SKILL.md) also covers civil registry requests and how to use the Arkothèque viewer in your own browser.
 - [Italy](../engine/skills/archives-it/SKILL.md) has archive series and years (`it holdings`), Antenati manifests copied from the browser (`it iiif`) and cached PDF finding aids (`it inventory`). Render an Ivrea conscription index by letter with `it rubrica` or find likely birth years and Italian and Latin name forms with `it window`.
 
+## Checking downloaded scans
+
+`fr iiif` and `it iiif` check each image before saving it and check existing
+files before skipping them on resume. An error page or incomplete image stops
+the download with exit 1. Earlier scans stay in place. If the error names a
+saved canvas, inspect that file and move it aside before resuming.
+
+`downloads list` recognizes scans by their file headers, including downloads
+without an extension. `downloads ingest` checks the selected batch before
+copying or moving any files. If the newest JPEG is an error page, ingest
+refuses it instead of picking an older scan. Use `--pattern` to select the
+files you want. `--all-files` also accepts documents such as text notes, but
+files named as scans still need an image or PDF header.
+
 ## Living relatives
 
 The [directory guide](../engine/skills/genealogy-places/directories.md#living-relatives) covers Webmii for web mentions, Hlídač státu for Czech public roles and North Data for company ties. The engine blocks scripts for all three. Check the browser policy with `engine access status webmii`, `engine access status hlidacstatu` or `engine access status northdata`.

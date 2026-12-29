@@ -1649,6 +1649,8 @@ def _io_failure(operation: str, exc: OSError) -> int:
 
 
 def _iiif(args, adapter, **volume_options) -> int:
+    from .adapters.fr.iiif import InvalidCanvasError
+
     try:
         manifest = adapter.fetch_manifest(args.manifest_url)
         out_obj = {"title": manifest.title, "api_version": manifest.api_version,
@@ -1658,6 +1660,9 @@ def _iiif(args, adapter, **volume_options) -> int:
         if args.out:
             out_obj["downloaded"] = adapter.download_canvases(
                 manifest, args.out, start=args.start, end=args.end, delay_sec=args.delay)
+    except InvalidCanvasError as exc:
+        print(f"IIIF download failed. {exc}", file=sys.stderr)
+        return 1
     except OSError as exc:
         return _io_failure("IIIF download", exc)
     print(json.dumps(out_obj, ensure_ascii=False, indent=2))
