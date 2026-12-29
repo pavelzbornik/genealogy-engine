@@ -12,6 +12,7 @@ import unicodedata
 from typing import Any, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from .calendars import fold_ascii
+from .event_restrictions import event_kinds
 
 # The person whose event it is. A parent, godparent or witness only takes part in it.
 SUBJECT = ("principal", "bride", "groom", "resident", "household_head")
@@ -34,15 +35,10 @@ class Restricted(NamedTuple):
 
 def event_marks(extra: Optional[str]) -> Optional[FrozenSet[str]]:
     """The restricted kinds of events in `extra_json`, with those that tell the same date, or None when unreadable."""
-    try:
-        found = json.loads(extra or "{}").get("restricted_events")
-    except (ValueError, AttributeError):
-        return None
+    found = event_kinds(extra)
     if found is None:
-        return frozenset()
-    if not isinstance(found, list) or not all(isinstance(k, str) and k.strip() for k in found):
         return None
-    return frozenset(kind for name in found for kind in _EVENTS_OF.get(str(name), (str(name),)))
+    return frozenset(kind for name in found for kind in _EVENTS_OF.get(name, (name,)))
 
 
 def _marks(con) -> Tuple[Set[str], Set[Tuple[str, str]]]:

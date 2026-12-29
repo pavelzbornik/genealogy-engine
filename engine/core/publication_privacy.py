@@ -5,13 +5,14 @@ A privacy restriction from the source and the living rule are separate facts. Ei
 from __future__ import annotations
 
 import html
-import json
 import re
 import unicodedata
 from collections import Counter
 from functools import lru_cache
 from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote_plus
+
+from .event_restrictions import event_kinds
 
 PRIVACY_API_VERSION = 1
 
@@ -21,24 +22,18 @@ def is_restricted(person: Mapping[str, Any]) -> bool:
     return (person.get("privacy") or "default") != "default" or _event_kinds(person) is None
 
 
-def _event_kinds(person):
-    """None means the mark is unreadable. Withhold the whole person in that case."""
-    kinds = person.get("restricted_events")
+def _event_kinds(person: Mapping[str, Any]) -> Optional[FrozenSet[str]]:
     extra = person.get("extra_json")
-    if kinds is None and extra and "restricted_events" in extra:
-        try:
-            kinds = json.loads(extra).get("restricted_events")
-        except (ValueError, AttributeError):
-            return None
-    if kinds is None:
-        return []
-    return kinds if isinstance(kinds, list) and all(isinstance(k, str) and k.strip() for k in kinds) else None
+    kinds = person.get("restricted_events")
+    if kinds is None and (not extra or "restricted_events" not in extra):
+        return frozenset()
+    return event_kinds(extra, canonical=kinds)
 
 
 def restricted_events(person: Mapping[str, Any]) -> FrozenSet[str]:
     """Kinds of events the source restricted for this person (e.g. "birth"), from the canonical field or the
     `extra_json` column that sync stores it in. The marker carries no date, place or text."""
-    return frozenset(_event_kinds(person) or ())
+    return _event_kinds(person) or frozenset()
 
 
 def is_withheld(person: Mapping[str, Any]) -> bool:
