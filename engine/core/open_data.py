@@ -1197,10 +1197,10 @@ def _match_existing_person(
             if cand_sources & ex.get("source_keys", set()):
                 return ex["id"], "existing_source_id", "matched"
 
-    # Priority 3a: Exact birth date + name
+    # Priority 3a: Exact birth date + name (when death dates do not conflict)
     if b_date and len(b_date) == 10:
         for ex in name_matches:
-            if b_date in ex["birth_dates"]:
+            if b_date in ex["birth_dates"] and not _death_conflict(ex):
                 return ex["id"], "exact_birth_date_and_name", "matched"
 
     # Priority 3b: Exact death date + name (when birth dates do not conflict)
