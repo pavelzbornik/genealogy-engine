@@ -243,3 +243,11 @@ def test_every_change_requires_revision(queue):
     for payload in ({}, {"revision": False}, None):
         with pytest.raises(ValueError):
             queue.change("undo", payload)
+
+
+def test_priority_history_is_separate_from_assessment(tmp_path):
+    queue = DeskQueue(str(tmp_path))
+    queue.change("priority", dict(revision=0, item_id="q", priority="high", actor="Ina"))
+    assert queue.priorities() == {"q": "high"} and queue.assessments() == {}
+    queue.change("priority", dict(revision=1, item_id="q", priority="", actor="Ina"))
+    assert queue.priorities() == {}

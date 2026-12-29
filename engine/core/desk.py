@@ -16,7 +16,7 @@ from ..adapters.common import access, sources
 from .db import connect_db, sync_db
 from .desk_fs import FamilySearch
 from .desk_queue import DeskQueue, QueueConflict
-from .desk_research import Research
+from .desk_research import Research, _classify
 from .storage import CanonicalStore, workspace_lock
 
 
@@ -53,6 +53,9 @@ def _portal(row, detail):
 
 def _research(con, root, queue):
     report = Research(con, root, queue.assessments())
+    for key, priority in queue.priorities().items():
+        if key in report.items:
+            report.items[key]["priority"] = report.detail(key)["priority"] = priority
     decisions = {}
     for key, row in report.items.items():
         if row["status"] != "ai":
@@ -228,6 +231,46 @@ class Desk:
         # The report objects own no open file handles or persistent connections.
         self.analytics = self.research = self.fs = None
 
+    def _decide(self, args):
+        """Check the displayed evidence against a fresh snapshot before a revisioned write."""
+        key = args.get("item_id")
+        if self.stale or self.research.detail(key)["fingerprint"] != args.get("fingerprint"):
+            return {"error": "conflict"}
+        with workspace_lock(self.root):
+            sync_db(self.root, db_path=self.db)
+            with closing(connect_db(self.db, read_only=True)) as con:
+                fresh = _research(con, self.root, self.queue)
+            if key not in fresh.items or fresh.detail(key)["fingerprint"] != args["fingerprint"]:
+                self.stale = True
+                return {"error": "conflict"}
+            item = fresh.detail(key)
+            status = args.get("status")
+            action = status if status in ("priority", "withdraw") else "assess"
+            data = {k: args[k] for k in ("revision", "priority", "source", "status", "reason",
+                                         "instruction", "references", "reopen") if k in args}
+            data.update(item_id=key, actor="Researcher", fingerprint=item["fingerprint"])
+            if item["status"] in ("closed", "answered") or "priority" not in data:
+                return {"error": "invalidDecision"}
+            if action == "assess":
+                if (status not in ("ai", "manual", "waiting", "exhausted")
+                        or not all(isinstance(data.get(k, ""), str) for k in ("instruction", "reason", "reopen", "source"))
+                        or not any(s["id"] == data.get("source") and not s.get("missing") for s in item["sources"])
+                        or _classify(item, item["sources"], item["letters"], data, False) != status):
+                    return {"error": "invalidDecision"}
+            try:
+                state = self.queue.change(action, data)
+            except QueueConflict:
+                return {"error": "conflict"}
+            except ValueError:
+                return {"error": "invalidDecision"}
+        # A committed decision must never be reported as a failed write if refresh fails.
+        self.stale = True
+        try:
+            self._refresh()
+        except (ValueError, KeyError, TypeError, sqlite3.Error, OSError, RuntimeError):
+            pass
+        return dict(revision=state["revision"], stale=self.stale)
+
     def _write(self, op, args):
         payload = {k: args[k] for k in ("revision", "item_id", "instruction", "position", "claim_id", "reason")
                    if k in args}
@@ -266,10 +309,12 @@ class Desk:
             scope = {}
         state = self.queue.state(history_after=0 if op == "queue" else self.seen_revision)
         if state["revision"] != self.seen_revision:
-            if any(e["action"] in ("assess", "withdraw", "result") and e["revision"] > self.seen_revision
+            if any(e["action"] in ("assess", "withdraw", "priority", "result") and e["revision"] > self.seen_revision
                    for e in state["history"]):
                 self.stale = True
             self.seen_revision = state["revision"]
+        if op == "decide":
+            return self._decide(args)
         if op in OPERATIONS:
             try:
                 state = self._write(op, args)
@@ -277,7 +322,13 @@ class Desk:
                 return {"error": "conflict"}
             op = "queue"
         ids = self.analytics.members(scope) if scope else None
-        tasks = state["tasks"]
+        tasks = []
+        for task in state["tasks"]:
+            row = self.research.items.get(task["item_id"])
+            if task["status"] != "claimed" and (self.stale or not row or row["status"] != "ai"
+                    or task["fingerprint"] != _task_revision(self.research.detail(task["item_id"]))):
+                task = dict(task, status="blocked", reason=task.get("reason") or "Reassess this search")
+            tasks.append(task)
         out = dict(project=self.project.get("name") or self.project.get("id"), locale=self.project.get("locale"),
                    as_of=self.as_of, stale=self.stale, revision=state["revision"], queued=len(tasks),
                    tasks=tasks[:3], can_undo=state["can_undo"])

@@ -169,6 +169,15 @@ class DeskQueue:
             con.execute("BEGIN")
             return self._state(con, history_after)
 
+    def priorities(self):
+        with closing(sqlite3.connect(self.path)) as con:
+            rows = con.execute("""
+                SELECT item_id, json_extract(event, '$.priority') FROM history WHERE revision IN (
+                    SELECT MAX(revision) FROM history WHERE json_type(event, '$.priority') = 'text' GROUP BY item_id
+                )
+            """)
+            return {item: priority for item, priority in rows if priority}
+
     def assessments(self):
         """Return the last assessment per question unless the last action withdrew it."""
         with closing(sqlite3.connect(self.path)) as con:
@@ -201,6 +210,8 @@ class DeskQueue:
             elif action == "claim":
                 changed = _claim(tasks, payload, event)
                 undo = None
+            elif action == "priority":
+                event.update(item_id=_text(payload, "item_id"), actor=_text(payload, "actor"))
             elif action == "assess":
                 assessment = _assessment(payload, event["at"][:10])
                 event.update(item_id=assessment["item_id"], assessment=assessment)
@@ -221,6 +232,10 @@ class DeskQueue:
                 event.update(item_id=row[0], target=target, actor=_text(payload, "actor"), reason=_text(payload, "reason"))
             else:
                 raise ValueError("Unknown queue action")
+            if action == "priority" or (action in ("assess", "withdraw") and "priority" in payload):
+                if payload.get("priority") not in ("", "low", "normal", "high"):
+                    raise ValueError("Invalid priority")
+                event["priority"] = payload["priority"]
             if changed:
                 con.execute("INSERT INTO history VALUES (?, ?, ?, ?)",
                             (revision + 1, action, event.get("item_id"), json.dumps(event)))

@@ -344,3 +344,47 @@ def test_person_search_profile_and_questions(family, monkeypatch):
     with pytest.raises(ValueError):
         app({"op": "person", "value": "missing"})
     assert app({"op": "home"})["names"]["p1"] == "Ada Vale"
+
+
+def decision(app, **values):
+    view = app({"op": "question", "value": "q"})
+    args = dict(op="decide", item_id="q", revision=view["revision"], fingerprint=view["detail"]["fingerprint"],
+                priority="high", status="ai", source="local", instruction="Compare baptism scans")
+    return app(dict(args, **values))
+
+
+def test_web_decision_priority_and_withdrawal(family):
+    db = default_db_path(family)
+    app = Desk(family, db)
+    assert decision(app)["revision"] == 1
+    view = Desk(family, db)({"op": "question", "value": "q"})
+    assert not view["queued"] and view["detail"]["priority"] == "high"
+    assert view["detail"]["status"] == "ai"
+    task = app({"op": "add", "revision": 1, "item_id": "q", "instruction": "Compare baptism scans"})["tasks"][0]
+    decision(app, status="priority", priority="low")
+    assert app({"op": "question", "value": "q"})["detail"]["priority"] == "low"
+    assert app({"op": "queue"})["tasks"][0] == task
+    claim = change(family, db, "claim", {"session": "agent"})["claimed"]
+    assert claim["item_id"] == "q"
+    change(family, db, "release", dict(item_id="q", claim_id=claim["claim_id"], reason="Later", actor="Ina"))
+    decision(app, status="manual", reason="Paper only")
+    assert app({"op": "queue"})["tasks"][0]["status"] == "blocked"
+    decision(app, status="withdraw", reason="Corrected", priority="")
+    detail = app({"op": "question", "value": "q"})["detail"]
+    assert detail["assessment"] is None and not detail["priority"]
+    assert change(family, db, "claim", {"session": "agent"})["claimed"] is None
+
+
+def test_decision_rejects_stale_or_incomplete_writes(family):
+    app = Desk(family, default_db_path(family))
+    for edit in (dict(revision=7), dict(fingerprint="old")):
+        assert decision(app, **edit)["error"] == "conflict"
+    for edit in (dict(status="waiting", reason="No request"), dict(source="unknown"),
+                 dict(priority="urgent"), dict(status="exhausted", reason="No proof")):
+        assert decision(app, **edit)["error"] == "invalidDecision"
+    path = Path(CanonicalStore(family).research_dir()) / "items.json"
+    items = json.loads(path.read_text())
+    items["q"]["next_step"] = "Read a scan"
+    write_json_atomic(path, items)
+    assert decision(app)["error"] == "conflict"
+    assert DeskQueue(family).state()["revision"] == 0
