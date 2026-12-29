@@ -165,6 +165,7 @@ def test_upsert_keeps_stored_links(tmp_path, capsys, kind, stored, patch):
 @pytest.mark.parametrize("kind,stored,patch,error", [
     ("volumes", {"extra": {"record_id": "old"}}, {"extra": {"record_id": "new"}}, "Unknown record: new"),
     ("organizations", {"name": "Club", "sources": ["old"]}, {"sources": ["old", "new"]}, "sources[1]: new"),
+    ("organizations", {"name": "Club", "sources": ["   "]}, {"name": "Hill Club"}, "Unknown record in entry.sources[0]"),
 ])
 def test_upsert_rejects_new_record_link(tmp_path, capsys, kind, stored, patch, error):
     store = _workspace(tmp_path)

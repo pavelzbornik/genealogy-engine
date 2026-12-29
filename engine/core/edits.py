@@ -158,11 +158,11 @@ def _validate_registry_entry(store, kind, entries, key, *, old=None):
                 yield from links(value, strict=strict)
 
     # A reference belongs to the entry, regardless of its position in a list.
-    stored = {(target, value) for target, value in links(old, strict=False) if isinstance(value, str)}
+    stored = {(target, value) for target, value in links(old, strict=False) if isinstance(value, str) and value.strip()}
     if old and kind == "branches" and isinstance(old.get("founder_ids"), list):
         stored.update(("persons", uid) for uid in old["founder_ids"] if isinstance(uid, str))
     if old and kind == "organizations" and isinstance(old.get("sources"), list):
-        stored.update(("records", uid) for uid in old["sources"] if isinstance(uid, str))
+        stored.update(("records", uid) for uid in old["sources"] if isinstance(uid, str) and uid.strip())
     for target, value in links(row):
         check(target, value)
     for field in _REGISTRY_SCALAR_FIELDS.get(kind, ()):
