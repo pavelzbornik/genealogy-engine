@@ -395,11 +395,20 @@ def test_cli_exports_the_wing_kinds(fr, tmp_path, capsys):
         assert code == 0, kind
         report = json.loads(capsys.readouterr().out)
         assert (report["kind"], report["layout"]) == (kind, "page")
-        assert out.exists()
+        assert report["report_version"] == 1 and report["unsupported"] is None
+        assert report["audience"] == ("shared" if "--shared" in extra else "private")
+        assert report["path"] == report["html_path"] == str(out) and out.exists()
+        assert {"warnings", "print", "privacy", "clearance", "generations", "requested_generations"} <= report.keys()
+    refused = tmp_path / "x.html"
     code = main(["--root", str(root), "export", "chart", "pedigree", fid(con, "A"), "--variant", "curved", "-o",
-                 str(tmp_path / "x.html")])
+                 str(refused)])
     assert code == 2
-    assert "bowtie" in json.loads(capsys.readouterr().out)["unsupported"]
+    assert json.loads(capsys.readouterr().out) == {
+        "report_version": 1, "kind": "pedigree", "layout": "poster", "path": None, "warnings": [],
+        "unsupported": "--variant does not apply to the pedigree chart. It is used by: "
+                       "couple, descendants, bowtie, family-bowtie.",
+    }
+    assert not refused.exists()
 
 
 @pytest.mark.skipif(not _can_render_pdf(), reason="WeasyPrint is not available")
