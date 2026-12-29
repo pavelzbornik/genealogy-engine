@@ -614,19 +614,44 @@ def connect_db(db_path: str, read_only: bool = False) -> sqlite3.Connection:
 
 
 def _init_schema(con: sqlite3.Connection) -> None:
-    con.executescript(SCHEMA_SQL)
+    # executescript commits any open transaction before running the script.
+    statement = ""
+    for line in SCHEMA_SQL.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            con.execute(statement)
+            statement = ""
+    if statement.strip():
+        raise ValueError("Incomplete SQLite schema statement")
     con.execute(
         "INSERT OR REPLACE INTO _meta(key, value) VALUES ('schema_version', ?)",
         (SCHEMA_VERSION,),
     )
 
 
-def _needs_full_rebuild(con: sqlite3.Connection) -> bool:
+def _rebuild_schema(con: sqlite3.Connection) -> None:
+    # DROP of a virtual table also drops its shadow tables. Read the catalog
+    # before changing it, and let SQLite manage its own internal tables.
+    objects = con.execute("""
+        SELECT type, name FROM sqlite_master
+        WHERE type IN ('view', 'trigger', 'table') AND name NOT GLOB 'sqlite_*'
+        ORDER BY type='table', sql LIKE 'CREATE VIRTUAL TABLE%' DESC
+    """).fetchall()
+    for kind, name in objects:
+        quoted = name.replace('"', '""')
+        con.execute(f'DROP {kind} IF EXISTS main."{quoted}"')
+    _init_schema(con)
+
+
+def _read_manifest(con: sqlite3.Connection) -> Optional[Dict[str, Tuple[str, int, int, str]]]:
     try:
         row = con.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()
-        return (row is None) or (row[0] != SCHEMA_VERSION)
+        if row is None or row[0] != SCHEMA_VERSION:
+            return None
+        rows = con.execute("SELECT path, kind, mtime_ns, size, sha1 FROM _file_manifest")
     except sqlite3.OperationalError:
-        return True
+        return None
+    return {path: (kind, mtime, size, sha) for path, kind, mtime, size, sha in rows}
 
 
 def _delete_for_file(con: sqlite3.Connection, rel_path: str, kind: str) -> None:
@@ -2229,6 +2254,81 @@ def is_post_sync_deferred() -> bool:
     return _DEFER_POST_SYNC.get()
 
 
+def _file_state(store):
+    state = {}
+    for rel, path, kind in store.iter_canonical_files():
+        stat = os.stat(path)
+        state[rel] = (path, kind, stat.st_mtime_ns, stat.st_size)
+    return state
+
+
+@contextlib.contextmanager
+def _sync_transaction(con, store, force, refresh):
+    """Keep the plan and the projection in the same SQLite transaction.
+
+    A negative SQLite user_version fences off the previous projection for
+    website readers. Commit it separately so it survives a crash or rollback.
+    Recheck everything after releasing the writer lock, even briefly.
+    """
+    # Callers may already hold the non-reentrant workspace lock.
+    con.execute("PRAGMA busy_timeout=30000")
+    check_only = not (force or refresh)
+    marked = None
+    while True:
+        con.execute("BEGIN" if check_only else "BEGIN IMMEDIATE")
+        generation = con.execute("PRAGMA user_version").fetchone()[0]
+        existing = _read_manifest(con)
+        try:
+            files = _file_state(store)
+            dirty = existing is None or files.keys() != existing.keys() or any(
+                info[1:] != existing[rel][:3] for rel, info in files.items())
+            # Force must detect edits even when size and timestamp survived.
+            if force and not dirty and generation >= 0:
+                dirty = any(_sha1_file(info[0]) != existing[rel][3] for rel, info in files.items())
+        except OSError:
+            if not check_only and generation < 0:
+                raise
+            dirty = True
+
+        if check_only:
+            if not dirty and generation >= 0:
+                yield None
+                return
+            con.rollback()
+            check_only = False
+            continue
+        if dirty and generation >= 0:
+            marked = ~generation
+            con.execute(f"PRAGMA user_version = {marked}")
+            con.commit()
+            continue
+
+        # A previous interrupted force may have detected a change invisible
+        # to stat. Rebuild on recovery, even when the input was reverted.
+        rebuild = force or existing is None or (generation < 0 and generation != marked)
+        break
+
+    # An unchanged force or refresh can start while the site is still open.
+    # If a canonical writer races it, discard the projection but persist the
+    # warning before releasing SQLite's writer lock.
+    if generation >= 0:
+        con.execute("SAVEPOINT projection")
+    try:
+        yield files, {} if rebuild else existing, rebuild
+    finally:
+        try:
+            unchanged = _file_state(store) == files
+        except OSError:
+            unchanged = False
+        if not unchanged and generation >= 0 and con.in_transaction:
+            con.execute("ROLLBACK TO projection")
+            con.execute(f"PRAGMA user_version = {~generation}")
+            con.commit()
+    if not unchanged:
+        raise RuntimeError("Canonical files changed during sync. Run sync again.")
+    _advance_generation(con, synced=True)
+
+
 def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refresh: bool = False) -> Dict[str, Any]:
     """Incrementally sync canonical data files in `root` into SQLite `db_path`.
 
@@ -2239,89 +2339,75 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
     """
     store = CanonicalStore(root)
     target = db_path or default_db_path(root)
-    proj = store.load_project()
-    ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
-
-    con = connect_db(target, read_only=False)
     run_due = refresh and not _SKIP_FINDINGS.get()
-    try:
-        full_rebuild = force or _needs_full_rebuild(con)
+    with contextlib.closing(connect_db(target)) as con, con, _sync_transaction(con, store, force, refresh) as inputs:
+        if inputs is None:
+            total = con.execute("SELECT count(*) FROM _file_manifest").fetchone()[0]
+            return {"db_path": target, "changed_files": 0, "deleted_files": 0,
+                    "total_files": total, "full_rebuild": False}
+        files, existing, full_rebuild = inputs
+        proj = store.load_project()
+        ont = load_ontology(proj.get("adapters") or ("cz", "fr"))
         if full_rebuild:
-            con.close()
-            if os.path.exists(target):
-                os.unlink(target)
-            for ext in ("-wal", "-shm"):
-                if os.path.exists(target + ext):
-                    os.unlink(target + ext)
-            con = connect_db(target, read_only=False)
-            _init_schema(con)
+            _rebuild_schema(con)
 
-        existing: Dict[str, Tuple[str, int, int, str]] = {}
-        for row in con.execute("SELECT path, kind, mtime_ns, size, sha1 FROM _file_manifest"):
-            existing[row["path"]] = (row["kind"], row["mtime_ns"], row["size"], row["sha1"])
-
-        current_files = store.iter_canonical_files()
-        current_set = {rel for rel, _, _ in current_files}
-        deleted = [p for p in existing if p not in current_set]
-        changed: List[Tuple[str, str, str, int, int, str]] = []
-
-        for rel, abs_p, kind in current_files:
-            st = os.stat(abs_p)
+        deleted = [p for p in existing if p not in files]
+        changed = []
+        for rel, (abs_p, kind, mtime, size) in files.items():
             prev = existing.get(rel)
-            if prev and prev[0] == kind and prev[1] == st.st_mtime_ns and prev[2] == st.st_size:
+            if prev and prev[:3] == (kind, mtime, size):
                 continue
             sha1 = _sha1_file(abs_p)
             if prev and prev[0] == kind and prev[3] == sha1:
                 con.execute(
                     "UPDATE _file_manifest SET mtime_ns=?, size=? WHERE path=?",
-                    (st.st_mtime_ns, st.st_size, rel),
+                    (mtime, size, rel),
                 )
                 continue
-            changed.append((rel, abs_p, kind, st.st_mtime_ns, st.st_size, sha1))
+            changed.append((rel, abs_p, kind, mtime, size, sha1))
 
         if deleted or changed or full_rebuild:
             graph_kinds = {"project", "persons", "relationships", "events", "records", "places", "addresses", "organizations", "documents", "record_links"}
             changed_kinds = {existing[rel][0] for rel in deleted} | {row[2] for row in changed}
             needs_derived = full_rebuild or bool(graph_kinds & changed_kinds)
             persons_changed = full_rebuild or "persons" in changed_kinds
-            with con:
-                old_names = _person_names(con) if persons_changed else None
-                for rel in deleted:
-                    if existing[rel][0] != "log":
-                        _delete_for_file(con, rel, existing[rel][0])
-                    con.execute("DELETE FROM _file_manifest WHERE path = ?", (rel,))
-                for rel, abs_p, kind, mtime_ns, size, sha1 in changed:
-                    if kind != "log":  # _sync_logs compares all log files at once
-                        _delete_for_file(con, rel, kind)
-                        _load_file_into_db(con, rel, abs_p, kind)
-                    con.execute(
-                        "INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) VALUES (?,?,?,?,?)",
-                        (rel, kind, mtime_ns, size, sha1),
-                    )
-                if full_rebuild or {"records", "volumes"} & changed_kinds:
-                    _split_private_records(con)
-                if needs_derived:
-                    _recompute_derived(con, ont)
-                if needs_derived or {"branches", "surnames"} & changed_kinds:
-                    from .branches import recompute
-                    recompute(con)
-                logs_changed = "log" in changed_kinds
-                if "research" in changed_kinds:
-                    _refresh_research_status(con, root)
-                changed_logs = _sync_logs(con, root) if logs_changed else set()
-                _refresh_visitor_search(con, changed_kinds)
-                if persons_changed or logs_changed:
-                    _refresh_log_persons(con, changed_logs, old_names)
-                _hide_restricted_logs(con)
-                _store_line(con, root)
-                # Volume kind, title and portal affect register checks even if privacy stays the same.
-                if (needs_derived or "volumes" in changed_kinds) and not _SKIP_FINDINGS.get():
-                    # Rebuilding person_computed clears the inferred search windows, and a full
-                    # rebuild also clears the findings, so run the reasoner to restore both. It runs
-                    # in this transaction, so if it fails the manifest rolls back and the next sync retries.
-                    from .reasoner import run_reasoner
-                    run_reasoner(con, ont=ont, write_results=True)
-                    run_due = False
+            old_names = _person_names(con) if persons_changed else None
+            for rel in deleted:
+                if existing[rel][0] != "log":
+                    _delete_for_file(con, rel, existing[rel][0])
+                con.execute("DELETE FROM _file_manifest WHERE path = ?", (rel,))
+            for rel, abs_p, kind, mtime_ns, size, sha1 in changed:
+                if kind != "log":  # _sync_logs compares all log files at once
+                    _delete_for_file(con, rel, kind)
+                    _load_file_into_db(con, rel, abs_p, kind)
+                con.execute(
+                    "INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) VALUES (?,?,?,?,?)",
+                    (rel, kind, mtime_ns, size, sha1),
+                )
+            if full_rebuild or {"records", "volumes"} & changed_kinds:
+                _split_private_records(con)
+            if needs_derived:
+                _recompute_derived(con, ont)
+            if needs_derived or {"branches", "surnames"} & changed_kinds:
+                from .branches import recompute
+                recompute(con)
+            logs_changed = "log" in changed_kinds
+            if "research" in changed_kinds:
+                _refresh_research_status(con, root)
+            changed_logs = _sync_logs(con, root) if logs_changed else set()
+            _refresh_visitor_search(con, changed_kinds)
+            if persons_changed or logs_changed:
+                _refresh_log_persons(con, changed_logs, old_names)
+            _hide_restricted_logs(con)
+            _store_line(con, root)
+            # Volume kind, title and portal affect register checks even if privacy stays the same.
+            if (needs_derived or "volumes" in changed_kinds) and not _SKIP_FINDINGS.get():
+                # Rebuilding person_computed clears the inferred search windows, and a full
+                # rebuild also clears the findings, so run the reasoner to restore both. It runs
+                # in this transaction, so if it fails the manifest rolls back and the next sync retries.
+                from .reasoner import run_reasoner
+                run_reasoner(con, ont=ont, write_results=True)
+                run_due = False
         if run_due:
             from .reasoner import run_reasoner
             run_reasoner(con, ont=ont, write_results=True)
@@ -2330,11 +2416,18 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
             "db_path": target,
             "changed_files": len(changed),
             "deleted_files": len(deleted),
-            "total_files": len(current_files),
+            "total_files": len(files),
             "full_rebuild": full_rebuild,
         }
-    finally:
-        con.close()
+
+
+def _advance_generation(con, *, synced):
+    generation = con.execute("PRAGMA user_version").fetchone()[0]
+    if generation < 0:
+        if not synced:
+            return  # Only a successful sync can reopen the site.
+        generation = ~generation
+    con.execute(f"PRAGMA user_version = {generation % 2147483647 + 1}")
 
 
 _FTS_UNSAFE_RE = re.compile(r"[^\w*]")
