@@ -4,6 +4,20 @@ Run these commands from the repository root while editing. Before pushing,
 follow the [repository gate](../AGENTS.md#gate), including its documentation
 exception.
 
+## Compatibility checks
+
+* For a command change, check the [CLI contracts](cli-contracts.md#checking-a-change)
+  and compare the generated reference with the parser.
+* For workspace changes, [test migration and recovery](workspace-upgrades.md#repeat-the-checks)
+  and compare incremental sync with a rebuild.
+* For format or privacy changes, run the [reader checks](reader-compatibility.md#running-the-checks)
+  with the optional libraries. The website example supplies a temporary
+  database for tests that would otherwise skip.
+* For website dependency changes, check the [SVGO overrides](web-dependencies.md)
+  and run the [visitor privacy tests](research-tracking.md#testing-visitor-research-privacy).
+* For packaging changes, [build and install both wheels](packaging.md)
+  from the Git index.
+
 ## Reports and records
 
 Run the four report files together to exercise both in-memory and file-backed

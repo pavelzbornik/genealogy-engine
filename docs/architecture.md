@@ -6,6 +6,8 @@ global options and dispatches explicitly. Keep `main(argv)` and
 register its own arguments, as [Connections](../engine/core/connections_cli.py)
 and [chart export](../engine/core/charts_cli.py) do. Register it under the
 existing parent so its command path and help order stay stable.
+When changing arguments or output, follow the [CLI contract checks](cli-contracts.md#checking-a-change)
+and update the [command reference](cli-reference.md).
 
 ## Adding a chart option
 
