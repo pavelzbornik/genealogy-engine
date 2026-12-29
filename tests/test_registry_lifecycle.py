@@ -7,6 +7,7 @@ import pytest
 
 from test_place_merge import _snapshot, _workspace
 from engine.__main__ import main
+from engine.core.batch import run_manifest
 from engine.core.db import default_db_path
 from engine.core.storage import read_json, write_json_atomic
 
@@ -72,6 +73,106 @@ def test_invalid_registry_links(tmp_path, capsys, kind, entry, patch):
     _run(store, capsys, "upsert", kind, entry, json.dumps(patch), error="missing" if "missing" in str(patch)
          else {"places": "cycle", "addresses": "ev_birth", "volumes": "Invalid"}[kind])
     assert _snapshot(store.root) == before
+
+
+def _outdated_place(store):
+    places = read_json(store.places_path())
+    places["pl_county"]["jurisdictions"] = [{"kind": "parish", "volume_ids": ["old", "older"]}]
+    write_json_atomic(store.places_path(), places)
+
+
+@pytest.mark.parametrize("patch", [
+    {"history": {"sources": "County map"}},
+    {"jurisdictions": [{"kind": "civil_registry", "volume_ids": ["vol_parish"]},
+                       {"kind": "parish", "volume_ids": ["old", "older"]}]},
+    {"jurisdictions": [{"volume_ids": ["older", "vol_parish", "old"]}]},
+    {"jurisdictions": [{"volume_ids": ["older"]}]},
+])
+def test_upsert_keeps_stored_volumes(tmp_path, capsys, patch):
+    store = _workspace(tmp_path)
+    _outdated_place(store)
+    cmd = ["upsert", "places", "pl_county", json.dumps(patch)]
+    before = _snapshot(store.root)
+    expected = dict(read_json(store.places_path())["pl_county"], **patch)
+    assert _run(store, capsys, *cmd, "--dry-run")["dry_run"]
+    assert _snapshot(store.root) == before
+    assert "sync" in _run(store, capsys, *cmd)
+    assert read_json(store.places_path())["pl_county"] == expected
+
+
+@pytest.mark.parametrize("key,patch,error", [
+    ("pl_county", {"jurisdictions": [{"volume_ids": ["old", "missing"]}]}, "Unknown volume: missing"),
+    ("pl_new", {"jurisdictions": [{"volume_ids": ["old"]}]}, "Unknown volume: old"),
+    ("pl_county", {"parent_place_id": "old"}, "Unknown place: old"),
+    ("pl_county", {"jurisdictions": [{"volume_ids": "old"}]}, "volume_ids must be a list"),
+])
+def test_upsert_checks_new_links(tmp_path, capsys, key, patch, error):
+    store = _workspace(tmp_path)
+    _outdated_place(store)
+    before = _snapshot(store.root)
+    for flags in ([], ["--dry-run"]):
+        _run(store, capsys, "upsert", "places", key, json.dumps(patch), *flags, error=error)
+    assert _snapshot(store.root) == before
+
+
+def test_batch_checks_links_after_each_step(tmp_path):
+    store = _workspace(tmp_path)
+    _outdated_place(store)
+    before = _snapshot(store.root)
+    step = {"op": "registry upsert", "kind": "places", "id": "pl_county",
+            "entry": {"jurisdictions": [{"volume_ids": ["old", "vol_parish"]}]}}
+    restore = dict(step, entry={"jurisdictions": [{"volume_ids": ["older"]}]})
+    for dry_run in (True, False):
+        result = run_manifest(store.root, {"steps": [step, restore]}, dry_run=dry_run)
+        assert not result["ok"] and "Unknown volume: older" in result["steps"][1]["error"]
+        assert _snapshot(store.root) == before
+        assert run_manifest(store.root, {"steps": [step]}, dry_run=dry_run)["ok"]
+        if dry_run:
+            assert _snapshot(store.root) == before
+    assert read_json(store.places_path())["pl_county"]["jurisdictions"] == step["entry"]["jurisdictions"]
+
+
+def test_upsert_keeps_existing_place_chain_but_checks_new_parent(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    places = read_json(store.places_path())
+    places["pl_hilltown-dup"]["parent_place_id"] = "gone"
+    write_json_atomic(store.places_path(), places)
+    _run(store, capsys, "upsert", "places", "pl_mill", '{"name":"Old Mill"}')
+    _run(store, capsys, "upsert", "places", "pl_county", '{"parent_place_id":"pl_hilltown-dup"}',
+         error="Unknown place: gone")
+
+
+@pytest.mark.parametrize("kind,stored,patch", [
+    ("addresses", {"place_id": "old"}, {"label": "No. 5"}),
+    ("places", {"parent_place_id": "old"}, {"name": "North Hill"}),
+    ("volumes", {"extra": {"record_id": "old"}}, {"title": "Parish book"}),
+    ("documents", {"person_ids": ["old"]}, {"person_ids": ["P1", "old"]}),
+    ("branches", {"line_slug": "hill", "slug": "west", "name": "West", "relation_type": "direct",
+                  "founder_ids": ["old"]}, {"founder_ids": ["old", "P1"]}),
+    ("organizations", {"name": "Club", "seat_place_id": "old", "seat_address_id": "gone",
+                       "sources": ["lost"]}, {"name": "Hill Club"}),
+])
+def test_upsert_keeps_stored_links(tmp_path, capsys, kind, stored, patch):
+    store = _workspace(tmp_path)
+    if kind == "branches":
+        store.save_project(dict(store.load_project(), lineages=[{"slug": "hill"}]))
+    path = getattr(store, kind + "_path")()
+    write_json_atomic(path, dict(read_json(path, {}), entry=stored))
+    assert "sync" in _run(store, capsys, "upsert", kind, "entry", json.dumps(patch))
+    assert read_json(path)["entry"] == dict(stored, id="entry", **patch)
+
+
+@pytest.mark.parametrize("kind,stored,patch,error", [
+    ("volumes", {"extra": {"record_id": "old"}}, {"extra": {"record_id": "new"}}, "Unknown record: new"),
+    ("organizations", {"name": "Club", "sources": ["old"]}, {"sources": ["old", "new"]}, "sources[1]: new"),
+    ("organizations", {"name": "Club", "sources": ["   "]}, {"name": "Hill Club"}, "Unknown record in entry.sources[0]"),
+])
+def test_upsert_rejects_new_record_link(tmp_path, capsys, kind, stored, patch, error):
+    store = _workspace(tmp_path)
+    path = getattr(store, kind + "_path")()
+    write_json_atomic(path, dict(read_json(path, {}), entry=stored))
+    _run(store, capsys, "upsert", kind, "entry", json.dumps(patch), error=error)
+    assert read_json(path)["entry"] == stored
 
 
 def test_ambiguous_documents(tmp_path, capsys):

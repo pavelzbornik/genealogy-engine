@@ -1,5 +1,6 @@
 """Locked edits to canonical registries and existing records."""
 import contextlib
+import copy
 import datetime
 import glob
 import json
@@ -110,7 +111,7 @@ def _patch_fields(entry, fields, prefix=""):
     return changed
 
 
-def _validate_registry_entry(store, kind, entries, key):
+def _validate_registry_entry(store, kind, entries, key, *, old=None):
     row = entries[key]
     registries = {kind: entries}
 
@@ -120,6 +121,8 @@ def _validate_registry_entry(store, kind, entries, key):
         target_name = targets[target]
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"Invalid {target_name} ID")
+        if (target, value) in stored:
+            return
         if target == "records":
             _find_record(store, value)
             return
@@ -133,10 +136,10 @@ def _validate_registry_entry(store, kind, entries, key):
         if value not in data:
             raise ValueError(f"Unknown {target_name}: {value}")
 
-    def links(obj):
+    def links(obj, *, strict=True):
         if isinstance(obj, list):
             for item in obj:
-                links(item)
+                yield from links(item, strict=strict)
         elif isinstance(obj, dict):
             for field, value in obj.items():
                 if value is None:
@@ -144,15 +147,24 @@ def _validate_registry_entry(store, kind, entries, key):
                 for target, name in targets.items():
                     suffix = "_" + name + "_id"
                     if ("_" + field).endswith(suffix) and value != "":
-                        check(target, value)
+                        yield target, value
                     elif ("_" + field).endswith(suffix + "s"):
                         if not isinstance(value, list):
-                            raise ValueError(f"{field} must be a list")
+                            if strict:
+                                raise ValueError(f"{field} must be a list")
+                            continue
                         for item in value:
-                            check(target, item)
-                links(value)
+                            yield target, item
+                yield from links(value, strict=strict)
 
-    links(row)
+    # A reference belongs to the entry, regardless of its position in a list.
+    stored = {(target, value) for target, value in links(old, strict=False) if isinstance(value, str) and value.strip()}
+    if old and kind == "branches" and isinstance(old.get("founder_ids"), list):
+        stored.update(("persons", uid) for uid in old["founder_ids"] if isinstance(uid, str))
+    if old and kind == "organizations" and isinstance(old.get("sources"), list):
+        stored.update(("records", uid) for uid in old["sources"] if isinstance(uid, str) and uid.strip())
+    for target, value in links(row):
+        check(target, value)
     for field in _REGISTRY_SCALAR_FIELDS.get(kind, ()):
         if field in row and not _is_sqlite_scalar(row[field]):
             raise ValueError(f"Invalid field type in {kind} entry {key}")
@@ -192,12 +204,15 @@ def _validate_registry_entry(store, kind, entries, key):
                         raise ValueError(f"Invalid field type in {kind} entry {key}")
         seen = {key}
         parent = row.get("parent_place_id")
+        kept_parent = old and old.get("parent_place_id") == parent
         while parent not in (None, ""):
+            if kept_parent and isinstance(parent, str) and parent not in entries:
+                break
             check("places", parent)
             if parent in seen:
                 raise ValueError(f"Place parent cycle at {parent}")
             seen.add(parent)
-            parent = entries[parent].get("parent_place_id")
+            parent = entries.get(parent, {}).get("parent_place_id")
     if kind == "addresses":
         error = validate_cadastral_metadata(row.get("cadastral"))
         if error:
@@ -211,7 +226,7 @@ def _validate_registry_entry(store, kind, entries, key):
         from .organizations import _all_records, validate_organization_entry
         places = read_json(store.places_path(), {})
         addresses = read_json(store.addresses_path(), {})
-        validate_organization_entry(key, row, entries, places, addresses, _all_records(store))
+        validate_organization_entry(key, row, entries, places, addresses, _all_records(store), stored_links=stored)
 
 
 def upsert_registry(root, kind, entity_id, fields, db_path=None, *, unset=(), dry_run=False):
@@ -227,6 +242,7 @@ def upsert_registry(root, kind, entity_id, fields, db_path=None, *, unset=(), dr
         data = read_json(path, {})
         entries = _registry_entries(kind, data)
         entry = entries.setdefault(entity_id, {})
+        old = copy.deepcopy(entry)
         changed = _patch_fields(entry, dict(fields, id=entity_id))
         for field in unset:
             if field == "id":
@@ -242,7 +258,7 @@ def upsert_registry(root, kind, entity_id, fields, db_path=None, *, unset=(), dr
                 raise ValueError(f"Cannot set and unset {field}")
             del obj[parts[-1]]
             changed.append(field)
-        _validate_registry_entry(store, kind, entries, entity_id)
+        _validate_registry_entry(store, kind, entries, entity_id, old=old)
         if isinstance(data, list):
             data = list(entries.values())
         try:
