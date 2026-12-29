@@ -201,10 +201,16 @@ def place(wanted: Sequence[Ask], fixed: Free, dots: Sequence[DotAt], measure: Me
         far = (REACH_KEY if a.key else reach) * lh + widest + 2 * leading(max(base, key))
         around[a.id] = [d for d in dots if d[0] != a.id and abs(d[1] - a.x) < far and abs(d[2] - a.y) < far]
 
+    # Bound each sampled curve once so a distant branch costs no segment checks per name.
+    bounds = []
+    for line in branches if wanted else ():
+        xs, ys = zip(*line)
+        bounds.append((min(xs), max(xs), min(ys), max(ys), line))
     near: Dict[str, List[Tuple[Tuple[float, float], Tuple[float, float]]]] = {}
     for a in wanted if branches else ():
         far = ((REACH_KEY if a.key else reach) + 1) * lh + a.r      # a longer text may stand one line further out
-        near[a.id] = [(p, q) for line in branches
+        near[a.id] = [(p, q) for left, right, top, bottom, line in bounds
+                      if left < a.x + far and right > a.x - far and top < a.y + far and bottom > a.y - far
                       if min(math.dist((a.x, a.y), line[0]), math.dist((a.x, a.y), line[-1])) > .01
                       for p, q in zip(line, line[1:])
                       if min(p[0], q[0]) < a.x + far and max(p[0], q[0]) > a.x - far
