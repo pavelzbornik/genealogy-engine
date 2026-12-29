@@ -78,7 +78,8 @@ the same. Track these separately from the engine version.
   with the real optional renderers as well as test doubles.
 - [ ] Verify a fresh workspace, skill sync and representative exports from
   both installed wheels on the oldest and newest supported Python. The
-  extracted source includes skills, but its wheel still omits the skill manifest.
+  extracted wheel still omits assets present in the source, including the
+  skill manifest and guides, Desk files, coverage rules and adapter data.
 
 ## Preparing a release
 

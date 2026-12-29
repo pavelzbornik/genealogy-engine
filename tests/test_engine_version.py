@@ -67,7 +67,7 @@ def test_both_distributions_read_the_version_from_their_own_source(tmp_path):
     # A standalone checkout can advance independently of the extracting interpreter.
     init = standalone / "engine" / "__init__.py"
     init.write_text(init.read_text(encoding="utf-8").replace(engine.__version__, "7.12.34"), encoding="utf-8")
-    result = subprocess.run([sys.executable, "-S", "-m", "engine", "--version"],
+    result = subprocess.run([sys.executable, "-E", "-S", "-m", "engine", "--version"],
                             cwd=standalone, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
     assert result.stdout == "genealogy-engine 7.12.34\n"
