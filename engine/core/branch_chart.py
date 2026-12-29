@@ -7,6 +7,7 @@ dots where there is room, with more detail on larger paper, and "Who is who" she
 """
 from __future__ import annotations
 
+import heapq
 import math
 import sqlite3
 from collections import Counter
@@ -184,13 +185,26 @@ def nearest_spot(free: _Free, w: float, h: float, own: Sequence[Tuple[float, flo
     """Where a branch's name stands: the free place nearest to its own dots, not nearer to another branch if there is a
     choice. None when the sheet has no free place of this size."""
     mx, my = (sum(p[k] for p in own) / len(own) for k in (0, 1))
-    spots = sorted((_distance(a, b, w, h, own) + .08 * math.hypot(a + w / 2 - mx, b + h / 2 - my), a, b)
-                   for a, b in free.spots(w, h))
-    if not spots:
-        return None
-    _, a, b = next((s for s in spots if not others or _distance(s[1], s[2], w, h, own)
-                    <= _distance(s[1], s[2], w, h, others)), spots[0])
-    return a, b
+    xs, ys = zip(*own)
+    left, right, top, bottom = min(xs), max(xs), min(ys), max(ys)
+    hypot = math.hypot
+    # No dot is nearer than the box around all of them. Places are measured in the order of that bound, and only
+    # while one of them can still win. The bound stays below the cost despite rounding.
+    heap = [(hypot(max(a - right, 0, left - a - w), max(b - bottom, 0, top - b - h))
+             + .08 * hypot(a + w / 2 - mx, b + h / 2 - my) - 1e-6, False, a, b) for a, b in free.spots(w, h)]
+    heapq.heapify(heap)
+    first = None
+    while heap:
+        _, measured, a, b = heap[0]
+        if not measured:
+            cost = _distance(a, b, w, h, own) + .08 * hypot(a + w / 2 - mx, b + h / 2 - my)
+            heapq.heapreplace(heap, (cost, True, a, b))
+            continue
+        heapq.heappop(heap)
+        first = first or (a, b)
+        if not others or _distance(a, b, w, h, own) <= _distance(a, b, w, h, others):
+            return a, b
+    return first
 
 
 def visible_runs(points: Sequence[Tuple[float, float]], boxes: Sequence[Box], area: Box,

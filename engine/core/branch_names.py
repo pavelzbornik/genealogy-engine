@@ -334,23 +334,42 @@ def web_names(tree: LineageBranches, people: Mapping[str, Person], drawing: Draw
     return out
 
 
+_ONE_MORE = bytes((n + 1) % 256 for n in range(256))
+_ONE_LESS = bytes((n - 1) % 256 for n in range(256))
+
+
 class _Counts(Free):
     """The names and hairlines so far. Cells count how many take them, so that one name can move again."""
 
     def add(self, boxes: Sequence[Tuple[float, float, float, float]], by: int) -> None:
+        """Count each cell once, however many of the boxes cover it. The first box is the name, the others are its
+        hairline."""
+        table = _ONE_MORE if by > 0 else _ONE_LESS
+        i0, j0, i1, j1 = self._inside(boxes[0])
+        if i1 >= i0:
+            for j in range(j0, j1 + 1):             # empty for a name above the sheet, where a slice would wrap
+                row = self.taken[j]
+                row[i0:i1 + 1] = row[i0:i1 + 1].translate(table)
         cells: Set[Tuple[int, int]] = set()
-        for box in boxes:
-            i0, j0, i1, j1 = self._cells(*box)
-            cells.update((j, i) for j in range(max(0, j0), min(self.ny - 1, j1) + 1)
-                         for i in range(max(0, i0), min(self.nx - 1, i1) + 1))
+        for box in boxes[1:]:
+            a0, b0, a1, b1 = self._inside(box)
+            cells.update((j, i) for j in range(b0, b1 + 1) for i in range(a0, a1 + 1)
+                         if not (i0 <= i <= i1 and j0 <= j <= j1))
         for j, i in cells:
             self.taken[j][i] += by
+
+    def _inside(self, box: Tuple[float, float, float, float]) -> Tuple[int, int, int, int]:
+        i0, j0, i1, j1 = self._cells(*box)
+        return max(0, i0), max(0, j0), min(self.nx - 1, i1), min(self.ny - 1, j1)
 
     def is_free(self, x0: float, y0: float, x1: float, y1: float) -> bool:
         i0, j0, i1, j1 = self._cells(x0, y0, x1, y1)
         if i0 < 0 or j0 < 0 or i1 >= self.nx or j1 >= self.ny:
             return False
-        return not any(any(self.taken[j][i0:i1 + 1]) for j in range(j0, j1 + 1))
+        for row in self.taken[j0:j1 + 1]:
+            if row[i0:i1 + 1].strip(b"\0"):
+                return False
+        return True
 
 
 def _gap(x: float, y: float, w: float, h: float, a: float, b: float) -> float:
