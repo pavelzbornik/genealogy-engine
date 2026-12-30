@@ -63,6 +63,7 @@ def test_without_a_lasting_base_the_system_python_is_taken(places, monkeypatch):
     cached = _python(places / ".cache" / "uv" / "archive-v0" / "x" / "python")
     system = _python(places / "usr" / "bin" / "python3")
     _running(monkeypatch, cached, cached)
+    monkeypatch.setattr(interpreter.sys, "base_prefix", str(cached.parent))
     monkeypatch.setattr(interpreter.shutil, "which", lambda name, **kwargs: str(system) if name == "python3" else None)
     assert lasting_python() == str(system)
 
