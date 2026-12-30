@@ -72,10 +72,22 @@ def digest(path):
 
 
 def load_map(root):
+    """The recorded map, or None when it is missing, damaged or written by another version of this file."""
     try:
-        return json.loads((Path(root) / MAP).read_text(encoding="utf-8"))
+        recording = json.loads((Path(root) / MAP).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    return recording if _is_map(recording) else None
+
+
+def _is_map(value):
+    def names(item):
+        return isinstance(item, list) and all(isinstance(name, str) for name in item)
+
+    shapes = {"recorded": lambda item: isinstance(item, str), "web_checks": lambda item: isinstance(item, str),
+              "runs": lambda item: item == "all" or names(item), "callers": names}
+    return (isinstance(value, dict) and all(names(value.get(key)) for key in ("web", "partial"))
+            and all(isinstance(value.get(key), dict) and all(map(good, value[key].values())) for key, good in shapes.items()))
 
 
 @functools.lru_cache(maxsize=None)
@@ -154,10 +166,11 @@ class _Sources:
         return name in self._web
 
 
-def _python_scripts(root):
-    """The website scripts that start Python. Only a recording knows which engine code they reach."""
-    return {path.relative_to(root).as_posix(): digest(path) for path in sorted(root.glob("engine/web/scripts/**/*.mjs"))
-            if "python3" in path.read_text(encoding="utf-8", errors="replace")}
+def _web_checks(root):
+    """The website tests, their helpers and fixtures. Only a recording knows which engine code they reach."""
+    files = [root / "engine/web/package.json", *root.glob("engine/web/scripts/**/*")]
+    return {path.relative_to(root).as_posix(): digest(path) for path in sorted(files)
+            if path.is_file() and "__pycache__" not in path.parts}
 
 
 def references(root):
@@ -165,7 +178,7 @@ def references(root):
     root = Path(root)
     sources = _Sources(root)
     return {"callers": {p: sorted(sources.callers(p)) for p in sorted(sources.text) if p.startswith("engine/")},
-            "web_scripts": _python_scripts(root)}
+            "web_checks": _web_checks(root)}
 
 
 def select(root, changed, recording):
@@ -182,13 +195,18 @@ def select(root, changed, recording):
     if not changed:
         return choice
     if recording is None:
-        full(MAP, "the map is missing or unreadable")
+        full(MAP, "the map is missing, damaged or from another version. Run `just record-test-map`")
         return choice
     root, sources = Path(root), _Sources(root)
     recorded, runs = recording["recorded"], recording["runs"]
     drifted = {p for p in sources.text if recorded.get(p) not in (None, digest(root / p))}
     unrecorded = {t for t in sources.tests if t not in recorded}
-    new_scripts = _python_scripts(root) != recording["web_scripts"]
+    new_web_checks = _web_checks(root) != recording["web_checks"]
+    # A test may do something new when a helper it uses is new or changed. conftest.py is a helper of every test.
+    moved_helpers = {p for p in sources.text if p.startswith("tests/") and p not in sources.tests and p not in OWN
+                     and recorded.get(p) != digest(root / p)}
+    changed_tests = {t for t in sources.tests
+                     if t in drifted or moved_helpers & {*sources.reach[t], "tests/conftest.py"}}
 
     def add(path, tests, why, web=False):
         choice.tests |= tests
@@ -232,10 +250,10 @@ def select(root, changed, recording):
                     continue
                 stems = {_stem(p) for p in {path, *callers} - {"engine/__main__.py"}}
                 moved = {t for caller in callers & drifted if runs.get(caller, "all") != "all" for t in runs[caller]}
-                late = sources.tests_using(stems, drifted | set(recording.get("partial", ())))
+                late = sources.tests_using(stems, changed_tests | set(recording["partial"]))
                 tests = (set(runs[path]) | sources.tests_naming([_stem(path)]) | moved | late | unrecorded) & sources.tests
                 add(path, tests, "ran it when recorded, name it, or may since the recording",
-                    new_scripts or bool(({path} | callers & drifted) & set(recording["web"])) or sources.web_names(path.removeprefix("engine/")))
+                    new_web_checks or bool(({path} | callers & drifted) & set(recording["web"])) or sources.web_names(path.removeprefix("engine/")))
         else:
             full(path, "no rule or recording covers it")
     return choice
@@ -341,9 +359,10 @@ def build_map(root, data):
     tests = sorted(p.relative_to(root).as_posix() for p in root.glob("tests/test_*.py"))
     runs = {name: (lambda t: "all" if len(t) > BROAD else t)(sorted(f"tests/{u}.py" for u in users - {"web"}))
             for name, users in sorted(ran.items()) if users}
+    helpers = sorted(p.relative_to(root).as_posix() for p in root.glob("tests/*.py") if not p.name.startswith("test_"))
     logs = {f"tests/{folder.name}.py": folder / "log" for folder in data.iterdir()}
     partial = [t for t in tests if t in logs and recorded_outcome(0, logs[t].read_text(encoding="utf-8")) == "partial"]
-    return {"partial": partial, "recorded": {name: digest(root / name) for name in [*tests, *sorted(engine)]}, "runs": runs,
+    return {"partial": partial, "recorded": {name: digest(root / name) for name in [*helpers, *tests, *sorted(engine)]}, "runs": runs,
             "web": sorted(name for name, users in ran.items() if "web" in users), **references(root)}
 
 

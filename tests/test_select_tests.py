@@ -1,6 +1,7 @@
 """The focused checks pick tests from the files a branch changes. They never replace the gate."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -95,7 +96,7 @@ def tree(tmp_path):
         (tmp_path / name).write_text(text, encoding="utf-8")
     recorded = {name: select_tests.digest(tmp_path / name) for name in files if name.endswith(".py")}
     runs = {"engine/leaf.py": ["tests/test_leaf.py"], "engine/caller.py": ["tests/test_other.py"], "engine/hub.py": "all"}
-    return tmp_path, {"recorded": recorded, "runs": runs, "web": ["engine/hub.py", "engine/caller.py"],
+    return tmp_path, {"recorded": recorded, "runs": runs, "web": ["engine/hub.py", "engine/caller.py"], "partial": [],
                       **select_tests.references(tmp_path)}
 
 
@@ -130,6 +131,40 @@ def test_anything_not_understood_selects_the_full_gate_and_the_website(tree, pat
 def test_an_unknown_change_set_or_map_selects_everything(tree):
     assert select_tests.select(tree[0], None, tree[1]).full
     assert select_tests.select(tree[0], {"engine/leaf.py"}, None).full
+
+
+def drop(name):
+    return lambda recording: {key: value for key, value in recording.items() if key != name}
+
+
+def put(name, value):
+    return lambda recording: {**recording, name: value}
+
+
+BAD_MAPS = [
+    *(drop(name) for name in ("recorded", "runs", "web", "partial", "callers", "web_checks")),
+    lambda recording: [], lambda recording: "all", lambda recording: 7, lambda recording: None, lambda recording: {},
+    put("runs", []), put("runs", {"engine/leaf.py": None}), put("runs", {"engine/leaf.py": "tests/test_leaf.py"}),
+    put("runs", {"engine/leaf.py": [1]}), put("web", "engine/leaf.py"), put("web", [None]), put("partial", {}),
+    put("callers", {"engine/leaf.py": "engine/caller.py"}), put("callers", []), put("recorded", {"tests/test_leaf.py": 3}),
+    put("web_checks", ["page.test.mjs"]),
+]
+
+
+@pytest.mark.parametrize("spoil", BAD_MAPS)
+def test_a_map_of_another_version_or_shape_selects_everything_and_says_why(tree, spoil, monkeypatch, capsys):
+    (tree[0] / select_tests.MAP).write_text(json.dumps(spoil(tree[1])), encoding="utf-8")
+    choice = select_tests.select(tree[0], {"engine/leaf.py"}, select_tests.load_map(tree[0]))
+    assert choice.full and choice.web and "record" in choice.reasons[select_tests.MAP]
+    monkeypatch.setattr(select_tests, "changed_paths", lambda root, base: {"engine/leaf.py"})
+    monkeypatch.setattr(select_tests, "run", lambda *args: pytest.fail("explain must not run tests"))
+    assert select_tests.main(["changed", "--explain"], root=tree[0]) == 0
+    assert "the full gate and the website suites" in capsys.readouterr().out
+
+
+def test_a_map_cut_short_selects_everything(tree):
+    (tree[0] / select_tests.MAP).write_text('{"recorded": {', encoding="utf-8")
+    assert select_tests.select(tree[0], {"engine/leaf.py"}, select_tests.load_map(tree[0])).full
 
 
 def test_a_removed_engine_file_selects_the_full_gate(tree):
@@ -232,10 +267,39 @@ def test_a_widely_run_file_that_already_used_it_does_not_widen(tree):
     assert not pick(tree, "engine/leaf.py").full
 
 
-@pytest.mark.parametrize("name", ["newSuite.mjs", "page.test.mjs"])
-def test_a_website_script_that_starts_python_since_the_recording_brings_the_website(tree, name):
-    (tree[0] / "engine/web/scripts" / name).write_text("execFileSync('python3', ['cli.py']);\n", encoding="utf-8")
+@pytest.mark.parametrize("name, text", [
+    ("scripts/newSuite.mjs", "execFileSync('python3', ['cli.py']);"),
+    ("scripts/page.test.mjs", "spawnSync('python', ['cli.py']);"),
+    ("scripts/newSuite.test.mjs", "import { build } from './site.mjs'; build();"),   # the helper starts Python
+    ("scripts/fixtures/family.py", "from engine import leaf"),
+    ("package.json", '{"scripts": {"test": "node --test && python -m engine"}}'),
+])
+def test_a_website_check_changed_since_the_recording_brings_the_website(tree, name, text):
+    """Only a recording knows which engine code a website check reaches, however it starts Python."""
+    path = tree[0] / "engine/web" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text + "\n", encoding="utf-8")
     assert pick(tree, "engine/leaf.py").web
+
+
+def test_a_test_whose_helper_changed_since_the_recording_counts_as_changed(tree):
+    helper = tree[0] / "tests/shared_fixture.py"
+    helper.write_text("from engine import caller\nFAMILY = 1\n", encoding="utf-8")
+    assert "tests/test_shared.py" in pick(tree, "engine/leaf.py").tests
+
+
+def test_a_new_helper_behind_a_changed_one_counts_too(tree):
+    (tree[0] / "tests/deep_fixture.py").write_text("from engine import caller\n", encoding="utf-8")
+    (tree[0] / "tests/shared_fixture.py").write_text("import deep_fixture\nFAMILY = 1\n", encoding="utf-8")
+    assert "tests/test_shared.py" in pick(tree, "engine/leaf.py").tests
+
+
+def test_a_changed_conftest_makes_every_test_that_uses_a_caller_count(tree):
+    (tree[0] / "tests/test_shared.py").write_text("from engine import caller\n", encoding="utf-8")
+    tree[1]["recorded"]["tests/test_shared.py"] = select_tests.digest(tree[0] / "tests/test_shared.py")
+    assert "tests/test_shared.py" not in pick(tree, "engine/leaf.py").tests
+    (tree[0] / "tests/conftest.py").write_text("AUTOUSE = 1\n", encoding="utf-8")
+    assert "tests/test_shared.py" in pick(tree, "engine/leaf.py").tests
 
 
 def test_a_test_changed_since_the_recording_counts_when_it_names_a_caller(tree):
@@ -313,7 +377,7 @@ def test_the_groups_find_their_subjects():
 def test_explain_prints_reasons_and_runs_nothing(repo, monkeypatch, capsys):
     (repo / "surprise.txt").write_text("x\n", encoding="utf-8")
     (repo / "tests").mkdir()
-    (repo / select_tests.MAP).write_text('{"recorded": {}, "runs": {}, "web": [], "callers": {}, "web_scripts": {}}', encoding="utf-8")
+    (repo / select_tests.MAP).write_text('{"recorded": {}, "runs": {}, "web": [], "callers": {}, "web_checks": {}, "partial": []}', encoding="utf-8")
     monkeypatch.setattr(select_tests, "run", lambda *args, **kw: pytest.fail("explain must not run tests"))
     assert select_tests.main(["changed", "--base", "main", "--explain"], root=repo) == 0
     out = capsys.readouterr().out

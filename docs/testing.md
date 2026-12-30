@@ -45,16 +45,32 @@ points at a database. `just test-web` passes the variable on. Use the
 
 ### Limits
 
-The map ages, and the selection gets broader until it is recorded again. When
-a file that selects the full gate starts to use a module, a change to that
-module selects the full gate too. When a website script that starts Python is
-new or changed, engine changes also select the website. The reasons say so.
-A changed file that already used the module, or a changed test that reaches
-it only through the command line, can still be missed. Values read from another module are followed
-one step only, and so are the callers a partial test names. The full gate
-catches these, as far as its own optional libraries are installed. Record the map again after a large
-refactor with `just record-test-map`. It takes 20 to 30 minutes with two
-workers and writes nothing if a test fails. Edit the map only this way.
+The map ages, and selections get broader until it is recorded again. The
+reasons name the cause.
+
+* When a file that selects the full gate starts to use a module, a change to
+  that module selects the full gate too.
+* When a website test, its helpers, its fixtures or `package.json` changed,
+  every engine change also selects the website.
+* When a shared test helper or `conftest.py` changed, the tests that use it
+  count as changed. They run if they import the module or one of its callers.
+* A map that is damaged or comes from another version selects everything.
+
+The selector reads source text, so it finds an import statement, a script path
+such as `adapters/x.py`, a dotted name that starts with `engine.` and a string
+that is exactly a module name. It does not find a name built at run time, for
+example from a country code. After a recording it can also miss
+
+* a changed test that reaches a module only through the command line
+* a changed file that already used the module and now calls more of it
+* a use more than one import away from the module
+* a value that passes through more than one other module
+* a test that skipped during the recording, beyond the imports above
+
+The full gate catches these, as far as its optional libraries are installed.
+Record the map again after a large refactor with `just record-test-map`. It
+takes 20 to 30 minutes with two workers and writes nothing if a test fails.
+Edit the map only this way.
 
 ## Compatibility checks
 
