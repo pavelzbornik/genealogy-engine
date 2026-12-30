@@ -497,6 +497,8 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   assert.equal(await page.locator(".treeDetail .eventInfo").count(), 1);
   assert.equal(await page.locator(".treeCanvas").getAttribute("style"), beforeEvent);
   assert.match(await page.locator(".treeDetail .eventInfo").innerText(), /Register entry 1/);
+  await page.locator("#treeSearch input").press("Escape");
+  assert.equal(await page.locator(".treeDetail .eventInfo").count(), 1);
   await page.locator(".treeNode").filter({ hasText: "Leon Vale" }).click();
   await page.locator("main[aria-busy=false]").waitFor();
   assert.match(await page.locator(".treeDetail h2").first().innerText(), /Leon Vale/);

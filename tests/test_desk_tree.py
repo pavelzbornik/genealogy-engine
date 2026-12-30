@@ -280,9 +280,11 @@ def test_invalid_pedigree_number_keeps_the_family(con):
 
 
 def test_czech_letter_picker_distinguishes_ch(con):
+    con.execute("UPDATE persons SET surname='Čapek' WHERE id='a'")
     con.execute("UPDATE persons SET surname='Chalupa' WHERE id='b'")
     con.execute("UPDATE persons SET surname='Cibule' WHERE id='d'")
     tree = Tree(con, build(con).facts, [], dict(locale="cs"), {})
     menu = tree.picker({"tier": "az", "letter": "C"}, 0)
     assert "Ch" in menu["letters"]
     assert [r["label"] for r in menu["rows"]] == ["Cibule"]
+    assert [r["label"] for r in tree.picker({"tier": "az", "letter": "Č"}, 0)["rows"]] == ["Čapek"]

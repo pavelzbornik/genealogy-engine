@@ -117,3 +117,14 @@ def test_parish_entries_and_recorded_occupation(con):
     # An occupation merely mentioned in a different record remains indirect.
     con.execute("UPDATE event_evidence SET record_id='birth' WHERE event_id='w'")
     assert Evidence(con).states["a"]["occupation"] == "partial"
+
+
+def test_shared_event_trade_does_not_belong_to_both_spouses(con):
+    con.executescript("""
+        UPDATE events SET occupation='Miller' WHERE id='w';
+        UPDATE event_participants SET role='groom', occupation='Baker' WHERE person_id='b';
+    """)
+    evidence = Evidence(con)
+    assert "occupation" not in evidence.states["a"]
+    assert evidence.states["b"]["occupation"] == "ok"
+    assert evidence.coverage({"a", "b"})["occupation"] == dict(ok=1, partial=0, absent=0, na=1)

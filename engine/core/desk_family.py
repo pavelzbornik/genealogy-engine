@@ -14,6 +14,15 @@ def _order(label, locale):
                    for c in label.lower().replace("ch", "h~"))
 
 
+def _initial(label, locale):
+    if locale == "cs":
+        if label[:2].lower() == "ch":
+            return "Ch"
+        if label[:1].upper() in {"Č", "Ř", "Š", "Ž"}:
+            return label[:1].upper()
+    return fold(label)[:1].upper()
+
+
 def _path(root, anchor, previous, names, citations):
     if root not in names or anchor not in names or anchor not in previous:
         return dict(path=[], reason="noRoot" if root not in names else
@@ -85,15 +94,14 @@ class FamilyIndex:
                          _order(label, self.locale), k) for k, label in tree.spellings.items()}
         self.az = [dict(key=k, label=tree.spellings[k], count=counts[k])
                    for k in sorted(counts, key=self.keys.get) if self.keys[k][0] != 2]
-        self.letters = {r["key"]: ("Ch" if self.locale == "cs" and fold(r["label"]).startswith("ch")
-                                  else fold(r["label"])[:1].upper()) for r in self.az}
+        self.letters = {r["key"]: _initial(r["label"], self.locale) for r in self.az}
         self.aliases = {k: fold(label) + " " + k for k, label in tree.spellings.items()}
         for name, (key, _) in tree.aliases.items():
             if key in self.aliases:
                 self.aliases[key] += " " + name
 
     def page(self, filters, offset, limit=20):
-        query, letter = fold(filters.get("query")), fold(filters.get("letter"))
+        query, letter = fold(filters.get("query")), _order(filters.get("letter") or "", self.locale)
         tier, slug = filters.get("tier", "main"), filters.get("expand")
         children = self.children.get(slug, [])
         if query and slug and query not in fold(next((r["label"] for r in self.main if r["slug"] == slug), "")):
@@ -101,7 +109,7 @@ class FamilyIndex:
         child_offset = offset if tier == "children" and offset < len(children) else 0
         main = [r for r in self.main if query in self.terms[r["slug"]]]
         az = [r for r in self.az if (query or r["key"] not in self.primary)
-              and query in self.aliases[r["key"]] and (not letter or fold(self.letters[r["key"]]) == letter)]
+              and query in self.aliases[r["key"]] and (not letter or _order(self.letters[r["key"]], self.locale) == letter)]
         rows = self.other if tier == "other" else az if tier == "az" else main
         start = offset if offset < len(rows) else 0
         branch_limit = min(limit, 6)

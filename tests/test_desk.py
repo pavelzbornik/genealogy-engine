@@ -539,6 +539,24 @@ def test_private_family_tree(family):
     assert app({"op": "home"})["queued"] == 0
 
 
+def test_graph_titles_include_citations_beyond_the_source_preview(family):
+    store = CanonicalStore(family)
+    store.upsert_sharded_dict(store.person_shard_path("p2"), {"p2": {"id": "p2", "full_name": "Leon Vale"}})
+    store.upsert_sharded_dict(store.person_shard_path("p3"), {"p3": {"id": "p3", "full_name": "Rosa Vale"}})
+    data = Path(family) / "data"
+    records = {f"r{i}": dict(id=f"r{i}", title=f"Entry {i}") for i in range(7)}
+    write_json_atomic(data / "records" / "book.json", records)
+    write_json_atomic(data / "relationships" / "r.json", {
+        "father": dict(from_person_id="p2", to_person_id="p1", role="father",
+                       evidence=[dict(record_id=k, confidence="doc") for k in list(records)[:4]]),
+        "mother": dict(from_person_id="p3", to_person_id="p1", role="mother",
+                       evidence=[dict(record_id=k, confidence="doc") for k in list(records)[4:]])})
+    app = Desk(family, default_db_path(family))
+    graph = app(dict(op="tree", kind="graph", value="p1"))
+    assert len(graph["person"]["sources"]) == 6
+    assert graph["citation_titles"] == {k: r["title"] for k, r in records.items()}
+
+
 def test_person_evidence_across_desk(family):
     app = Desk(family, default_db_path(family))
     person = app({"op": "person", "value": "p1"})

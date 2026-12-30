@@ -50,7 +50,8 @@ class Evidence:
         seen = set()
         for row in con.execute("""
             SELECT p.person_id,e.id,e.kind,e.year,e.date_iso,e.orig_date,e.precision,e.year_end,
-                   e.detail,e.conflict_note,p.role,pl.name place,coalesce(p.occupation,e.occupation) occupation
+                   e.detail,e.conflict_note,p.role,pl.name place,
+                   coalesce(p.occupation, CASE WHEN e.kind='occupation' THEN e.occupation END) occupation
             FROM events e JOIN event_participants p ON p.event_id=e.id
             LEFT JOIN addresses a ON a.id=e.address_id
             LEFT JOIN places pl ON pl.id=coalesce(nullif(e.place_id,''),a.place_id)
