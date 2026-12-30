@@ -18,6 +18,24 @@ sidecars or swap the database under open connections. If SQLite cannot read
 the file, stop its users and build a fresh projection from a verified copy
 of the workspace. A rebuild cannot restore lost canonical files.
 
+## When scratch validation reports a busy database
+
+Record validation, edit checks, hooks and batch rehearsals use SQLite backup
+to include committed WAL changes in a temporary database. If the command
+prints `Database busy or locked during scratch backup`, wait for the other
+writer or recovery to finish and retry the command. Keep the checks enabled.
+Allow enough free space on the temporary filesystem for a full copy plus
+any files the command stages there.
+
+On a scratch timeout, `exception update`, `exception remove` and edits
+under `surname` print the busy message on stderr and exit 2. Commands
+that reach the top-level timeout handler, including `hook check` and
+`check --staged`, add retry advice on stderr and exit 1.
+
+The five-second retry deadline applies to busy and locked backup results.
+A large copy can take longer. See the [measurements and recovery checks](snapshot-performance.md)
+for the cost of each copy and the limits of the tests.
+
 ## Reader and writer behavior
 
 [Sync](../engine/core/db.py) checks for a clean manifest in a read

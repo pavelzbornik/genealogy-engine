@@ -5,6 +5,15 @@ from contextlib import closing
 from pathlib import Path
 
 _BUSY_TIMEOUT = 5.0
+_RETRY_INTERVAL = 0.05
+
+
+class SnapshotTimeout(sqlite3.OperationalError):
+    """The source stayed busy during a scratch backup."""
+
+
+class _RetryExtendedLock(Exception):
+    pass
 
 
 def snapshot_db(source: str, target: str) -> None:
@@ -16,9 +25,19 @@ def snapshot_db(source: str, target: str) -> None:
             deadline = time.monotonic() + _BUSY_TIMEOUT
 
             def progress(status, remaining, total):
-                # backup() retries BUSY and LOCKED indefinitely, even with a connection timeout.
-                # Python 3.9 lacks the named SQLite result codes.
-                if status in (5, 6) and time.monotonic() >= deadline:
-                    raise sqlite3.OperationalError("Database busy or locked during scratch backup")
+                # The low byte is the primary code. Python 3.9 lacks the named constants.
+                if (status & 0xff) not in (5, 6):
+                    return
+                if time.monotonic() >= deadline:
+                    raise SnapshotTimeout("Database busy or locked during scratch backup")
+                # backup() retries ordinary BUSY and LOCKED indefinitely, but can
+                # return an extended code such as BUSY_RECOVERY after one step.
+                if status not in (5, 6):
+                    raise _RetryExtendedLock
 
-            live.backup(scratch, progress=progress, sleep=0.05)
+            while True:
+                try:
+                    live.backup(scratch, progress=progress, sleep=_RETRY_INTERVAL)
+                    return
+                except _RetryExtendedLock:
+                    time.sleep(_RETRY_INTERVAL)

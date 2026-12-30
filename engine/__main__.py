@@ -33,6 +33,7 @@ from .core.research import (add_item, edit_research, inspect_research, remove_re
 from .core.export_gedcom import export_gedcom
 from .core.ontology import load_ontology
 from .core.reasoner import run_reasoner
+from .core.scratch_snapshot import SnapshotTimeout
 from .core.storage import CanonicalStore, read_json
 from .core.writer import append_search_log, apply_record_bundle, outside_date_findings, precision_findings
 from .core.interpreter import git_launch_findings
@@ -1684,6 +1685,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     try:
         return _main(argv)
+    except SnapshotTimeout as exc:
+        print(f"{exc}. Wait for the writer to finish and retry.", file=sys.stderr)
+        return 1
     except (TimeoutError, SyncInputChanged) as exc:
         print(str(exc), file=sys.stderr)
         return 2
