@@ -54,7 +54,11 @@ def test_extract_standalone_engine_repo_is_self_contained(tmp_path: Path):
     res = extract_engine_repo(str(ROOT), str(pkg_dir), overwrite=True)
     assert res["privacy_leaks"] == 0
     assert res["copied_engine_files"] > 50
-    assert (pkg_dir / "pyproject.toml").is_file()
+    for folder in (ROOT, pkg_dir):
+        metadata = (folder / "pyproject.toml").read_text(encoding="utf-8")
+        for asset in ("desk.js", "tree.js", "labels.js", "index.html", "desk.css"):
+            assert (folder / "engine" / "desk" / asset).is_file()
+            assert f'"desk/{asset}"' in metadata
     assert (pkg_dir / "README.md").is_file()
     assert (pkg_dir / "LICENSE").is_file()
     assert (pkg_dir / "engine" / "web" / "package.json").is_file()

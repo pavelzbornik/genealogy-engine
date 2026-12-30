@@ -525,3 +525,15 @@ def test_linked_threads_page_independently_of_order_and_person(family):
         assert [len(p["threads"]) for p in pages] == [12, 1]
         assert {t["id"] for p in pages for t in p["threads"]} == set(requests)
         assert pages[0]["thread_count"] == 13
+
+
+def test_private_family_tree(family):
+    app = Desk(family, default_db_path(family))
+    overview = app({"op": "tree"})
+    assert overview["size"] == 1 and overview["unplaced"] == 1
+    assert overview["page"]["rows"][0]["count"] == 1
+    detail = app({"op": "tree", "kind": "graph", "value": "p1"})
+    assert detail["questions"]["rows"][0]["id"] == "q"
+    assert detail["person"]["full_name"] == "Ada Vale"
+    assert not detail["person"]["family_url"]
+    assert app({"op": "home"})["queued"] == 0

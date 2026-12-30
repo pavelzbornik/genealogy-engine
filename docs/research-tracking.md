@@ -97,6 +97,20 @@ The overview starts with everyone, including unconnected families and people men
 
 An open question can still have a lead while a letter is pending. A confirmed, permitted route takes priority. An unreviewed route stays under **Not assessed**. A blank field, a failed search or an exhausted source alone cannot exhaust a question. The correspondence register and queue cover the entire project. Overview letters follow the selection.
 
+### Explore families and places
+
+Open **Family tree** to browse the whole database. **Show in tree** on a profile starts at that person. From **Branches**, select a branch name and choose **Show in tree** to start with its members.
+
+**Family groups** groups recorded surnames by place. Open a card to choose a household. The household list uses accepted parent and partner links. A single person can appear as a child in one family and a parent in another. Shared names and addresses alone never join households.
+
+Combine a family branch, surname, area, town or parish and connection to place. For example, choose **Residence** and a town to find household members on residence and census records there. **Witness only** excludes people with other roles in the selected town, parish or area. Without a geographic filter, the check applies to each town separately. A parish matches a town through its recorded jurisdiction for the event year. An undated event qualifies only when that assignment has no date limits. Search within the selection by name, spelling variant, year, place or ID. Clear a single label or choose **Clear all**.
+
+The four views keep the same selection. **Branches** shows each branch and subgroup that contains a match. **Index** compares surname and place counts. One person can appear in several cells. The total counts each person once. **Places** plots recorded coordinates locally. Select a cluster to list its towns. Locations without coordinates remain in the list. **No known place** finds people without a recorded location.
+
+Select someone on the diagram to see relatives, records, missing evidence and open questions. A solid line means an accepted relationship has a supporting record. A dashed line marks a missing citation. Check **People in this view** for the same links in text. A shared witness or godparent can lead to another household. Follow the lead, then use **Back** to return to the same selection.
+
+Drag to pan, use the zoom buttons or choose **Fit tree** to see the loaded generations. Follow a relative to load the next household. **Open private profile** shows the full evidence and checks. Browsing the tree never edits records or changes the public family site.
+
 ### Follow a request and plan a commission
 
 Open **Inbox** to read the corrected history of a request. The list includes drafts, replies and closed requests. Waiting includes all sent requests that still await a reply. Overdue narrows them to those sent more than 30 days ago. Check the recorded next step before replying. A reply can concern just one of several questions.

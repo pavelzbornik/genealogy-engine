@@ -2,6 +2,94 @@
 export const languages = { en: "English", cs: "Čeština", fr: "Français" };
 const labels = new Map(
   `
+treeEarlier|Earlier generation|Předchozí generace|Génération précédente
+treeLater|Later generation|Další generace|Génération suivante
+treeNextHome|Next household|Další rodina|Foyer suivant
+treeFit|Fit tree|Přizpůsobit strom|Ajuster l’arbre
+treeIn|Zoom in|Přiblížit|Agrandir
+treeOut|Zoom out|Oddálit|Réduire
+treeLeft|Pan left|Posunout doleva|Déplacer à gauche
+treeRight|Pan right|Posunout doprava|Déplacer à droite
+treeUp|Pan up|Posunout nahoru|Déplacer vers le haut
+treeDown|Pan down|Posunout dolů|Déplacer vers le bas
+treeSelected|Selected person|Vybraná osoba|Personne sélectionnée
+treeCited|Cited link|Doložená vazba|Lien documenté
+treeUncited|Missing citation|Chybějící doklad|Source manquante
+treeOutside|Outside this selection|Mimo tento výběr|Hors de cette sélection
+treeChildren|Children|Děti|Enfants
+treeParent|Only one parent is recorded for this household.|U této rodiny je zaznamenán jen jeden rodič.|Un seul parent est enregistré pour ce foyer.
+treeRelative|Relatives|Příbuzní|Proches
+treeEvidence|Evidence|Doklady|Sources
+treeLead|These appearances are a lead. They do not establish kinship.|Společný výskyt je vodítko. Nedokládá příbuzenství.|Ces mentions donnent une piste. Elles ne prouvent pas la parenté.
+treeProfile|Open private profile|Otevřít soukromý profil|Ouvrir la fiche privée
+treeConnections|Family links in this view|Rodinné vazby v zobrazení|Liens familiaux affichés
+treeEvents|Places and roles|Místa a role|Lieux et rôles
+treeViewRecords|View records|Zobrazit záznamy|Voir les actes
+treeCensus|Census|Sčítání lidu|Recensement
+treeHead|Head of household|Hlava domácnosti|Chef de ménage
+treeResident|Resident|Obyvatel|Résident
+treePrincipal|Principal|Hlavní osoba|Personne concernée
+treeBride|Bride|Nevěsta|Épouse
+treeGroom|Groom|Ženich|Époux
+treeAsWitness|Witness|Svědek|Témoin
+treeAsGodparent|Godparent|Kmotr|Parrain ou marraine
+treeDeath|Death|Úmrtí|Décès
+treeBurial|Burial|Pohřeb|Sépulture
+treeMissing|Missing details|Chybějící údaje|Informations manquantes
+treeGap|Evidence gap|Chybí doklad|Lacune
+treeParentField|Parent information|Údaje o rodičích|Informations sur les parents
+treeSourceField|Sources|Doklady|Sources
+treeText|People in this view|Osoby v tomto zobrazení|Personnes dans cette vue
+tree|Family tree|Rodokmen|Arbre familial
+treeGroups|Family groups|Rodinné skupiny|Groupes familiaux
+treePlaces|Places|Místa|Lieux
+treeIndex|Index|Rejstřík|Index
+treeSurname|Surname|Příjmení|Nom de famille
+treeBranch|Family branch|Rodinná větev|Branche familiale
+treeArea|Area|Oblast|Région
+treePlace|Town or parish|Obec nebo farnost|Commune ou paroisse
+treeRole|Connection to place|Vztah k místu|Lien avec le lieu
+treeAny|Any record|Všechny záznamy|Tous les actes
+treeAllNames|All surnames|Všechna příjmení|Tous les noms
+treeAllAreas|All areas|Všechny oblasti|Toutes les régions
+treeAllPlaces|All places|Všechna místa|Tous les lieux
+treeResidence|Residence|Bydliště|Résidence
+treeMarriage|Marriage|Sňatek|Mariage
+treeBaptism|Baptism|Křest|Baptême
+treeBirth|Birth|Narození|Naissance
+treeWitness|Witness only|Pouze svědek|Témoin uniquement
+treeNoName|Unknown surname|Neznámé příjmení|Nom inconnu
+treeNoArea|Unknown area|Neznámá oblast|Région inconnue
+treeUnplaced|No known place|Bez známého místa|Sans lieu connu
+treeUnmapped|Unmapped|Bez souřadnic|Sans coordonnées
+oneTreePerson|person|osoba|personne
+fewTreePerson|people|osoby|personnes
+manyTreePerson|people|osob|personnes
+oneTreeFamily|family|rodina|famille
+fewTreeFamily|families|rodiny|familles
+manyTreeFamily|families|rodin|familles
+oneTreePlace|place|místo|lieu
+fewTreePlace|places|místa|lieux
+manyTreePlace|places|míst|lieux
+oneTreeName|surname|příjmení|nom de famille
+fewTreeName|surnames|příjmení|noms de famille
+manyTreeName|surnames|příjmení|noms de famille
+treeOverlap|Each person counts once. Someone can belong to several families as a child, parent or partner.|Každou osobu počítáme jednou. Jako dítě, rodič či partner může patřit do více rodin.|Chaque personne compte une fois. Elle peut figurer dans plusieurs familles comme enfant, parent ou partenaire.
+treeShared|appears in both records.|se objevuje v obou záznamech.|figure dans les deux actes.
+treeScroll|Scroll sideways for more places.|Další místa zobrazíte posunem do strany.|Faites défiler horizontalement pour voir les autres lieux.
+treeGaps|People with evidence gaps|Osoby s chybějícími doklady|Personnes avec des lacunes
+treeHelp|Each diagram previews up to four families. Earlier families start higher.|Náhled zobrazuje až čtyři rodiny. Starší rodiny jsou výše.|Chaque diagramme présente jusqu’à quatre familles. Les plus anciennes sont plus haut.
+treeGeo|Choose a town or an area to see its families. A witness may have lived elsewhere.|Vyberte obec nebo oblast a zobrazte rodiny. Svědek mohl bydlet jinde.|Sélectionnez une commune ou une région pour voir les familles. Un témoin pouvait habiter ailleurs.
+treeMap|Recorded coordinates|Zaznamenané souřadnice|Coordonnées enregistrées
+treeClear|Clear all|Zrušit vše|Tout effacer
+treeSearch|Name, year, place or ID|Jméno, rok, místo či ID|Nom, année, lieu ou identifiant
+treeMore|Find more…|Najít další…|Chercher plus…
+treeMoved|The selection changed after refresh. Showing the nearest available view.|Výběr se po aktualizaci změnil. Zobrazuje se nejbližší dostupný pohled.|La sélection a changé après actualisation. Voici la vue disponible la plus proche.
+treeMatched|Matching people|Odpovídající osoby|Personnes sélectionnées
+treeMembers|Family members|Členové rodiny|Membres de la famille
+treeShow|Show in tree|Zobrazit ve stromu|Voir dans l’arbre
+treeColumns|Places shown|Zobrazená místa|Lieux affichés
+treeNoMap|No coordinates for these places. Choose from the list.|Místa nemají souřadnice. Vyberte ze seznamu.|Ces lieux sont sans coordonnées. Choisissez dans la liste.
 worklist|Review in worklist|Projít seznam|Examiner la liste
 possible|Possible connection|Možná příbuznost|Lien possible
 witness|Shared witness|Společný svědek|Témoin commun

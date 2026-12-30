@@ -1,5 +1,7 @@
 import { label, languages } from "./labels.js";
 
+import { explorer } from "./tree.js";
+
 const $ = (selector) => document.querySelector(selector);
 const browserLanguage = navigator.language.slice(0, 2);
 if (Object.hasOwn(languages, browserLanguage)) {
@@ -12,6 +14,7 @@ const routes = [
   "home",
   "questions",
   "branches",
+  "tree",
   "quality",
   "letters",
   "orders",
@@ -185,7 +188,11 @@ function scopeBar() {
     n(report.population) +
     " " +
     t("people") +
-    "</span></div>"
+    "</span>" +
+    (current.op === "branches" && scope().branch
+      ? jump("tree", t("treeShow"), { scope: {}, filters: { branch: scope().branch } }, "link", "treeBranch")
+      : "") +
+    "</div>"
   );
 }
 function table() {
@@ -876,6 +883,7 @@ function person() {
   return (
     '<div class="cap">' +
     meta +
+    jump("tree", t("treeShow"), { scope: {}, kind: "graph", value: p.id }, "secondary", "treeProfile") +
     family +
     "</div>" +
     pair("<div>" + left + "</div>", "<div>" + right + "</div>") +
@@ -2258,8 +2266,14 @@ function draw() {
         jump(
           k,
           t(k),
-          k === "branches" ? { by: "branch" } : k === "questions" ? { filters: { status: "open" } } : {},
-          i >= 7 ? "extra secondaryNav" : i >= 3 ? "extra" : "",
+          k === "tree"
+            ? { scope: {} }
+            : k === "branches"
+              ? { by: "branch" }
+              : k === "questions"
+                ? { filters: { status: "open" } }
+                : {},
+          i >= 8 ? "extra secondaryNav" : i >= 3 ? "extra" : "",
           k,
           k === op ? 'aria-current="page"' : "",
         ),
@@ -2293,8 +2307,27 @@ function draw() {
       .join("") +
     "</select>" +
     btn("signout", t("signout"), signout);
+  const tree =
+    op === "tree" &&
+    explorer({
+      current,
+      report,
+      btn,
+      t,
+      n,
+      esc,
+      option,
+      jump,
+      groupName,
+      run,
+      navigate,
+      request,
+      hint,
+      counted,
+    });
   const page =
     {
+      tree: () => tree.html,
       home: dashboard,
       branches: dashboard,
       person,
@@ -2324,12 +2357,13 @@ function draw() {
         )
       : "") +
     "</div>" +
-    (op === "home" && !Object.keys(scope()).length
+    (op === "tree" || (op === "home" && !Object.keys(scope()).length)
       ? ""
       : op === "person" && !Object.keys(scope()).length
         ? ""
         : scopeBar()) +
     page();
+  if (tree) tree.mount();
   if (op === "home" && !Object.keys(scope()).length)
     view
       .querySelector(".cap")
@@ -2413,7 +2447,7 @@ function remember() {
 }
 async function navigate(next, mode = "push", result = null) {
   if (mode === "push") remember();
-  const { finding, rule, explanation, closed, chosen, group, ...query } = next;
+  const { finding, rule, explanation, closed, chosen, group, viewport, ...query } = next;
   const data = result || (await request("/api", query));
   if (pendingBack && mode === "push") return;
   // Only opaque navigation IDs enter browser history. All search terms stay in memory.
@@ -2425,6 +2459,14 @@ async function navigate(next, mode = "push", result = null) {
     else history.replaceState(id, "");
     pages.push({ id, next });
   } else pages[position].next = next;
+  if (next.op === "tree") {
+    next.kind = data.mode;
+    next.filters = data.filters;
+    if (data.moved_tree) {
+      next.offset = data.graph?.offset ?? data.page?.offset ?? 0;
+      if (data.mode !== "graph") delete next.value;
+    }
+  }
   current = next;
   report = data;
   const locale = data.locale?.slice(0, 2);
@@ -2455,6 +2497,13 @@ async function navigate(next, mode = "push", result = null) {
     target?.classList.add("returned");
     if ($(".tablewrap")) $(".tablewrap").scrollLeft = restored.x || 0;
     window.scrollTo(0, restored.y || 0);
+  } else if (mode === "push" && next.op === "tree") {
+    const result =
+      view.querySelector(".treeNode[aria-pressed=true]") || view.querySelector(".treeResults");
+    result.focus({ preventScroll: true });
+    if (pages[position - 1]?.next.op !== "tree") window.scrollTo(0, 0);
+    else if (result.getBoundingClientRect().top > innerHeight || result.getBoundingClientRect().bottom < 0)
+      result.scrollIntoView({ block: "nearest" });
   } else if (mode === "push" && next.filters?.history && $(".historyPanels details[open]")) {
     $(".historyPanels details[open] summary").focus();
   } else if (mode === "push" && pages[position - 1]?.next.op === next.op && next.op !== "person") {
