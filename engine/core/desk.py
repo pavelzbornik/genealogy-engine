@@ -300,12 +300,11 @@ class Desk:
             return self._dispatch(args)
 
     def _organize(self, args):
-        if self.stale:
-            return {"error": "conflict"}
+        # A stale assessment snapshot does not invalidate a draft. Check live references here.
         with workspace_lock(self.root):
             view = tracker.status(self.root)
             people = set()
-            if args.get("action") == "labels":
+            if args.get("action") in ("labels", "undo"):
                 for shard in Path(CanonicalStore(self.root).data_dir, "persons").glob("*.json"):
                     people.update(read_json(str(shard), {}))
             try:

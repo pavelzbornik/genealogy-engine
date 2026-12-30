@@ -103,15 +103,15 @@ Open **Inbox** to read the corrected history of a request. The list includes dra
 
 Use **Edit people** to put a conversation on a private profile. Removing a label leaves any link through a research question intact. Use **Link order** or **Change order** to attach, move or detach the thread. Each thread belongs to at most one order.
 
-Open **Research orders** and choose **New order**, or start on a thread or question with **Plan an order**. Save a brief before you choose a provider. You can add questions, link more conversations and edit the quote, currency, due date, stage and results later. The order deadline and the inbox follow-up date are independent. These controls never send a request, accept a quote or mark a question answered.
+Open **Research orders** and choose **New order**, or start on a thread or question with **Plan an order**. Save a brief before you choose a provider. You can add questions, link more conversations and edit the quote, currency, due date, stage and results later. Order numbers stay fixed and can have gaps. The order deadline and the inbox follow-up date are independent. These controls never send a request, accept a quote or mark a question answered.
 
 Archive an order to keep its history out of the active list. Restore it from Archived, or unlink its conversations before removing it. Use **Undo** immediately after a change to reverse it. Orders and labels share the private desk database across linked worktrees. A concurrent change can require you to review the latest version before saving your draft.
 
 ### Review tasks by branch
 
-Open **Tasks by branch** and choose **Branch** to narrow the list. An open question can appear in several households. The overall count includes it once. Sort within each branch by your priority or by distance to the root person. Neither sort changes agent pickup.
+Open **Tasks by branch** and choose **All branches** to narrow the list. **Root and ancestors** includes the root person and follows only parent links upward. An open question can appear in several households. The overall count includes it once. Sort within each branch by your priority or by distance to the root person. Neither sort changes agent pickup.
 
-Expand a task and open **Records behind this path**. Each step on the shortest documented path follows an accepted parent-child or couple relationship with a cited record. Missing citations leave distance unknown. A shared witness or godparent can suggest a search but supplies no family link. Select **Assessment** to review the full question and decide whether to queue it.
+Expand a task and open **Records behind this path**. Each step on the shortest documented path follows an accepted parent-child or couple relationship with a cited record. Missing citations leave distance unknown. A shared witness or godparent can suggest a search but supplies no family link. Select **Assessment** to review the full question. For eligible work, edit the instruction and choose **Add to next session** on the task itself.
 
 ### Assess and assign a search
 

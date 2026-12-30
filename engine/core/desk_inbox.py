@@ -111,7 +111,8 @@ class Inbox:
                           warnings=source["warnings"], blocked_by=source.get("blocked_by"), status=source.get("status"),
                           inherited=sorted(self._people(source["item_ids"])), note=source.get("note"),
                           commission=self._order(thread["order"]) if thread["order"] else None)
-        return dict(page=page, counts=counts, selected=detail)
+        moved = bool(selected and (not thread or selected != thread["id"]))
+        return dict(page=page, counts=counts, selected=detail, moved=moved)
 
     def register(self, filters, selected, offset, limit, start):
         rows, counts = [], Counter()

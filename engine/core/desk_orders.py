@@ -100,6 +100,10 @@ class Orders:
                 raise QueueConflict("Refresh orders")
             if action == "undo" and state["can_undo"]:
                 patch = json.loads(con.execute("SELECT undo FROM order_state").fetchone()[0])
+                if (any(q not in questions for q in (patch.get("order") or {}).get("questions", []))
+                        or any(p not in people for p in patch.get("people", []))
+                        or ((patch.get("link") or patch.get("people")) and patch["thread"] not in threads)):
+                    raise QueueConflict("Reference no longer available")
                 inverse = None
             else:
                 patch, inverse = self._patch(state, action, data, questions, threads, people)

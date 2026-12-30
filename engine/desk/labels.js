@@ -91,7 +91,7 @@ expandAll|Expand all|Rozbalit vše|Tout développer
 sortGroup|Sort within branch|Řadit ve větvi|Tri dans la branche
 closest|Closest first|Nejbližší první|Plus proches en premier
 taskOverlap|A question can appear in several branches. The total counts it once.|Otázka se může objevit ve více větvích. Celkem se počítá jednou.|Une question peut figurer dans plusieurs branches. Le total la compte une fois.
-directLine|Direct line|Přímá linie|Ligne directe
+directLine|Root and ancestors|Výchozí osoba a předci|Racine et ascendants
 otherKin|Other relatives|Další příbuzní|Autres proches
 noLink|Unlinked|Nepropojení|Sans lien
 noRoot|No root configured|Výchozí osoba není nastavena|Racine non définie
@@ -134,6 +134,7 @@ lastActivity|Last activity|Poslední aktivita|Dernière activité
 personQuestions|Questions about this person|Otázky k této osobě|Questions sur cette personne
 questionRecords|Question evidence|Podklady k otázce|Preuves liées à la question
 savedDecision|Saved decision|Uložené rozhodnutí|Décision enregistrée
+threadMoved|This conversation is no longer on this page.|Tato konverzace již na této stránce není.|Cette conversation ne figure plus sur cette page.
 changedList|Saved. The question moved out of this list or page.|Uloženo. Otázka se již na této stránce nezobrazuje.|Enregistré. La question ne figure plus dans cette liste ou sur cette page.
 unset|Unset|Neurčená|Non définie
 high|High|Vysoká|Haute
@@ -328,7 +329,7 @@ send_now|Draft ready|Koncept připraven|Brouillon prêt
 blocked|Blocked|Blokováno|Bloqué
 sent|Sent|Odesláno|Envoyé
 replied|Reply received|Odpověď přijata|Réponse reçue
-unclear|Unclear|Nejasné|Incertain
+unclear|Needs review|Ke kontrole|À vérifier
 new_source|New source|Nový zdroj|Nouvelle source
 excluded|Candidate excluded|Kandidát vyloučen|Candidat écarté
 eligible|Deceased people|Zemřelé osoby|Personnes décédées

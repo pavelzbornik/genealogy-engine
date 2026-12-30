@@ -68,3 +68,14 @@ def test_parallel(tmp_path):
     save(store, "undo")
     assert not store.read()["orders"]
     assert save(store, brief="New") != "R-1"
+
+
+def test_undo_rechecks_references(tmp_path):
+    store = Orders(DeskQueue(tmp_path).path)
+    save(store, "labels", thread="thread", people=["p"])
+    save(store, "labels", thread="thread", people=[])
+    with pytest.raises(QueueConflict):
+        store.change(2, "undo", {}, set(), {"thread"}, set())
+    assert store.read()["labels"] == {}
+    save(store, "undo")
+    assert store.read()["labels"] == {"thread": ["p"]}

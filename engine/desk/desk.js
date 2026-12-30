@@ -1938,15 +1938,7 @@ function questionFocus(d) {
         .filter(Boolean)
         .join(" · "),
     ) +
-    d.letters
-      .map((l) =>
-        jump(
-          "letters",
-          joinText([l.title || l.recipient || l.source_id, localDate(l.sent_date), label(l.plan, lang)]),
-          { filters: { id: l.id }, scope: {}, chosen: true },
-        ),
-      )
-      .join(" ") +
+    d.letters.map(threadJump).join("") +
     relatedOrders(d) +
     (d.stalled ? hint(t("stalled")) : "") +
     "</div>"
@@ -2440,6 +2432,12 @@ async function navigate(next, mode = "push", result = null) {
   draw();
   $("#login").hidden = true;
   $("#app").hidden = false;
+  if (data.moved) {
+    view.insertAdjacentHTML("afterbegin", '<p role="status">' + t("threadMoved") + "</p>");
+    const target = next.chosen ? $(".reader") : $(".readRow");
+    (target || $("h1")).focus();
+    return;
+  }
   const restored = mode === "restore" && pages[position];
   if (restored) {
     view.querySelectorAll("details").forEach((el, i) => (el.open = !!restored.open?.[i]));

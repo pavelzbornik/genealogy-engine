@@ -435,6 +435,8 @@ def test_order_reports_and_conflicts(family):
     read = app({"op": "letters", "filters": {"search": "Ada"}})
     assert read["page"]["total"] == 2 and read["counts"]["overdue"] == 1
     assert read["selected"]["id"] == "a"
+    moved = app(dict(op="letters", value="a", filters={"overdue": "yes"}))
+    assert moved["moved"] and moved["selected"]["id"] == "b"
     assert app({"op": "letters", "filters": {"overdue": "yes"}})["selected"]["id"] == "b"
     req = dict(op="organize", action="save", order_revision=0, brief="Milltown",
                questions=["q", "u"], thread="a", due="2031-02-01")
@@ -456,6 +458,13 @@ def test_order_reports_and_conflicts(family):
     with pytest.raises(ValueError):
         app(dict(req, order_revision=3))
     assert app({"op": "orders"})["order_revision"] == 3
+
+
+def test_new_assessment_does_not_conflict_with_order_draft(family):
+    app = Desk(family, default_db_path(family))
+    assess(family)
+    assert app(dict(op="organize", action="save", brief="Copies", questions=["q"], order_revision=0))["id"]
+    assert app({"op": "home"})["stale"]
 
 
 def test_labeled_mail_matches_scoped_overview(family):
