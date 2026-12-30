@@ -229,7 +229,7 @@ def test_audit_names(family):
     with connect_db(default_db_path(family)) as con:
         labels = ["? ?", "?", "", "N.N.", "Anonymus Reed", "Anonyma Reed", "Fille Reed", "Child Reed",
                   "(mrtvě narozený syn) Reed", "Stillborn son Reed", "Enfant sans vie Reed", "Dítě Reed",
-                  "Name unknown", "Father of Joan", "[jméno neuvedeno] Reed"]
+                  "? Reed", "[?] Reed", "Enfant mort-né Reed", "Name unknown", "Father of Joan", "[jméno neuvedeno] Reed"]
         good = ["Reed (?)", "N. Reed", "Ann Child", "Martha Childs", "Anonymussen", "Jean-Pierre", "Marie"]
         for n, label in enumerate(labels + good):
             con.execute("INSERT INTO persons(id, full_name,source_file) VALUES(?,?,'')", (f"x{n}", label))
@@ -261,3 +261,40 @@ def test_stated_age_and_private_source(family):
     update_record(family, "rec_twins", {"private": True})
     assert facts(family, "b")[2] == {"name_status": "unknown"}
     assert facts(family, "a")[2] == {"name_status": "unknown"}
+
+
+@pytest.mark.parametrize("age, conflict", [("deux heures", True), ("dvě hodiny", True), ("six hours", True),
+                                           ("0 hours", False), ("12/05/1870", False)])
+def test_age_conflicts(family, age, conflict):
+    from engine.core.unnamed import later_life
+    with connect_db(default_db_path(family)) as con:
+        con.execute("UPDATE events SET kind='death' WHERE id='birth_a'")
+        con.execute("UPDATE event_participants SET age_text=? WHERE person_id='a'", (age,))
+        assert later_life(con, "a") is conflict
+
+
+def test_merge_other_direction(family):
+    from engine.core.merge import merge_person
+    add_event_participant(family, "ev_b", {"new_person": {"id": "p_will", "full_name": "Will Reed"},
+                                           "role": "mentioned"})
+    merge_person(family, "p_will", "b", reason="Identified")
+    p = _person(family, "p_will")
+    assert p["full_name"] == "Will Reed" and "name_status" not in p
+    add_event_participant(family, "ev_b", {"new_person": {"id": "p_new", "name_status": UNKNOWN},
+                                           "role": "mentioned"})
+    merge_person(family, "p_new", "a", reason="Same record")
+    assert _person(family, "p_new")["name_status"] == NEVER
+
+
+@pytest.mark.parametrize("route, words", [
+    ("record apply", ("name_status", "birth_outcome", "never_named")),
+    ("person add-participant", ("name_status", "unknown")),
+    ("event update", ("birth_outcome", "null")),
+    ("batch", ("name_status", "birth_outcome")),
+])
+def test_claim_help(route, words, capsys):
+    with pytest.raises(SystemExit) as result:
+        main([*route.split(), "--help"])
+    assert result.value.code == 0
+    help_text = capsys.readouterr().out
+    assert all(word in help_text for word in words)

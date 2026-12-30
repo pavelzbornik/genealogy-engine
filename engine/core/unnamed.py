@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 
 
 VITAL = ("birth", "baptism", "death", "burial")
@@ -95,7 +96,7 @@ def later_life(con, pid):
             continue
         if kind in ("marriage", "occupation", "military", "divorce"):
             return True
-        if kind in ("death", "burial") and age and re.search(r"\b[1-9]\d*\b|\b(?:one|two|three|four|five)\b", age, re.I):
+        if kind in ("death", "burial") and age and _positive_age(age):
             return True
         if iso and precision == "exact" and len(iso) == 10:
             if kind == "birth":
@@ -110,6 +111,22 @@ def later_life(con, pid):
 def outcomes(con):
     claims, conflicts, _ = birth_claims(con)
     return {pid: rows[0][0] for pid, rows in claims.items() if pid not in conflicts}
+
+
+@lru_cache(maxsize=1)
+def _all_age_units():
+    from .ontology import Ontology
+
+    return Ontology({}, {}).age_units()
+
+
+def _positive_age(text):
+    from .numbers import parse_ages
+
+    if re.search(r"\d[./-]\d", text):
+        return False
+    units = _all_age_units()
+    return _short_age(text, units) is not None or any(n > 0 for n, _ in parse_ages(text, units))
 
 
 def _short_age(text, units):
@@ -173,6 +190,12 @@ def project_reader_facts(con, ont):
         still = facts.get("birth_outcome") == "stillborn"
         if row[3] and not (still and row[2] is None):
             continue
+        if facts and not restricted:
+            kinds = {r[0] for r in con.execute("""SELECT e.kind FROM events e JOIN event_participants ep
+                ON ep.event_id=e.id WHERE ep.person_id=? AND ep.role='principal' AND e.status='accepted'
+                AND e.kind IN ('death','burial')""", (pid,))}
+            if kinds == {"burial"}:
+                facts["burial_only"] = True
         if facts and not restricted and not still and pid not in conflicts:
             ages = set()
             for eid, text in con.execute("""SELECT e.id,ep.age_text FROM events e

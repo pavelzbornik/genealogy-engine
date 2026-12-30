@@ -155,6 +155,8 @@ def build_parser() -> argparse.ArgumentParser:
             '    {"op": "log add", "entry": {"text": "..."}, "persons": ["<id>:searched"], "outcome": "found"},\n'
             '    {"op": "research event", "entry": "work/event.json"}\n'
             "  ]}\n"
+            "person set-name takes name_status (unknown, never_named or clear) and record_id for never_named.\n"
+            "event update takes birth_outcome inside entry. Use null to clear it.\n"
             + manifest_help()
         ),
     )
@@ -355,7 +357,8 @@ def build_parser() -> argparse.ArgumentParser:
     event_update = event_sub.add_parser("update", help="Patch one event without changing its evidence or participants")
     event_update.add_argument("id")
     event_update.add_argument("entry", help="JSON file or object with kind, date, place_id, address_id, "
-                               "address_unresolved, occupation, status, conflict_note or detail")
+                               "address_unresolved, occupation, status, conflict_note, detail or birth_outcome "
+                               "(kind stillborn or live_birth and record_id from the event evidence, null to clear)")
     event_update.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
     event_update.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     occupation = person_sub.add_parser("set-occupation", help="Correct one participant's occupation")
@@ -472,7 +475,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_person_add_part.add_argument("event_id")
     p_person_add_part.add_argument("entry", help='Path to a JSON file, or an inline JSON object, '
                                                  '{"person_id", "role", "occupation", "age_text", "recorded"}; '
-                                                 'give "new_person": {"id", "full_name", "sex"} to create the person; '
+                                                 'give "new_person": {"id", "full_name", "sex"} to create the person. '
+                                                 'For a missing name use "name_status": {"kind":"unknown"} or '
+                                                 '{"kind":"never_named","record_id":"..."} with explicit evidence. '
                                                  '"recorded" is what the record itself says about the person '
                                                  '(given, surname, birth_surname, origin, origin_place_id, house)')
     p_person_add_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")

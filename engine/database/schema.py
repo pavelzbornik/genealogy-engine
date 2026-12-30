@@ -494,6 +494,7 @@ CREATE TABLE IF NOT EXISTS person_computed (
     death_year_end INTEGER,
     reader_facts_json TEXT NOT NULL DEFAULT '{}'
 );
+CREATE INDEX IF NOT EXISTS idx_reader_facts ON person_computed(person_id) WHERE reader_facts_json <> '{}';
 
 CREATE TABLE IF NOT EXISTS person_records (
     person_id TEXT NOT NULL,

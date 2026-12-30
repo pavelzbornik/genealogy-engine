@@ -1396,7 +1396,7 @@ def _variant_names(raw_json: Any) -> List[str]:
 _DESCRIPTION = re.compile(
     r"(?:anonym(?:us|a|e)|unknown(?: (?:name|person|father|mother))?|name unknown|unnamed(?: child)?|"
     r"(?:stillborn|born dead)(?: (?:child|son|daughter|boy|girl))?|(?:father|mother|child|son|daughter) of .+|"
-    r"enfant(?: sans vie)?|(?:mort ne|mort nee|mort ne[e]?)|fille|fils|(?:prenom|nom) (?:inconnu|non indique)|"
+    r"enfant(?: sans vie| mort nee?)?|mort nee?|fille|fils|(?:prenom|nom) (?:inconnu|non indique)|"
     r"mrtve narozen[aye](?: (?:syn|dcera|dite))?|mrtvorozen[aye]|jmeno neuvedeno|dite|dcera|syn|"
     r"child|daughter|son|father|mother|baby|infans|inconnu|inconnue|neznam[aye]|otec|matka|n n|nn)"
 )
@@ -1411,7 +1411,7 @@ def _placeholder(given, surname, full):
         return "empty name"
     if not any(c.isalnum() for c in full):
         return "punctuation in place of a name"
-    if given and not any(c.isalnum() for c in given):
+    if (given and not any(c.isalnum() for c in given)) or re.match(r"^\s*\[?\?+\]?\s+\w", full):
         return "punctuation in place of a given name"
     text = words(full)
     if _DESCRIPTION.fullmatch(words(given)) or _DESCRIPTION.fullmatch(text):

@@ -225,7 +225,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `person remove-participant` | `<event_id>` `<id>` `--allow-soft` `--reason str` `--role str` | 0 JSON id removed warnings log_id. 2 on refusal. |
 | `person rename-id` | `<old_id>` `<new_id>` `--dry-run` `--reason str=""` | 0 JSON keep_id drop_id reason files, also merge_id after writing. 2 on refusal. |
 | `person set-age` | `<event_id>` `<id>` `<age_text>?` `--allow-soft` `--clear` `--role str` | 0 JSON id person_id role age_text. 2 on refusal. |
-| `person set-name` | `<id>` `--full-name str` `--given str` `--keep-variant sets true` `--maiden-surname str` `--no-keep-variant sets false` `--refresh-slug` `--slug str` `--surname str` `at most one of --keep-variant, --no-keep-variant` `at most one of --refresh-slug, --slug` | 0 JSON id given_name surname full_name slug previous warnings. 2 on refusal. |
+| `person set-name` | `<id>` `--full-name str` `--given str` `--keep-variant sets true` `--maiden-surname str` `--name-status str{clear,never_named,unknown}` `--no-keep-variant sets false` `--record str` `--refresh-slug` `--slug str` `--surname str` `at most one of --keep-variant, --no-keep-variant` `at most one of --refresh-slug, --slug` | 0 JSON id given_name surname full_name slug previous warnings. 2 on refusal. |
 | `person set-occupation` | `<event_id>` `<id>` `<occupation>?` `--clear` `--dry-run` `--role str` | 0 JSON id person_id role dry_run. 2 on refusal. |
 | `person set-recorded` | `<event_id>` `<id>` `<recorded>` | 0 JSON id person_id recorded. 2 on refusal. |
 | `person set-role` | `<event_id>` `<id>` `<role>` `--allow-soft` `--from-role str` `--reason str` | 0 JSON id person_id role previous. 2 on refusal. |
