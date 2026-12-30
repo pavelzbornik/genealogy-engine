@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from engine.core import db as db_mod
+from engine.database import logs
 from engine.core import writer
 from engine.core.db import connect_db, sync_db
 from engine.core.history import _fold, name_index, name_mentions
@@ -133,13 +133,13 @@ def test_only_changed_entries_are_scanned_and_written(workspace, monkeypatch):
     scanned, written, indexed = [], [], []
 
     def spy(name, seen, pick):
-        real = getattr(db_mod, name)
+        real = getattr(logs, name)
 
         def wrapper(*args):
             args = [list(a) if name == "name_index" else a for a in args]
             seen.append(pick(args))
             return real(*args)
-        monkeypatch.setattr(db_mod, name, wrapper)
+        monkeypatch.setattr(logs, name, wrapper)
 
     spy("name_mentions", scanned, lambda args: args[0])
     spy("_insert_log", written, lambda args: args[1][0])

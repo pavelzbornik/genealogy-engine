@@ -222,7 +222,7 @@ def test_a_damaged_index_and_one_of_another_engine_are_put_right(tmp_path):
 
 
 def test_a_failure_leaves_the_old_index(tmp_path, monkeypatch):
-    from engine.core import db
+    from engine.database import indexing
     import pytest
 
     store = _workspace(tmp_path)
@@ -230,7 +230,7 @@ def test_a_failure_leaves_the_old_index(tmp_path, monkeypatch):
     sync_db(store.root, db_path=path)
     before = _index(path)
     _edit(store.record_shard_path("vol"), lambda d: d["rec_5"].update(summary="Quite new"))
-    monkeypatch.setattr(db, "_build_visitor_search", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(indexing, "_build_visitor_search", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
     with pytest.raises(RuntimeError, match="boom"):
         sync_db(store.root, db_path=path)
     assert _index(path) == before

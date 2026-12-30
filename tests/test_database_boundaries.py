@@ -40,3 +40,24 @@ def test_derived_rows_roll_back_with_the_caller(tmp_path):
         assert con.execute("SELECT count(*) FROM person_computed").fetchone()[0] == 4
         con.execute("ROLLBACK TO before_computation")
         assert con.execute("SELECT count(*) FROM person_computed").fetchone()[0] == 0
+
+
+def test_file_projection_uses_the_same_connection_as_search(tmp_path):
+    from engine.database import projection
+    from engine.core.storage import write_json_atomic
+
+    assert db._load_file_into_db is projection.load_file_into_db
+    assert db._delete_for_file is projection.delete_for_file
+    path = tmp_path / "people.json"
+    write_json_atomic(str(path), {"P1": {"full_name": "Adèle Weiß", "slug": "adele"}})
+    with closing(sqlite3.connect(":memory:")) as con:
+        con.row_factory = sqlite3.Row
+        db._init_schema(con)
+        con.execute("SAVEPOINT before_load")
+        projection.load_file_into_db(con, path.name, str(path), "persons")
+        hits = db.fts_search(con, "weiss", "person")
+        assert [h["entity_id"] for h in hits] == ["P1"]
+        assert "[Weiß]" in hits[0]["snippet"]
+        con.execute("ROLLBACK TO before_load")
+        assert not db.fts_search(con, "weiss")
+        assert not con.execute("SELECT id FROM persons").fetchall()
