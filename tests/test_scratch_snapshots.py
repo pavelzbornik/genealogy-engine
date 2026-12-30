@@ -169,6 +169,7 @@ def test_cli_scratch_timeout_and_retry(workspace, tmp_path, monkeypatch, capsys,
     temp = tmp_path / "scratch"
     temp.mkdir()
     monkeypatch.setattr("tempfile.tempdir", str(temp))
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(temp))
 
     def canonical():
         return {p: p.read_bytes() for p in (Path(root) / "data").rglob("*") if p.is_file()}
@@ -176,6 +177,7 @@ def test_cli_scratch_timeout_and_retry(workspace, tmp_path, monkeypatch, capsys,
     def locked(source, target):
         # Record validation syncs the live DB first. Lock only when backup starts.
         assert source == live
+        assert temp in Path(target).parents
         with closing(sqlite3.connect(source)) as db:
             assert db.execute("PRAGMA journal_mode=delete").fetchone() == ("delete",)
             db.execute("BEGIN EXCLUSIVE")
