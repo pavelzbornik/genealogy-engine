@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { displayName } from '../lib/database/readerNames.ts';
 import { withDb, getProjectConfig, PUBLIC_LOG_KINDS } from '../lib/db.ts';
 import { getDictionary } from '../i18n/index.ts';
 import { pagesRead, shownLogEntries } from '../lib/logCoverage.ts';
@@ -65,7 +66,7 @@ export const GET: APIRoute = () => {
           if (sl) ls.add(sl);
         }
       }
-      personMeta.set(String(p.id), { name: String(p.full_name || p.id), lineSlugs: Array.from(ls) });
+      personMeta.set(String(p.id), { name: displayName(db, cfg.locale, p), lineSlugs: Array.from(ls) });
     }
 
     const logPersons = new Map<string, { people: Set<string>; families: Set<string> }>();

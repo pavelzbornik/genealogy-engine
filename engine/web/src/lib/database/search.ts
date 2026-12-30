@@ -1,3 +1,4 @@
+import { displayName } from './readerNames.ts';
 import { getDictionary } from '../../i18n/index.ts';
 import { foldSearchLetters } from '../searchLetters.js';
 import { personRelationLabel } from '../personLabels.ts';
@@ -66,7 +67,7 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
           WHERE p.id = ?
         `).get(eid) as Record<string, any> | undefined;
         if (p) {
-          displayTitle = String(p.full_name || eid);
+          displayTitle = displayName(db, cfg.locale, p);
           url = personUrl({ id: String(p.id), slug: p.slug ? String(p.slug) : null, is_direct_ancestor: p.is_direct_ancestor }, cfg);
           if (!p.in_main_component) {
             badge = personRelationLabel({
@@ -75,7 +76,7 @@ export function searchFts(query: string, entityType?: string, limit = 30, dbPath
               sex: String(p.sex || 'U'),
               surname: String(p.surname || ''),
               maiden_surname: String(p.maiden_surname || ''),
-              full_name: displayTitle,
+              full_name: String(p.full_name || ''),
             }, cfg, tDict);
           }
         }

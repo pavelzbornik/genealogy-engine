@@ -2,6 +2,7 @@
  * Builds lineage-colored place points + wider-family points + year slider range
  * straight from engine.sqlite for FamilyMap.astro (ported from legacy export_web.py).
  */
+import { displayName } from './database/readerNames.ts';
 import { withDb, getProjectConfig } from './db.ts';
 import { getDictionary } from '../i18n/index.ts';
 import { YEAR_COLUMNS, personYears } from './yearText.ts';
@@ -85,7 +86,7 @@ export function getFamilyMapPayload(compact = false, dbPath?: string) {
       personInfo.set(id, {
         id,
         slug,
-        name: String(r.full_name || id),
+        name: displayName(db, cfg.locale, r, id),
         years,
         href: isDirect ? `${ancPrefix}${slug}/` : `${relPrefix}${slug}/`,
         isDirect,

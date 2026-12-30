@@ -3,6 +3,7 @@
  * ported directly from legacy tools/fan_chart.py and fed live from engine.sqlite.
  * Works identically for Czech and French family repositories via ProjectConfig.
  */
+import { displayName } from './database/readerNames.ts';
 import { isRestrictedId } from './restricted.ts';
 import { withDb, getProjectConfig } from './db.ts';
 import { getDictionary, tpl } from '../i18n/index.ts';
@@ -133,6 +134,7 @@ interface UnnamedMark {
 }
 
 interface FanPerson {
+  description?: boolean;
   name: string;
   years: string;
   /** The same with signs, for a slot where the words don't fit. */
@@ -207,7 +209,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
       } catch {}
       if (!ks.length && r.primary_kekule) ks = [Number(r.primary_kekule)];
 
-      const name = String(r.full_name || r.id);
+      const name = displayName(db, cfg.locale, r);
       const st = String(r.derived_status || 'unk');
       const yrs = personYears(r, cfg.locale, extra.years_text);
       const shortYears = personYears(r, cfg.locale, extra.years_text, true);
@@ -234,7 +236,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
       if (pk > 1 && !name.toLowerCase().startsWith('otec neuveden')) {
         known += 1;
         if (st === 'doc') doc += 1;
-        uniqueNames.add(name);
+        if (r.full_name) uniqueNames.add(String(r.full_name));
       }
 
       for (const k of ks) {
@@ -243,7 +245,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
         if (g > mg) mg = g;
         if (g < RINGS.length) {
           map.set(k, {
-            name, years: yrs, shortYears, st, href, slug: token, origK: k,
+            name, description: name !== r.full_name, years: yrs, shortYears, st, href, slug: token, origK: k,
             birthYear: r.birth_year != null ? Number(r.birth_year) : null, living: Boolean(r.is_living), unnamed,
           });
         }
@@ -527,7 +529,7 @@ export function renderFanChartSvg(mode: 'web' | 'poster' = 'web', dbPath?: strin
   // Poster mode (full title, legend, footer). On the website the pop-up shows the years that have no room.
   const posterSigns = [signs, leftOutNote(yearsLeftOut.size, cfg.locale)].filter(Boolean).join(' · ');
   const root = byK.get(1);
-  const rootName = root && !root.href ? root.name : (root?.name || 'Root').split(' ')[0]; // a hidden person's label stays whole
+  const rootName = root && (!root.href || root.description) ? root.name : (root?.name || 'Root').split(' ')[0]; // a hidden person's label stays whole
   const subText = tpl(dict.fan.posterSubtitle, {
     known: knownCount,
     gens: maxGen + 1,

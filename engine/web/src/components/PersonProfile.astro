@@ -3,6 +3,7 @@
  * Unified person profile component used for BOTH direct ancestors (/osoba/[slug]/)
  * and collateral relatives (/pribuzny/[slug]/), reading exclusively from engine.sqlite.
  */
+import RelativeLink from './RelativeLink.astro';
 import Base from '../layouts/Base.astro';
 import PersonSearches from './PersonSearches.astro';
 import SideNote from './SideNote.astro';
@@ -24,7 +25,8 @@ const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
 const p = data.person;
 
-const yearsStr = p.years;
+const yearsStr = p.displayYears ?? p.years;
+const crumb = p.statusLabel ? [p.recordedName || p.statusLabel, yearsStr].filter(Boolean).join(' · ') : p.full_name;
 const statusBadge = personStatusBadge(p, t);
 
 function cleanPlaceUrl(placeId: string | null): string | null {
@@ -40,9 +42,10 @@ function cleanAddrUrl(addrId: string | null): string | null {
 }
 
 const relLabel = personRelationLabel(p, cfg, t);
-const fmtPersonYrs = (x: any) => x.years;
 const formatEventDate = (ev: any) => formatPersonEventDate(ev, Boolean(p.is_living), t);
 const activeEvents = data.events.filter((e: any) => e.status !== 'superseded');
+const death = p.hasDeathAge && activeEvents.find((e: any) =>
+  e.status === 'accepted' && e.role === 'principal' && e.kind === 'death' && e.age_text);
 const supersededEvents = data.events.filter((e: any) => e.status === 'superseded');
 // Other people's events that name this person (father, witness, godparent, spouse…)
 const linkedEvents = (data.linkedEvents ?? []).filter((e: any) => e.status !== 'superseded');
@@ -198,26 +201,30 @@ function fmtAge(ageText: string | null | undefined): string {
         <>
           {i > 0 && <span>→</span>}
           {step.current
-            ? <span>{step.full_name}</span>
-            : <a href={step.url}>{step.full_name.split(' ')[0]} {step.years}</a>}
+            ? <span>{crumb}</span>
+            : <a href={step.url}>{step.shortName} {step.years}</a>}
         </>
       ))
     ) : p.in_main_component ? (
       <>
         <a href={routes.familyTree}>{t.home.statsMainFamily}</a>
         <span>→</span>
-        <span>{p.full_name}</span>
+        <span>{crumb}</span>
       </>
     ) : (
       <>
         <a href={routes.home}>{t.nav.home}</a>
         <span>→</span>
-        <span>{p.full_name}</span>
+        <span>{crumb}</span>
       </>
     )}
   </div>
 
-  <h1>{p.full_name}</h1>
+  <h1 class:list={{ 'profile-heading': p.statusLabel }}>
+    {p.recordedName}
+    {p.statusLabel && <span class="name-status" data-pagefind-ignore>{p.statusLabel}</span>}
+  </h1>
+  {p.lifeDetail && !death && <div class="outcome" data-pagefind-ignore>{p.lifeDetail}</div>
 
   <div class="chips">
     {yearsStr && <span class="chip">{yearsStr}</span>}
@@ -305,10 +312,11 @@ function fmtAge(ageText: string | null | undefined): string {
               </span>
             )}
           </div>
+          {ev === death && <div class="outcome" data-pagefind-ignore>{p.lifeDetail}.</div>}
           {(ev.accounts ?? [ev]).map((acc: any) => {
             const accRole = acc.organization_role ?? null;
             const roleText = accRole && accRole.toLowerCase() !== String(acc.occupation || '').toLowerCase() ? accRole : null;
-            const metaLine = [roleText, acc.occupation, fmtAge(acc.age_text), repeatsDate(acc.detail, formatEventDate(ev)) ? '' : acc.detail].filter(Boolean).join(' · ');
+            const metaLine = [roleText, acc.occupation, ev === death && acc.age_text === ev.age_text ? '' : fmtAge(acc.age_text), repeatsDate(acc.detail, formatEventDate(ev)) ? '' : acc.detail].filter(Boolean).join(' · ');
             return (
             <>
               {metaLine && (
@@ -434,10 +442,7 @@ function fmtAge(ageText: string | null | undefined): string {
           {data.parents.map((par: any) => (
             <li>
               <b>{t.roles[par.role] ?? par.role}:</b>{' '}
-              <a href={par.person.profile_url}>{par.person.full_name}</a>
-              {fmtPersonYrs(par.person) && (
-                <span class="muted small"> ({fmtPersonYrs(par.person)})</span>
-              )}
+              <RelativeLink person={par.person} />
             </li>
           ))}
         </ul>
@@ -451,18 +456,15 @@ function fmtAge(ageText: string | null | undefined): string {
         <p class="small">
           <b>{t.person.partnersHeading}:</b>{' '}
           {data.partners.map((pt: any, i: number) => (
-            <>{i > 0 && ', '}<a href={pt.profile_url}>{pt.full_name}</a></>
+            <>{i > 0 && ', '}<RelativeLink person={pt} compact /></>
           ))}
         </p>
       )}
       {data.children.length > 0 ? (
-        <ul class="small" style="padding-left:1.1rem;margin:0.3rem 0 0">
+        <ul class="small children" style="padding-left:1.1rem;margin:0.3rem 0 0">
           {data.children.map((ch: any) => (
             <li>
-              <a href={ch.profile_url}>{ch.full_name}</a>
-              {fmtPersonYrs(ch) && (
-                <span class="muted"> ({fmtPersonYrs(ch)})</span>
-              )}
+              <RelativeLink person={ch} />
               {(ch.side ?? []).map((n: any) => <SideNote note={n} />)}
             </li>
           ))}
@@ -477,12 +479,11 @@ function fmtAge(ageText: string | null | undefined): string {
   {data.siblings.length > 0 && (
     <div class="card" style="margin-top:1rem">
       <h3>{t.person.siblingsHeading} ({data.siblings.length})</h3>
-      {data.siblings.some((sb: any) => sb.side?.length > 0) ? (
+      {data.siblings.some((sb: any) => sb.side?.length > 0 || sb.statusLabel || sb.lifeDetail) ? (
         <ul class="small" style="padding-left:1.1rem;margin:0">
           {data.siblings.map((sb: any) => (
             <li>
-              <a href={sb.profile_url}>{sb.full_name}</a>
-              {sb.years && <span class="muted"> ({sb.years})</span>}
+              <RelativeLink person={sb} />
               {(sb.side ?? []).map((n: any) => <SideNote note={n} />)}
             </li>
           ))}
@@ -492,8 +493,7 @@ function fmtAge(ageText: string | null | undefined): string {
           {data.siblings.map((sb: any, i: number) => (
             <>
               {i > 0 && ' · '}
-              <a href={sb.profile_url}>{sb.full_name}</a>
-              {sb.years && <span class="muted"> ({sb.years})</span>}
+              <RelativeLink person={sb} />
             </>
           ))}
         </p>
@@ -661,6 +661,9 @@ function fmtAge(ageText: string | null | undefined): string {
 </Base>
 
 <style>
+  .children li:has(:global(.life-detail)) { margin-block: .62rem; }
+  .profile-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; }
+  .profile-heading .name-status { font-size: .9rem; }
   .ev-org-link { display: inline-flex; align-items: center; gap: 0.3rem; font-weight: 600; color: var(--accent); background: #f8f1e5; border: 1px solid #e4d4be; border-radius: 6px; padding: 0.05rem 0.48rem; text-decoration: none; font-size: 0.88rem; }
   .ev-org-link:hover { border-color: var(--accent); color: #5f3b17; }
   .chip-org { background: var(--paper); border: 1px solid #d5c7b2; border-radius: 10px; color: #3b2e22; padding: 0.42rem 0.78rem; font-size: 0.88rem; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; line-height: 1.35; }

@@ -1,3 +1,4 @@
+import { displayName } from './readerNames.ts';
 import { YEAR_COLUMNS, personYears, yearText } from '../yearText.ts';
 import { getDictionary } from '../../i18n/index.ts';
 import { sqlRoleList, OWN_ROLES, PRESENT_ROLES } from '../roles.ts';
@@ -144,7 +145,7 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
         const role = String(r.role || '');
         const pObj = {
           id: String(r.person_id),
-          full_name: String(r.full_name || r.person_id),
+          full_name: displayName(db, cfg.locale, r, r.person_id),
           role,
           birth_year: r.birth_year != null ? Number(r.birth_year) : null,
           death_year: r.death_year != null ? Number(r.death_year) : null,
@@ -298,7 +299,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
       housedPersonIds.add(pid);
       const list = peopleByHouse.get(aid) ?? [];
       if (!list.some((x) => x.id === pid)) {
-        list.push({ id: pid, name: String(r.full_name || pid) });
+        list.push({ id: pid, name: displayName(db, cfg.locale, r) });
       }
       peopleByHouse.set(aid, list);
     }
@@ -452,7 +453,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
         .filter((p) => !housedPersonIds.has(String(p.id)))
         .map((p) => ({
           id: String(p.id),
-          full_name: String(p.full_name || p.id),
+          full_name: displayName(db, cfg.locale, p),
           years: personYears(p, cfg.locale),
           birth_year: p.birth_year != null ? Number(p.birth_year) : null,
           death_year: p.death_year != null ? Number(p.death_year) : null,

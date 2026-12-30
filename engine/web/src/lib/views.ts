@@ -2,6 +2,7 @@
  * Extended parity query helpers over engine.sqlite:
  * map points, fan chart, lineages & branches, full family graph, stories/news, and research tracker.
  */
+import { displayName, distinguishLinks, familyLabel } from './database/readerNames.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -140,7 +141,7 @@ export function getFanChartNodes(maxGen = 6, dbPath?: string) {
         byK[k] = {
           k,
           id: String(r.id),
-          name: String(r.full_name || r.id),
+          name: displayName(db, cfg.locale, r),
           years,
           status: String(r.derived_status || 'unk'),
           url,
@@ -219,7 +220,7 @@ export function getLineagesAndBranches(dbPath?: string) {
         hypotheses: lineHyps,
         ancestors: lineAncestors.map((r) => ({
           id: String(r.id),
-          full_name: String(r.full_name),
+          full_name: displayName(db, cfg.locale, r),
           k: Number(r.primary_kekule),
           status: String(r.derived_status || 'unk'),
           birth_year: r.birth_year != null ? Number(r.birth_year) : null,
@@ -293,7 +294,7 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
       `).all(...ids) as Array<Record<string, any>>;
       members = rows.map((r) => ({
         id: String(r.id),
-        full_name: String(r.full_name),
+        full_name: displayName(db, cfg.locale, r),
         depth: depthMap.get(String(r.id)) ?? 0,
         status: String(r.derived_status || 'unk'),
         birth_year: r.birth_year != null ? Number(r.birth_year) : null,
@@ -400,7 +401,7 @@ export function getFullFamilyList(q = '', statusFilter = '', limit = 200, dbPath
       statusCounts,
       people: filtered.slice(0, limit).map((r) => ({
         id: String(r.id),
-        full_name: String(r.full_name),
+        full_name: displayName(db, cfg.locale, r),
         is_direct_ancestor: Boolean(r.is_direct_ancestor),
         primary_kekule: r.primary_kekule != null ? Number(r.primary_kekule) : null,
         is_blood: Boolean(r.is_blood),
@@ -823,7 +824,7 @@ export function getResearchBadaniData(dbPath?: string) {
     `).all() as Array<Record<string, any>>) {
       const list = itemPersons.get(String(r.item_id)) ?? [];
       list.push({
-        name: String(r.full_name),
+        name: displayName(db, cfg.locale, r),
         href: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
       });
       itemPersons.set(String(r.item_id), list);
@@ -905,7 +906,7 @@ export function getResearchTracker(statusFilter = 'open', q = '', dbPath?: strin
       const list = itemPersons.get(String(r.item_id)) ?? [];
       list.push({
         id: String(r.id),
-        full_name: String(r.full_name),
+        full_name: displayName(db, cfg.locale, r),
         url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
       });
       itemPersons.set(String(r.item_id), list);
@@ -1044,7 +1045,7 @@ export function listAncestorsByGeneration(dbPath?: string) {
         id: String(r.id),
         k,
         gen,
-        full_name: String(r.full_name),
+        full_name: displayName(db, cfg.locale, r),
         sex: String(r.sex || 'U'),
         status: st,
         has_vital_register_doc: st === 'doc' && vitalDocSet.has(String(r.id)),
@@ -1200,13 +1201,12 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
       r
         ? {
             id: String(r.id),
-            full_name: String(r.full_name),
+            ...familyLabel(db, cfg.locale, r),
             sex: String(r.sex || 'U'),
             status: String(r.derived_status || 'unk'),
             has_vital_register_doc: String(r.derived_status || 'unk') === 'doc' && vitalDocSet.has(String(r.id)),
             birth_year: r.birth_year != null ? Number(r.birth_year) : null,
             death_year: r.death_year != null ? Number(r.death_year) : null,
-            years: personYears(r, cfg.locale),
             is_living: Boolean(r.is_living),
             in_main_component: Boolean(r.in_main_component),
             is_direct_ancestor: Boolean(r.is_direct_ancestor),
@@ -1214,11 +1214,13 @@ export function getFamilyPage(familyId: string, dbPath?: string) {
           }
         : null;
 
+    const familyChildren = children.map((c) => fmtP(c)!);
+    distinguishLinks(familyChildren, cfg.locale);
     return {
       id: familyId,
       father: fmtP(father),
       mother: fmtP(mother),
-      children: children.map((c) => fmtP(c)!),
+      children: familyChildren,
       marriages: marriages.map((m) => ({
         date_iso: m.date_iso ? String(m.date_iso) : null,
         year: m.year != null ? Number(m.year) : null,
@@ -1312,7 +1314,7 @@ export function exportGedcom551(dbPath?: string): string {
     ];
 
     const persons = db.prepare(`
-      SELECT p.id, p.given_name, p.surname, p.sex, p.familysearch_id, pc.is_living
+      SELECT p.id, p.given_name, p.surname, p.full_name, p.sex, p.familysearch_id, pc.is_living
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.in_main_component = 1
@@ -1426,7 +1428,9 @@ export function exportGedcom551(dbPath?: string): string {
       if (hidden) {
         lines.push(`1 NAME ${livingLabel}`);
       } else {
-        lines.push(`1 NAME ${p.given_name || ''} /${p.surname || ''}/`);
+        const given = String(p.given_name || '').trim(), surname = String(p.surname || '').trim();
+        const name = given || surname ? `${given} /${surname}/`.trim() : String(p.full_name || '').trim();
+        if (name) lines.push(`1 NAME ${name.replace(/[\r\n]+/g, ' ')}`);
         if (p.sex === 'M' || p.sex === 'F') lines.push(`1 SEX ${p.sex}`);
         const personEvents = vitals.get(pid) ?? [];
         for (const event of personEvents) {

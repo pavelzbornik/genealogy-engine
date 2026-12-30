@@ -2,6 +2,7 @@
  * Rich lineage & branch view builders over engine.sqlite
  * powering BranchSection, BranchGraph, LineTimeline, and LineMap.
  */
+import { displayName } from './database/readerNames.ts';
 import { isRestrictedId } from './restricted.ts';
 import { withDb, getProjectConfig, vitalRegisterDocIds } from './db.ts';
 import { branchTree, derivedBranches } from './branchTree.ts';
@@ -163,7 +164,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       const k = Number(r.primary_kekule || 0);
       const sex = String(r.sex || (k > 1 && k % 2 === 1 ? 'F' : 'M'));
       peopleMap[slug] = {
-        name: String(r.full_name || r.id),
+        name: displayName(db, cfg.locale, r),
         years: personYears(r, cfg.locale, extra.years_text),
         birthPlace: r.birth_place_id ? placesById.get(String(r.birth_place_id))?.name || '' : '',
         href: isRestrictedId(r.id) ? undefined : `${ancPrefix}${slug}/`,
@@ -306,7 +307,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         }
       }
       tlRows.push({
-        name: String(r.full_name),
+        name: displayName(db, cfg.locale, r),
         what,
         by,
         dy,
@@ -352,7 +353,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
           name: pl.name,
           lat: pl.lat,
           lon: pl.lon,
-          label: `${r.full_name} (${kindLbl})`,
+          label: `${displayName(db, cfg.locale, r)} (${kindLbl})`,
         });
       }
     }
@@ -398,7 +399,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         id: String(r.id),
         slug,
         k,
-        name: String(r.full_name),
+        name: displayName(db, cfg.locale, r),
         years: personYears(r, cfg.locale, extra.years_text),
         facts: factsByPid.get(String(r.id)) ?? [],
         st,
@@ -552,7 +553,7 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
           .map((sid) => pMap.get(sid))
           .filter(Boolean)
           .map((sr: any) => ({
-            name: String(sr.full_name),
+            name: displayName(db, cfg.locale, sr),
             href: isRestrictedId(sr.id) ? null : sr.is_direct_ancestor ? `${ancPrefix}${sr.slug || sr.id}/` : sr.slug ? `${relPrefix}${sr.slug}/` : null,
           }));
         const children =
@@ -564,7 +565,7 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
                 .filter(Boolean)
             : [];
         return {
-          name: String(r.full_name),
+          name: displayName(db, cfg.locale, r),
           years: personYears(r, cfg.locale, pex.years_text),
           href,
           records: recs,

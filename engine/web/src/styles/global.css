@@ -49,6 +49,22 @@ main.full { max-width: none; padding: 0; }
 
 .lead { font-size: 1.1rem; color: var(--muted); max-width: 46rem; }
 .muted { color: var(--muted); }
+
+/* Editorial information beside a recorded name or below a date. */
+.name-status {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: .08rem .48rem;
+  border-radius: .3rem;
+  background: #f1eee8;
+  color: #5e554a;
+  font: italic .82rem/1.5 var(--sans);
+  vertical-align: middle;
+}
+a.name-status { text-underline-offset: .18em; }
+a.name-status:hover { color: var(--ink); background: var(--accent-soft); }
+.outcome { font: italic 1rem/1.4 var(--serif); color: #584c40; }
 .small { font-size: 0.88rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .crumbs { font-size: 0.85rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.2rem 0.4rem; margin-bottom: 0.4rem; }

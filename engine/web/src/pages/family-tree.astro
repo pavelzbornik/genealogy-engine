@@ -515,7 +515,7 @@ const clientI18n = JSON.stringify({
     const q = fold(query.trim());
     const words = q ? q.split(/\s+/) : [];
     const hits = (words.length
-      ? valid.filter(({ id }) => words.every((w) => fold(P[id].name).includes(w)))
+      ? valid.filter(({ id }) => words.every((w) => fold(P[id].searchName ?? P[id].name).includes(w)))
       : valid
     ).slice(0, 40);
     ul.innerHTML = hits.length
@@ -825,7 +825,7 @@ const clientI18n = JSON.stringify({
     if (q.length < 2) return hideResults();
     const words = q.split(/\s+/);
     const hits = Object.entries(P)
-      .filter(([, p]) => words.every((w) => fold(p.name).includes(w)))
+      .filter(([, p]) => words.every((w) => fold(p.searchName ?? p.name).includes(w)))
       .slice(0, 30);
     results.innerHTML = hits.length
       ? hits

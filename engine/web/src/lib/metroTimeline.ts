@@ -3,6 +3,7 @@
  * Renders great-grandparent lineages (k=8..15) as colored tracks that merge at marriages
  * toward the root generation across historical era bands.
  */
+import { displayName } from './database/readerNames.ts';
 import { withDb, getProjectConfig } from './db.ts';
 
 export interface MetroLineTrack {
@@ -212,7 +213,7 @@ export function getMetroTimeline(dbPath?: string): MetroTimelineModel {
       }
     }
     const rows = db.prepare(`
-      SELECT p.full_name, pc.primary_kekule, pc.all_kekules_json, pc.birth_year, pc.death_year
+      SELECT p.id, p.full_name, pc.primary_kekule, pc.all_kekules_json, pc.birth_year, pc.death_year
       FROM persons p
       JOIN person_computed pc ON pc.person_id = p.id
       WHERE pc.is_direct_ancestor = 1 AND pc.primary_kekule IS NOT NULL
@@ -227,7 +228,7 @@ export function getMetroTimeline(dbPath?: string): MetroTimelineModel {
           all_kekules: allK,
           birth_year: r.birth_year != null ? Number(r.birth_year) : null,
           death_year: r.death_year != null ? Number(r.death_year) : null,
-          full_name: String(r.full_name || ''),
+          full_name: displayName(db, cfg.locale, r),
         };
       }),
       lineMeta,

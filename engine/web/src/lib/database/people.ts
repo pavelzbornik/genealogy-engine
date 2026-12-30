@@ -1,3 +1,4 @@
+import { displayName, distinguishLinks, familyLabel } from './readerNames.ts';
 import { YEAR_COLUMNS, personYears } from '../yearText.ts';
 import { getRoutes } from '../../i18n/index.ts';
 import { isRestrictedId } from '../restricted.ts';
@@ -21,7 +22,7 @@ import {
 } from './visibility.ts';
 import { vitalRegisterDocIds } from './evidence.ts';
 
-export interface PersonSummary {
+export interface PersonSummary extends ReturnType<typeof familyLabel> {
   id: string;
   slug: string | null;
   full_name: string;
@@ -254,6 +255,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     }
 
     const evIds = evRows.map((r) => String(r.id));
+    const privateAges = new Set<string>();
     const evEvidenceMap = new Map<string, Array<{ record_id: string | null; confidence: string; title: string | null }>>();
     const evElectionPartyMap = new Map<string, NonNullable<ReturnType<typeof extractElectionParty>>>();
     const showPersonElectionParty = !personIsLiving || !hiddenSensCats.has('party');
@@ -261,14 +263,16 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     if (evIds.length > 0) {
       const placeholders = evIds.map(() => '?').join(',');
       const srcRows = db.prepare(`
-        SELECT ee.event_id, ee.record_id, ee.confidence, r.title,
+        SELECT ee.event_id, ee.record_id, ee.confidence, r.title, r.private,
                ${hasRecExtraCol ? 'r.extra_json' : "'{}'"} AS rec_extra_json
         FROM event_evidence ee
         LEFT JOIN records r ON r.id = ee.record_id
         WHERE ee.event_id IN (${placeholders})
       `).all(...evIds) as Array<Record<string, any>>;
       for (const s of srcRows) {
-        if (s.record_id && isRecordHiddenBySensitiveOrg(db, String(s.record_id), cfg)) continue;
+        const hidden = s.record_id && isRecordHiddenBySensitiveOrg(db, String(s.record_id), cfg);
+        if (hidden || s.private) privateAges.add(String(s.event_id));
+        if (hidden) continue;
         const ep = extractElectionParty(parseJson<Record<string, any>>(s.rec_extra_json, {}));
         const eid = String(s.event_id);
         if (ep && !evElectionPartyMap.has(eid)) {
@@ -301,7 +305,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         if (!list.some((x) => x.id === String(r.id))) {
           list.push({
             id: String(r.id),
-            full_name: String(r.full_name || r.id),
+            full_name: displayName(db, cfg.locale, r),
             profile_url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: r.is_direct_ancestor }, cfg),
           });
         }
@@ -360,7 +364,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       organization_to_year: showOrg && e.org_to_year != null ? Number(e.org_to_year) : null,
       // The event's own trade belongs to its principal, not to a linked father or witness
       occupation: e.role_occupation || (isOwnRole(e.role) ? e.occupation : null) || null,
-      age_text: e.role_age ? String(e.role_age) : null,
+      age_text: e.role_age && !privateAges.has(eid) ? String(e.role_age) : null,
       detail: evDetail,
       conflict_note: String(e.conflict_note || ''),
       evidence: evEvidenceMap.get(String(e.id)) ?? [],
@@ -468,7 +472,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     const makeSummary = (row: Record<string, any>): PersonSummary => ({
       id: String(row.id),
       slug: row.slug ? String(row.slug) : null,
-      full_name: String(row.full_name || row.id),
+      ...familyLabel(db, cfg.locale, row),
       sex: String(row.sex || 'U'),
       is_direct_ancestor: Boolean(row.is_direct_ancestor),
       primary_kekule: row.primary_kekule != null ? Number(row.primary_kekule) : null,
@@ -476,7 +480,6 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       derived_status: String(row.derived_status || 'unk'),
       birth_year: row.birth_year != null ? Number(row.birth_year) : null,
       death_year: row.death_year != null ? Number(row.death_year) : null,
-      years: personYears(row, cfg.locale),
       profile_url: personUrl({ id: String(row.id), slug: row.slug ? String(row.slug) : null, is_direct_ancestor: row.is_direct_ancestor }, cfg),
     });
 
@@ -528,7 +531,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       JOIN persons p ON p.id = r.to_person_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
       WHERE r.from_person_id = ? AND r.kind = 'parent_child' AND r.status = 'accepted'
-      ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+      ORDER BY COALESCE(pc.birth_year, pc.death_year, 9999), p.full_name, p.id
     `).all(pid) as Array<Record<string, any>>;
     const children = childRows.map(makeSummary);
 
@@ -542,7 +545,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       ) u
       JOIN persons p ON p.id = u.partner_id
       LEFT JOIN person_computed pc ON pc.person_id = p.id
-      ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+      ORDER BY COALESCE(pc.birth_year, pc.death_year, 9999), p.full_name, p.id
     `).all(pid, pid) as Array<Record<string, any>>;
     const partners = partnerRows.map(makeSummary);
 
@@ -557,10 +560,15 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         JOIN persons p ON p.id = r.to_person_id
         LEFT JOIN person_computed pc ON pc.person_id = p.id
         WHERE r.from_person_id IN (${ph}) AND r.kind = 'parent_child' AND r.status = 'accepted' AND r.to_person_id <> ?
-        ORDER BY COALESCE(pc.birth_year, 9999), p.full_name
+        ORDER BY COALESCE(pc.birth_year, pc.death_year, 9999), p.full_name, p.id
       `).all(...parentIds, pid) as Array<Record<string, any>>;
       siblings = siblingRows.map(makeSummary);
     }
+
+    distinguishLinks(parents.map((p) => p.person), cfg.locale);
+    distinguishLinks(partners, cfg.locale);
+    distinguishLinks(children, cfg.locale);
+    distinguishLinks(siblings, cfg.locale);
 
     // Linked records across all roles (with scans, red highlight boxes & transcriptions!)
     const recRows = db.prepare(`
@@ -741,7 +749,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     // Ancestry breadcrumbs, lineage chip, and 4-gen pedigree tree for direct ancestors
     const allKekules = parseJson<number[]>(pRow.all_kekules_json, []);
     const primaryKekule = pRow.primary_kekule != null ? Number(pRow.primary_kekule) : null;
-    let ancestryPath: Array<{ k: number; full_name: string; years: string; url: string; current: boolean }> = [];
+    let ancestryPath: Array<{ shortName: string; k: number; full_name: string; years: string; url: string; current: boolean }> = [];
     let lineage: { slug: string; name: string; color: string; url: string } | null = null;
     let pedigree: Record<number, { k: number; full_name: string; years: string; url: string; step: Step; uncertain: boolean; end: LineEnd | null }> = {};
     let pedigreeSummary: { ancestors: number; uncertain: number; weakest: { name: string; who: string; step: Step; behind: number; beyond: number } | null } | null = null;
@@ -805,9 +813,11 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
           const r = byK.get(k)!;
           return {
             k,
-            full_name: String(r.full_name),
+            full_name: displayName(db, cfg.locale, r),
             years: personYears(r, cfg.locale),
             url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
+            shortName: r.full_name && !isRestrictedId(r.id) && displayName(db, cfg.locale, r) === r.full_name
+              ? r.full_name.split(' ')[0] : displayName(db, cfg.locale, r),
             current: k === primaryKekule,
           };
         });
@@ -821,7 +831,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
           drawn.add(String(r.id));
           pedigree[slot] = {
             k,
-            full_name: String(r.full_name),
+            full_name: displayName(db, cfg.locale, r),
             years: personYears(r, cfg.locale),
             url: personUrl({ id: String(r.id), slug: r.slug ? String(r.slug) : null, is_direct_ancestor: 1 }, cfg),
             step: publicStep((slot > 1 && steps.up.get(String(child?.id))?.find((s) => s.parent === String(r.id))?.step) || 'hidden'),
@@ -1007,7 +1017,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       person: {
         id: pid,
         slug: pRow.slug ? String(pRow.slug) : null,
-        full_name: String(pRow.full_name || pid),
+        ...familyLabel(db, cfg.locale, pRow, pExtra.years_text),
         given_name: String(pRow.given_name || ''),
         surname: String(pRow.surname || ''),
         maiden_surname: String(pRow.maiden_surname || ''),
@@ -1030,7 +1040,6 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         death_date: pRow.death_date ? String(pRow.death_date) : null,
         est_birth_min: pRow.est_birth_min != null ? Number(pRow.est_birth_min) : null,
         est_birth_max: pRow.est_birth_max != null ? Number(pRow.est_birth_max) : null,
-        years: personYears(pRow, cfg.locale, pExtra.years_text),
         has_conflict: Boolean(pRow.has_conflict),
         profile_url: personUrl({ id: pid, slug: pRow.slug ? String(pRow.slug) : null, is_direct_ancestor: pRow.is_direct_ancestor }, cfg),
       },
@@ -1076,7 +1085,7 @@ export function getPhotoPage(id: string, dbPath?: string) {
     const seen = photoFaces(db, photo.marks_json, (pid) => {
       const p = find.get(pid);
       if (!p || isRestrictedId(pid)) return null;
-      return { name: String(p.full_name || p.id), short: String(p.given_name || p.full_name || p.id), sex: String(p.sex || 'U'), years: personYears(p, cfg.locale),
+      return { name: displayName(db, cfg.locale, p), short: String(p.given_name || displayName(db, cfg.locale, p)), sex: String(p.sex || 'U'), years: personYears(p, cfg.locale),
         url: personUrl({ id: pid, slug: p.slug ? String(p.slug) : null, is_direct_ancestor: p.is_direct_ancestor }, cfg) ?? null };
     });
     return { id, caption: photo.caption, img: `/img/${id}.jpg`, full: mediaFile(mediaRoot, 'sources', `${id}.jpg`) ? `/sources/${id}.jpg` : `/img/${id}.jpg`, ...seen };
