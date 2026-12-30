@@ -17,7 +17,6 @@ Connects the Czech (`engine/adapters/cz/open_data.py`) and French
 """
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -1561,19 +1560,14 @@ def open_data_search(
     target_surnames = list(surnames) if surnames else ws_surnames
     ws_coords, ws_place_coords, _ws_place_ids = _load_workspace_places(workspace_root)
     existing_persons = _load_existing_persons(workspace_root, cc)
-    place_provider = get_place_index_provider(cc)
     big_cities = CZ_BIG_CITIES if cc == "CZ" else FR_BIG_CITIES
 
     proj = read_json(os.path.join(workspace_root, "project.json"), {}) or {}
     presumed_dead = int((proj.get("living_policy") or {}).get("presumed_dead_after_years", 100))
 
     national_counts: Dict[str, int] = dict(stored_counts)
-    with contextlib.ExitStack() as stack:
+    with source.place_index(cog_index_path) as (active_place_provider, active_place_index):
         national_counts.update(source.national_counts(data_dir, target_surnames))
-        active_place_index = cog_index_path if cc == "FR" else None   # the option names a French index
-        active_place_provider = None
-        if place_provider and place_provider.is_built(active_place_index):
-            active_place_provider = stack.enter_context(place_provider.session(active_place_index))
         raw_res = source.search(data_dir, target_surnames, OpenDataQuery(
             datasets=datasets,
             include_sirene=include_sirene,

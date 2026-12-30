@@ -1,7 +1,8 @@
 """The country adapters and what each one offers. Add a country or a capability here (docs/adapter-interfaces.md)."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence, Tuple
+import contextlib
+from typing import TYPE_CHECKING, Any, Dict, Iterator, Optional, Sequence, Tuple
 
 from .interfaces import CountryAdapter, OpenData, OpenDataQuery, SurnameStatistics, check_capability
 
@@ -20,13 +21,19 @@ def _cz_surname_statistics() -> SurnameStatistics:
 
 
 def _cz_open_data() -> OpenData:
+    from ...core.place_index import get_place_index_provider
     from ..cz import open_data as cz
+
+    @contextlib.contextmanager
+    def place_index(path: Optional[str]) -> Iterator[Tuple[Optional[PlaceIndexProvider], Optional[str]]]:
+        provider = get_place_index_provider("cz")   # `path` names a French index
+        yield (provider if provider and provider.is_built() else None), None
 
     def search(data_dir: str, surnames: Sequence[str], query: OpenDataQuery) -> Dict[str, Any]:
         return cz.search_cz_open_data(data_dir, surnames, datasets=query.datasets or cz.DEFAULT_CZ_DATASETS,
                                       place_provider=query.place_index, place_index_path=query.place_index_path)
 
-    return OpenData("czech-open-data", cz.cz_cache_status, search)
+    return OpenData("czech-open-data", cz.cz_cache_status, place_index, search)
 
 
 def _fr_place_index() -> PlaceIndexProvider:
@@ -40,14 +47,26 @@ def _fr_surname_statistics() -> SurnameStatistics:
 
 
 def _fr_open_data() -> OpenData:
+    from ...core.place_index import get_place_index_provider
     from ..fr import open_data as fr
+    from ..fr.cog import FrCogProvider
+
+    @contextlib.contextmanager
+    def place_index(path: Optional[str]) -> Iterator[Tuple[Optional[PlaceIndexProvider], Optional[str]]]:
+        registered = get_place_index_provider("fr")
+        provider = FrCogProvider() if path or (registered and registered.is_built()) else None
+        if provider is None or not provider.is_built(path):
+            yield None, path
+            return
+        with provider.session(path):
+            yield provider, path
 
     def search(data_dir: str, surnames: Sequence[str], query: OpenDataQuery) -> Dict[str, Any]:
         return fr.search_fr_open_data(data_dir, surnames, include_sirene=query.include_sirene,
                                       include_elus=query.include_elus, cog_provider=query.place_index,
                                       cog_index_path=query.place_index_path)
 
-    return OpenData("french-open-data", fr.fr_cache_status, search, fr.load_fr_surname_counts)
+    return OpenData("french-open-data", fr.fr_cache_status, place_index, search, fr.load_fr_surname_counts)
 
 
 _ADAPTERS = {adapter.code: adapter for adapter in (

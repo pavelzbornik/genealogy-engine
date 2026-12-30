@@ -24,7 +24,10 @@ These callers use the adapters:
 - `spatial` commands and geocoding take their place index from them.
 - `open-data status` and `open-data search` take the default folder, the
   search and the national surname counts. Each search gets every option in an
-  `OpenDataQuery`, and the country ignores the ones it has no use for.
+  `OpenDataQuery`, and the country ignores the ones it has no use for. The
+  adapter also opens the place index for the search. Do not open a session on
+  a registered provider there. Other threads use the same provider, and SQLite
+  refuses a connection from another thread.
 - `surname import` and the batch steps call `surname_statistics("fr-insee")`
   from `countries.py`. The adapter names the files it needs, in order.
 
@@ -91,7 +94,8 @@ Add its name to `CAPABILITIES`, a `load_<name>` field and a method to
 
 ```sh
 uvx --from pytest pytest -q tests/test_adapter_interfaces.py tests/test_ruian_place_index.py \
-  tests/test_adapter_dispatch.py tests/test_open_data.py tests/test_surnames.py tests/test_cli_contract_adapters.py
+  tests/test_adapter_dispatch.py tests/test_open_data_threads.py tests/test_open_data.py \
+  tests/test_surnames.py tests/test_cli_contract_adapters.py
 ```
 
 The tests replace the network and never contact an archive.

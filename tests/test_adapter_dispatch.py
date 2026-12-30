@@ -103,6 +103,7 @@ def replace_open_data(monkeypatch, code):
     """An adapter that records what the core asks it."""
     from engine.adapters.common.interfaces import OpenData
     asked = {}
+    place_index = countries.country_adapter(code).open_data().place_index
 
     def status(data_dir):
         asked["status"] = data_dir
@@ -116,7 +117,8 @@ def replace_open_data(monkeypatch, code):
         asked["counts"] = (data_dir, list(surnames))
         return {}
 
-    source = OpenData(folder="invented-data", status=status, search=search, national_counts=national_counts)
+    source = OpenData(folder="invented-data", status=status, place_index=place_index, search=search,
+                      national_counts=national_counts)
     replace_adapter(monkeypatch, code, load_open_data=lambda: source)
     return asked
 

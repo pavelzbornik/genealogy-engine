@@ -5,7 +5,7 @@ Hosts, pacing, bans, consent and sign-in are not described here: `sources.py` ho
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, ContextManager, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
 
 if TYPE_CHECKING:
     from ...core.place_index import PlaceIndexProvider
@@ -58,6 +58,9 @@ class OpenData:
 
     folder: str                                     # the default folder's name in ~/data
     status: Callable[[str], Dict[str, Any]]         # what the data folder holds
+    # Opens the place index for one search, given the path the user named: the provider (None when not built) and the
+    # path to pass to its lookups. A session on a registered provider would share its connection with other threads.
+    place_index: Callable[[Optional[str]], ContextManager[Tuple[Optional[PlaceIndexProvider], Optional[str]]]]
     search: Callable[[str, Sequence[str], OpenDataQuery], Dict[str, Any]]
     national_counts: Callable[[str, Sequence[str]], Dict[str, int]] = _no_counts   # people per surname
 
