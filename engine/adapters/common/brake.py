@@ -64,7 +64,7 @@ sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne
 works), and a stop recorded in either folder stops every process.
 """
 import functools, http.client, io, ipaddress, json, math, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 def _old_kwargs(**renamed):
@@ -1116,6 +1116,24 @@ def _host(conn):
     return getattr(conn, "_tunnel_host", None) or getattr(conn, "_slusne_host", None) or conn.host
 
 
+def _proxy_target(url):
+    """Match urllib's direct host decoding once, without decoding the path or changing the request target."""
+    try:
+        target = urlsplit(url)
+        host = target.hostname
+        if host and "%" not in target.netloc:
+            return target, host
+        # Only accept escapes in a DNS name. Reject delimiters, invalid escapes and further encoding.
+        if host and "%" in host and target.username is None and (target.port is None or target.port > 0):
+            decoded = unquote(host)
+            if re.fullmatch(rf"{_LABEL}(?:\.{_LABEL})*\.?", decoded, re.ASCII):
+                return target, decoded.lower()
+    except ValueError:   # malformed authority or port
+        pass
+    print("brake: cannot determine the archive host for this HTTP request", file=sys.stderr)
+    raise Stopped(EXIT_CODE)
+
+
 try:   # shared image cache (tools/cache.py); without it the brake still works, just without the savings
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import cache as _image_cache
@@ -1184,15 +1202,19 @@ def _install_http_brake():
     putheader, endheaders, send = C.putheader, C.endheaders, C.send
     DIRECT_CLASSES = (C, getattr(http.client, "HTTPSConnection", C))   # response from disk only for urllib (not urllib3 and the like)
 
-    def putrequest(self, method, url, *a, **k):
-        # A forward proxy gets an absolute HTTP target and can serve several sites on one connection.
-        # Apply the same rules as a direct request, keeping the original URL for the cache and the wire.
+    def putrequest(self, method, url, skip_host=False, *a, **k):
+        # http.client has no forward-proxy flag. The engine's direct callers use origin-form paths.
+        # An absolute HTTP target names the destination, even if a caller connects to a different host.
         self._slusne_host = None
+        host_header = None
         path = url
         if url[:7].lower() == "http://" and not getattr(self, "_tunnel_host", None):
-            target = urlsplit(url)
-            self._slusne_host = target.hostname
+            target, self._slusne_host = _proxy_target(url)
             path = (target.path or "/") + ("?" + target.query if target.query else "")
+            # http.client can mistake a percent escape for an IPv6 zone when generating Host.
+            if "%" in target.netloc and not skip_host and self._http_vsn == 11:
+                host_header = target.netloc
+                skip_host = True
         host = _host(self)
         self._slusne_obr = is_image(path, host)
         self._slusne_cesta = path
@@ -1208,7 +1230,10 @@ def _install_http_brake():
         wait_turn(host, self._slusne_obr)
         # A workspace allowance can expire or be revoked while waiting for the slot.
         check_banned(host, path)
-        return put(self, method, url, *a, **k)
+        result = put(self, method, url, skip_host, *a, **k)
+        if host_header:
+            self.putheader("Host", host_header)
+        return result
 
     def putheader_(self, *a, **k):
         return None if getattr(self, "_slusne_disk", None) else putheader(self, *a, **k)
