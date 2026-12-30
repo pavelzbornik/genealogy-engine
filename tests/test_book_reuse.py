@@ -196,6 +196,24 @@ def test_the_engine_code_is_read_from_its_files(tmp_path, monkeypatch):
     assert library._engine_code() != before
 
 
+def test_a_database_code_change_prints_every_book_again(site, tmp_path, monkeypatch):
+    engine = tmp_path / "engine"
+    core = engine / "core"
+    core.mkdir(parents=True)
+    monkeypatch.setattr(library, "__file__", str(core / "book_library.py"))
+    database = engine / "database"
+    database.mkdir()
+    projection = database / "projection.py"
+    projection.write_text("version = 1\n", encoding="utf-8")
+    assert build(site) == ALL
+    cache = database / "__pycache__"
+    cache.mkdir()
+    (cache / "projection.pyc").write_bytes(b"cache")
+    assert build(site) == []
+    projection.write_text("version = 2\n", encoding="utf-8")
+    assert build(site) == ALL
+
+
 def test_a_withdrawn_or_replaced_scan_prints_its_books_again(site):
     root, _, _ = site
     build(site)

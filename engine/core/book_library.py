@@ -327,10 +327,11 @@ def _same_permissions(old, db):
 
 def _engine_code():
     """The engine's own files: any other version of the engine prints every book again."""
-    core, digest = Path(__file__).resolve().parent, sha256()
-    for path in sorted(core.rglob("*")):
-        if path.is_file() and "__pycache__" not in path.parts:
-            digest.update(repr((path.relative_to(core).as_posix(), sha256(path.read_bytes()).hexdigest())).encode())
+    engine, digest = Path(__file__).resolve().parent.parent, sha256()
+    for folder in (engine / "core", engine / "database"):
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts:
+                digest.update(repr((path.relative_to(engine).as_posix(), sha256(path.read_bytes()).hexdigest())).encode())
     return digest.hexdigest()
 
 

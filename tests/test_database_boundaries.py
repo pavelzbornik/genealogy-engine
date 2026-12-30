@@ -112,4 +112,5 @@ def test_database_dependency_direction():
                 assert name.split(".")[2] in allowed[path.stem], (path, name)
             elif name.startswith("engine."):
                 assert path.stem not in {"schema", "search"}, (path, name)
-                assert name.startswith("engine.core.") and name.split(".")[2] != "db", (path, name)
+                assert name.startswith("engine.core."), (path, name)
+                assert name.split(".")[2] not in {"db", "reports"}, (path, name)

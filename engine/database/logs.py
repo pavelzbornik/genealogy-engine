@@ -35,7 +35,7 @@ def _log_values(rel_path, row):
 
 
 # Lines about the upkeep of the data. Their reasons are typed for the family, not for visitors.
-# The site leaves out the same kinds: PUBLIC_LOG_KINDS in engine/web/src/lib/db.ts.
+# The site leaves out the same kinds in engine/web/src/lib/database/visibility.ts (PUBLIC_LOG_KINDS).
 INTERNAL_LOG_KINDS = ("removal", "merge", "privacy")
 
 
