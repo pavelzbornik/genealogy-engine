@@ -2001,7 +2001,8 @@ button.stamp:hover,
 }
 .treeFields {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: end;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
@@ -2317,7 +2318,7 @@ button.stamp:hover,
   inset: 0 auto auto 0;
   transform-origin: top left;
 }
-.treeCanvas svg {
+.treeCanvas > svg {
   width: 100%;
   height: 100%;
   max-width: none;
@@ -2329,14 +2330,14 @@ button.stamp:hover,
   stroke: var(--rust);
   stroke-dasharray: 6 4;
 }
-.treeNode {
+.treeCard {
   position: absolute;
   transform: translate(-50%, -50%);
   background: white;
   border: 1.5px solid #bfb6a6;
   border-radius: 5px;
-  width: 174px;
-  height: 76px;
+  width: 194px;
+  min-height: 84px;
   padding: 5px 8px;
   text-align: center;
   line-height: 1.3;
@@ -2365,7 +2366,7 @@ button.stamp:hover,
   background: #f4f8f6;
   border-color: var(--green);
 }
-.treeNode[aria-pressed="true"] {
+.treeCard:has(.treeNode[aria-pressed="true"]) {
   background: var(--selected);
   color: var(--green);
   border: 2px solid var(--green);
@@ -2501,5 +2502,328 @@ button.stamp:hover,
   }
   .treeGraph .treeCount {
     min-height: 0;
+  }
+}
+
+.treeNode {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: center;
+  color: var(--ink);
+  background: none;
+  border: 0;
+}
+.familyPicker {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(270px, 1fr);
+  align-items: start;
+  gap: 22px;
+  margin: 14px 0;
+}
+#familyFind {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+#familyQuery {
+  min-width: 0;
+  flex: 1;
+}
+.familyPicker aside {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 18px;
+}
+.familyPicker h3 {
+  font:
+    21px Georgia,
+    serif;
+  margin: 0 0 16px;
+}
+.familyPicker ol {
+  list-style: none;
+  padding: 0 0 0 5px;
+}
+.familyPicker li {
+  border-left: 2px solid var(--green);
+  padding: 3px 0 6px 12px;
+}
+.familyPicker li.uncitedStep {
+  border-left: 2px dashed var(--rust);
+}
+.familyPicker li.uncitedStep small {
+  color: var(--rust);
+}
+.familyPicker small {
+  display: block;
+  font-size: 12px;
+  color: var(--dim);
+  font-weight: 400;
+}
+.familySection,
+.familyChoice,
+.familyRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  justify-content: space-between;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 11px 12px;
+  background: white;
+}
+.familySection {
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+.familySection[aria-expanded="true"] {
+  background: var(--selected);
+  color: var(--green);
+}
+.familyRow {
+  display: grid;
+  grid-template-columns: 1.15fr 1.8fr 0.55fr 0.68fr;
+}
+.familyRow span:nth-child(n + 3) {
+  text-align: right;
+}
+.familyPicker button:hover,
+.familyRow[aria-expanded="true"] {
+  background: #f0f7f4;
+}
+.familyRow b,
+.familyChoice b {
+  color: var(--green);
+}
+.familyChoice b {
+  overflow-wrap: anywhere;
+}
+.familyChoice span {
+  white-space: nowrap;
+}
+.familyChildren {
+  padding: 10px 12px 12px 28px;
+  background: #fafbf9;
+  border-left: 3px solid var(--selected);
+}
+.familyChildren > small {
+  color: var(--rust);
+}
+.familyChildren .familyChoice {
+  font-size: 13px;
+  background: transparent;
+}
+.familyChildren .familyChoice:hover {
+  background: var(--selected);
+}
+.familyHeading {
+  color: var(--dim);
+  font-size: 12px;
+  padding-block: 6px;
+}
+.familyLetters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.familyLetters button {
+  padding: 7px;
+}
+.familyLetters [aria-pressed="true"] {
+  color: white;
+  background: var(--green);
+}
+.mobilePath {
+  display: none;
+}
+.ev-ok {
+  --state: #13604d;
+  --tint: #e5f3ed;
+}
+.ev-partial {
+  --state: #895000;
+  --tint: #fff0ce;
+}
+.ev-absent {
+  --state: #a42d26;
+  --tint: #fce8e7;
+}
+.ev-na {
+  --state: #59616a;
+  --tint: #eef0f2;
+}
+.eventIcons,
+.eventLegend {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin: 7px 0;
+}
+.eventLegend {
+  font-size: 12px;
+  gap: 5px 13px;
+  color: var(--dim);
+  margin: 10px 0;
+}
+.eventMark {
+  display: inline-grid;
+  place-items: center;
+  background: var(--state);
+  font: 700 11px/1 system-ui;
+  font-style: normal;
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+  border-radius: 50%;
+  color: white;
+}
+.eventIcon {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  color: var(--state);
+  background: var(--tint);
+  padding: 0;
+  border-radius: 5px;
+}
+.eventIcon:hover,
+.eventIcon:focus-visible {
+  border-color: currentColor;
+}
+.eventIcon svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  width: 19px;
+  height: 19px;
+  margin: -3px 3px 0 0;
+}
+.eventIcon .eventMark {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  border: 1px solid white;
+  font-size: 10px;
+}
+.treeCard .eventIcons {
+  justify-content: center;
+  gap: 2px;
+  margin: 5px 0 0;
+}
+.treeCard .eventIcon {
+  width: 27px;
+  height: 29px;
+}
+.treeCard:has(.eventIcon:nth-child(7)) .eventIcon {
+  width: 20px;
+}
+.treeCard:has(.eventIcon:nth-child(7)) .eventIcon svg {
+  width: 16px;
+}
+.eventTip {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  background: #312d27;
+  color: white;
+  font-size: 13px;
+  max-width: min(310px, 95vw);
+  padding: 12px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.eventTip strong {
+  color: #ffefc6;
+}
+.eventInfo {
+  width: min(97%, 520px);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.eventInfo::backdrop {
+  background: #211c1480;
+}
+.eventInfo h2 div {
+  font: 14px system-ui;
+  margin: 9px 0;
+}
+.eventFact {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.eventCoverage {
+  max-width: 760px;
+  margin: 12px 0;
+}
+.eventCoverage summary {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(75px, 1fr) 3fr auto;
+  gap: 12px;
+  padding-block: 6px;
+}
+.eventCoverage summary:hover {
+  text-decoration: underline;
+}
+.eventBar {
+  height: 11px;
+  border-radius: 3px;
+  display: flex;
+  overflow: hidden;
+}
+.eventBar i {
+  background: var(--state);
+}
+@media (max-width: 950px) {
+  .familyPicker {
+    display: block;
+  }
+  .familyPicker aside {
+    display: none;
+  }
+  .mobilePath {
+    display: block;
+    margin: 6px 0;
+  }
+}
+@media (max-width: 620px) {
+  .familyHeading {
+    display: none;
+  }
+  .familyRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 6px;
+    padding: 10px 6px;
+  }
+  .familyRow span:nth-child(2) {
+    grid-area: 2/1/3/2;
+    color: var(--dim);
+    font-size: 12px;
+  }
+  .familyRow span:nth-child(3) {
+    font-size: 12px;
+    color: var(--dim);
+    grid-area: 2/2/3/3;
+  }
+  .familyChildren {
+    padding: 9px 0 9px 9px;
+  }
+  .treeFields #tree-family {
+    font-size: 13px;
+    padding: 5px;
   }
 }

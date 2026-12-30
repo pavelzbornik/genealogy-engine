@@ -2,6 +2,32 @@
 export const languages = { en: "English", cs: "Čeština", fr: "Français" };
 const labels = new Map(
   `
+mainFamilies|Main families|Hlavní rodiny|Familles principales
+familyList|Families and surnames|Rodiny a příjmení|Familles et noms
+familyQuery|Family, branch or surname|Rodina, větev nebo příjmení|Famille, branche ou nom
+familyAz|Other surnames A–Z|Další příjmení A–Z|Autres noms A–Z
+familyOthers|Other groups|Ostatní skupiny|Autres groupes
+familyAll|Whole family|Celá rodina|Toute la famille
+uncertainName|Uncertain surname|Nejisté příjmení|Nom incertain
+familyPath|Path to the family ancestor|Cesta k předkovi rodiny|Chemin vers l’ancêtre
+familyCitations|Cited links|Doložené vazby|Liens documentés
+fatherSide|Father’s side|Otcova strana|Côté paternel
+motherSide|Mother’s side|Matčina strana|Côté maternel
+noAnchor|Family ancestor unresolved|Předek rodiny není určen|Ancêtre non identifié
+noFamilyPath|No accepted path to the root|Bez přijaté vazby k výchozí osobě|Aucun lien établi avec la racine
+familyCaution|Shared names and places alone do not establish kinship.|Stejné příjmení ani obec samy o sobě nepotvrzují příbuzenství.|Un même nom ou lieu ne suffit pas à établir un lien de parenté.
+familyGuide|Choose a family to see its branches and the path to its ancestor.|Vyberte rodinu pro zobrazení větví a cesty k předkovi.|Choisissez une famille pour voir ses branches et son ascendance.
+eventOk|Supported by a record|Doloženo|Acte à l’appui
+eventPartial|Known without direct evidence|Údaj bez přímého dokladu|Information sans preuve directe
+eventAbsent|Fact and record missing|Údaj i doklad chybí|Information et acte manquants
+eventNa|Unknown or not expected|Neurčeno nebo se netýká|Indéterminé ou sans objet
+eventCover|Event coverage|Pokrytí událostí|Couverture des événements
+eventRate|People with direct evidence among those for whom the event applies. Each person counts once. For repeated events the least complete entry counts.|Podíl osob s přímým dokladem z těch, u nichž událost očekáváme. Každou osobu počítáme jednou podle nejméně doloženého výskytu.|Personnes avec preuve directe parmi les personnes concernées. Chacun compte une fois selon le cas le moins documenté.
+eventJob|Occupation|Povolání|Profession
+eventQuestions|Open questions about this person|Otevřené otázky k této osobě|Questions ouvertes sur cette personne
+eventClose|Close|Zavřít|Fermer
+eventRetry|Retry|Zkusit znovu|Réessayer
+eventError|Evidence unavailable|Doklady nejsou dostupné|Sources indisponibles
 treeEarlier|Earlier generation|Předchozí generace|Génération précédente
 treeLater|Later generation|Další generace|Génération suivante
 treeNextHome|Next household|Další rodina|Foyer suivant

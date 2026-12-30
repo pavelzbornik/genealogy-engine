@@ -1,5 +1,6 @@
 import { label, languages } from "./labels.js";
 
+import { eventControls } from "./evidence.js";
 import { explorer } from "./tree.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -437,7 +438,7 @@ function linkedPeople(row, context = {}) {
     '<div class="action">' +
     (row.person_ids || [])
       .filter((id) => current.op !== "person" || id !== current.value)
-      .map((id) => (report.names[id] ? personLink(id, report.names[id], context) : esc(id)))
+      .map((id) => (report.names[id] ? personLink(id, report.names[id], context) + ev.icons(id) : esc(id)))
       .join("") +
     "</div>"
   );
@@ -527,7 +528,14 @@ function dashboard() {
         "</span>") +
     jump("branches", n(s.unlinked) + " " + t("unlinked").toLocaleLowerCase(lang), { by: "branch" }) +
     "</div>";
-  if (current.op === "branches") return totals + table() + pair(coverage(), checks()) + remaining();
+  if (current.op === "branches")
+    return (
+      totals +
+      table() +
+      panel("eventCover", ev.coverage(report.coverage)) +
+      pair(coverage(), checks()) +
+      remaining()
+    );
   const stepCount = jump(
     "questions",
     "<strong>" +
@@ -715,6 +723,7 @@ function profile(row) {
           : "",
     }),
     joinText([row.id, row.birth_year, row.birth_place, row.death_year, row.branches?.join(", ")]),
+    ev.icons(row.id),
   );
 }
 function detailRow(row) {
@@ -723,7 +732,7 @@ function detailRow(row) {
   const context = { finding, rule: row.rule_id || row.code, explanation: row.explanation_chain };
   if (row.person)
     return card(
-      personLink(row.person.id, row.person.full_name, context),
+      personLink(row.person.id, row.person.full_name, context) + ev.icons(row.person.id),
       esc(row.group),
       questionLinks(row.items.map((i) => i.id)) + details("details", row),
     );
@@ -731,7 +740,9 @@ function detailRow(row) {
     return card(
       personLink(row.child.id, row.child.full_name, context) +
         " → " +
-        personLink(row.parent.id, row.parent.full_name, context),
+        personLink(row.parent.id, row.parent.full_name, context) +
+        ev.icons(row.child.id) +
+        ev.icons(row.parent.id),
       t("direct") + " · " + n(row.ancestors_behind),
       details("details", row),
     );
@@ -1667,7 +1678,7 @@ function branchBody(d, g) {
     (d.letters.map(threadJump).join("") || hint(t("noThreads"))) +
     chunk("letters", d.totals.letters) +
     btn("closeTask", t("closeTask"), async () => {
-      const row = $(".taskBody").previousElementSibling;
+      const row = $(".taskRow[aria-expanded=true]");
       const index = [...view.querySelectorAll(".taskRow")].indexOf(row);
       await navigate({ ...current, value: "" }, "replace");
       view.querySelectorAll(".taskRow")[index]?.focus();
@@ -1713,12 +1724,14 @@ function taskGroup(g) {
             await navigate({ ...current, group: g.key, value: active ? "" : row.id, history_offset: 0 });
             if (!active) {
               $(".taskBody")?.focus({ preventScroll: true });
-              $(".taskBody")?.previousElementSibling.scrollIntoView({ block: "start" });
+              $(".taskRow[aria-expanded=true]")?.scrollIntoView({ block: "start" });
             }
           },
           "taskRow",
           'aria-expanded="' + active + '"',
-        ) + (active && report.detail ? branchBody(report.detail, g) : "")
+        ) +
+        (p ? ev.icons(p.id) : "") +
+        (active && report.detail ? branchBody(report.detail, g) : "")
       );
     })
     .join("");
@@ -2212,6 +2225,7 @@ function job(row, index) {
     jump("question", esc(row.title || row.item_id), { value: row.item_id }) +
     "<small>" +
     relationText(row.closest) +
+    (row.closest ? ev.icons(row.closest.id) : "") +
     " · " +
     esc(row.branches.join(", ")) +
     "</small><small>" +
@@ -2243,7 +2257,9 @@ function queue() {
     panel("history", history),
   );
 }
+let ev;
 function draw() {
+  ev = eventControls({ t, esc, btn, n, report, request, go, lang, localDate });
   actions = [];
   draftEditor = null;
   const op = current.op;
@@ -2310,6 +2326,7 @@ function draw() {
   const tree =
     op === "tree" &&
     explorer({
+      ev,
       current,
       report,
       btn,
@@ -2363,6 +2380,7 @@ function draw() {
         ? ""
         : scopeBar()) +
     page();
+  ev.mount(view);
   if (tree) tree.mount();
   if (op === "home" && !Object.keys(scope()).length)
     view
@@ -2447,7 +2465,20 @@ function remember() {
 }
 async function navigate(next, mode = "push", result = null) {
   if (mode === "push") remember();
-  const { finding, rule, explanation, closed, chosen, group, viewport, ...query } = next;
+  const {
+    finding,
+    rule,
+    explanation,
+    closed,
+    chosen,
+    group,
+    viewport,
+    picker,
+    pickerOffset,
+    childOffset,
+    familyPage,
+    ...query
+  } = next;
   const data = result || (await request("/api", query));
   if (pendingBack && mode === "push") return;
   // Only opaque navigation IDs enter browser history. All search terms stay in memory.
@@ -2498,8 +2529,7 @@ async function navigate(next, mode = "push", result = null) {
     if ($(".tablewrap")) $(".tablewrap").scrollLeft = restored.x || 0;
     window.scrollTo(0, restored.y || 0);
   } else if (mode === "push" && next.op === "tree") {
-    const result =
-      view.querySelector(".treeNode[aria-pressed=true]") || view.querySelector(".treeResults");
+    const result = view.querySelector(".treeNode[aria-pressed=true]") || view.querySelector(".treeResults");
     result.focus({ preventScroll: true });
     if (pages[position - 1]?.next.op !== "tree") window.scrollTo(0, 0);
     else if (result.getBoundingClientRect().top > innerHeight || result.getBoundingClientRect().bottom < 0)
