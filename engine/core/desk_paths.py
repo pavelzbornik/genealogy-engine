@@ -104,7 +104,8 @@ class Paths:
                 self.members[pid].append(group["key"])
         self.groups.update(unmatched="Unmatched", unassigned="Unassigned")
 
-    def info(self, pid):
+    def info(self, pid, *, connection=None):
+        """Profiles describe the displayed steps. Tasks use only fully cited paths."""
         name, sex = self.people.get(pid, (pid, "U"))
         distance = None
         category = "unlinked"
@@ -114,6 +115,13 @@ class Paths:
             relation = "noRoot"
         elif pid not in self.connected:
             relation = "noPath"
+        elif connection is not None:
+            roles = [step["role"] for step in connection]
+            distance = len(roles)
+            relation = _term(roles, sex)
+            category = "direct" if all(r in ("mother", "father") for r in roles) else "other"
+            if not all(step["cited"] for step in connection):
+                category = "uncited"
         elif pid not in self.previous:
             relation, category = "uncited", "uncited"
         else:

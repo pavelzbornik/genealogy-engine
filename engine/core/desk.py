@@ -467,7 +467,7 @@ class Desk:
             timeline = self.evidence.timeline(value)
             out.update(timeline=timeline[start:start + PAGE], timeline_total=len(timeline))
             out["connection"] = self.paths.connection(value)
-            out["relation"] = self.paths.info(value)
+            out["relation"] = self.paths.info(value, connection=out["connection"])
             history = history_page(self.research.logs, value, self.research.volumes,
                                    history_offset if filters.get("section") == "searches" else 0,
                                    PAGE, filters.get("log"))

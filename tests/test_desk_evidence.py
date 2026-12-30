@@ -128,3 +128,22 @@ def test_shared_event_trade_does_not_belong_to_both_spouses(con):
     assert "occupation" not in evidence.states["a"]
     assert evidence.states["b"]["occupation"] == "ok"
     assert evidence.coverage({"a", "b"})["occupation"] == dict(ok=1, partial=0, absent=0, na=1)
+
+
+def test_guest_trades_are_separate_from_the_subjects_events(con):
+    con.executescript("""
+        UPDATE event_participants SET occupation='Miller' WHERE role='bride';
+        UPDATE event_participants SET occupation='Baker' WHERE role='witness';
+        INSERT INTO events(id,kind,year,occupation,source_file) VALUES
+          ('job','occupation',1901,'Smith',''),('christening','baptism',1902,NULL,'');
+        INSERT INTO event_participants(event_id,person_id,role,occupation,source_file) VALUES
+          ('job','a','principal',NULL,''),('job','b','witness',NULL,''),
+          ('christening','a','principal',NULL,''),('christening','b','godparent','Tailor','');
+    """)
+    evidence = Evidence(con)
+    trades = evidence.timeline("b")
+    assert [(e["kind"], e["occupation"], e["state"]) for e in trades] == [
+        ("occupation", "Baker", "ok"), ("occupation", "Tailor", "partial")]
+    assert [r["id"] for r in trades[0]["records"]] == ["reg"]
+    assert [e["occupation"] for e in evidence.timeline("a") if e["kind"] == "occupation"] == ["Miller", "Smith"]
+    assert evidence.coverage(["b", "b"])["occupation"] == dict(ok=0, partial=1, absent=0, na=0)
