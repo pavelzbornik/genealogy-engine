@@ -151,6 +151,7 @@ def test_approval_and_reader_files_follow_portrait_permission(family, tmp_path):
                 assert set(person[field]) <= set(people) | {None}
         assert ("portrait" in people["I1"]) == permitted
         assert (edition / "print/manifest.json").is_file()
+        assert (edition / "print/book-interior.pdf").is_file()
         assert (edition / "reader/book.pdf").is_file()
         for path in edition.rglob("*"):
             if not path.is_file():
@@ -163,10 +164,15 @@ def test_approval_and_reader_files_follow_portrait_permission(family, tmp_path):
                     links = [value for page in pdf for link in page.get_links()
                              for value in link.values() if isinstance(value, str)]
                     contents = [text, pdf.metadata, pdf.get_xml_metadata(), pdf.get_toc(), list(pdf.resolve_names()), links]
+                    sizes = set()
                     for page in pdf:
                         for image in page.get_images():
+                            sizes.add(image[2:4])
+                            assert b"Sealedcamera" not in pdf.xref_stream_raw(image[0]), path
                             assert b"Sealedcamera" not in pdf.extract_image(image[0])["image"]
                     if path.name in ("book.pdf", "book-interior.pdf"):
+                        # The approved portrait is the fixture's only 240 by 320 image.
+                        assert ((240, 320) in sizes) == permitted, path
                         words = " ".join(text.casefold().split())
                         assert "Ashwell" in text
                         assert ("wheelwright portrait" in words) == permitted

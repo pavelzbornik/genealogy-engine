@@ -13,6 +13,8 @@ The [Ashwell fixture](../tests/privacy_family.py) imports an invented GEDCOM int
 | [Saved downloads](book-export.md#website-downloads) | A change of permission hides the set, including previews, poster lists and previous links. Python and the website check the same version 2 guard. The publisher cannot reuse a disallowed set. |
 | [Approved editions](publishing.md) | The book-only portrait requires permission. Rebuilding the proof after withdrawal invalidates the old approval. The next approved edition omits the portrait. The reader tree links only to people in the edition. |
 
+Permission to print a portrait does not include its camera notes. The print and reader PDFs use the same approved interior. Before layout, the exporter removes JPEG comments and private camera fields. If ImageMagick is unavailable or conversion fails, the exporter keeps the original JPEG scans and the information needed to display them upright and in color. It leaves the source file untouched.
+
 ## Where the rules differ
 
 The website shows living people only with an explicit `living_policy.show_on_web` setting of `true`. That switch does not open shared book registers or change GEDCOM profiles. The [book rules](book-export.md#records-that-involve-living-people) distinguish a source about a living person from one that only mentions them.
@@ -22,5 +24,7 @@ The [event decoder](../engine/core/event_restrictions.py) reads source marks. An
 Keep the workspace, proof reports, catalog and approval files private. A sync cannot recall a saved PDF, a printed copy or a deployed static index. Withdraw affected copies, rebuild and review them before sharing again. Check stories, scans, captions and faces by hand. Automated checks cannot identify an unmarked person in a picture or decide whom a nickname means.
 
 ## How to verify
+
+The [image checks](../tests/test_book_image_metadata.py) exercise the fallback without a working converter. With the optional renderers installed, the portrait permission test checks both PDFs, their embedded image streams and the extracted images before and after withdrawal.
 
 Run the [reader checks](reader-compatibility.md#running-the-checks) with the optional renderers and a supported Node version. The [cross-output checks](../tests/test_privacy_contracts.py) inspect the synchronized visitor index, GEDCOM archive, chart and book markup, reader files, PDF text, links and metadata. The [permission checks](../tests/test_book_permissions.py) exercise both implementations against the same database. The [browser checks](../engine/web/scripts/crossOutputPrivacy.mjs) build the site from the same fixture and query Pagefind in Chromium before and after withdrawal.
