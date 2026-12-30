@@ -322,7 +322,7 @@ def _large(tmp_path):
 def test_thousands_of_people_choose_a_legible_depth_and_list_continuations(tmp_path):
     root, con = _large(tmp_path)
     assert con.execute("SELECT COUNT(*) FROM persons").fetchone()[0] >= 3000
-    husband = _deepest_husband(con)   # slow itself, so it runs before the timer starts
+    husband = _deepest_husband(con)
     start = time.process_time()   # CPU time: other jobs on the machine must not fail this test
     report = render_couple_chart(con, root, str(tmp_path / "big.html"), partner_a=husband, layout="poster")
     assert time.process_time() - start < 5
@@ -336,11 +336,11 @@ def test_thousands_of_people_choose_a_legible_depth_and_list_continuations(tmp_p
 
 
 def _deepest_husband(con):
-    from engine.core.couple_chart import _ancestor_depth  # noqa: PLC0415
+    from engine.core.couple_chart import _Tree  # noqa: PLC0415
 
-    best = None
+    best, tree = None, _Tree(con)       # read once: it holds every relationship
     for (person,) in con.execute("SELECT DISTINCT from_person_id FROM relationships WHERE kind = 'couple'"):
-        depth = _ancestor_depth(con, person, 14)
+        depth = min(tree.depth(person), 14)
         if best is None or depth > best[0]:
             best = (depth, person)
     return best[1]

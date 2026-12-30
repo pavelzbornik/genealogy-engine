@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from engine.core.publication_approval import approve  # noqa: E402
 from engine.core.publication_package import package, strip_image_metadata  # noqa: E402
+from measure_once import measured_once  # noqa: E402,F401
 from test_publication_flow import _answer_all, _proof, _shared_hashes, renderer  # noqa: E402,F401
 
 

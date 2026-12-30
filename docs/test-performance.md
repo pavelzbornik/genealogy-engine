@@ -1,0 +1,97 @@
+# Full gate timings
+
+How long the [full gate](../AGENTS.md#gate) takes, where the time goes and what made it shorter. To repeat a
+measurement, follow [Compare timings](testing.md#compare-timings).
+
+## Result on 2026-12-30
+
+Both runs used the same machine with 16 CPU threads, Python 3.15.3, four workers and the default scheduler, one right
+after the other. The load, with the gate itself, stayed near 7.
+
+| | `main` at `33b914db` | With the changes, `5b7b543e` |
+| --- | --- | --- |
+| Wall time | 433.7 s | 308.6 s |
+| Sum over the workers | 1682.8 s | 1201.8 s |
+| Passed | 7827 | 7939 |
+| Skipped | 44 | 44 |
+
+Every earlier case ran in both, with the same outcome and the same skip reason. The 112 new cases belong to the changes.
+Outside the chart modules and the six publication modules below, the median test over 0.3 s took the same time in both.
+
+This pair gives the best estimate, 29% less wall time. It ran before the two changes to the workers and the book
+guard below. The other pairs were less even. The last column is the median ratio of the tests that the changes do not
+touch, so a value below 1 means that the machine explains part of the gain.
+
+| Pair | `main` | With the changes | Untouched tests |
+| --- | --- | --- | --- |
+| Evening before, `eaf00542` and `990f3d96` | 529.0 s | 388.2 s | 1.11 |
+| Final code, `98062cc1` and `917c20c8` | 479.3 s | 344.9 s | 0.88 |
+
+In the pair on the final code, the sum over the workers went from 1853.9 s to 1075.5 s. `main` had 7923 passed tests and
+the branch 8041, with 44 skipped in both. No earlier case was missing and no outcome changed. The 118 new cases belong
+to the changes.
+
+A later pair ran `45a90d07` and `06c0a56a`, which has the same changes as `917c20c8`. They took 1223.8 s and 956.6 s.
+Other programs loaded the machine much more during the first gate, with a mean load of 16.1 against 9.8, so this pair
+says nothing about the gain. It does confirm the cases. 7943 tests passed on `main` and 8061 with the changes, with the
+same 44 skips. No case was missing, no outcome changed and all 118 new cases passed.
+
+The target is 240 s on an idle machine. The best estimate misses it by 69 s and the final code by 105 s. Other programs
+were running, so no run was on an idle machine.
+
+## What changed
+
+| Cost | Before | After |
+| --- | --- | --- |
+| Five organic chart layouts, CPU time | 37.7 s | 22.6 s |
+| The six publication modules that measure book text, summed over the workers | 276.3 s | 53.8 s |
+| Finding the deepest line in a family of 3000, CPU time | 10.46 s | 0.03 s |
+
+- **Places on a chart.** `nearest_spot` measures places in the order of a lower bound and stops when none can win.
+  The cells that names take are counted a row at a time. `tests/test_layout_search_equivalence.py` keeps plain versions
+  of both searches and compares order, ties, edges, whole sheets and a refusal.
+- **Book text.** Each proof starts the real renderer to measure its rows. In one run 270 measurements covered 16
+  different texts. `tests/measure_once.py` keeps the answer for the same command, search path and text within one test
+  process. Every test still builds, approves and changes its own files.
+- **The deepest line.** The helper built the whole tree again for each of 702 people. Now it builds the tree once.
+- **Garbage collection in the workers.** `book_library` collects garbage after every book, and each pass looked through
+  the whole collected suite. A worker of the gate now collects once after collection and calls `gc.freeze()`, so later
+  passes skip the suite. Objects that tests make are still collected. A pytest without xdist runs as before, and so does
+  the engine.
+- **The site's guard.** `test_book_guard_merge.py` starts Node many times in one test. Node now keeps its compiled code
+  in a folder of that test, so only the first start compiles it. Tests share no cache.
+
+The last two were measured in one pair of gates, summed over the workers. Untouched tests ran at 0.86 of their earlier
+time in the second gate, so part of each drop is noise. The highest worker memory was 396 MiB before and 386 MiB after.
+
+| Module | Before | After |
+| --- | --- | --- |
+| `test_book_reuse.py` | 34.6 s | 10.6 s |
+| `test_book_library.py` | 12.2 s | 2.0 s |
+| `test_book_posters.py` | 7.1 s | 1.4 s |
+| `test_book_guard_merge.py` | 30.5 s | 20.5 s |
+
+## Tried and dropped
+
+- **Smaller blocks of tests.** xdist hands out tests in blocks. A limit of 32 tests per block took 346.3 s, against
+  344.9 s without it. The workers then ended within 3 s of each other instead of 83 s, but untouched tests ran 18%
+  slower in that gate. The pair shows no gain and does not rule one out.
+- **More reuse in the layouts.** Keeping points between searches and marking branches row by row drew the same sheets,
+  but saved 3% or less.
+- **A server that forks CLI commands.** It halved the time of one command, from 0.31 s to 0.15 s, but only 162 of 324
+  commands gained. That is about 24 s of worker time for 130 lines of test code.
+
+## What is left
+
+- **Uneven ends.** In the best pair the workers ended within 4 s of each other. In other runs the last worker ended up
+  to 170 s after the others, because the slow chart modules stand together and can land in one block.
+- **Chart layouts.** The chart modules took 521 s of worker time in the best pair.
+- **Command line tests.** Each start of the CLI takes about 0.2 s. `test_engine_research.py` alone takes 65 to 89 s of
+  worker time.
+
+## Skipped tests
+
+The 44 skips need WeasyPrint, PyMuPDF, Pillow, DuckDB, PyArrow or ImageMagick inside the test environment. The gates
+above do not verify that output. A separate run on `06c0a56a` had all six installed. The 16 modules with these skips
+passed all 527 tests, with none skipped. One of the 44 skips stands for a whole module, `test_book_layout.py`, which has
+13 tests.

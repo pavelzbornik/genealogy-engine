@@ -27,6 +27,7 @@ from engine.core.publication_package import package  # noqa: E402
 from engine.core.publication_posters import (PosterRefused, name_choices, set_couple_poster_size,  # noqa: E402
                                                  set_name_poster)
 from engine.core.publication_privacy import SharedEditionBlocked  # noqa: E402
+from measure_once import measured_once  # noqa: E402,F401
 from test_publication import _fake_pdf  # noqa: E402
 
 COUPLE = {"family": "@F1@"}

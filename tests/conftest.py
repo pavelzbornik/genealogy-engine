@@ -1,6 +1,17 @@
 from __future__ import annotations
 
+import gc
+
 import pytest
+
+
+def pytest_collection_finish(session):
+    """Leave the collected suite out of garbage collection in the workers of the gate. It stays until the worker ends,
+    and `book_library` looks through all of it after every book. What tests make afterwards is collected as usual."""
+    if (hasattr(session.config, "workerinput") and hasattr(gc, "freeze") and gc.isenabled()
+            and not gc.get_freeze_count()):
+        gc.collect()
+        gc.freeze()
 
 
 @pytest.fixture(autouse=True)

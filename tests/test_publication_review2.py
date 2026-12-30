@@ -22,6 +22,7 @@ from engine.core.publication_package import package, strip_image_metadata  # noq
 from test_publication import _with_reader  # noqa: E402
 from test_publication_flow import _answer_all, renderer  # noqa: E402,F401
 import publication_fixture as pf  # noqa: E402
+from measure_once import measured_once  # noqa: E402,F401
 
 
 def _manifest(tmp_path, change):

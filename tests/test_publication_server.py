@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from engine.core.publication_server import start_proof_server  # noqa: E402
+from measure_once import measured_once  # noqa: E402,F401
 from test_publication_flow import _answer_all, _proof, renderer  # noqa: E402,F401
 
 

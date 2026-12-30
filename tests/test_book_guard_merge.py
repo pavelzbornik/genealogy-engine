@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -97,7 +98,9 @@ class Workspace:
                 "id": "a" * 32, "volumes": [{"slug": None, "edition": "general", "file": "0.pdf", "images": []}],
                 "guard": self.guard}), encoding="utf-8")
             res = subprocess.run(["node", "--input-type=module", "-e", NODE, SITE.as_uri(), str(self.db), str(self.root)],
-                                 capture_output=True, text=True, timeout=30)
+                                 capture_output=True, text=True, timeout=30,
+                                 # Compiled once for each test. The first call has nothing to reuse.
+                                 env={**os.environ, "NODE_COMPILE_CACHE": str(self.db.parent / "node-cache")})
             assert res.returncode == 0, res.stderr
             assert "hidden:" not in res.stderr or not python, res.stderr
             assert (res.stdout.strip() == "1") == python, f"site and engine disagree, engine shows: {python}"
