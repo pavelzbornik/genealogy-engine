@@ -1,0 +1,2392 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Vale family · Research desk</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--foreground, #302e28);
+        font: 14px/1.45 var(--font-sans, system-ui, sans-serif);
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        border: none;
+        background: none;
+        cursor: pointer;
+        padding: 0;
+        text-align: left;
+      }
+      button:hover,
+      a:hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      input,
+      select,
+      textarea {
+        accent-color: #216052;
+      }
+      input:not([type="checkbox"], [type="radio"]),
+      select,
+      textarea {
+        border-radius: 5px;
+        border: 1px solid #c9c4b8;
+        background: white;
+        padding: 7px 9px;
+        min-width: 0;
+        max-width: 100%;
+        min-height: 36px;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible,
+      summary:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #d99a45;
+        outline-offset: 1px;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      summary {
+        cursor: pointer;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        vertical-align: -3px;
+      }
+      #screens {
+        max-width: 1360px;
+        margin: auto;
+      }
+      section {
+        container-type: inline-size;
+        min-width: 0;
+      }
+      .desk {
+        --g: #216052;
+        --rust: #974622;
+        --ink: #302d27;
+        --dim: #696258;
+        --line: #dedbd2;
+        --paper: #fbf9f4;
+        --sel: #e3efe9;
+        --blue: #365980;
+        font:
+          14px/1.45 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+        background: white;
+        color-scheme: light;
+        overflow-wrap: anywhere;
+        --pad: 22px;
+      }
+      header,
+      .flex,
+      .bar,
+      nav,
+      .tools,
+      .fields,
+      .flags,
+      .tags,
+      .top,
+      .group,
+      .actions,
+      .switch,
+      .chooser,
+      .picks {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .flex,
+      .bar,
+      .fields,
+      .tags,
+      .flags,
+      .actions,
+      .switch,
+      .chooser,
+      .picks {
+        flex-wrap: wrap;
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .push {
+        margin-left: auto;
+      }
+      header {
+        background: #332d24;
+        color: #fff4e0;
+        border-top: 3px solid #d99a45;
+        padding: 11px var(--pad);
+        gap: 12px;
+      }
+      header b {
+        font:
+          22px Georgia,
+          serif;
+      }
+      header svg {
+        color: #f3be74;
+        width: 22px;
+        height: 22px;
+      }
+      header small {
+        color: #e6d9c8;
+        font-size: 12px;
+      }
+      header .push {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: #ffddac;
+        font-size: 12px;
+      }
+      header .push svg {
+        width: 14px;
+        height: 14px;
+      }
+      nav {
+        background: var(--paper);
+        border-bottom: 1px solid var(--line);
+        padding: 0 var(--pad);
+        gap: 24px;
+      }
+      nav button,
+      .flags button {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 600;
+        min-height: 46px;
+        color: #5e574c;
+        border-bottom: 3px solid transparent;
+        padding-top: 3px;
+      }
+      nav button[aria-pressed="true"],
+      .flags button[aria-pressed="true"] {
+        color: var(--g);
+        border-color: #b26c24;
+      }
+      nav button:hover,
+      .flags button:hover {
+        text-decoration: none;
+        color: var(--g);
+      }
+      nav em {
+        font-size: 12px;
+        font-style: normal;
+        color: var(--dim);
+        font-weight: 500;
+      }
+      .bar {
+        min-height: 72px;
+        padding: 14px var(--pad) 8px;
+        gap: 12px;
+      }
+      .bar h1 {
+        font:
+          normal 29px/1.15 Georgia,
+          serif;
+        margin: 0;
+        letter-spacing: -0.02em;
+      }
+      .bar .sub {
+        font-size: 12px;
+        color: var(--dim);
+        padding-top: 4px;
+      }
+      .search {
+        display: flex;
+        align-items: center;
+        position: relative;
+        max-width: 340px;
+        flex: 1;
+        min-width: 160px;
+      }
+      .search svg {
+        position: absolute;
+        left: 10px;
+        color: var(--dim);
+      }
+      .desk .search input {
+        padding-left: 33px;
+        width: 100%;
+        font-size: 13px;
+      }
+      .desk select {
+        font-size: 13px;
+      }
+      .flags {
+        gap: 18px;
+        padding: 0 var(--pad);
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+        row-gap: 0;
+      }
+      .flags button {
+        min-height: 40px;
+      }
+      .flags b {
+        font-weight: 500;
+        color: var(--dim);
+      }
+      .flags .push {
+        font-size: 12px;
+        color: var(--dim);
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(320px, 37%) minmax(0, 1fr);
+        align-items: start;
+        border-bottom: 1px solid var(--line);
+      }
+      .list {
+        min-width: 0;
+      }
+      .layout > .list {
+        border-right: 1px solid var(--line);
+        max-height: 840px;
+        overflow: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #c3b9ab transparent;
+      }
+      .row {
+        display: block;
+        width: 100%;
+        position: relative;
+        text-decoration: none;
+        padding: 15px var(--pad);
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+      }
+      .row:last-child {
+        border-bottom: 0;
+      }
+      .row:hover {
+        background: #f6f5f0;
+        text-decoration: none;
+      }
+      .row[aria-pressed="true"] {
+        background: var(--sel);
+      }
+      .row:focus-visible {
+        outline-offset: -3px;
+      }
+      .top {
+        gap: 8px;
+        justify-content: space-between;
+        font-size: 13px;
+      }
+      .top strong {
+        font-weight: 650;
+      }
+      .top time,
+      .muted,
+      .sub,
+      .meta {
+        font-size: 12px;
+        color: var(--dim);
+      }
+      .top time {
+        white-space: nowrap;
+      }
+      .title {
+        font-weight: 600;
+        display: block;
+        margin: 4px 0;
+        font-size: 15px;
+        line-height: 1.3;
+      }
+      .row .preview {
+        color: #665f56;
+        font-size: 13px;
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .tags {
+        gap: 5px;
+        margin-top: 8px;
+      }
+      .tag,
+      .state {
+        font-size: 12px;
+        font-weight: 550;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        line-height: 1.35;
+      }
+      .tag {
+        border-radius: 4px;
+        padding: 3px 6px;
+        background: #eeeae3;
+        color: #584f44;
+      }
+      .tag svg {
+        width: 13px;
+        height: 13px;
+      }
+      .tag.person {
+        background: #e8eff7;
+        color: #33557c;
+      }
+      .tag.order {
+        background: #e2eee7;
+        color: #205745;
+      }
+      .row[aria-pressed="true"] .tag.order {
+        background: #c9e2d5;
+      }
+      .state {
+        color: var(--g);
+        gap: 5px;
+      }
+      .state:before,
+      .dot {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: currentColor;
+        display: inline-block;
+        flex: none;
+      }
+      .state.warn {
+        color: var(--rust);
+      }
+      .state.wait {
+        color: #725315;
+      }
+      .state.gray {
+        color: var(--dim);
+      }
+      .state.plan {
+        color: var(--blue);
+      }
+      .read {
+        min-width: 0;
+        padding: 19px var(--pad) 22px;
+        animation: open 0.18s ease-out;
+      }
+      .read h2 {
+        font:
+          normal 26px/1.18 Georgia,
+          serif;
+        letter-spacing: -0.015em;
+        margin: 10px 0 7px;
+        text-wrap: pretty;
+      }
+      .read .meta {
+        font-size: 13px;
+      }
+      .read p {
+        margin: 8px 0;
+        max-width: 66ch;
+      }
+      .read h3 {
+        margin: 18px 0 6px;
+        font:
+          normal 19px/1.2 Georgia,
+          serif;
+      }
+      .read .link,
+      .link {
+        font-weight: 600;
+        color: var(--g);
+        font-size: 13px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-height: 30px;
+      }
+      .read .tags {
+        margin: 13px 0;
+        gap: 6px;
+      }
+      .read .tag {
+        min-height: 29px;
+        padding: 5px 8px;
+      }
+      .read .tag svg {
+        width: 14px;
+        height: 14px;
+      }
+      .ref {
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .ref > svg {
+        color: var(--g);
+      }
+      .ref b,
+      .ref .link {
+        display: block;
+      }
+      .ref .link {
+        min-height: 22px;
+      }
+      .ref small {
+        display: block;
+        font-size: 12px;
+        color: var(--dim);
+        margin-top: 3px;
+      }
+      .ref button:last-child {
+        margin-left: auto;
+      }
+      .thread {
+        margin: 18px 0 8px;
+      }
+      .thread details {
+        border-top: 1px solid var(--line);
+        padding: 12px 0;
+      }
+      .thread summary {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .thread summary::-webkit-details-marker {
+        display: none;
+      }
+      .thread summary svg {
+        color: var(--dim);
+      }
+      .thread details[open] summary > svg {
+        transform: rotate(90deg);
+      }
+      .thread summary b {
+        display: block;
+        font-size: 13px;
+      }
+      .thread summary span {
+        display: block;
+        min-width: 0;
+      }
+      .thread .snip {
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 100%;
+        color: var(--dim);
+      }
+      details[open] .snip {
+        display: none;
+      }
+      .thread .letter {
+        line-height: 1.6;
+        margin: 11px 22px 0 0;
+      }
+      .thread time {
+        white-space: nowrap;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .reply {
+        padding: 13px 15px;
+        background: #faf5eb;
+        margin: 12px 0 0;
+      }
+      .reply .state {
+        color: var(--rust);
+      }
+      .reply p {
+        font-size: 14px;
+        margin: 6px 0;
+      }
+      .actions {
+        gap: 14px;
+        margin-top: 12px;
+      }
+      .primary,
+      .secondary {
+        padding: 8px 12px;
+        border-radius: 5px;
+        font-weight: 600;
+        font-size: 13px;
+        min-height: 36px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      .primary {
+        color: white;
+        background: var(--g);
+      }
+      .secondary {
+        background: white;
+        border: 1px solid #c9c4b8;
+        color: var(--g);
+      }
+      .primary:hover,
+      .secondary:hover {
+        text-decoration: none;
+        background: #154c40;
+        color: #fff;
+      }
+      .subline {
+        padding: 10px var(--pad);
+        font-size: 12px;
+        color: var(--dim);
+        border-bottom: 1px solid var(--line);
+      }
+      .group {
+        padding: 8px var(--pad);
+        font-size: 12px;
+        font-weight: 650;
+        background: var(--paper);
+        border-bottom: 1px solid var(--line);
+        color: #61594d;
+      }
+      .group b {
+        margin-left: auto;
+      }
+      .focus .read {
+        max-width: 860px;
+        margin: auto;
+      }
+      .focus,
+      .wide {
+        border-bottom: 1px solid var(--line);
+      }
+      .stub {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        border-bottom: 1px solid var(--line);
+        padding: 10px 0;
+      }
+      .stub .link {
+        text-align: left;
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        border-block: 1px solid var(--line);
+        padding: 14px 0;
+        margin: 13px 0;
+      }
+      .facts small,
+      .path small {
+        display: block;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .facts b {
+        font-weight: 600;
+      }
+      .path {
+        margin: 12px 0;
+      }
+      .step {
+        position: relative;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        padding: 6px 0;
+      }
+      .step i {
+        border: 2px solid #7fa998;
+        width: 12px;
+        height: 12px;
+        background: white;
+        border-radius: 50%;
+        z-index: 1;
+      }
+      .step:not(:last-child):after {
+        content: "";
+        position: absolute;
+        width: 1px;
+        left: 5px;
+        top: 50%;
+        height: 100%;
+        background: #7fa998;
+      }
+      .step:last-child i {
+        background: var(--g);
+        border-color: var(--g);
+      }
+      .step b {
+        font-size: 13px;
+      }
+      .step small {
+        margin-left: auto;
+      }
+      .step svg {
+        color: var(--g);
+      }
+      .path .step:first-child {
+        color: var(--g);
+      }
+      .path .step:last-child {
+        font-weight: 650;
+      }
+      .unlinked {
+        color: #84531c;
+      }
+      .empty {
+        padding: 25px var(--pad);
+        color: var(--dim);
+      }
+      .empty h3 {
+        margin: 0 0 9px;
+      }
+      .message {
+        background: #e7f2eb;
+        color: #174e3c;
+        padding: 9px var(--pad);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 13px;
+      }
+      :is(#edit, #phoneEdit) label,
+      fieldset {
+        display: grid;
+        gap: 4px;
+        font-size: 13px;
+        font-weight: 550;
+        margin: 12px 0;
+      }
+      :is(#edit, #phoneEdit) textarea {
+        resize: vertical;
+        min-height: 75px;
+      }
+      :is(#edit, #phoneEdit) .fields > * {
+        flex: 1;
+        min-width: 122px;
+      }
+      fieldset {
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 8px 12px;
+      }
+      fieldset label {
+        display: flex !important;
+        align-items: center;
+        gap: 8px !important;
+        margin: 3px 0 !important;
+        font-weight: 400 !important;
+      }
+      :is(#edit, #phoneEdit) input[type="checkbox"] {
+        width: 17px;
+        height: 17px;
+        flex: none;
+      }
+      :is(#edit, #phoneEdit) input,
+      :is(#edit, #phoneEdit) textarea,
+      :is(#edit, #phoneEdit) select {
+        font-weight: 400;
+        width: 100%;
+      }
+      .desk footer {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        justify-content: space-between;
+        color: var(--dim);
+        padding: 11px var(--pad);
+        background: var(--paper);
+        font-size: 12px;
+      }
+      .phoneBack {
+        display: none !important;
+      }
+      .desk .small {
+        font-size: 12px;
+      }
+      .sum {
+        display: none;
+      }
+      .smallOnly {
+        display: none;
+      }
+      @keyframes open {
+        from {
+          transform: translateY(3px);
+        }
+      }
+      .quiet * {
+        animation: none !important;
+        transition: none !important;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+      @container (max-width:930px) {
+        .desk {
+          --pad: 16px;
+        }
+        .layout {
+          grid-template-columns: minmax(274px, 41%) minmax(0, 1fr);
+        }
+        .row {
+          padding-block: 13px;
+        }
+        .read h2 {
+          font-size: 23px;
+        }
+        .read {
+          padding-top: 14px;
+        }
+        .bar h1 {
+          font-size: 26px;
+        }
+        .bar .sub {
+          display: none;
+        }
+        .flags {
+          gap: 13px;
+        }
+        .bar .search {
+          max-width: 265px;
+        }
+        .bar .spacer {
+          display: none;
+        }
+        .bar .search {
+          margin-left: auto;
+        }
+        .bar .push {
+          margin-left: 0;
+        }
+        .read .letter {
+          margin-right: 0;
+        }
+        .wide .row {
+          grid-template-columns: 1fr 1.25fr;
+        }
+        .wide .tags {
+          grid-column: 1/-1;
+        }
+        .wide .row {
+          gap: 5px 14px;
+        }
+        .flags .push {
+          display: none;
+        }
+        .row .title {
+          font-size: 14px;
+        }
+        .desk select {
+          max-width: 164px;
+        }
+        .top {
+          font-size: 12px;
+        }
+        :is(#edit, #phoneEdit) select {
+          max-width: none;
+        }
+      }
+      @container (max-width:654px) {
+        .desk {
+          --pad: 14px;
+        }
+        .layout {
+          display: block;
+        }
+        .layout > .list {
+          max-height: none;
+          overflow: visible;
+          border-right: 0;
+        }
+        .layout.chosen > .list,
+        .layout:not(.chosen) > .read,
+        .chosen + .subline,
+        .mobileHide {
+          display: none;
+        }
+        .phoneBack {
+          display: inline-flex !important;
+        }
+        .bar {
+          min-height: 0;
+          padding-block: 12px 6px;
+          gap: 9px;
+        }
+        .bar .search {
+          order: 3;
+          max-width: none;
+          flex-basis: 100%;
+        }
+        .bar select {
+          max-width: 48%;
+        }
+        .bar h1 {
+          font-size: 24px;
+        }
+        .bar .spacer {
+          display: none;
+        }
+        .flags {
+          gap: 0 10px;
+          font-size: 12px;
+        }
+        .flags button {
+          min-height: 38px;
+        }
+        .flags .push {
+          display: none;
+        }
+        .wide .row {
+          display: block;
+        }
+        .wide .tags {
+          margin-top: 7px;
+        }
+        .wide .title {
+          margin-top: 4px;
+        }
+        .wide .read {
+          border-inline: 0;
+        }
+        .read {
+          padding: 10px var(--pad) 18px;
+        }
+        .read h2 {
+          font-size: 24px;
+        }
+        .top {
+          font-size: 13px;
+        }
+        .desk .tag {
+          font-size: 12px;
+        }
+        .row .title {
+          font-size: 15px;
+        }
+        .desk nav {
+          gap: 17px;
+        }
+        .desk nav button {
+          min-height: 44px;
+          font-size: 13px;
+        }
+        .desk header {
+          gap: 8px;
+        }
+        .desk header b {
+          font-size: 19px;
+        }
+        .desk header small,
+        nav em {
+          display: none;
+        }
+        .desk header .push {
+          font-size: 11px;
+        }
+        .actions .link,
+        .read .link {
+          min-height: 34px;
+        }
+        .desk footer {
+          gap: 5px;
+          font-size: 11px;
+        }
+        .desk footer span:first-child {
+          display: none;
+        }
+        .smallOnly {
+          display: block;
+        }
+        .desk .path small {
+          max-width: 46%;
+        }
+        .read .tags .tag {
+          min-height: 33px;
+        }
+        .flags {
+          justify-content: flex-start;
+        }
+        .flags button {
+          gap: 4px;
+        }
+        .desk .bar .primary {
+          padding: 7px 9px;
+        }
+      }
+      @container (max-width:400px) {
+        .desk nav {
+          gap: 13px;
+        }
+        .desk nav button {
+          font-size: 12px;
+          gap: 4px;
+        }
+        .desk .bar h1 {
+          font-size: 22px;
+        }
+        .desk .bar .search {
+          min-width: 0;
+        }
+        .desk .bar select {
+          font-size: 12px;
+        }
+        .desk nav svg {
+          width: 14px;
+        }
+        .read .actions {
+          gap: 9px;
+        }
+        .read .tags {
+          gap: 6px;
+        }
+        .desk .bar .primary {
+          font-size: 12px;
+        }
+      }
+      .labeltools {
+        margin-top: -10px;
+        gap: 16px;
+      }
+      .desk .read:focus {
+        outline: none;
+      }
+      .layout:not(.chosen) .row[aria-pressed="true"]:first-child {
+        border-left: 3px solid var(--g);
+        padding-left: calc(var(--pad) - 3px);
+      }
+      .layout .row[aria-pressed="true"] {
+        box-shadow: inset 3px 0 var(--g);
+      }
+      .path + details li {
+        margin-block: 5px;
+        font-size: 13px;
+      }
+      .desk .flags {
+        overflow: auto;
+        flex-wrap: nowrap;
+        scrollbar-width: thin;
+      }
+      .desk .flags button {
+        white-space: nowrap;
+      }
+      @container (max-width:654px) {
+        .layout .list .row[aria-pressed="true"] {
+          box-shadow: none;
+          background: white;
+          border-left: none !important;
+          padding-left: var(--pad) !important;
+        }
+        .layout .list .row[aria-pressed="true"] .tag.order {
+          background: #e2eee7;
+        }
+        .desk .flags {
+          flex-wrap: wrap;
+        }
+        .bar .push {
+          margin-left: auto;
+        }
+        .desk .bar .search {
+          max-width: none;
+        }
+      }
+      @container (max-width:410px) {
+        .desk .flags {
+          gap: 0 9px;
+        }
+        .desk .flags button {
+          font-size: 11.5px;
+        }
+      }
+      .path + details[open] summary svg {
+        transform: rotate(90deg);
+      }
+      .desk .flags {
+        flex-wrap: wrap;
+      }
+      .desk .branchbar {
+        gap: 16px;
+        justify-content: space-between;
+        padding-block: 10px;
+      }
+      .branchbar .link {
+        font-size: 12px;
+      }
+      .branchbar label {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .househead {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        padding: 12px var(--pad);
+        background: #f5f2eb;
+        color: #423a2f;
+        border-block: 1px solid var(--line);
+        font-size: 15px;
+      }
+      .househead:hover {
+        background: #eeeae0;
+        text-decoration: none;
+      }
+      .househead .push {
+        font-size: 12px;
+        color: #62584b;
+        font-weight: 500;
+      }
+      .househead svg {
+        color: var(--g);
+      }
+      .househead[aria-expanded="true"] svg:first-child,
+      .job[aria-expanded="true"] .openIcon svg {
+        transform: rotate(90deg);
+      }
+      .desk .house .job {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 0.8fr);
+        align-items: center;
+        gap: 18px;
+        padding: 13px var(--pad) 13px calc(var(--pad) + 22px);
+        font-size: 14px;
+      }
+      .job .aim span,
+      .job small {
+        display: block;
+        color: var(--dim);
+        margin-top: 3px;
+        font-size: 13px;
+      }
+      .job .aim strong {
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .job .relation b {
+        font-weight: 550;
+      }
+      .job .openIcon {
+        color: var(--g);
+      }
+      .job .state {
+        font-size: 13px;
+      }
+      .job[aria-expanded="true"] {
+        background: var(--sel);
+        box-shadow: inset 3px 0 var(--g);
+      }
+      .house .read {
+        padding: 10px calc(var(--pad) + 28px) 25px;
+        border-bottom: 1px solid var(--line);
+        box-shadow: inset 3px 0 var(--g);
+      }
+      .house .read > div:first-child {
+        display: flex;
+        justify-content: flex-end;
+      }
+      .house .read .research {
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+        gap: 30px;
+      }
+      .research .connection h3 {
+        margin-top: 0;
+      }
+      .house .connection {
+        border-left: 1px solid var(--line);
+        padding-left: 26px;
+      }
+      .focus .connection {
+        margin-top: 18px;
+      }
+      .house .read h2 {
+        font-size: 23px;
+      }
+      .house .research label {
+        margin-top: 15px;
+      }
+      .house .ref,
+      .house .read > h3 {
+        max-width: 900px;
+      }
+      .desk .danger {
+        color: #9e3f26;
+      }
+      .desk footer .link {
+        font-size: 12px;
+      }
+      @container (max-width:930px) {
+        .desk .house .job {
+          padding-left: var(--pad);
+          gap: 10px;
+          grid-template-columns: 14px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.82fr);
+        }
+        .house .read {
+          padding-inline: calc(var(--pad) + 8px);
+        }
+        .house .read .research {
+          gap: 18px;
+        }
+        .house .connection {
+          padding-left: 18px;
+        }
+        .desk .branchbar {
+          gap: 9px;
+        }
+      }
+      @container (max-width:654px) {
+        .desk .house .job {
+          display: grid;
+          grid-template-columns: 14px 1fr;
+          gap: 7px 10px;
+          padding: 14px var(--pad);
+        }
+        .job .relation,
+        .job .assess {
+          grid-column: 2;
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 5px 9px;
+          font-size: 13px;
+        }
+        .job .aim span {
+          margin-top: 3px;
+        }
+        .job .relation small,
+        .job .assess small {
+          margin: 0;
+          font-size: 12px;
+        }
+        .job .relation b {
+          color: #33557c;
+          background: #e8eff7;
+          padding: 2px 6px;
+          border-radius: 4px;
+          font-size: 12px;
+        }
+        .househead {
+          gap: 5px;
+          font-size: 14px;
+          flex-wrap: wrap;
+        }
+        .househead .push {
+          font-size: 11px;
+        }
+        .house .read .research {
+          display: block;
+        }
+        .house .connection {
+          padding: 14px 0 0;
+          margin-top: 15px;
+          border: none;
+          border-top: 1px solid var(--line);
+        }
+        .house .read {
+          padding-inline: var(--pad);
+        }
+        .desk .branchbar {
+          gap: 5px;
+        }
+        .branchbar label {
+          width: 100%;
+          justify-content: space-between;
+        }
+        .branchbar .push {
+          gap: 8px;
+        }
+        .desk .bar h1 {
+          font-size: 22px;
+        }
+        .desk .bar select {
+          flex: 1;
+        }
+        .desk .read .ref .link {
+          min-height: 30px;
+        }
+        .desk footer .link {
+          white-space: nowrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="screens"></div>
+    <script>
+      const $ = (s) => document.querySelector(s),
+        esc = (s) =>
+          String(s ?? "")
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll('"', "&quot;");
+      const paths = {
+        tree: "M8 3h8v6H8zM12 9v4M5 17v-4h14v4M2 17h6v5H2zm14 0h6v5h-6z",
+        mail: "M3 5h18v14H3z M3 6l9 7 9-7",
+        order: "M8 5H5v16h14V5h-3M8 3h8v4H8zM9 12h6m-6 4h4",
+        task: "M3 6l2 2 4-5M12 6h9M3 16l2 2 4-5m3 3h9",
+        search: "M18 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0zm-2 5 5 6",
+        person: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2",
+        right: "m9 5 7 7-7 7",
+        back: "M21 12H3m8-8-8 8 8 8",
+        plus: "M4 12h16M12 4v16",
+        link: "M9 15l6-6M8 9l-3 3a5 5 0 0 0 7 7l3-3M16 15l3-3a5 5 0 0 0-7-7l-3 3",
+        q: "M21 11a9 9 0 1 1-18 0 9 9 0 1 1 18 0zM9 9a3 3 0 1 1 5 2l-2 2m0 3v.1",
+        play: "M6 3l14 9-14 9z",
+        branch: "M6 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0zM4 7v11m0-7c0 3 14 1 14 6M2 20h4v-3H2zM16 20h4v-3h-4z",
+        lock: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
+      };
+      function icon(k) {
+        return (
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+          paths[k] +
+          '"/></svg>'
+        );
+      }
+      const btn = (a, t, c = "link", extra = "") =>
+        '<button type="button" class="' + c + '" data-do="' + a + '" ' + extra + ">" + t + "</button>";
+      const opt = (arr, v) =>
+        arr.map((x) => "<option " + (x === v ? "selected" : "") + ">" + esc(x) + "</option>").join("");
+      const stat = (s) =>
+        '<span class="state ' +
+        (["Reply needed", "Overdue", "Quote received"].includes(s)
+          ? "warn"
+          : ["In progress", "Waiting", "Blocked"].includes(s)
+            ? "wait"
+            : ["Planned", "Draft", "To review"].includes(s)
+              ? "plan"
+              : ["Filed", "Complete", "Archived"].includes(s)
+                ? "gray"
+                : "") +
+        '">' +
+        esc(s) +
+        "</span>";
+      const people = [
+        [
+          "Ada Vale",
+          "1924–2003",
+          "Vale · Milltown",
+          "Grandmother",
+          ["Mara Vale", "Ruth Hart", "Ada Vale"],
+          ["Mother", "Mother"],
+        ],
+        [
+          "Elias Vale",
+          "1897–1961",
+          "Vale · Milltown",
+          "Great-grandfather",
+          ["Mara Vale", "Ruth Hart", "Ada Vale", "Elias Vale"],
+          ["Mother", "Mother", "Father"],
+        ],
+        [
+          "Iris Wren",
+          "1919–1994",
+          "Wren · Northbank",
+          "Grandmother",
+          ["Mara Vale", "Owen Wren", "Iris Wren"],
+          ["Father", "Mother"],
+        ],
+        [
+          "Leon Vale",
+          "1927–1988",
+          "Vale · Milltown",
+          "Great-uncle",
+          ["Mara Vale", "Ruth Hart", "Ada Vale", "Elias Vale", "Leon Vale"],
+          ["Mother", "Mother", "Father", "Son"],
+        ],
+        ["Jules Vale", "1888–1955", "Vale · Eastbank", "Possible connection", [], []],
+        [
+          "Edwin Lark",
+          "1901–1964",
+          "Lark · Low Hill",
+          "By marriage",
+          ["Mara Vale", "Owen Wren", "Iris Wren", "June Wren", "Edwin Lark"],
+          ["Father", "Mother", "Mother", "Spouse"],
+        ],
+      ];
+      const tasks = [
+        [
+          "Find Ada’s baptism entry",
+          "Which parish recorded Ada’s baptism?",
+          "Compare the register index with the archive’s suggested reference before accepting the quote.",
+          "High",
+          "AI can continue",
+        ],
+        [
+          "Verify Elias’s address",
+          "Did Elias live at 14 Mill Row in 1924?",
+          "Match the house number on the deed against the 1924 census return.",
+          "High",
+          "AI can continue",
+        ],
+        [
+          "Request the marriage certificate",
+          "Who witnessed Iris’s marriage?",
+          "Confirm that the registry received the application. Check the reply before following up.",
+          "Normal",
+          "Waiting",
+        ],
+        [
+          "Read the witness signature",
+          "Was Leon a witness at the 1952 wedding?",
+          "Compare the signature in the scan with Leon’s application.",
+          "Normal",
+          "AI can continue",
+        ],
+        [
+          "Connect the Eastbank household",
+          "Were Jules and Elias brothers?",
+          "Compare the parents in both birth entries. The shared surname and a witness are leads only.",
+          "High",
+          "To review",
+        ],
+        [
+          "Check Edwin’s household",
+          "Was Edwin living with June in 1931?",
+          "Read the original return and check the address with the map.",
+          "Low",
+          "Manual",
+        ],
+      ];
+      const mail = [
+        [
+          "Milltown Archives",
+          "Baptism register, 1924",
+          "30 Dec",
+          "Reply needed",
+          0,
+          [0, 1],
+          "We found the register. A search and two scans would cost €48. Could you confirm the household address before we begin?",
+          "Confirm the address and review the €48 quote by 4 Jan.",
+          "Could you check Ada’s baptism and her father’s address in the parish register?",
+          "21 Dec",
+        ],
+        [
+          "Northbank Registry",
+          "Marriage certificate · ref. 174",
+          "28 Nov",
+          "Overdue",
+          1,
+          [2],
+          "Please send the full marriage entry, including witnesses, for Iris Wren.",
+          "Follow up on the request sent 28 Nov. The 30-day reply window has passed.",
+          null,
+          "28 Nov",
+        ],
+        [
+          "Eastbank History Society",
+          "A second Vale household",
+          "28 Dec",
+          "Reply needed",
+          null,
+          [4],
+          "The same witness appears in both registers. Would a copy of the earlier entry help?",
+          "Decide whether to request a scan. The household remains unlinked.",
+          "Do you hold the Eastbank register for 1888?",
+          "19 Dec",
+        ],
+        [
+          "Milltown Archives",
+          "Index reference and shelf mark",
+          "23 Dec",
+          "Filed",
+          0,
+          [0],
+          "The 1924 volume is P/17. Please use that reference in your request.",
+          "Reference P/17 recorded in the order.",
+          "Which volume covers the north parish in 1924?",
+          "17 Dec",
+        ],
+        [
+          "Low Hill Records",
+          "1931 household return",
+          "18 Dec",
+          "Waiting",
+          2,
+          [5],
+          "Could you check whether the household return for 1931 survives?",
+          "Wait for the archive. Follow up on 17 Jan if there is no reply.",
+          null,
+          "18 Dec",
+        ],
+        [
+          "County Reading Room",
+          "Witness signature scan",
+          "14 Dec",
+          "Filed",
+          3,
+          [3],
+          "The signed page is on the second scan of entry 73.",
+          "Compare the signature against the application.",
+          "Could you include both sides of the entry?",
+          "8 Dec",
+        ],
+      ];
+      const initial = [
+        {
+          brief: "Find Ada’s baptism and confirm the household address",
+          provider: mail[0][0],
+          quote: "48",
+          due: "2027-01-04",
+          status: "Quote received",
+          qs: [0, 1],
+          result: "Shelf mark P/17 confirmed. Scans pending.",
+        },
+        {
+          brief: "Obtain Iris’s complete marriage entry",
+          provider: mail[1][0],
+          quote: "22",
+          due: "2026-12-28",
+          status: "In progress",
+          qs: [2],
+          result: "",
+        },
+        {
+          brief: "Locate the 1931 household schedule",
+          provider: mail[4][0],
+          quote: "",
+          due: "2027-01-17",
+          status: "In progress",
+          qs: [5],
+          result: "",
+        },
+        {
+          brief: "Copy the signed witness page",
+          provider: mail[5][0],
+          quote: "15",
+          due: "2026-12-15",
+          status: "Complete",
+          qs: [3],
+          result: "Two scans received. Leon’s signature is on page 2.",
+        },
+        {
+          brief: "Compare the birth entries of Jules and Elias",
+          provider: "Eastbank Record Office",
+          quote: "",
+          due: "",
+          status: "Planned",
+          qs: [4, 1],
+          result: "",
+        },
+      ];
+      const branchNames = [...new Set(people.map((p) => p[2]))],
+        branchOf = (i) => branchNames.indexOf(people[i][2]);
+      const pages = ["Inbox", "Orders", "Tasks"],
+        heads = ["Correspondence", "Research orders", "Tasks by branch"],
+        icons = ["mail", "order", "task"],
+        id = (i) => "R-" + (i < initial.length ? 104 - i : 105 + i - initial.length),
+        date = (x) =>
+          x
+            ? new Date(x + "T00:00:00").toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })
+            : "No date set",
+        quote = (o) => (o.quote !== "" ? "€" + esc(o.quote) : "No quote yet");
+      let labels,
+        orders,
+        links,
+        page,
+        sel,
+        chosen,
+        view,
+        stack,
+        filter,
+        search,
+        branch,
+        sort,
+        notice,
+        undo,
+        priorities,
+        closed = new Set();
+      function reset() {
+        labels = mail.map((x) => [...x[5]]);
+        orders = structuredClone(initial);
+        links = mail.map((x) => x[4]);
+        priorities = tasks.map((t) => t[3]);
+        undo = null;
+        notice = "";
+        go(0);
+      }
+      function go(p) {
+        page = p;
+        sel = 0;
+        chosen = false;
+        view = "row";
+        stack = [];
+        filter = 0;
+        search = "";
+        branch = "All branches";
+        sort = "Your priority";
+        notice = "";
+      }
+      const personTag = (i, click = false) =>
+        click
+          ? btn("person:" + i, icon("person") + people[i][0], "tag person")
+          : '<span class="tag person">' + icon("person") + people[i][0] + "</span>";
+      const orderTag = (i, click = false) =>
+        i === null
+          ? ""
+          : click
+            ? btn("order:" + i, icon("order") + id(i), "tag order")
+            : '<span class="tag order">' + icon("order") + id(i) + "</span>";
+      const pp = (ids) => ids.map((i) => personTag(i, true)).join(""),
+        pathText = (i) => (people[i][4].length ? people[i][4].length - 1 + " links" : "No path");
+      const ref = (action, name, meta, k) =>
+        '<div class="ref">' +
+        icon(k) +
+        '<div class="grow">' +
+        btn(action, esc(name)) +
+        "<small>" +
+        esc(meta) +
+        "</small></div>" +
+        btn(action, icon("right"), "link", 'aria-label="Open ' + esc(name) + '"') +
+        "</div>";
+      const question = (i) => ref("task:" + i, tasks[i][1], people[i][0] + " · " + people[i][2], "q");
+      const orderRef = (i) =>
+        ref(
+          "order:" + i,
+          id(i) + " · " + orders[i].brief,
+          orders[i].status + " · " + quote(orders[i]) + " · " + date(orders[i].due),
+          "order",
+        );
+      const mailRef = (i) =>
+        ref("mail:" + i, mail[i][1], mail[i][0] + " · " + mail[i][2] + " · " + mail[i][3], "mail");
+      const list = (n) => Array.from({ length: n }, (_, i) => i);
+      const relatedOrders = (i) =>
+        list(orders.length).filter((j) => orders[j].qs.includes(i) && !orders[j].archived);
+      const stateOf = (i) => (orders[i].archived ? "Archived" : orders[i].status);
+      const bucket = (i) => (page === 0 ? mail[i][3] : page === 1 ? stateOf(i) : people[i][2]);
+      const tabs = () =>
+        page === 0
+          ? ["All", "Reply needed", "Overdue", "Waiting", "Filed"]
+          : page === 1
+            ? ["Active", "Planned", "Quote received", "In progress", "Complete", "Archived"]
+            : ["All", "Direct line", "Other relatives", "Unlinked"];
+      function matches(i, f) {
+        if (page === 0) return !f || bucket(i) === tabs()[f];
+        if (page === 1)
+          return (
+            !orders[i].removed &&
+            (f ? stateOf(i) === tabs()[f] : !["Complete", "Archived"].includes(stateOf(i)))
+          );
+        return !f || (f === 1 ? i <= 2 : f === 2 ? i > 2 && i !== 4 : i === 4);
+      }
+      function ids(f = filter) {
+        let a = list([mail.length, orders.length, tasks.length][page]).filter((i) => matches(i, f));
+        return a
+          .filter((i) => {
+            let qs = page === 0 ? labels[i] : page === 1 ? orders[i].qs : [i];
+            return (
+              (branch === "All branches" || qs.some((q) => people[q][2] === branch)) &&
+              [
+                page === 0
+                  ? [mail[i][0], mail[i][1], mail[i][6], mail[i][7], mail[i][8]].join(" ") +
+                    (links[i] === null ? "" : id(links[i]))
+                  : page === 1
+                    ? Object.values(orders[i]).join(" ") + id(i)
+                    : "",
+                ...qs.flatMap((q) => [...people[q].slice(0, 4), ...tasks[q]]),
+              ]
+                .join(" ")
+                .toLowerCase()
+                .includes(search.trim().toLowerCase())
+            );
+          })
+          .sort((a, b) =>
+            page !== 2
+              ? 0
+              : sort === "Closest first"
+                ? (people[a][4].length || 100) - (people[b][4].length || 100)
+                : ["High", "Normal", "Low", "Unset"].indexOf(priorities[a]) -
+                  ["High", "Normal", "Low", "Unset"].indexOf(priorities[b]),
+          );
+      }
+      function row(i) {
+        let x = mail[i],
+          o = orders[i],
+          t = tasks[i],
+          p = people[i],
+          main,
+          subject,
+          desc,
+          tags,
+          side;
+        if (page === 0) {
+          main = x[0];
+          side = i === 1 ? "Due 28 Dec" : x[2];
+          subject = x[1];
+          desc = (x[8] ? "" : "You · ") + x[6];
+          tags =
+            stat(x[3]) +
+            (labels[i].length ? personTag(labels[i][0]) : "") +
+            (labels[i].length > 1 ? '<span class="muted">+' + (labels[i].length - 1) + "</span>" : "") +
+            orderTag(links[i]);
+        }
+        if (page === 1) {
+          main = id(i) + " · " + (o.provider || "Provider undecided");
+          side = quote(o);
+          subject = o.brief;
+          desc =
+            (o.due ? "Due " : "") +
+            date(o.due) +
+            " · " +
+            links.filter((j) => j === i).length +
+            (links.filter((j) => j === i).length === 1 ? " thread" : " threads");
+          tags =
+            stat(stateOf(i)) +
+            '<span class="tag">' +
+            o.qs.length +
+            " question" +
+            (o.qs.length === 1 ? "" : "s") +
+            "</span>";
+        }
+        if (page === 2) {
+          const active = chosen && sel === i;
+          const priority = priorities[i] === "Unset" ? "No priority" : priorities[i] + " priority";
+          const relationship =
+            i === 4
+              ? '<span class="unlinked">Possible connection</span><small>No documented path</small>'
+              : "<b>" + p[3] + "</b><small>" + pathText(i) + " to Mara</small>";
+          return btn(
+            "row:" + i,
+            '<span class="openIcon">' +
+              icon("right") +
+              '</span><span class="aim"><strong>' +
+              t[0] +
+              "</strong><span>" +
+              p[0] +
+              '</span></span><span class="relation">' +
+              relationship +
+              '</span><span class="assess">' +
+              stat(t[4]) +
+              "<small>" +
+              priority +
+              "</small></span>",
+            "row job",
+            'aria-expanded="' + active + '"',
+          );
+        }
+        return btn(
+          "row:" + i,
+          '<span class="top"><strong>' +
+            esc(main) +
+            "</strong><time>" +
+            side +
+            '</time></span><span style="display:block;min-width:0"><span class="title">' +
+            esc(subject) +
+            '</span><span class="preview">' +
+            esc(desc) +
+            '</span></span><span class="tags">' +
+            tags +
+            "</span>",
+          "row",
+          'aria-pressed="' + (view === "row" && sel === i && (chosen || page !== 2)) + '"',
+        );
+      }
+      const evidence = {
+        "Mara Vale/Ruth Hart": "Mara’s birth record · 1984, entry 58",
+        "Ruth Hart/Ada Vale": "Ruth’s birth record · 1953, entry 112",
+        "Ada Vale/Elias Vale": "Ada’s birth record · 1924, entry 24",
+        "Elias Vale/Leon Vale": "Leon’s birth record · 1927, entry 19",
+        "Mara Vale/Owen Wren": "Mara’s birth record · 1984, entry 58",
+        "Owen Wren/Iris Wren": "Owen’s birth record · 1949, entry 72",
+        "Iris Wren/June Wren": "Iris’s birth record · 1919, entry 67",
+        "June Wren/Edwin Lark": "June and Edwin’s marriage · 1929, entry 5",
+      };
+      function route(i) {
+        let p = people[i];
+        return (
+          "<h3>Connection to Mara Vale</h3>" +
+          (i === 4
+            ? '<p class="unlinked"><b>No documented path</b></p><p>One witness appears in both households. The shared surname and witness suggest a search, but neither establishes a family link.</p>'
+            : '<div class="meta">' +
+              p[3] +
+              " · " +
+              pathText(i) +
+              " · " +
+              (i === 3 ? "Collateral line" : i === 5 ? "Includes marriage" : "Direct line") +
+              '</div><div class="path">' +
+              p[4]
+                .map(
+                  (n, j) =>
+                    '<div class="step"><i></i><b>' +
+                    n +
+                    "</b><small>" +
+                    (j ? p[5][j - 1] + " of " + p[4][j - 1].split(" ")[0] : "Root person") +
+                    "</small></div>",
+                )
+                .join("") +
+              '</div><details><summary class="link">' +
+              icon("right") +
+              " Records behind this path</summary><ol>" +
+              p[4]
+                .slice(1)
+                .map((n, j) => "<li>" + evidence[p[4][j] + "/" + n] + "</li>")
+                .join("") +
+              "</ol><p>Each documented parent, child or spouse connection counts once on the shortest path. Distance never changes your priority.</p></details>")
+        );
+      }
+      function conversation(i) {
+        const [sender, title, when, status, , qs, body, action, out, sent] = mail[i],
+          j = links[i];
+        const msg = (from, dt, content, open) =>
+          "<details " +
+          (open ? "open" : "") +
+          "><summary>" +
+          icon("right") +
+          '<span class="grow"><b>' +
+          from +
+          '</b><span class="snip">' +
+          content +
+          "</span></span><time>" +
+          dt +
+          '</time></summary><p class="letter">' +
+          content +
+          "</p></details>";
+        return (
+          '<div class="flex">' +
+          stat(status) +
+          '<span class="push muted">Email · ' +
+          (out ? "2 messages" : "1 message") +
+          "</span></div><h2>" +
+          title +
+          '</h2><div class="meta">' +
+          sender +
+          '</div><div class="tags">' +
+          pp(labels[i]) +
+          orderTag(j, true) +
+          '</div><div class="flex labeltools">' +
+          btn("labels", icon("person") + "Edit people", "link small") +
+          btn("attach", icon("link") + (j === null ? "Link order" : "Change order"), "link small") +
+          '</div><div class="thread">' +
+          (out ? msg("You", sent, out, false) : "") +
+          msg(out ? sender : "You", out ? when : sent, body, true) +
+          '</div><div class="reply"><b>Next step</b><p>' +
+          action +
+          "</p>" +
+          (j === null
+            ? btn("frommail", icon("plus") + "Plan an order", "primary")
+            : btn("order:" + j, "Open " + id(j) + " · " + quote(orders[j]) + icon("right"), "primary")) +
+          "</div><h3>Research questions</h3>" +
+          qs.map(question).join("")
+        );
+      }
+      function order(i) {
+        const o = orders[i],
+          msgs = list(mail.length).filter((k) => links[k] === i);
+        return (
+          '<div class="flex">' +
+          stat(stateOf(i)) +
+          '<span class="push muted">' +
+          id(i) +
+          "</span></div><h2>" +
+          esc(o.brief) +
+          '</h2><div class="meta">' +
+          esc(o.provider || "Provider undecided") +
+          '</div><div class="facts"><div><small>Quote</small><b>' +
+          quote(o) +
+          "</b></div><div><small>Due date</small><b>" +
+          date(o.due) +
+          '</b></div></div><div class="tags">' +
+          pp(o.qs) +
+          '</div><div class="actions">' +
+          btn("edit", "Edit order", "primary") +
+          btn("archive", o.archived ? "Restore order" : "Archive order") +
+          (o.archived && !msgs.length ? btn("remove", "Remove order", "link danger") : "") +
+          "</div><h3>Research questions</h3>" +
+          (o.qs.map(question).join("") || '<p class="muted">Edit this order to link a question.</p>') +
+          "<h3>Correspondence · " +
+          msgs.length +
+          "</h3>" +
+          (msgs.map(mailRef).join("") || '<p class="muted">No conversation yet. The brief is saved.</p>') +
+          btn("linkmail", icon("link") + "Link conversation") +
+          "<h3>Results</h3><p>" +
+          esc(o.result || "No result recorded yet.") +
+          "</p>"
+        );
+      }
+      function task(i, person = false) {
+        const t = tasks[i],
+          p = people[i],
+          os = relatedOrders(i);
+        return (
+          '<div class="research"><div>' +
+          (person
+            ? '<div class="meta">Private profile</div><h2>' + p[0] + "</h2><p>" + p[1] + " · " + p[2] + "</p>"
+            : stat(t[4]) +
+              "<h2>" +
+              t[0] +
+              '</h2><div class="tags">' +
+              personTag(i, true) +
+              '<span class="tag">' +
+              icon("branch") +
+              p[2] +
+              "</span></div><p><b>" +
+              t[1] +
+              "</b></p><p>" +
+              t[2] +
+              '</p><label class="flex">Your priority <select data-field="priority">' +
+              opt(["High", "Normal", "Low", "Unset"], priorities[i]) +
+              "</select></label>") +
+          '</div><div class="connection">' +
+          route(i) +
+          "</div></div>" +
+          (person ? "<h3>Open question</h3>" + question(i) : "") +
+          "<h3>Research orders</h3>" +
+          (os.map(orderRef).join("") || '<p class="muted">No order linked yet.</p>') +
+          btn("fromtask", icon("plus") + "Plan order for this question") +
+          "<h3>Correspondence</h3>" +
+          (mail.map((x, j) => ((person ? labels[j] : x[5]).includes(i) ? mailRef(j) : "")).join("") ||
+            '<div class="muted">No messages linked.</div>')
+        );
+      }
+
+      let draft, originMail;
+      function editor() {
+        const o = draft;
+        return (
+          "<h2>" +
+          (view === "new" ? "Plan a research order" : "Edit " + id(sel)) +
+          '</h2><p class="meta">Save a private brief before contacting a provider.</p><form id="edit"><label>Research brief<textarea name="brief" required maxlength="200" placeholder="Which records should they check?">' +
+          esc(o.brief) +
+          '</textarea></label><label>Provider (optional)<input name="provider" maxlength="80" placeholder="Choose now or later" value="' +
+          esc(o.provider) +
+          '"></label><div class="fields"><label>Quote in euros<input type="number" step=".01" min="0" name="quote" placeholder="Unknown" value="' +
+          esc(o.quote) +
+          '"></label><label>Due date<input name="due" type="date" value="' +
+          o.due +
+          '"></label></div><label>Stage<select name="status">' +
+          opt(["Planned", "Quote received", "In progress", "Complete"], o.status) +
+          "</select></label><fieldset><legend>Linked questions</legend>" +
+          tasks
+            .map(
+              (t, i) =>
+                '<label><input type="checkbox" name="qs" value="' +
+                i +
+                '" ' +
+                (o.qs.includes(i) ? "checked" : "") +
+                ">" +
+                t[1] +
+                "</label>",
+            )
+            .join("") +
+          '</fieldset><label>Results<textarea name="result" placeholder="What did the search return?">' +
+          esc(o.result) +
+          '</textarea></label><div class="actions"><button type="submit" class="primary">Save order</button>' +
+          btn("back", "Cancel") +
+          "</div></form>"
+        );
+      }
+      function labelEditor() {
+        return (
+          "<h2>People in this conversation</h2><p>" +
+          mail[sel][1] +
+          '</p><p class="meta">Add labels to show this thread on private profiles. Questions and orders stay linked separately.</p><form id="edit"><fieldset><legend>People</legend>' +
+          people
+            .map(
+              (p, i) =>
+                '<label><input type="checkbox" name="people" value="' +
+                i +
+                '" ' +
+                (labels[sel].includes(i) ? "checked" : "") +
+                ">" +
+                p[0] +
+                " · " +
+                p[1] +
+                " · " +
+                p[2] +
+                "</label>",
+            )
+            .join("") +
+          '</fieldset><div class="actions"><button type="submit" class="primary">Save labels</button>' +
+          btn("back", "Cancel") +
+          "</div></form>"
+        );
+      }
+      function attach() {
+        const fromMail = view === "attach",
+          arr = fromMail ? orders : mail;
+        return (
+          "<h2>" +
+          (fromMail ? "Link a research order" : "Link a conversation") +
+          '</h2><p class="meta">' +
+          (fromMail ? mail[sel][1] : id(sel) + " · " + esc(orders[sel].brief)) +
+          "</p>" +
+          arr
+            .map((r, j) => {
+              const mi = fromMail ? sel : j,
+                oi = fromMail ? j : sel,
+                old = links[mi];
+              if (orders[oi].removed || (orders[oi].archived && old !== oi)) return "";
+              return (
+                '<div class="ref"><div class="grow"><b>' +
+                esc(fromMail ? id(j) + " · " + r.brief : r[1]) +
+                "</b><small>" +
+                esc(fromMail ? r.provider || "Provider undecided" : r[0]) +
+                (old === null ? " · Unlinked" : " · Linked to " + id(old)) +
+                "</small></div>" +
+                btn("bind:" + j, old === oi ? "Unlink" : old === null ? "Link" : "Move here", "secondary") +
+                "</div>"
+              );
+            })
+            .join("") +
+          '<p class="muted">Moving a conversation keeps its people and questions. You can undo the change.</p>' +
+          btn("back", "Cancel")
+        );
+      }
+      function reader() {
+        const type = view === "row" ? ["mail", "order", "task"][page] : view;
+        const back = stack.length
+          ? btn("back", icon("back") + "Back")
+          : page !== 2 && view === "row"
+            ? btn("list", icon("back") + pages[page], "phoneBack link")
+            : btn(
+                "list",
+                page === 2 && view === "row"
+                  ? "Close details"
+                  : icon("back") + "Back to " + pages[page].toLowerCase(),
+              );
+        return (
+          '<article class="read" tabindex="-1">' +
+          (back ? '<div style="margin-bottom:5px">' + back + "</div>" : "") +
+          {
+            mail: conversation,
+            order,
+            task,
+            person: (i) => task(i, true),
+            edit: editor,
+            new: editor,
+            labels: labelEditor,
+            attach,
+            linkmail: attach,
+          }[type](sel) +
+          "</article>"
+        );
+      }
+      function rows(a) {
+        if (!a.length)
+          return (
+            '<div class="empty"><h3>No matching ' +
+            ["conversations", "orders", "tasks"][page] +
+            "</h3>" +
+            btn("clear", "Clear filters") +
+            "</div>"
+          );
+        if (page !== 2) return a.map(row).join("");
+        return branchNames
+          .map((name, n) => ({ name, n }))
+          .sort((a, b) => Number(a.n === branchOf(4)) - Number(b.n === branchOf(4)))
+          .map(({ name, n }) => {
+            const members = a.filter((i) => branchOf(i) === n);
+            if (!members.length) return "";
+            const high = members.filter((i) => priorities[i] === "High").length;
+            const count = members.length + " task" + (members.length === 1 ? "" : "s");
+            const isOpen = !closed.has(n);
+            return (
+              '<div class="house">' +
+              btn(
+                "group:" + n,
+                icon("right") +
+                  icon("branch") +
+                  "<strong>" +
+                  name +
+                  '</strong><span class="push">' +
+                  count +
+                  (high ? " · " + high + " high priority" : "") +
+                  "</span>",
+                "househead",
+                'aria-expanded="' + isOpen + '"',
+              ) +
+              (isOpen ? members.map((i) => row(i) + (chosen && sel === i ? reader() : "")).join("") : "") +
+              "</div>"
+            );
+          })
+          .join("");
+      }
+      function desk() {
+        const a = ids(),
+          special = view !== "row",
+          focus = special;
+        if (!special && !a.includes(sel)) sel = a[0];
+        const nav = pages
+          .map((x, i) =>
+            btn(
+              "page:" + i,
+              icon(icons[i]) +
+                x +
+                "<em>" +
+                [
+                  mail.length,
+                  orders.filter((o) => !o.archived && o.status !== "Complete").length,
+                  tasks.length,
+                ][i] +
+                "</em>",
+              "",
+              'aria-pressed="' + (page === i) + '"',
+            ),
+          )
+          .join("");
+        const title =
+          '<div class="bar"><h1>' +
+          heads[page] +
+          '</h1><span class="grow spacer"></span><label class="search">' +
+          icon("search") +
+          '<input id="search" type="search" value="' +
+          esc(search) +
+          '" placeholder="' +
+          ["Search mail, people, orders", "Search orders or questions", "Search tasks and people"][page] +
+          '" aria-label="Search ' +
+          pages[page] +
+          '"></label>' +
+          (page === 1
+            ? btn("new", icon("plus") + "New order", "primary push")
+            : '<select data-field="branch" class="push" aria-label="Filter by branch">' +
+              opt(["All branches", ...branchNames], branch) +
+              "</select>") +
+          "</div>";
+        const headers =
+          '<div class="flags">' +
+          tabs()
+            .map((t, f) =>
+              btn(
+                "filter:" + f,
+                (t === "Quote received" ? "Quoted" : t) + " <b>" + ids(f).length + "</b>",
+                "",
+                'aria-pressed="' + (f === filter) + '"',
+              ),
+            )
+            .join("") +
+          '<span class="push">' +
+          ["Latest activity", "30 Dec 2026", ""][page] +
+          "</span></div>";
+        const sortBar =
+          page === 2
+            ? '<div class="subline flex branchbar"><span>Root person · <b>Mara Vale</b></span><span class="flex push">' +
+              btn("collapse", "Collapse all") +
+              btn("expand", "Expand all") +
+              '</span><label>Sort within branch <select data-field="sort">' +
+              opt(["Your priority", "Closest first"], sort) +
+              "</select></label></div>"
+            : "";
+        let content = focus
+          ? '<div class="focus">' + reader() + "</div>"
+          : '<div class="' +
+            (page !== 2 ? "layout" : "wide") +
+            (chosen ? " chosen" : "") +
+            '"><div class="list">' +
+            rows(a) +
+            "</div>" +
+            (page !== 2 && a.length ? reader() : "") +
+            "</div>";
+        return (
+          '<div class="desk"><header>' +
+          icon("tree") +
+          '<b>Vale family</b><small>Research desk</small><span class="push">' +
+          icon("lock") +
+          "Private workspace</span></header><nav>" +
+          nav +
+          "</nav>" +
+          (focus
+            ? ""
+            : '<div class="' +
+              (chosen && page !== 2 ? "mobileHide" : "") +
+              '">' +
+              title +
+              headers +
+              sortBar +
+              "</div>") +
+          (notice
+            ? '<div class="message" role="status">' +
+              esc(notice) +
+              btn(undo ? "undo" : "dismiss", undo ? "Undo" : "Dismiss") +
+              "</div>"
+            : "") +
+          content +
+          "<footer><span>Sample project · 30 Dec 2026</span><span>Fictional data · Changes last until reload</span>" +
+          btn("reset", "Reset example") +
+          "</footer></div>"
+        );
+      }
+      function render(focus = false) {
+        const host = $("#screens"),
+          html = desk();
+        host.innerHTML = "<section>" + html + "</section>";
+        const target = focus ? $(".read") : null;
+        if (target && target.offsetWidth) {
+          target.focus({ preventScroll: true });
+          if (target.getBoundingClientRect().top < 0 || target.getBoundingClientRect().top > 460)
+            (target.closest(".house") ? target.previousElementSibling : target).scrollIntoView({
+              block: "start",
+            });
+        }
+        if (!focus && page !== 2 && chosen === false && $("#screens").getBoundingClientRect().top < -120)
+          $("#screens").scrollIntoView();
+        const selected = $(".layout .row[aria-pressed=true]");
+        if (selected && selected.offsetTop > selected.parentElement.clientHeight)
+          selected.parentElement.scrollTop = selected.offsetTop - selected.parentElement.offsetTop - 18;
+      }
+      function remember() {
+        stack.push({ view, sel, chosen });
+      }
+      function back() {
+        if (stack.length) {
+          const prev = stack.pop();
+          view = prev.view;
+          sel = prev.sel;
+          chosen = prev.chosen;
+        } else {
+          chosen = false;
+          view = "row";
+        }
+      }
+      function change(apply, msg) {
+        const prev = structuredClone({ orders, links, priorities, labels });
+        undo = () => {
+          orders = prev.orders;
+          links = prev.links;
+          labels = prev.labels;
+          priorities = prev.priorities;
+        };
+        apply();
+        notice = msg;
+      }
+      function openOrder(from) {
+        originMail = from === "frommail" ? sel : null;
+        draft = {
+          brief: from === "fromtask" ? tasks[sel][1] : from === "frommail" ? mail[sel][1] : "",
+          qs: from === "fromtask" ? [sel] : from === "frommail" ? mail[sel][5] : [],
+          provider: from === "frommail" ? mail[sel][0] : "",
+          due: "",
+          quote: "",
+          result: "",
+          status: "Planned",
+        };
+        remember();
+        view = "new";
+      }
+      document.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-do]");
+        if (!b) return;
+        const [act, num] = b.dataset.do.split(":"),
+          i = Number(num);
+        if (act === "undo") {
+          if (undo) undo();
+          notice = "";
+          undo = null;
+          if (view === "order" && !orders[sel]) back();
+          render(chosen || view !== "row");
+          return;
+        }
+        notice = "";
+        undo = null;
+        switch (act) {
+          case "page":
+            go(i);
+            break;
+          case "filter":
+            closed.clear();
+            filter = i;
+            sel = ids()[0];
+            chosen = false;
+            view = "row";
+            stack = [];
+            break;
+          case "clear":
+            closed.clear();
+            go(page);
+            break;
+          case "reset":
+            closed.clear();
+            reset();
+            break;
+          case "group":
+            if (closed.has(i)) closed.delete(i);
+            else closed.add(i);
+            if (chosen && closed.has(branchOf(sel))) chosen = false;
+            render();
+            $('[data-do="group:' + i + '"]').focus({ preventScroll: true });
+            return;
+          case "collapse":
+            closed = new Set(branchNames.map((_, n) => n));
+            chosen = false;
+            break;
+          case "expand":
+            closed.clear();
+            break;
+          case "row":
+            chosen = !(chosen && sel === i && page === 2);
+            view = "row";
+            sel = i;
+            stack = [];
+            break;
+          case "back":
+          case "list":
+            back();
+            if (page === 2 && !chosen && view === "row") {
+              render();
+              $('[data-do="row:' + sel + '"]')?.focus();
+              return;
+            }
+            break;
+          case "mail":
+          case "order":
+          case "task":
+          case "person":
+            remember();
+            view = act;
+            sel = i;
+            break;
+          case "new":
+          case "frommail":
+          case "fromtask":
+            openOrder(act);
+            break;
+          case "edit":
+            draft = structuredClone(orders[sel]);
+            remember();
+            view = "edit";
+            break;
+          case "labels":
+          case "attach":
+          case "linkmail":
+            remember();
+            view = act;
+            break;
+          case "bind": {
+            const mi = view === "attach" ? sel : i,
+              oi = view === "attach" ? i : sel;
+            change(
+              () => {
+                links[mi] = links[mi] === oi ? null : oi;
+              },
+              links[mi] === oi ? "Conversation unlinked" : "Conversation linked to " + id(oi),
+            );
+            back();
+            break;
+          }
+          case "remove": {
+            const old = { page, sel, chosen, view, stack: [...stack], filter, search, branch, sort };
+            const j = sel;
+            go(1);
+            filter = 5;
+            change(() => (orders[j].removed = true), "Order removed");
+            const restore = undo;
+            undo = () => {
+              restore();
+              ({ page, sel, chosen, view, stack, filter, search, branch, sort } = old);
+            };
+            break;
+          }
+          case "archive":
+            change(
+              () => {
+                orders[sel].archived = !orders[sel].archived;
+              },
+              orders[sel].archived ? "Order restored" : "Order archived",
+            );
+            view = "order";
+            break;
+        }
+        render(chosen || view !== "row");
+      });
+      document.addEventListener("input", (e) => {
+        if (!e.target.matches("input[type=search]")) return;
+        const key = e.target.id,
+          pos = e.target.selectionStart;
+        closed.clear();
+        search = e.target.value;
+        chosen = false;
+        stack = [];
+        view = "row";
+        sel = ids()[0];
+        render();
+        const field = $("#" + key);
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(pos, pos);
+      });
+      document.addEventListener("change", (e) => {
+        const el = e.target,
+          k = el.dataset.field;
+        if (k === "branch" || k === "sort") {
+          if (k === "branch") {
+            closed.clear();
+            branch = el.value;
+          } else sort = el.value;
+          view = "row";
+          sel = ids()[0];
+          stack = [];
+          chosen = false;
+        } else if (k === "priority") {
+          change(() => (priorities[sel] = el.value), "Priority saved. Agent queue unchanged.");
+        } else return;
+        render();
+      });
+      document.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const d = new FormData(e.target),
+          o = { ...draft, ...Object.fromEntries(d), qs: d.getAll("qs").map(Number) };
+        if (view === "labels") {
+          change(() => (labels[sel] = d.getAll("people").map(Number)), "People updated");
+          back();
+          render(true);
+          return;
+        }
+        const isNew = view === "new",
+          j = isNew ? orders.length : sel;
+        change(() => {
+          orders[j] = o;
+          if (isNew && originMail !== null) links[originMail] = j;
+        }, "Order saved. No message sent.");
+        if (!isNew) {
+          back();
+          if (view === "row") remember();
+        }
+        view = "order";
+        sel = j;
+        chosen = true;
+        render(true);
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          back();
+          render(chosen);
+          if (view === "row" && !chosen) $('[data-do="row:' + sel + '"]')?.focus();
+          return;
+        }
+        if (!e.target.matches(".row") || !["ArrowDown", "ArrowUp"].includes(e.key)) return;
+        e.preventDefault();
+        const a = [...e.target.closest(".list").querySelectorAll(".row")],
+          j = a.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1);
+        a[j]?.focus();
+      });
+      reset();
+      render();
+    </script>
+  </body>
+</html>

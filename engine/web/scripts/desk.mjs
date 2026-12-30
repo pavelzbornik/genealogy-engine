@@ -94,6 +94,8 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     if (i % 41 === 0)
       items["q" + i] = { id: "q" + i, title: "Identify the witness in entry " + i, person_ids: [id] };
   }
+  for (const id of ["father1", "mother2", "father5", "father10", "mother20"])
+    links[id].evidence = [{ record_id: "r1", confidence: "doc" }];
   write("data/persons/p.json", people);
   write("data/relationships/r.json", links);
   write("data/places.json", {
@@ -107,6 +109,9 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   write("data/research/sources.json", {
     local: { id: "local", name: "Local copies", kind: "local" },
     office: { id: "office", name: "Town archive" },
+    registry: { id: "registry", name: "Northbank Registry" },
+    reading: { id: "reading", name: "County Reading Room" },
+    history: { id: "history", name: "Eastbank History Society" },
   });
   items.q1.next_step = "Read the second register";
   items.q41.next_step = "Follow up with Milltown";
@@ -121,11 +126,36 @@ test("private workspace, from a local assessment to a persisted handoff", async 
       kind: "odeslani",
       item_ids: ["q41"],
       request_id: "letter",
+      text: "Could you send a scan of the baptism register and the address index?",
     }) + "\n",
   );
   write("data/research/requests.json", {
+    marriage: {
+      id: "marriage",
+      title: "Marriage certificate and witnesses",
+      item_ids: ["q82"],
+      source_id: "registry",
+    },
+    shelf: { id: "shelf", title: "Index reference and shelf mark", item_ids: ["q41"], source_id: "reading" },
+    household: { id: "household", title: "A second Vale household", item_ids: [], source_id: "history" },
     letter: { id: "letter", title: "Milltown register copies", item_ids: ["q41"], source_id: "office" },
   });
+  for (const [id, kind, request_id, date, text] of [
+    ["ask", "odeslani", "shelf", "2001-01-01", "Which volume covers the north parish?"],
+    ["answer", "odpoved", "shelf", "2001-01-02", "The shelf mark is P/17. Please use that reference."],
+    ["draft", "koncept", "marriage", "2001-01-03", "Can you include the witnesses on the certificate?"],
+  ])
+    fs.appendFileSync(
+      path.join(root, "data/research/events.jsonl"),
+      JSON.stringify({
+        id,
+        kind,
+        request_id,
+        date,
+        text,
+        item_ids: [request_id === "shelf" ? "q41" : "q82"],
+      }) + "\n",
+    );
   for (let i = 0; i < 17; i++)
     fs.appendFileSync(
       path.join(root, "data/research/events.jsonl"),
@@ -219,6 +249,12 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   const person = await post("/api", { op: "person", value: "p1" });
   assert.equal(person.person.related.length, 2);
   assert.equal(person.person.sources[0].title, "Register entry 1");
+  const inbox = await post("/api", { op: "letters", filters: { search: "Milltown" } });
+  assert.equal(inbox.selected.id, "letter");
+  const branches = await post("/api", { op: "branchTasks" });
+  assert.equal(branches.page.count, home.questions.open);
+  const expanded = await post("/api", { op: "branchTasks", value: "q41", filters: { search: "q41" } });
+  assert.equal(expanded.paths[0].distance, 5);
   await post("/logout", {});
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -244,6 +280,110 @@ test("private workspace, from a local assessment to a persisted handoff", async 
       .click();
     await page.locator('main[aria-busy="false"]').waitFor();
   };
+  await open();
+  await act("letters");
+  assert.doesNotMatch(await page.locator(".reader").innerText(), /odeslano/);
+  assert.equal(await page.locator(".reader .mailStatus.warning").count(), 1);
+  assert.equal(await page.locator("[data-action=show-unclear]").count(), 0);
+  await act("branchPicker");
+  await act("chooseBranch");
+  await act("letters");
+  await act("planOrder");
+  await page.fill('[name="brief"]', "Two register scans");
+  await page.fill('[name="quote"]', "48.00");
+  await page.fill('[name="due"]', "2031-01-04");
+  await page.selectOption('[name="stage"]', "quoted");
+  await page.fill(".picker input[type=search]", "q82");
+  await act("findLinks");
+  await page.locator(".matches input[value=q82]").check();
+  await act("saveOrder");
+  await act("linkMail");
+  await page.fill(".picker input[type=search]", "shelf");
+  await act("findLinks");
+  await act("bind");
+  assert.match(await page.locator(".reader").innerText(), /Index reference/);
+  const api = async (payload) => {
+    headers.Authorization = "Bearer " + (await post("/session", { key })).token;
+    const data = await post("/api", payload);
+    await post("/logout", {});
+    return data;
+  };
+  const registry = await api({ op: "orders" });
+  assert.equal(registry.selected.questions.length, 2);
+  assert.equal(registry.selected.threads.length, 2);
+  assert.match(await page.locator(".reader").innerText(), /€48/);
+  assert.match(await page.locator(".reader").innerText(), /Milltown register copies/);
+  await act("letters");
+  assert.doesNotMatch(await page.locator(".reader").innerText(), /odeslano/);
+  assert.match(await page.locator(".nextAction").innerText(), /Open order R-1/);
+  if (process.env.DESK_INBOX) await page.screenshot({ path: process.env.DESK_INBOX, fullPage: true });
+  await act("editPeople");
+  await page.fill(".picker input[type=search]", "Ada Vale");
+  await act("findLinks");
+  await page.locator(".matches input").first().check();
+  await act("savePeople");
+  await act("openOrder");
+  if (process.env.DESK_REGISTER) await page.screenshot({ path: process.env.DESK_REGISTER, fullPage: true });
+  await act("editOrder");
+  await page.fill('[name="result"]', "Index confirmed");
+  await act("saveOrder");
+  assert.match(await page.locator(".reader").innerText(), /Index confirmed/);
+  await act("editOrder");
+  await page.fill('[name="provider"]', "My edit");
+  const recent = await api({ op: "orders" });
+  await api({ op: "organize", action: "save", order_revision: recent.order_revision, brief: "Second plan" });
+  await act("saveOrder");
+  assert.equal(await page.inputValue('[name="provider"]'), "My edit");
+  await act("reviewChanges");
+  await act("saveOrder");
+  await act("archiveOrder");
+  await act("undoOrder");
+  await act("openThread");
+  await act("chooseOrder");
+  await act("bind");
+  assert.match(await page.locator(".reader .commission").first().innerText(), /R-\d+/);
+  assert.doesNotMatch(await page.locator(".reader .commission").first().innerText(), /R-1$/);
+  await act("undoOrder");
+  assert.match(await page.locator(".reader .commission").first().innerText(), /R-1$/);
+  await act("orders");
+  await act("newOrder");
+  await page.fill('[name="brief"]', "Future plan");
+  await act("saveOrder");
+  await act("archiveOrder");
+  await act("remove");
+  await act("undoOrder");
+  assert.match(await page.locator(".reader").innerText(), /Future plan/);
+  await act("branchTasks");
+  await page.fill("#search input", "baptized");
+  await page.locator("#search button").click();
+  await page.locator("main[aria-busy=false]").waitFor();
+  await act("taskRow");
+  assert.equal(await page.locator(".taskBody [data-action=add]").count(), 1);
+  await act("closeTask");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "taskRow");
+  await page.fill("#search input", "q41");
+  await page.locator("#search button").click();
+  await page.locator("main[aria-busy=false]").waitFor();
+  await act("collapseAll");
+  assert.equal(await page.locator(".taskRow").count(), 0);
+  await act("toggleHouse");
+  assert.match(await page.locator(".taskRow").first().innerText(), /5 links to Ada Vale/);
+  assert.match(await page.locator(".houseBar").first().innerText(), /2 tasks\b/);
+  await act("taskRow");
+  if (process.env.DESK_TASKS) await page.screenshot({ path: process.env.DESK_TASKS, fullPage: true });
+  assert.match(await page.locator(".taskBody").innerText(), /Profile 41 Vale/);
+  await act("openOrder");
+  await page.goBack();
+  await page.locator(".taskBody").waitFor();
+  await page.locator(".connection summary").click();
+  assert.match(await page.locator(".connection").innerText(), /Register entry 1/);
+  assert.equal(await page.locator(".houseBar[aria-expanded=true]").count(), 1);
+  await page.selectOption("#taskPriority", "high");
+  await page.locator("main[aria-busy=false]").waitFor();
+  assert.equal(await page.inputValue("#taskPriority"), "high");
+  assert.equal(JSON.parse(run("desk", "state")).tasks.length, 0);
+  await page.selectOption("#taskPriority", "");
+  await page.locator("main[aria-busy=false]").waitFor();
   await open();
   await page.mouse.move(1, 1);
   assert.match(await page.locator(".metric").last().innerText(), /Hard errors · [1-9]/);
@@ -426,7 +566,30 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     await page.waitForFunction(() => document.querySelector("main").getAttribute("aria-busy") === "false");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, action);
   }
-  for (const lang of ["cs", "fr"]) {
+  for (const lang of ["en", "cs", "fr"]) {
+    await page.selectOption("#lang", lang);
+    await act("letters");
+    await act("show-overdue");
+    await page.locator(".readRow").first().press("Enter");
+    await page.locator(".reader:visible").waitFor();
+    await act("openOrder");
+    await act("openQuestion");
+    await page.locator(".finding [data-action=person]").first().press("Enter");
+    await page.getByRole("heading", { name: "Profile 41 Vale", exact: true }).waitFor();
+    for (const selector of [".finding", ".orderFacts", ".nextAction"]) {
+      await page.goBack();
+      await page.locator(selector).first().waitFor();
+    }
+    await act("backList");
+    assert.equal(await page.locator("[data-action=show-overdue]").getAttribute("aria-pressed"), "true");
+    for (const action of ["letters", "orders", "branchTasks"]) {
+      await act(action);
+      if (action === "branchTasks") await act("taskRow");
+      else await act("readRow");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), action + lang);
+      if (action !== "branchTasks") await act("backList");
+    }
+    await act("home");
     await page.selectOption("#lang", lang);
     await act("home");
     assert.equal(await page.locator("html").getAttribute("lang"), lang);

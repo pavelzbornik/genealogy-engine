@@ -419,3 +419,109 @@ def test_person_overview_pages_history_and_letters(family):
     detail = app({"op": "person", "value": "p1", "history_offset": 12, "filters": {"history": "events"}})["detail"]
     assert len(detail["events"]) == 7 and detail["totals"]["events"] == 19
     assert app({"op": "letters"})["page"]["rows"][0]["recipient"] == "Copies"
+
+
+def test_order_reports_and_conflicts(family):
+    from datetime import date, timedelta
+    from engine.core.storage import append_jsonl
+
+    directory = Path(CanonicalStore(family).research_dir())
+    write_json_atomic(directory / "requests.json", {
+        k: dict(id=k, source_id="local", item_ids=["q"] if k != "solo" else []) for k in ("a", "b", "solo")})
+    for key, days in [("a", 30), ("b", 31)]:
+        append_jsonl(directory / "events.jsonl", dict(id=key, kind="odeslani", item_ids=["q"],
+                     request_id=key, date=str(date.today() - timedelta(days=days)), text="Scans please"))
+    app = Desk(family, default_db_path(family))
+    read = app({"op": "letters", "filters": {"search": "Ada"}})
+    assert read["page"]["total"] == 2 and read["counts"]["overdue"] == 1
+    assert read["selected"]["id"] == "a"
+    moved = app(dict(op="letters", value="a", filters={"overdue": "yes"}))
+    assert moved["moved"] and moved["selected"]["id"] == "b"
+    assert app({"op": "letters", "filters": {"overdue": "yes"}})["selected"]["id"] == "b"
+    req = dict(op="organize", action="save", order_revision=0, brief="Milltown",
+               questions=["q", "u"], thread="a", due="2031-02-01")
+    key = app(req)["id"]
+    assert app(req) == {"error": "conflict"}
+    app(dict(op="organize", action="link", order_revision=1, thread="b", id=key))
+    app(dict(op="organize", action="labels", order_revision=2, thread="solo", people=["p1"]))
+    order = app({"op": "orders", "filters": {"search": "Baptism"}})["selected"]
+    assert order["due"] == "2031-02-01" and len(order["threads"]) == 2
+    assert order["questions"] == ["q", "u"]
+    assert app({"op": "question", "value": "q"})["related_orders"][0]["id"] == key
+    assert len(app({"op": "person", "value": "p1"})["threads"]) == 3
+    assert app({"op": "home"})["mail"]["overdue"] == 1
+    assert app({"op": "letters", "filters": {"search": key}})["page"]["total"] == 2
+    assert app({"op": "branchTasks", "value": "q"})["paths"][0]["distance"] == 0
+    assert app({"op": "branchTasks"})["page"]["count"] == 2
+    assert app({"op": "pick", "kind": "questions", "value": "Lease"})["rows"][0]["id"] == "u"
+    write_json_atomic(directory / "items.json", {})
+    with pytest.raises(ValueError):
+        app(dict(req, order_revision=3))
+    assert app({"op": "orders"})["order_revision"] == 3
+
+
+def test_new_assessment_does_not_conflict_with_order_draft(family):
+    app = Desk(family, default_db_path(family))
+    assess(family)
+    assert app(dict(op="organize", action="save", brief="Copies", questions=["q"], order_revision=0))["id"]
+    assert app({"op": "home"})["stale"]
+
+
+def test_labeled_mail_matches_scoped_overview(family):
+    directory = Path(CanonicalStore(family).research_dir())
+    write_json_atomic(directory / "requests.json", {"m": dict(id="m", source_id="local", item_ids=[])})
+    desk = Desk(family, default_db_path(family))
+    desk(dict(op="organize", action="labels", thread="m", people=["p1"], order_revision=0))
+    scope = dict(connection="direct")
+    assert desk(dict(op="letters", scope=scope, linked=True))["page"]["total"] == 1
+    assert desk(dict(op="home", scope=scope))["letters"]["total"] == 1
+    assert desk(dict(op="pick", kind="branches", value="unmatched"))["rows"][0]["id"] == "unmatched"
+
+
+def test_inbox_uses_latest_events_and_pages_messages(family):
+    from engine.core.storage import append_jsonl
+
+    directory = Path(CanonicalStore(family).research_dir())
+    write_json_atomic(directory / "requests.json", {
+        k: dict(id=k, source_id="local", item_ids=["q"], **({"waits_on": ["mail"]} if k == "later" else {}))
+        for k in ("mail", "later")})
+    log = directory / "events.jsonl"
+    for i in range(13):
+        append_jsonl(log, dict(id=str(i), kind="koncept", request_id="mail", date=f"2020-01-{i+1:02}",
+                               item_ids=["q"], text=f"Version {i}"))
+    append_jsonl(log, dict(id="sent", kind="odeslani", request_id="mail", date="2020-01-20", item_ids=["q"]))
+    app = Desk(family, default_db_path(family))
+    reply = app(dict(op="letters", filters={"plan": "blocked"}))
+    assert reply["selected"]["blocked_by"] == ["mail"]
+    assert reply["selected"]["events"]["total"] == 0
+    assert app(dict(op="letters", filters={"id": "mail"}, history_offset=12))["selected"]["events"]["total"] == 14
+    assert "events" not in app(dict(op="question", value="q"))["detail"]["letters"][0]
+    response = dict(id="reply", kind="odpoved", request_id="mail", date="2020-01-21", item_ids=["q"],
+                    text="Bad reference")
+    append_jsonl(log, response)
+    append_jsonl(log, dict(id="fix", corrects="reply", event=dict(response, text="Correct reference")))
+    app({"op": "refresh"})
+    assert not app(dict(op="letters", filters={"overdue": "yes"}))["page"]["total"]
+    assert not app(dict(op="letters", filters={"search": "bad reference"}))["page"]["total"]
+    assert app(dict(op="letters", filters={"plan": "replied"}))["selected"]["preview"] == "Correct reference"
+    append_jsonl(log, dict(id="cancel", corrects="reply", event=dict(response, cancel=True)))
+    app({"op": "refresh"})
+    assert app(dict(op="letters", filters={"overdue": "yes"}))["page"]["total"] == 1
+
+
+def test_linked_threads_page_independently_of_order_and_person(family):
+    directory = Path(CanonicalStore(family).research_dir())
+    requests = {str(i): dict(id=str(i), source_id="local", item_ids=["q"]) for i in range(13)}
+    write_json_atomic(directory / "requests.json", requests)
+    app = Desk(family, default_db_path(family))
+    order = app(dict(op="organize", action="save", brief="Copies", order_revision=0))["id"]
+    for rev, thread in enumerate(requests, 1):
+        app(dict(op="organize", action="link", thread=thread, id=order, order_revision=rev))
+    for op, value in (("person", "p1"), ("orders", order)):
+        pages = []
+        for offset in (0, 12):
+            page = app(dict(op=op, value=value, filters={"history": "threads"}, history_offset=offset))
+            pages.append(page.get("selected", page))
+        assert [len(p["threads"]) for p in pages] == [12, 1]
+        assert {t["id"] for p in pages for t in p["threads"]} == set(requests)
+        assert pages[0]["thread_count"] == 13

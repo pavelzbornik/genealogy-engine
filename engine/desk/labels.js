@@ -3,6 +3,117 @@ export const languages = { en: "English", cs: "Čeština", fr: "Français" };
 const labels = new Map(
   `
 worklist|Review in worklist|Projít seznam|Examiner la liste
+possible|Possible connection|Možná příbuznost|Lien possible
+witness|Shared witness|Společný svědek|Témoin commun
+godparent|Shared godparent|Společný kmotr|Parrain ou marraine en commun
+vyrizeno|Resolved|Vyřízeno|Traitée
+zamitnuto|Refused|Zamítnuto|Refusée
+bez_odpovedi|No reply|Bez odpovědi|Sans réponse
+zruseno|Cancelled|Zrušeno|Annulée
+email|Email|E-mail|Courriel
+post|Post|Pošta|Courrier
+data_box|Data box|Datová schránka|Boîte de données
+web_form|Web form|Webový formulář|Formulaire en ligne
+in_person|In person|Osobně|Sur place
+searchOrders|Search orders, providers or questions|Hledat zakázky, poskytovatele nebo otázky|Commandes, prestataires ou questions
+allBranches|All branches|Všechny větve|Toutes les branches
+openOrder|Open order|Otevřít zakázku|Ouvrir la commande
+orderRef|Order|Zakázka|Commande
+closeTask|Close details|Skrýt podrobnosti|Fermer les détails
+trackerRecord|Tracker record|Záznam žádosti|Fiche de suivi
+oneTask|task|úkol|tâche
+fewTask|tasks|úkoly|tâches
+manyTask|tasks|úkolů|tâches
+oneQuestion|question|otázka|question
+fewQuestion|questions|otázky|questions
+manyQuestion|questions|otázek|questions
+oneLink|link to|vazba k osobě|lien vers
+fewLink|links to|vazby k osobě|liens vers
+manyLink|links to|vazeb k osobě|liens vers
+highCount|high priority|s vysokou prioritou|de priorité haute
+citationGap|A family path exists, but at least one link lacks a supporting record.|Rodinná vazba existuje, ale nejméně jeden krok není doložen.|Un lien familial existe, mais il manque une source pour au moins une étape.
+searchMail|Search people, requests or orders|Hledat osoby, žádosti nebo zakázky|Personnes, demandes ou commandes
+orders|Research orders|Badatelské zakázky|Commandes de recherche
+branchTasks|Tasks by branch|Úkoly podle větví|Tâches par branche
+newOrder|New order|Nová zakázka|Nouvelle commande
+planOrder|Plan an order|Naplánovat zakázku|Préparer une commande
+saveOrder|Save order|Uložit zakázku|Enregistrer la commande
+editOrder|Edit order|Upravit zakázku|Modifier la commande
+archiveOrder|Archive order|Archivovat zakázku|Archiver la commande
+restoreOrder|Restore order|Obnovit zakázku|Restaurer la commande
+unlinkFirst|Unlink conversations before removing this order.|Před odstraněním odpojte konverzace.|Dissociez les conversations avant de supprimer la commande.
+brief|Research brief|Zadání výzkumu|Objet de la recherche
+provider|Provider|Poskytovatel|Prestataire
+undecided|Provider undecided|Poskytovatel neurčen|Prestataire à définir
+quote|Quote|Cenová nabídka|Devis
+noQuote|No quote yet|Bez nabídky|Aucun devis
+currency|Currency|Měna|Devise
+noDate|No date set|Bez termínu|Sans échéance
+stage|Stage|Fáze|Étape
+active|Active|Aktivní|Actives
+planned|Planned|Plánováno|Prévues
+quoted|Quote received|Nabídka přijata|Devis reçu
+inProgress|In progress|Probíhá|En cours
+complete|Complete|Dokončeno|Terminées
+archived|Archived|Archivováno|Archivées
+linkedQuestions|Research questions|Badatelské otázky|Questions de recherche
+threads|Conversations|Konverzace|Conversations
+editPeople|Edit people|Upravit osoby|Modifier les personnes
+savePeople|Save labels|Uložit štítky|Enregistrer les étiquettes
+labels|Person labels|Štítky osob|Étiquettes de personnes
+inherited|From questions|Z otázek|Liens issus des questions
+linkOrder|Link order|Připojit zakázku|Associer une commande
+changeOrder|Change order|Změnit zakázku|Changer de commande
+linkMail|Link conversation|Připojit konverzaci|Associer une conversation
+unlink|Unlink|Odpojit|Dissocier
+link|Link|Připojit|Associer
+moveHere|Move here|Přesunout sem|Déplacer ici
+noThreads|No conversation yet.|Zatím žádná konverzace.|Aucune conversation.
+noResult|No result recorded yet.|Zatím bez výsledku.|Aucun résultat enregistré.
+noText|No message text recorded.|Text zprávy není uložen.|Texte du message absent.
+replyNeeded|Reply needed|K vyřízení|Réponse à traiter
+filed|Filed|Uzavřeno|Classées
+requestWait|Waiting|Čeká se|En attente
+waitsFor|Waiting for|Čeká na|Dépend de
+senderYou|You|Vy|Vous
+summary|Summary|Shrnutí|Résumé
+odeslani|Sent|Odesláno|Envoyé
+odpoved|Reply|Odpověď|Réponse
+koncept|Draft|Koncept|Brouillon
+konec_zadosti|Request closed|Žádost uzavřena|Demande close
+draftOnly|Saving changes here never sends a request or accepts a quote.|Uložení neodešle žádost ani nepotvrdí nabídku.|Enregistrer ne transmet aucune demande et ne valide aucun devis.
+orderConflict|Another edit was saved. Your draft is still here. Review changes before saving again.|Někdo uložil změnu. Před dalším uložením zkontrolujte svůj návrh.|Une modification a été enregistrée. Vérifiez votre brouillon avant de le soumettre à nouveau.
+reviewChanges|Review latest version|Zkontrolovat změny|Vérifier la dernière version
+saveFailed|Could not save. Check the fields and references.|Uložení selhalo. Zkontrolujte pole a odkazy.|Enregistrement impossible. Vérifiez les champs et les références.
+branchRoot|Root person|Výchozí osoba|Personne de départ
+collapseAll|Collapse all|Sbalit vše|Tout réduire
+expandAll|Expand all|Rozbalit vše|Tout développer
+sortGroup|Sort within branch|Řadit ve větvi|Tri dans la branche
+closest|Closest first|Nejbližší první|Plus proches en premier
+taskOverlap|A question can appear in several branches. The total counts it once.|Otázka se může objevit ve více větvích. Celkem se počítá jednou.|Une question peut figurer dans plusieurs branches. Le total la compte une fois.
+directLine|Root and ancestors|Výchozí osoba a předci|Racine et ascendants
+otherKin|Other relatives|Další příbuzní|Autres proches
+noLink|Unlinked|Nepropojení|Sans lien
+noRoot|No root configured|Výchozí osoba není nastavena|Racine non définie
+missingPerson|Missing person|Chybějící osoba|Personne manquante
+noPath|No documented path|Bez doložené cesty|Aucun lien documenté
+uncited|Missing citation|Chybí doklad|Source manquante
+marriage|By marriage or partnership|Sňatkem nebo partnerstvím|Par alliance
+rootPerson|Root person|Výchozí osoba|Personne de départ
+ancestor|Ancestor|Předek|Ancêtre
+grandmother|Grandmother|Babička|Grand-mère
+grandfather|Grandfather|Dědeček|Grand-père
+greatGrandmother|Great-grandmother|Prababička|Arrière-grand-mère
+greatGrandfather|Great-grandfather|Pradědeček|Arrière-grand-père
+greatUncle|Great-uncle|Prastrýc|Grand-oncle
+greatAunt|Great-aunt|Prateta|Grand-tante
+uncle|Uncle|Strýc|Oncle
+aunt|Aunt|Teta|Tante
+relative|Relative|Příbuzný|Proche
+sibling|Sibling|Sourozenec|Frère ou sœur
+couple|Partner|Partner|Partenaire
+pathRecords|Records behind this path|Doklady pro tuto cestu|Sources du lien
+connectionTo|Connection to|Vztah k osobě|Lien avec
 more|More|Další|Plus
 less|Less|Méně|Moins
 steps|Next steps|Další kroky|Prochaines étapes
@@ -23,6 +134,7 @@ lastActivity|Last activity|Poslední aktivita|Dernière activité
 personQuestions|Questions about this person|Otázky k této osobě|Questions sur cette personne
 questionRecords|Question evidence|Podklady k otázce|Preuves liées à la question
 savedDecision|Saved decision|Uložené rozhodnutí|Décision enregistrée
+threadMoved|This conversation is no longer on this page.|Tato konverzace již na této stránce není.|Cette conversation ne figure plus sur cette page.
 changedList|Saved. The question moved out of this list or page.|Uloženo. Otázka se již na této stránce nezobrazuje.|Enregistré. La question ne figure plus dans cette liste ou sur cette page.
 unset|Unset|Neurčená|Non définie
 high|High|Vysoká|Haute
@@ -117,7 +229,7 @@ branches|Branches|Větve|Branches
 quality|Data quality|Kvalita dat|Qualité des données
 ontology|Ontology|Ontologie|Ontologie
 questions|Worklist|Seznam úkolů|Liste de travail
-letters|Correspondence|Korespondence|Correspondance
+letters|Inbox|Doručená pošta|Boîte de réception
 activity|Activity|Aktivita|Activité
 researchers|Researchers|Badatelé|Chercheurs
 queue|Agent queue|Fronta pro agenta|File de l’agent
@@ -217,7 +329,7 @@ send_now|Draft ready|Koncept připraven|Brouillon prêt
 blocked|Blocked|Blokováno|Bloqué
 sent|Sent|Odesláno|Envoyé
 replied|Reply received|Odpověď přijata|Réponse reçue
-unclear|Unclear|Nejasné|Incertain
+unclear|Needs review|Ke kontrole|À vérifier
 new_source|New source|Nový zdroj|Nouvelle source
 excluded|Candidate excluded|Kandidát vyloučen|Candidat écarté
 eligible|Deceased people|Zemřelé osoby|Personnes décédées

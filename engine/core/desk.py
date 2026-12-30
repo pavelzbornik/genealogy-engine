@@ -14,10 +14,14 @@ from urllib.parse import urlsplit
 
 from ..adapters.common import access, sources
 from .db import connect_db, sync_db
+from . import research as tracker
 from .desk_fs import FamilySearch
+from .desk_inbox import Inbox
+from .desk_orders import Orders
+from .desk_paths import Paths
 from .desk_queue import DeskQueue, QueueConflict
 from .desk_research import Research, _classify
-from .storage import CanonicalStore, workspace_lock
+from .storage import CanonicalStore, read_json, workspace_lock
 
 
 def check_access(source):
@@ -209,6 +213,7 @@ class Desk:
     def __init__(self, root, db):
         self.root, self.db = root, db
         self.queue = DeskQueue(root)
+        self.orders = Orders(self.queue.path)
         self.lock = threading.Lock()
         self.stale = False
         self._refresh()
@@ -224,6 +229,8 @@ class Desk:
                 report = _research(con, self.root, self.queue)
                 analytics = Analytics(con, self.root)
                 fs = FamilySearch(con, self.root)
+                paths = Paths(con, project.get("root_person_id"), analytics.groups({}, "branch"))
+        self.paths = paths
         self.project = project
         self.analytics, self.research, self.fs = analytics, report, fs
         self.as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -292,6 +299,21 @@ class Desk:
         with self.lock:
             return self._dispatch(args)
 
+    def _organize(self, args):
+        # A stale assessment snapshot does not invalidate a draft. Check live references here.
+        with workspace_lock(self.root):
+            view = tracker.status(self.root)
+            people = set()
+            if args.get("action") in ("labels", "undo"):
+                for shard in Path(CanonicalStore(self.root).data_dir, "persons").glob("*.json"):
+                    people.update(read_json(str(shard), {}))
+            try:
+                key = self.orders.change(args.get("order_revision"), args.get("action"), args,
+                                         view["items"], view["requests"], people)
+            except QueueConflict:
+                return {"error": "conflict"}
+        return dict(id=key, order_revision=args["order_revision"] + 1)
+
     def _dispatch(self, args):
         op = args.get("op")
         scope = args.get("scope", {})
@@ -324,6 +346,8 @@ class Desk:
                     if key in self.research.items:
                         self.research.items[key]["priority"] = self.research.detail(key)["priority"] = event["priority"]
             self.seen_revision = state["revision"]
+        if op == "organize":
+            return self._organize(args)
         if op == "decide":
             return self._decide(args)
         if op in OPERATIONS:
@@ -343,7 +367,15 @@ class Desk:
         out = dict(project=self.project.get("name") or self.project.get("id"), locale=self.project.get("locale"),
                    as_of=self.as_of, stale=self.stale, revision=state["revision"], queued=len(tasks),
                    tasks=tasks[:3], can_undo=state["can_undo"])
-        if op in ("home", "branches", "quality", "ontology", "fs", "questions", "activity", "researchers",
+        if op in ("home", "branches", "letters", "orders", "branchTasks", "person", "questions", "question", "pick"):
+            private = self.orders.read()
+            inbox = Inbox(private, self.research, self.analytics)
+            out.update(order_revision=private["revision"], order_undo=private["can_undo"])
+        if op == "pick":
+            return inbox.pick(args.get("kind"), value, offset, PAGE)
+        if op in ("queue", "branchTasks"):
+            out["root"] = self.paths.info(self.paths.root) if self.paths.root else None
+        if op in ("home", "branches", "quality", "ontology", "fs", "branchTasks", "questions", "activity", "researchers",
                   "people", "cases"):
             out["selection"] = self.analytics.selection(scope)
             out["population"] = len(self.analytics.members({}))
@@ -354,10 +386,9 @@ class Desk:
             out["questions"] = _counts(self.research, ids)
         if op in ("home", "branches"):
             out["groups"] = _groups(self.analytics, self.research, scope, args, offset)
-            letters = self.research.page(ids, "letters", {}, 0, max(1, len(self.research.letters)))
-            out["mail"] = dict(Counter(r["plan"] for r in letters["rows"]),
-                               overdue=sum(r["overdue"] for r in letters["rows"]))
-            out["letters"] = dict(letters, rows=letters["rows"][:3])
+            mail = inbox.letters(ids, {}, "", 0, 0, 3)
+            out["mail"] = dict(mail["counts"], overdue=mail["counts"]["overdue"])
+            out["letters"] = mail["page"]
             if op == "home":
                 focus = filters.get("focus") or ("steps" if out["questions"]["steps"] else "plan")
                 out["focus"] = focus
@@ -372,6 +403,7 @@ class Desk:
                 preview["rows"] = [{k: row.get(k) for k in columns} for row in preview["rows"]]
         if op in ("home", "fs"):
             out["fs"] = self.fs.summary(ids)
+        thread_start = history_offset if filters.get("history") == "threads" else 0
         if op == "person":
             out["person"] = self.analytics.profile(value, filters.get("section"), history_offset, PAGE)
             out["sync"] = next(iter(self.fs.page({value}, "eligible", 0, 1)["rows"]), None)
@@ -390,15 +422,38 @@ class Desk:
                 value = filters.get("search", "")
             out["page"] = self.analytics.page(ids, kind, value or ("birth_place" if kind == "missing" else ""),
                                                 offset, PAGE)
-        elif op in ("questions", "letters", "researchers", "cases", "activity"):
+        elif op == "letters":
+            out.update(inbox.letters(ids if args.get("linked") else None, filters, value, offset, history_offset, PAGE))
+            if args.get("linked"):
+                out.update(selection=self.analytics.selection(scope), size=len(self.analytics.members(scope)),
+                           population=len(self.analytics.members({})))
+        elif op == "orders":
+            out.update(inbox.register(filters, value, offset, PAGE, thread_start))
+        elif op == "branchTasks":
+            starts = args.get("starts", {})
+            if not isinstance(starts, dict) or any(type(n) is not int or n < 0 for n in starts.values()):
+                raise ValueError("Invalid branch page")
+            listing = self.research.page(ids, "questions", {"status": "open", "search": filters.get("search")},
+                                         0, len(self.research.items) + 1)
+            out["page"] = self.paths.grouped(listing["rows"], ids, filters, offset, PAGE, starts)
+            if value and any(r["id"] == value for g in out["page"]["rows"] for r in g["rows"]):
+                out["detail"] = self.research.detail(value)
+                out["task"] = next((t for t in tasks if t["item_id"] == value), None)
+                out["paths"] = [dict(self.paths.info(pid), steps=self.paths.path(pid))
+                                for pid in out["detail"]["person_ids"]]
+        elif op in ("questions", "researchers", "cases", "activity"):
             if filters.get("unassigned"):
                 filters = dict(filters, unassigned=True)
-            out["page"] = self.research.page(None if op == "letters" and not args.get("linked") else ids, op, filters, offset, PAGE)
+            out["page"] = self.research.page(ids, op, filters, offset, PAGE)
         elif op == "question":
             out["detail"] = self.research.detail(value)
             out["task"] = next((t for t in tasks if t["item_id"] == value), None)
         elif op == "queue":
             out["page"] = _page(tasks, offset)
+            out["page"]["rows"] = [
+                dict(t, closest=self.paths.closest(pids), branches=self.analytics.branches(pids))
+                for t in out["page"]["rows"]
+                for pids in [self.research.items.get(t["item_id"], {}).get("person_ids", [])]]
             out["history"] = _page(list(reversed(state["history"])), history_offset)
         elif op not in ("home", "branches"):
             raise ValueError("Unknown action")
@@ -415,16 +470,19 @@ class Desk:
                 history_offset = 0
             out["detail"] = self.research.detail(key)
             out["task"] = next((t for t in tasks if t["item_id"] == key), None)
-        if op in ("letters", "cases"):
+        if op == "person":
+            out.update(inbox.profile(value, thread_start, PAGE))
+        if op == "cases":
             for i, row in enumerate(rows):
                 people = set(row.get("person_ids", []))
                 for key in row["item_ids"]:
                     people.update(self.research.items.get(key, {}).get("person_ids", []))
                 rows[i] = dict(row, person_ids=sorted(people))
-                if op == "letters":
-                    rows[i].update(self.research.mail_info(row))
         ids_to_show = {pid for r in rows for pid in r.get("person_ids", [])}
+        if out.get("selected"):
+            ids_to_show.update(out["selected"]["person_ids"])
         if "detail" in out:
+            out["related_orders"] = inbox.related(out["detail"]["id"])
             ids_to_show.update(out["detail"]["person_ids"])
             detail = dict(out["detail"])
             # Preview current restrictions only on the selected question. They are
@@ -439,7 +497,8 @@ class Desk:
                 start = history_offset if field == key else 0
                 detail["totals"][key] = len(detail[key])
                 detail[key] = detail[key][start:start + PAGE]
-            detail["letters"] = [dict(r, **self.research.mail_info(r)) for r in detail["letters"]]
+            detail["letters"] = [dict({k: v for k, v in r.items() if k != "events"}, **self.research.mail_info(r))
+                                 for r in detail["letters"]]
             out["detail"] = detail
         out["names"] = self.analytics.names(ids_to_show)
         return out
