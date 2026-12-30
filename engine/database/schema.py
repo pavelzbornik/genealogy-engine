@@ -4,7 +4,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Dict, Optional, Tuple
 
-SCHEMA_VERSION = "1.3.42"
+# Rebuild clean manifests that may retain reader facts after a volume privacy change.
+SCHEMA_VERSION = "1.3.43"
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS _meta (
