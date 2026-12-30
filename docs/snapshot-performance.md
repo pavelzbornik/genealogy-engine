@@ -1,9 +1,9 @@
 # SQLite scratch snapshot costs
 
 At 100,000 fictional people, [SQLite backup](../engine/core/scratch_snapshot.py)
-took a median 395 ms with a committed write-ahead log (WAL). A complete
+took a median 341 ms with a committed write-ahead log (WAL). A complete
 [edit check](../engine/core/write_checks.py) with an empty change set took
-8.28 s, including its own backup. Each scratch database needed another
+8.09 s, including its own backup. Each scratch database needed another
 197,623,808 bytes on the temporary filesystem.
 
 Keep SQLite backup for live validation. A plain copy can omit a committed
@@ -42,14 +42,14 @@ median of the six within-pair differences.
 
 | Operation | 1,000 people | 10,000 people | 100,000 people |
 | --- | ---: | ---: | ---: |
-| Former writer control, `shutil.copy2` | 0.72 (0.60 to 0.81) | 6.00 (5.90 to 6.28) | 54.10 (53.74 to 61.87) |
-| Closed backup | 21.42 (19.77 to 22.94) | 49.62 (48.68 to 56.16) | 343.07 (317.32 to 469.54) |
-| Backup minus control | 20.67 (19.02 to 22.30) | 43.66 (42.62 to 50.15) | 289.16 (263.20 to 415.20) |
-| Open WAL backup | 20.02 (19.49 to 22.30) | 48.73 (45.78 to 53.48) | 394.93 (315.44 to 560.66) |
-| Open WAL `check_changes` | 70.40 (68.97 to 74.51) | 661.67 (633.86 to 700.82) | 8,280.39 (8,036.26 to 8,579.28) |
+| Former writer control, `shutil.copy2` | 0.72 (0.60 to 0.81) | 6.00 (5.90 to 6.28) | 62.36 (62.13 to 65.98) |
+| Closed backup | 21.42 (19.77 to 22.94) | 49.62 (48.68 to 56.16) | 328.87 (315.99 to 420.34) |
+| Backup minus control | 20.67 (19.02 to 22.30) | 43.66 (42.62 to 50.15) | 266.13 (253.86 to 358.12) |
+| Open WAL backup | 20.02 (19.49 to 22.30) | 48.73 (45.78 to 53.48) | 341.28 (319.95 to 478.78) |
+| Open WAL `check_changes` | 70.40 (68.97 to 74.51) | 661.67 (633.86 to 700.82) | 8,087.89 (7,960.69 to 8,256.55) |
 
 The control measures the old main-file copy on a source where that copy
-is safe. It has different durability costs. The 289 ms difference estimates
+is safe. It has different durability costs. The 266 ms difference estimates
 the extra cost per closed copy here. It cannot predict how much a live
 edit slowed down. The open WAL trials follow the closed pairs. Each
 validation calls the real backup again, syncs the scratch copy and runs
@@ -76,10 +76,10 @@ The registers hold at most 1,000 short entries each.
 | Rows per full-text index | 2,001 | 20,001 | 200,001 |
 | Database bytes, also each scratch file | 2,359,296 | 19,247,104 | 197,623,808 |
 | Workspace bytes after closing SQLite, including database | 3,317,050 | 27,578,080 | 281,217,094 |
-| Median open WAL ms per MiB of database | 8.90 | 2.65 | 2.10 |
-| Peak resident memory in KiB | 53,356 | 131,064 | 985,332 |
-| Total elapsed seconds | 1.49 | 9.26 | 108.46 |
-| One-minute load at start and finish | 0.75 / 0.77 | 0.71 / 0.75 | 0.72 / 1.61 |
+| Median open WAL ms per MiB of database | 8.90 | 2.65 | 1.81 |
+| Peak resident memory in KiB | 53,356 | 131,064 | 984,372 |
+| Total elapsed seconds | 1.49 | 9.26 | 106.44 |
+| One-minute load at start and finish | 0.75 / 0.77 | 0.71 / 0.75 | 1.02 / 1.12 |
 
 The open WAL held 8,272 bytes and shared memory held 32,768 bytes in each
 case. The normalized time divides the median by database bytes / 1,048,576.
@@ -90,9 +90,10 @@ journals and intermediate files during sync can raise peak storage.
 
 Measured on 2026-12-30 on `2011c069` with the retry fix described below, Linux
 7.0.0-48, Python 3.14.4, SQLite 3.46.1, an AMD Ryzen 7 8745HS (8 cores,
-16 threads), 26.65 GiB RAM and an ext4 NVMe volume with 133.8 GB free.
-The machine was shared. A short focused test run overlapped part of the
-largest run. These figures cover one machine, simple family pairs and a
+16 threads), 26.65 GiB RAM and an ext4 NVMe volume with 133.8 to 134.2 GB free.
+We discarded a run that overlapped a test suite. The reported 100,000-person
+run held the shared job lock from 13:20:12 to 13:21:59 UTC with no concurrent
+tests. These figures cover one machine, simple family pairs and a
 small WAL. Long transcriptions, large WALs, deep pedigrees, other storage
 and native Windows remain unmeasured.
 
