@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+from calendar import monthrange
+from datetime import date
 from functools import lru_cache
 
 from .ontology import load_ontology
@@ -87,12 +89,32 @@ def birth_claims(con, ont=None):
     return claims, conflicts, problems
 
 
+def _life_date_bound(kind, precision, year, year_end, month, day):
+    """Latest possible birth or earliest possible death, using only firm bounds."""
+    birth = kind == "birth"
+    try:
+        if precision == "exact":
+            return date(year, month, day)
+        if precision == "month":
+            return date(year, month, monthrange(year, month)[1] if birth else 1)
+        if precision == "range":
+            if not (isinstance(year, int) and isinstance(year_end, int) and 1 <= year <= year_end <= 9999):
+                return None
+            year = year_end if birth else year
+        elif precision not in ("year", "before" if birth else "after"):
+            return None
+        return date(year, 12, 31) if birth else date(year, 1, 1)
+    except (TypeError, ValueError, OverflowError):
+        # Missing or invalid components (including zero placeholders) prove no order.
+        return None
+
+
 def later_life(con, pid, ont=None):
-    """A later burial is compatible with stillbirth. A death days later is not."""
+    """A later burial is compatible with stillbirth. A demonstrably later death is not."""
     ont = ont or load_ontology()
     births, deaths = [], []
-    for kind, role, iso, precision, age in con.execute("""
-            SELECT e.kind,ep.role,e.date_iso,e.precision,ep.age_text
+    for kind, role, age, precision, year, year_end, month, day in con.execute("""
+            SELECT e.kind,ep.role,ep.age_text,e.precision,e.year,e.year_end,e.month,e.day
             FROM event_participants ep JOIN events e ON e.id=ep.event_id
             WHERE ep.person_id=? AND e.status='accepted'""", (pid,)):
         if role == "mentioned":
@@ -104,11 +126,10 @@ def later_life(con, pid, ont=None):
             return True
         if kind in ("death", "burial") and age and _positive_age(age):
             return True
-        if iso and precision == "exact" and len(iso) == 10:
-            if kind == "birth":
-                births.append(iso)
-            if kind == "death":
-                deaths.append(iso)
+        if kind in ("birth", "death"):
+            bound = _life_date_bound(kind, precision, year, year_end, month, day)
+            if bound is not None:
+                (births if kind == "birth" else deaths).append(bound)
     return bool(births and deaths and max(deaths) > min(births)) or bool(con.execute(
         "SELECT 1 FROM relationships WHERE kind='parent_child' AND status='accepted' AND from_person_id=?", (pid,)
     ).fetchone())
