@@ -260,6 +260,12 @@ otherKin|Other relatives|Další příbuzní|Autres proches
 noLink|Unlinked|Nepropojení|Sans lien
 noRoot|No root configured|Výchozí osoba není nastavena|Racine non définie
 missingPerson|Missing person|Chybějící osoba|Personne manquante
+nameUnknown|Name unknown|Jméno neznámé|Nom inconnu
+givenUnknown|Given name unknown|Křestní jméno neznámé|Prénom inconnu
+neverNamed|Never named|Bez uděleného jména|Aucun prénom donné
+stillborn|Stillborn|Mrtvě narozené dítě|Enfant mort-né
+live_birth|Born alive|Živě narozené dítě|Enfant né vivant
+listPosition|list position|pozice v seznamu|position dans la liste
 noPath|No documented path|Bez doložené cesty|Aucun lien documenté
 uncited|Missing citation|Chybí doklad|Source manquante
 marriage|By marriage or partnership|Sňatkem nebo partnerstvím|Par alliance

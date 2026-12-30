@@ -170,7 +170,7 @@ def _profiles(con):
     hidden = restricted._marks(con)[0] | restricted.living_ids(con) if configured else set()
     for row in con.execute("""
         SELECT c.birth_date, c.death_date, c.has_conflict, c.profile_url, p.id, p.full_name, p.extra_json, p.name_variants_json, c.person_id, c.is_direct_ancestor, c.in_main_component,
-               c.is_living, c.all_kekules_json, c.derived_status,
+               c.is_living, c.all_kekules_json, c.derived_status, c.reader_facts_json,
                c.birth_year, c.birth_precision, c.birth_year_end, b.name AS birth_place, c.birth_place_derived,
                c.death_year, c.death_precision, c.death_year_end, d.name AS death_place, c.death_place_derived
         FROM persons p LEFT JOIN person_computed c ON c.person_id=p.id
@@ -188,6 +188,11 @@ def _profiles(con):
         person["variants"] = [v if isinstance(v, str) else v["name"] for v in variants
                               if isinstance(v, str) or isinstance(v, dict) and v.get("name")]
         person["unnamed"] = json.loads(person.pop("extra_json")).get("unnamed_parents") or {}
+        # Use the visibility-checked projection, never the claims in extra_json.
+        facts = json.loads(person.pop("reader_facts_json"))
+        for key in ("name_status", "birth_outcome"):
+            if key in facts:
+                person[key] = facts[key]
         person.update(parents={}, disputed={}, sources=[])
         people[row["id"]] = person
     for child, parent, role, status in con.execute("""

@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
 
-test("private workspace, from a local assessment to a persisted handoff", async (t) => {
+function workspace(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "desk-"));
   const key = randomBytes(32).toString("hex");
   const env = {
@@ -25,6 +25,121 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     fs.writeFileSync(path.join(root, file), JSON.stringify(data));
   };
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return { root, run, write, key, start: () => startDesk(t, cli, env) };
+}
+
+async function startDesk(t, cli, env) {
+  const server = spawn("python3", [...cli, "desk", "serve"], { env, stdio: ["ignore", "pipe", "inherit"] });
+  t.after(async () => {
+    if (server.kill()) await once(server, "exit");
+  });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Desk startup timed out")), 90000);
+    server.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error("Desk failed " + code));
+    });
+    server.stdout.on("data", (chunk) => {
+      const url = chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+/);
+      if (url) {
+        clearTimeout(timer);
+        resolve(url[0]);
+      }
+    });
+  });
+}
+
+test("refresh replaces a cached question mark on missing birthplace cards and profiles", async (t) => {
+  const { run, write, key, start } = workspace(t);
+  write("project.json", { id: "sample", locale: "en", layout: "english" });
+  // Use the canonical shard for p_child so the CLI can correct the name.
+  write("data/persons/4.json", {
+    p_child: { id: "p_child", full_name: "?" },
+    p_unknown: { id: "p_unknown", name_status: { kind: "unknown" }, living_override: false },
+    p_other: { id: "p_other", name_status: { kind: "unknown" }, living_override: false },
+    p_partial: {
+      id: "p_partial",
+      surname: "Elm",
+      full_name: "Elm",
+      name_status: { kind: "unknown" },
+      living_override: false,
+    },
+    p_relative: { id: "p_relative", full_name: "Reed ?", living_override: false },
+  });
+  write("data/volumes.json", { book: { id: "book", portal: "archive" } });
+  write("data/records/book.json", { r: { id: "r", volume_id: "book", title: "Birth register" } });
+  write("data/events/unlinked/b.json", {
+    b: {
+      id: "b",
+      kind: "birth",
+      date: { year: 1873, precision: "year" },
+      participants: [{ person_id: "p_child", role: "principal" }],
+      evidence: [{ record_id: "r", confidence: "doc" }],
+      birth_outcome: { kind: "stillborn", record_id: "r" },
+    },
+  });
+  const base = await start();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(base);
+  await page.fill("input[type=password]", key);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const act = async (action) => {
+    await page.locator(`[data-action="${action}"]`).first().click();
+    await page.locator("main[aria-busy=false]").waitFor();
+  };
+  await act("quality");
+  run("person", "set-name", "p_child", "--surname", "Reed", "--name-status", "never_named", "--record", "r");
+  const snapshot = page.waitForResponse((res) => res.url() === base + "/api");
+  await act("gap-birth_place");
+  const stale = await (await snapshot).json();
+  assert.equal(stale.page.rows.find((row) => row.id === "p_child").full_name, "?");
+  const card = (id) => page.locator("article.box").filter({ hasText: id });
+  const child = card("p_child");
+  if (process.env.DESK_NAMES)
+    await page.screenshot({ path: process.env.DESK_NAMES + "-stale.png", fullPage: true });
+  assert.equal(await child.locator("h3").innerText(), "Name unknown");
+  await act("refresh");
+  if (process.env.DESK_NAMES)
+    await page.screenshot({ path: process.env.DESK_NAMES + "-fresh.png", fullPage: true });
+  assert.equal(await page.locator("article.box").count(), 5);
+  assert.equal(await card("p_partial").locator(".name-status").innerText(), "Given name unknown");
+  assert.equal(await card("p_unknown").locator("h3").innerText(), "Name unknown");
+  assert.equal(await page.getByRole("button", { name: "Name unknown, list position 2" }).count(), 1);
+  assert.equal(await card("p_relative").locator("h3").innerText(), "Reed ?");
+  assert.equal(await child.locator(".name-status").innerText(), "Never named");
+  assert.match(await child.locator(".caption").innerText(), /p_child · 1873 · Stillborn/);
+  await child.locator('.eventIcon[data-kind="birth"]').click();
+  assert.match(await page.locator("dialog.eventInfo .eventFact").innerText(), /1873/);
+  await page.locator('dialog.eventInfo [data-action="dismissEvent"]').click();
+  await page.selectOption("#lang", "fr");
+  assert.equal(await child.locator(".name-status").innerText(), "Aucun prénom donné");
+  assert.equal(await child.locator(".outcome").innerText(), "Enfant mort-né");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.selectOption("#lang", "cs");
+  await child.getByRole("button", { name: /Reed.*Bez uděleného jména/ }).press("Enter");
+  await page.locator("#view h1 .name-status").waitFor();
+  if (process.env.DESK_NAMES)
+    await page.screenshot({ path: process.env.DESK_NAMES + "-phone.png", fullPage: true });
+  assert.match(await page.locator("#view h1").innerText(), /Reed\s+Bez uděleného jména/);
+  assert.equal(await page.locator("#view .outcome").first().innerText(), "Mrtvě narozené dítě");
+  assert.match(await page.locator("#view .caption:has(.outcome)").innerText(), /1873/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.goBack();
+  await child.waitFor();
+  await card("p_unknown")
+    .getByRole("button", { name: /Jméno neznámé/ })
+    .click();
+  await page.locator("#view h1 .name-status").waitFor();
+  assert.equal(await page.locator("#view h1").innerText(), "Jméno neznámé");
+  await act("people");
+  assert.equal(await child.locator(".name-status").innerText(), "Bez uděleného jména");
+});
+
+test("private workspace, from a local assessment to a persisted handoff", async (t) => {
+  const { root, run, write, key, start } = workspace(t);
   write("project.json", {
     id: "sample",
     name: "Vale family",
@@ -262,24 +377,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   });
   run("desk", "state");
   const started = performance.now();
-  const server = spawn("python3", [...cli, "desk", "serve"], { env, stdio: ["ignore", "pipe", "inherit"] });
-  t.after(async () => {
-    if (server.kill()) await once(server, "exit");
-  });
-  const base = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Desk startup timed out")), 90000);
-    server.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error("Desk failed " + code));
-    });
-    server.stdout.on("data", (chunk) => {
-      const url = chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+/);
-      if (url) {
-        clearTimeout(timer);
-        resolve(url[0]);
-      }
-    });
-  });
+  const base = await start();
   t.diagnostic(
     "10,000 profiles, startup including snapshot " + Math.round(performance.now() - started) + " ms",
   );
