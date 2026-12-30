@@ -1925,3 +1925,40 @@ button.stamp:hover,
     gap: 5px;
   }
 }
+.mailTools > .action .filters,
+.branchControls .filters {
+  flex: 1;
+  min-width: 0;
+  max-width: 540px;
+}
+.mailTools .tabs button {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--dim);
+  border-bottom: 3px solid transparent;
+  padding: 6px 5px;
+}
+.mailTools .tabs button[aria-pressed="true"] {
+  color: var(--green);
+  border-color: var(--gold);
+  font-weight: 650;
+}
+.matches input[type="checkbox"] {
+  min-width: 18px;
+  min-height: 18px;
+}
+@media (max-width: 720px) {
+  .mailTools > .action .filters,
+  .branchControls .filters {
+    flex-basis: 100%;
+  }
+  .mailTools .tabs button {
+    font-size: 12px;
+    padding: 4px;
+  }
+  .reading:not(.picked) .readRow[aria-pressed="true"] {
+    background: white;
+    box-shadow: none;
+  }
+}

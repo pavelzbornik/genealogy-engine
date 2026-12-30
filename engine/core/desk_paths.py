@@ -37,6 +37,36 @@ def _term(roles, sex):
     return "relative"
 
 
+def _shared_guests(con, connected, people):
+    """Two separate cited appearances can suggest a search, never a family edge."""
+    if not connected:
+        return {}
+    appearances = con.execute("""
+        SELECT DISTINCT p.person_id,w.person_id,w.role,e.id,r.id
+        FROM event_participants w JOIN events e ON e.id=w.event_id
+        JOIN event_participants p ON p.event_id=e.id
+        JOIN event_evidence x ON x.event_id=e.id JOIN records r ON r.id=x.record_id
+        WHERE w.role IN ('witness','godparent') AND p.role IN ('principal','bride','groom','spouse')
+        AND e.status='accepted' AND p.person_id!=w.person_id
+        ORDER BY p.person_id,w.person_id,e.id,r.id""")
+    known, outside = defaultdict(list), []
+    for subject, guest, role, event, record in appearances:
+        if guest not in people or subject not in people:
+            continue
+        if subject in connected:
+            known[guest, role].append((subject, event, record))
+        else:
+            outside.append((subject, guest, role, event, record))
+    leads = {}
+    for subject, guest, role, event, record in outside:
+        for relative, other, citation in known.get((guest, role), []):
+            if event != other and record != citation:
+                leads.setdefault(subject, dict(id=guest, name=people[guest][0], role=role,
+                                               relative=people[relative][0], records=[citation, record]))
+                break
+    return leads
+
+
 class Paths:
     def __init__(self, con, root, branches):
         self.people = {p: (name or p, sex) for p, name, sex in con.execute("SELECT id,full_name,sex FROM persons")}
@@ -56,6 +86,7 @@ class Paths:
             self.records[rid].append(dict(id=record, title=title, summary=summary, confidence=confidence))
         self.connected = _walk(self.root, edges)
         self.previous = _walk(self.root, edges, self.records)
+        self.leads = _shared_guests(con, self.connected, self.people)
         self.terms = {}
         # BFS insertion order puts each predecessor before its children. Keep bounded metadata per person.
         for pid, step in self.previous.items():
@@ -90,7 +121,7 @@ class Paths:
             category = "direct" if direct else "other"
             relation = ("marriage" if marriage else _term(roles, sex) if distance <= 4 else
                         "ancestor" if direct else "relative")
-        return dict(id=pid, name=name, distance=distance, relation=relation, category=category)
+        return dict(id=pid, name=name, distance=distance, relation=relation, category=category, lead=self.leads.get(pid))
 
     def path(self, pid):
         result = []
@@ -126,8 +157,10 @@ class Paths:
         for key in keys[offset:offset + limit]:
             entries = grouped[key]
             if filters.get("sort") == "closest":
-                entries.sort(key=lambda r: (r["closest"] or {}).get("distance") if
-                             (r["closest"] or {}).get("distance") is not None else float("inf"))
+                def distance(row):
+                    value = (row["closest"] or {}).get("distance")
+                    return value if value is not None else float("inf")
+                entries.sort(key=distance)
             start = (starts or {}).get(key, 0)
             groups.append(dict(key=key, label=self.groups[key], total=len(entries), offset=start,
                                high=sum(r["priority"] == "high" for r in entries), rows=entries[start:start + limit]))

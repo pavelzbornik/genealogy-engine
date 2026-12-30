@@ -60,3 +60,20 @@ def test_stable_tie_and_cycle():
     assert [s["id"] for s in paths.path("d")] == ["a", "b", "d"]
     assert paths.info("absent")["relation"] == "missingPerson"
     con.close()
+
+
+def test_common_witness_is_only_a_lead():
+    con = sqlite3.connect(":memory:")
+    con.executescript(SCHEMA_SQL)
+    con.executemany("INSERT INTO persons(id,source_file) VALUES (?,'')", [(p,) for p in ("root", "guest", "jules")])
+    for key in ("root", "jules"):
+        con.execute("INSERT INTO records(id,source_file) VALUES (?,'')", (key,))
+        con.execute("INSERT INTO events(id,kind,source_file) VALUES (?,'marriage','')", (key,))
+        con.execute("INSERT INTO event_evidence(event_id,record_id,source_file) VALUES (?,?,'')", (key, key))
+        con.executemany("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,?,?,'')",
+                        [(key, key, "principal"), (key, "guest", "witness")])
+    paths = Paths(con, "root", [])
+    assert paths.info("jules")["lead"]["id"] == "guest"
+    assert paths.info("jules")["distance"] is None
+    assert paths.path("jules") == []
+    con.close()

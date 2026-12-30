@@ -87,7 +87,7 @@ GENEALOGY_DESK_KEY='op://Private/Genealogy desk/password' op run -- genealogy-en
 
 Open the printed loopback address and fill in the password from 1Password. The session lasts eight hours or until sign-out. Reloading asks for the password again. To use an SSH tunnel, set `desk serve --port 8765` and forward the same port on both ends. Open `http://127.0.0.1:8765` on your machine. Keep the port private. A family invite cannot open this app.
 
-The overview separates questions with a recorded next step from those that need a plan. **Overdue** counts questions linked to late requests. **Correspondence** counts the requests themselves. One letter can cover several questions. A partial ontology result lists the regional rules that did not run. You can still inspect the findings from completed checks.
+The overview separates questions with a recorded next step from those that need a plan. **Overdue** counts questions linked to late requests. **Inbox** counts the requests themselves. One letter can cover several questions. A partial ontology result lists the regional rules that did not run. You can still inspect the findings from completed checks.
 
 Open a finding or use **People** to search by name, ID or place. The private profile shows related people, evidence and questions. Back restores the list and its filters. To enable **View family page**, set `GENEALOGY_DESK_FAMILY_ORIGIN` in the local service environment to the family site's origin, including its scheme and any port. Leave it unset to hide links. The desk uses the profile path from the projection and omits links to people the site hides.
 
@@ -96,6 +96,22 @@ The overview starts with everyone, including unconnected families and people men
 **Refresh** syncs the local projection, checks the full population and reads local FamilySearch snapshots. The last project sync date comes from recorded sync entries. Linked IDs, duplicate IDs and coverage of the available snapshot channels are separate measures. Only deceased profiles qualify. The dashboard never signs in to FamilySearch, checks for remote changes or uploads data.
 
 An open question can still have a lead while a letter is pending. A confirmed, permitted route takes priority. An unreviewed route stays under **Not assessed**. A blank field, a failed search or an exhausted source alone cannot exhaust a question. The correspondence register and queue cover the entire project. Overview letters follow the selection.
+
+### Follow a request and plan a commission
+
+Open **Inbox** to read the corrected history of a request. The list includes drafts, replies and closed requests. Waiting includes all sent requests that still await a reply. Overdue narrows them to those sent more than 30 days ago. Check the recorded next step before replying. A reply can concern just one of several questions.
+
+Use **Edit people** to put a conversation on a private profile. Removing a label leaves any link through a research question intact. Use **Link order** or **Change order** to attach, move or detach the thread. Each thread belongs to at most one order.
+
+Open **Research orders** and choose **New order**, or start on a thread or question with **Plan an order**. Save a brief before you choose a provider. You can add questions, link more conversations and edit the quote, currency, due date, stage and results later. The order deadline and the inbox follow-up date are independent. These controls never send a request, accept a quote or mark a question answered.
+
+Archive an order to keep its history out of the active list. Restore it from Archived, or unlink its conversations before removing it. Use **Undo** immediately after a change to reverse it. Orders and labels share the private desk database across linked worktrees. A concurrent change can require you to review the latest version before saving your draft.
+
+### Review tasks by branch
+
+Open **Tasks by branch** and choose **Branch** to narrow the list. An open question can appear in several households. The overall count includes it once. Sort within each branch by your priority or by distance to the root person. Neither sort changes agent pickup.
+
+Expand a task and open **Records behind this path**. Each step on the shortest documented path follows an accepted parent-child or couple relationship with a cited record. Missing citations leave distance unknown. A shared witness or godparent can suggest a search but supplies no family link. Select **Assessment** to review the full question and decide whether to queue it.
 
 ### Assess and assign a search
 

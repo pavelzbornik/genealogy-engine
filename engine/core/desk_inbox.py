@@ -51,6 +51,10 @@ class Inbox:
                 or pid in (row.get("person_ids") or [])]
 
     def pick(self, kind, query, offset, limit):
+        if kind == "branches":
+            rows = [dict(id=g["key"], title=g["label"]) for g in self.analytics.groups({}, "branch")
+                    if _matches(query, g["label"])]
+            return _page(rows, offset, limit)
         if kind == "people":
             page = self.analytics.page(None, "people", query, offset, limit)
             page["rows"] = [dict(id=p["id"], title=p["full_name"] or p["id"], year=p["birth_year"],

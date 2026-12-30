@@ -3,6 +3,19 @@ export const languages = { en: "English", cs: "Čeština", fr: "Français" };
 const labels = new Map(
   `
 worklist|Review in worklist|Projít seznam|Examiner la liste
+possible|Possible connection|Možná příbuznost|Lien possible
+witness|Shared witness|Společný svědek|Témoin commun
+godparent|Shared godparent|Společný kmotr|Parrain ou marraine en commun
+vyrizeno|Resolved|Vyřízeno|Traitée
+zamitnuto|Refused|Zamítnuto|Refusée
+bez_odpovedi|No reply|Bez odpovědi|Sans réponse
+zruseno|Cancelled|Zrušeno|Annulée
+email|Email|E-mail|Courriel
+post|Post|Pošta|Courrier
+data_box|Data box|Datová schránka|Boîte de données
+web_form|Web form|Webový formulář|Formulaire en ligne
+in_person|In person|Osobně|Sur place
+searchMail|Search people, requests or orders|Hledat osoby, žádosti nebo zakázky|Personnes, demandes ou commandes
 orders|Research orders|Badatelské zakázky|Commandes de recherche
 branchTasks|Tasks by branch|Úkoly podle větví|Tâches par branche
 newOrder|New order|Nová zakázka|Nouvelle commande

@@ -1141,8 +1141,8 @@ function threadDetail(r) {
     hint(
       joinText([
         threadName(r),
-        r.channel?.kind,
-        r.status,
+        r.channel?.kind && label(r.channel.kind, lang),
+        r.plan === "closed" || r.plan === "unclear" ? label(r.status, lang) : "",
         r.due && label("due", lang) + " " + localDate(r.due),
       ]),
     ) +
@@ -1224,12 +1224,11 @@ function readingPane() {
     r = report.selected;
   const top =
     '<div class="action">' +
-    searchForm() +
+    searchForm("searchMail") +
     (orders
       ? btn("newOrder", "+ " + t("newOrder"), () => editPrivate("new"), "primary")
-      : current.linked || current.filters?.id
-        ? jump("letters", t("allMail"), { scope: {} })
-        : "") +
+      : btn("branchPicker", t("branch"), () => editPrivate("branches"), "secondary") +
+        (current.linked || current.filters?.id ? jump("letters", t("allMail"), { scope: {} }) : "")) +
     "</div>";
   return (
     '<div class="reading ' +
@@ -1277,15 +1276,18 @@ function editPrivate(kind, source = {}) {
     "</label>";
   const orderForm = picker === "questions",
     existing = kind === "edit";
-  const title = existing
-    ? "editOrder"
-    : orderForm
-      ? "planOrder"
-      : kind === "people"
-        ? "editPeople"
-        : kind === "orders"
-          ? "linkOrder"
-          : "linkMail";
+  const title =
+    kind === "branches"
+      ? "branch"
+      : existing
+        ? "editOrder"
+        : orderForm
+          ? "planOrder"
+          : kind === "people"
+            ? "editPeople"
+            : kind === "orders"
+              ? "linkOrder"
+              : "linkMail";
   editor.innerHTML =
     '<form id="privateForm"><div class="cap"><h2 tabindex="-1">' +
     t(title) +
@@ -1307,7 +1309,7 @@ function editPrivate(kind, source = {}) {
         stages.map((k) => option(k, stageName(k), source.stage === k)).join("") +
         "</select></label>"
       : hint(esc(source.title || source.brief))) +
-    (kind === "people"
+    (kind === "people" && source.inherited.length
       ? hint(t("inherited") + " · " + joinText(source.inherited.map((id) => report.names[id] || id)))
       : "") +
     (kind === "orders" && source.order ? editAction("link", "unlink", { thread: source.id }) : "") +
@@ -1376,6 +1378,18 @@ async function findLinks(offset) {
           r.provider,
           r.recipient,
         ]);
+        if (picker === "branches")
+          return btn(
+            "chooseBranch",
+            groupName({ key: r.id, label: r.title }),
+            () =>
+              go(current.op, {
+                linked: current.op === "letters",
+                scope: { branch: r.id },
+                filters: current.filters,
+              }),
+            "link threadLink",
+          );
         if (picker === "questions" || picker === "people")
           return (
             '<label><input type="checkbox" value="' +
@@ -1439,7 +1453,10 @@ async function organize(action, fields, revision = draftEditor?.revision ?? repo
   try {
     saved = await request("/api", { op: "organize", action, order_revision: revision, ...fields });
   } catch (err) {
-    if (!draftEditor || !$(".editError")) throw err;
+    if (!draftEditor || !$(".editError")) {
+      if (err.message === "conflict") throw new Error("orderConflict");
+      throw err;
+    }
     $(".editError").textContent = label(err.message === "conflict" ? "orderConflict" : "saveFailed", lang);
     if (err.message === "conflict")
       $(".editError").insertAdjacentHTML(
@@ -1452,7 +1469,13 @@ async function organize(action, fields, revision = draftEditor?.revision ?? repo
   draftEditor = null;
   const next =
     action === "save"
-      ? { op: "orders", scope: {}, chosen: true, value: saved.id }
+      ? {
+          ...(current.op === "orders" ? current : {}),
+          op: "orders",
+          scope: {},
+          chosen: true,
+          value: saved.id,
+        }
       : action === "remove"
         ? { op: "orders", scope: {}, filters: { stage: "archived" } }
         : current;
@@ -1477,9 +1500,23 @@ async function organize(action, fields, revision = draftEditor?.revision ?? repo
   status.scrollIntoView({ block: "nearest" });
 }
 async function reviewChanges() {
-  const latest = await request("/api", current);
   const { kind, source } = draftEditor;
-  if (kind === "edit" && latest.selected?.id !== source.id) return;
+  const latest = await request(
+    "/api",
+    kind === "edit" || kind === "threads"
+      ? { op: "orders", value: source.id }
+      : kind === "people" || kind === "orders"
+        ? { op: "letters", filters: { id: source.id } }
+        : current,
+  );
+  if (kind !== "new" && latest.selected?.id !== source.id) {
+    $(".editError").textContent = label("missing", lang);
+    return;
+  }
+  if (kind === "threads" || kind === "orders") {
+    draftEditor.source = latest.selected;
+    await findLinks(0);
+  }
   $(".editError").innerHTML = t("reviewDraft") + evidence(latest.selected || latest.related_orders || []);
   draftEditor.revision = latest.order_revision;
 }
@@ -1500,7 +1537,11 @@ function relatedOrders(d) {
 }
 function relationText(p) {
   if (!p) return t("unassigned");
-  return t(p.relation) + (p.distance == null ? "" : " · " + t("distance") + " " + n(p.distance));
+  return (
+    (p.lead ? t("possible") + " · " : "") +
+    t(p.relation) +
+    (p.distance == null ? "" : " · " + t("distance") + " " + n(p.distance))
+  );
 }
 function familyPath(p) {
   const steps = p.steps
@@ -1531,6 +1572,15 @@ function familyPath(p) {
     " · " +
     relationText(p) +
     "</b>" +
+    (p.lead
+      ? hint(
+          t(p.lead.role) +
+            " · " +
+            personLink(p.lead.id, p.lead.name) +
+            " · " +
+            joinText([p.lead.relative, ...p.lead.records]),
+        )
+      : "") +
     (steps ? '<ol class="path">' + steps + "</ol>" : "") +
     (records
       ? "<details><summary>" + t("pathRecords") + "</summary><ol>" + records + "</ol></details>"
@@ -1620,7 +1670,7 @@ function taskGroup(g) {
       '<span class="chev">' +
         arrow +
         "</span><b>" +
-        groupName(g) +
+        (g.key === "unassigned" ? t("unassigned") : groupName(g)) +
         '</b><span class="space"></span><small>' +
         n(g.total) +
         " · " +
@@ -1667,7 +1717,10 @@ function branchTasks() {
     )
     .join("");
   return (
+    '<div class="action branchControls">' +
     searchForm() +
+    btn("branchPicker", t("branch"), () => editPrivate("branches"), "secondary") +
+    "</div>" +
     '<div class="tabs">' +
     controls +
     '</div><div class="action branchControls"><b>' +
@@ -1738,11 +1791,7 @@ function filters() {
           JSON.stringify(Object.fromEntries(Object.entries(f).filter(([key]) => key !== "search")))) +
         '"',
     );
-  let tabs = tab("all") + (current.op === "letters" ? tab("overdue", { overdue: "yes" }) : "");
-  if (current.op === "letters")
-    tabs += ["send_now", "sent", "blocked", "replied", "closed", "unclear"]
-      .map((plan) => tab(plan, { plan }))
-      .join("");
+  let tabs = tab("all");
   if (current.op === "questions") {
     tabs += ["open", ...statuses, "answered", "closed"].map((status) => tab(status, { status })).join("");
     tabs += ["vycerpano", "odlozeno", "vyloucena"]
@@ -1759,8 +1808,6 @@ function filters() {
 }
 function listing() {
   const op = current.op;
-  if (op === "letters")
-    return (current.linked ? jump("letters", t("allMail")) : hint(t("project"))) + filters() + cards(letter);
   if (op === "cases") return filters() + cards(caseRow);
   if (op === "researchers")
     return (
@@ -1997,7 +2044,7 @@ function historyPanels(d) {
   return (
     '<div class="historyPanels">' +
     (sources || d.source_errors?.length ? panel("sources", sources + evidence(d.source_errors)) : "") +
-    show("letters", d.letters, letter) +
+    (current.op === "person" ? "" : show("letters", d.letters, letter)) +
     show("cases", d.cases, caseRow) +
     show("logs", d.logs, (log) =>
       card(
@@ -2295,7 +2342,9 @@ async function run(fn) {
   } catch (err) {
     $("#error").hidden = false;
     $("#error").textContent = label(
-      ["auth", "expired", "conflict", "refreshFailed"].includes(err.message) ? err.message : "error",
+      ["auth", "expired", "conflict", "orderConflict", "refreshFailed"].includes(err.message)
+        ? err.message
+        : "error",
       lang || "en",
     );
     if (err.message === "expired")
@@ -2324,7 +2373,7 @@ function remember() {
 }
 async function navigate(next, mode = "push", result = null) {
   if (mode === "push") remember();
-  const { finding, rule, explanation, ...query } = next;
+  const { finding, rule, explanation, closed, chosen, group, ...query } = next;
   const data = result || (await request("/api", query));
   if (pendingBack && mode === "push") return;
   // Only opaque navigation IDs enter browser history. All search terms stay in memory.
@@ -2390,6 +2439,10 @@ function restoreLocation() {
 }
 window.addEventListener("popstate", restoreLocation);
 async function refresh() {
+  if (draftEditor) {
+    await request("/api", { op: "refresh" });
+    return reviewChanges();
+  }
   const draft =
     $("#decisionForm") && $("#feedback")?.textContent
       ? Object.fromEntries(new FormData($("#decisionForm")))

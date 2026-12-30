@@ -368,7 +368,7 @@ class Desk:
         out = dict(project=self.project.get("name") or self.project.get("id"), locale=self.project.get("locale"),
                    as_of=self.as_of, stale=self.stale, revision=state["revision"], queued=len(tasks),
                    tasks=tasks[:3], can_undo=state["can_undo"])
-        if op in ("letters", "orders", "branchTasks", "person", "questions", "question", "pick"):
+        if op in ("home", "branches", "letters", "orders", "branchTasks", "person", "questions", "question", "pick"):
             private = self.orders.read()
             inbox = Inbox(private, self.research, self.analytics)
             out.update(order_revision=private["revision"], order_undo=private["can_undo"])
@@ -385,10 +385,9 @@ class Desk:
             out["questions"] = _counts(self.research, ids)
         if op in ("home", "branches"):
             out["groups"] = _groups(self.analytics, self.research, scope, args, offset)
-            letters = self.research.page(ids, "letters", {}, 0, max(1, len(self.research.letters)))
-            out["mail"] = dict(Counter(r["plan"] for r in letters["rows"]),
-                               overdue=sum(r["overdue"] for r in letters["rows"]))
-            out["letters"] = dict(letters, rows=letters["rows"][:3])
+            mail = inbox.letters(ids, {}, "", 0, 0, 3)
+            out["mail"] = dict(mail["counts"], overdue=mail["counts"]["overdue"])
+            out["letters"] = mail["page"]
             if op == "home":
                 focus = filters.get("focus") or ("steps" if out["questions"]["steps"] else "plan")
                 out["focus"] = focus

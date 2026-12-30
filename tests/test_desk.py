@@ -456,3 +456,44 @@ def test_order_reports_and_conflicts(family):
     with pytest.raises(ValueError):
         app(dict(req, order_revision=3))
     assert app({"op": "orders"})["order_revision"] == 3
+
+
+def test_labeled_mail_matches_scoped_overview(family):
+    directory = Path(CanonicalStore(family).research_dir())
+    write_json_atomic(directory / "requests.json", {"m": dict(id="m", source_id="local", item_ids=[])})
+    desk = Desk(family, default_db_path(family))
+    desk(dict(op="organize", action="labels", thread="m", people=["p1"], order_revision=0))
+    scope = dict(connection="direct")
+    assert desk(dict(op="letters", scope=scope, linked=True))["page"]["total"] == 1
+    assert desk(dict(op="home", scope=scope))["letters"]["total"] == 1
+    assert desk(dict(op="pick", kind="branches", value="unmatched"))["rows"][0]["id"] == "unmatched"
+
+
+def test_inbox_uses_latest_events_and_pages_messages(family):
+    from engine.core.storage import append_jsonl
+
+    directory = Path(CanonicalStore(family).research_dir())
+    write_json_atomic(directory / "requests.json", {
+        k: dict(id=k, source_id="local", item_ids=["q"], **({"waits_on": ["mail"]} if k == "later" else {}))
+        for k in ("mail", "later")})
+    log = directory / "events.jsonl"
+    for i in range(13):
+        append_jsonl(log, dict(id=str(i), kind="koncept", request_id="mail", date=f"2020-01-{i+1:02}",
+                               item_ids=["q"], text=f"Version {i}"))
+    append_jsonl(log, dict(id="sent", kind="odeslani", request_id="mail", date="2020-01-20", item_ids=["q"]))
+    app = Desk(family, default_db_path(family))
+    reply = app(dict(op="letters", filters={"plan": "blocked"}))
+    assert reply["selected"]["blocked_by"] == ["mail"]
+    assert reply["selected"]["events"]["total"] == 0
+    assert app(dict(op="letters", filters={"id": "mail"}, history_offset=12))["selected"]["events"]["total"] == 14
+    response = dict(id="reply", kind="odpoved", request_id="mail", date="2020-01-21", item_ids=["q"],
+                    text="Bad reference")
+    append_jsonl(log, response)
+    append_jsonl(log, dict(id="fix", corrects="reply", event=dict(response, text="Correct reference")))
+    app({"op": "refresh"})
+    assert not app(dict(op="letters", filters={"overdue": "yes"}))["page"]["total"]
+    assert not app(dict(op="letters", filters={"search": "bad reference"}))["page"]["total"]
+    assert app(dict(op="letters", filters={"plan": "replied"}))["selected"]["preview"] == "Correct reference"
+    append_jsonl(log, dict(id="cancel", corrects="reply", event=dict(response, cancel=True)))
+    app({"op": "refresh"})
+    assert app(dict(op="letters", filters={"overdue": "yes"}))["page"]["total"] == 1
