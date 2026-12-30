@@ -21,7 +21,7 @@ from .calendars import (OLD_PRECISIONS, PRECISIONS, date_text_error, fold_ascii,
                         to_ordinal_date)
 from .consistency import new_form_warnings, recorded_error
 from .db import _iso_ymd, connect_db, default_db_path, sync_db
-from .unnamed import linked_record, name_error, outcome_error
+from .unnamed import linked_record, name_error, outcome_error, principal
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
 from .scratch import VALIDATION_PREFIX, scratch_dir
@@ -1431,6 +1431,10 @@ def _add_to_stored(store: CanonicalStore, bundle: Dict[str, Any], relocate: bool
                 events[n], kept[ev["id"]], more = _merge_event([e for _, e in copies[ev["id"]]], ev, record)
                 stay += more
                 known = [e for _, e in copies[ev["id"]]]
+                if (known[-1].get("birth_outcome") and events[n].get("birth_outcome")
+                        and principal(known[-1]) != principal(events[n])):
+                    errors.append({"severity": "hard", "code": "invalid_birth_outcome",
+                                   "message": f"Clear birth_outcome before changing the principal of {ev['id']}"})
                 if ev.get("kind") and ev["kind"] != known[-1].get("kind") and _other_sources(known, rec_id):
                     errors.append({"severity": "hard", "code": "event_contradiction",
                                    "message": f"Event '{ev['id']}' is stored as {known[-1].get('kind')!r}, and another source "

@@ -622,6 +622,8 @@ def unlink_person_record(root, person_id, record_id, db_path=None):
         removed = len(links) - len(kept)
         if removed == 0:
             raise ValueError(f"No legacy link from {person_id} to {record_id}")
+        if read_json(store.person_shard_path(person_id), {})[person_id].get("name_status"):
+            check_changes(root, {path: kept}, db_path=db_path)
         write_json_atomic(path, kept)
         result = _sync_result(root, db_path)
     return dict({"id": person_id, "record_id": record_id, "removed": removed}, **result)
@@ -1660,6 +1662,9 @@ def _finish_participant_change(root, store, path, events, event_id, ev, person_i
                                allow_soft, defer_reasoner):
     """Check and write the event, reopen accepted conflicts of `affected` (everyone on the event before the
     change, since a spouse's role changes how a woman's surname is read) and log the change."""
+    problem = outcome_error(ev)
+    if problem:
+        raise ValueError(problem)
     if not defer_reasoner:
         check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
     write_json_atomic(path, events)
@@ -1735,7 +1740,7 @@ def remove_event_participant(root, event_id, person_id, reason, role=None, db_pa
 
 
 # Event fields two records of one event must agree on; any other field the kept event lacks is filled in.
-_MERGE_MUST_AGREE = ("kind", "date", "place_id", "address_id", "organization_id", "status")
+_MERGE_MUST_AGREE = ("birth_outcome", "kind", "date", "place_id", "address_id", "organization_id", "status")
 # Participant fields that must agree; another differing field keeps the kept event's value with a warning.
 _MERGE_PART_MUST_AGREE = ("age_text", "age")
 
@@ -2322,6 +2327,9 @@ def remove_event_evidence(root, person_id, event_id, record_id, db_path=None, al
                              "`person add-evidence` first, or mark the event with `person correct-event` "
                              "and {\"status\": \"superseded\"}")
         ev["evidence"] = kept
+        problem = outcome_error(ev)
+        if problem:
+            raise ValueError(problem)
         if not defer_reasoner:
             check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
         write_json_atomic(path, events)
@@ -2426,6 +2434,16 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
                          for p in ev.get("participants") or []}
         before_people |= {pid for items in relationships.values() for rel in items.values()
                           for pid in (rel.get("from_person_id"), rel.get("to_person_id"))}
+        res["cleared_birth_outcomes"] = []
+        res["cleared_name_statuses"] = []
+        for path, items in events.items():
+            for eid, event in items.items():
+                if _cites(event.get("birth_outcome"), record_id):
+                    del event["birth_outcome"]
+                    blockers.append(f"birth_outcome of {eid} cites it")
+                    res["cleared_birth_outcomes"].append(eid)
+                    changes[path] = items
+        res["cleared_birth_outcomes"].sort()
         for path in _detach(events, record_id, "event", blockers, res["removed_events"], res["detached_events"]):
             changes[path] = events[path]
         for path in _detach(relationships, record_id, "relationship", blockers,
@@ -2443,6 +2461,11 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
         persons = shards("persons/*.json")
         for path, items in persons.items():
             for pid in sorted(items):
+                if _cites(items[pid].get("name_status"), record_id):
+                    blockers.append(f"name_status of {pid} cites it")
+                    res["cleared_name_statuses"].append(pid)
+                    items[pid]["name_status"] = {"kind": "unknown"}
+                    changes[path] = items
                 variants = items[pid].get("name_variants")
                 hits = [v for v in variants if _cites(v, record_id)] if isinstance(variants, list) else []
                 for variant in hits:

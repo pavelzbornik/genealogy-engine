@@ -116,3 +116,60 @@ def test_batch_and_citations(family):
     for value in (dict(LIVE, record_id="rec_b"), {}, "stillborn", dict(LIVE, kind="born")):
         with pytest.raises(ValueError, match="birth_outcome"):
             update_event(family, "birth_a", {"birth_outcome": value})
+
+
+def test_claim_removal(family):
+    from engine.core.edits import add_event_evidence, remove_event_evidence, remove_record, set_participant_role
+    add_event_evidence(family, "a", "birth_a", {"record_id": "rec_b", "confidence": "doc"})
+    before = snapshot(family)
+    with pytest.raises(ValueError, match="birth_outcome"):
+        remove_event_evidence(family, "a", "birth_a", "rec_twins")
+    with pytest.raises(ValueError, match="birth_outcome"):
+        set_participant_role(family, "birth_a", "a", "mentioned")
+    with pytest.raises(ValueError, match="name_status"):
+        remove_record(family, "rec_twins")
+    plan = remove_record(family, "rec_twins", dry_run=True, cascade=True)
+    assert plan["cleared_birth_outcomes"] == ["birth_a", "birth_b"]
+    assert plan["cleared_name_statuses"] == ["a"]
+    assert snapshot(family) == before
+    remove_record(family, "rec_twins", cascade=True)
+    assert _person(family, "a")["name_status"] == UNKNOWN
+    assert "birth_outcome" not in show_event(family, "birth_a")
+
+
+def test_merge_claims(family):
+    from engine.core.merge import merge_person
+    from engine.core.edits import merge_events
+    with pytest.raises(ValueError, match="birth_outcome"):
+        merge_events(family, "birth_a", "birth_b", reason="Review")
+    add_event_participant(family, "ev_b", {"new_person": {"id": "p_will", "full_name": "Will Reed"},
+                                           "role": "mentioned"})
+    with pytest.raises(ValueError, match="never_named"):
+        merge_person(family, "a", "p_will", reason="Review")
+    merge_person(family, "b", "p_will", reason="Identified")
+    p = _person(family, "b")
+    assert p["full_name"] == "Will Reed" and "name_status" not in p
+    assert not p.get("name_variants") and "p_will" in p["legacy_ids"]
+
+
+def test_reextraction(family):
+    data = bundle()
+    del data["new_persons"]
+    data["events"][0].pop("birth_outcome")
+    apply_record_bundle(family, data)
+    assert show_event(family, "birth_a")["birth_outcome"] == STILL
+    data["events"][0]["participants"][0]["person_id"] = "I2"
+    with pytest.raises(ValidationError, match="birth_outcome"):
+        apply_record_bundle(family, data)
+    data["events"][0]["birth_outcome"] = None
+    data["events"][0]["participants"][0]["person_id"] = "a"
+    apply_record_bundle(family, data)
+    assert "birth_outcome" not in show_event(family, "birth_a")
+
+
+def test_last_name_citation(family):
+    from engine.core.edits import remove_event_participant
+    add_event_participant(family, "ev_b", {"new_person": {"id": "u1", "name_status": dict(NEVER, record_id="rec_b")},
+                                           "role": "mentioned"})
+    with pytest.raises(ValueError, match="name_status"):
+        remove_event_participant(family, "ev_b", "u1", "Mistaken attribution")

@@ -216,6 +216,7 @@
     "cycle_ancestor": {"severity": "hard", "description": "Person cannot be their own ancestor"},
     "too_many_biological_parents": {"severity": "hard", "description": "Person cannot have more than one biological father or mother"},
     "role_sex_mismatch": {"severity": "hard", "description": "Participant sex conflicts with biological/gendered role"},
+    "unlinked_name_status": {"severity": "hard", "description": "A never-named claim lacks a source linked to the person"},
     "death_before_birth": {"severity": "hard", "description": "Death date precedes birth date"},
     "child_after_mother_death": {"severity": "hard", "description": "Child born after biological mother's death"},
     "child_after_father_death": {"severity": "hard", "description": "Child born more than 294 days after biological father's death"},
