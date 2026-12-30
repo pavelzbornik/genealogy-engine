@@ -521,6 +521,58 @@ def test_private_gedcom_masks_recent_stillbirth(tmp_path, separate):
         assert "1 BIRT" in individual(2045) and "1 DEAT" not in individual(2045)
 
 
+@pytest.mark.parametrize("preferred_year", [False, True])
+def test_private_gedcom_keeps_mask_for_conflicting_stillbirth(tmp_path, preferred_year):
+    from engine.core.export_gedcom import export_gedcom
+    root = _dated_child(tmp_path, "1994", "1995-2000")
+    if preferred_year:
+        apply_record_bundle(root, {
+            "record": {"id": "rec_year", "volume_id": "vol_x", "kind": "death", "date": "1995",
+                       "title": "Death", "summary": "Death of a child"},
+            "events": [{"id": "year", "kind": "death", "date": "1995", "place_id": "pl_x",
+                        "participants": [{"person_id": "a", "role": "principal"}]}],
+        })
+    assert facts(root, "a") == (0, "1995", {"name_status": "never_named"})
+    with connect_db(default_db_path(root)) as con:
+        def export(profile, year):
+            return export_gedcom(con, root_person_id="a", privacy=profile, today_year=year)
+
+        assert "1 BIRT" in export("web", 2026) and "1 BIRT" in export("full", 2026)
+        assert "1 BIRT" in export("private", 2030)
+        masked = export("private", 2026)
+        assert "1 NAME Protected person" in masked
+        assert not any(text in masked for text in ("Reed", "1 BIRT", "1 DEAT", "rec_later"))
+
+
+def test_private_gedcom_hides_shared_source_outside_subtree(tmp_path):
+    from engine.core.export_gedcom import export_gedcom
+    root = _dated_child(tmp_path, "1994", "1995-2000")
+    add_event_participant(root, "death", {"person_id": "I2", "role": "mentioned"})
+    with connect_db(default_db_path(root)) as con:
+        def subtree(year):
+            return export_gedcom(con, root_person_id="I2", privacy="private", today_year=year)
+
+        assert "rec_later" in subtree(2030)
+        assert "rec_later" not in subtree(2026)
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE events SET status='disputed' WHERE id='birth_a'",
+    "UPDATE event_participants SET role='mentioned' WHERE event_id='birth_a'",
+    "DELETE FROM event_evidence WHERE event_id='birth_a'",
+])
+def test_private_gedcom_needs_an_accepted_cited_principal_claim(tmp_path, change):
+    from engine.core.edits import set_person_living
+    from engine.core.export_gedcom import export_gedcom
+    root = recent_births(tmp_path, 1)
+    set_person_living(root, "a", False)
+    with connect_db(default_db_path(root)) as con:
+        con.execute(change)
+        con.execute("UPDATE person_computed SET reader_facts_json='{}' WHERE person_id='a'")
+        ged = export_gedcom(con, root_person_id="a", privacy="private", today_year=2026)
+        assert "1 NAME /Reed/" in ged
+
+
 def test_same_source_for_two_recent_stillbirths(tmp_path):
     from engine.core.edits import set_person_living
     root = recent_births(tmp_path, 2)
