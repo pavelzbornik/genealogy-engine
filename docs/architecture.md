@@ -1,13 +1,25 @@
 # Where to change an engine command
 
-The [entry point](../engine/__main__.py) builds the public parser, reads
-global options and dispatches explicitly. Keep `main(argv)` and
-`build_parser()` usable by other Python callers. A command family can
-register its own arguments, as [Connections](../engine/core/connections_cli.py)
-and [chart export](../engine/core/charts_cli.py) do. Register it under the
-existing parent so its command path and help order stay stable.
+Start with the [command family guide](command-boundaries.md) to find where
+to register arguments and call the operation. The [dispatcher](../engine/__main__.py)
+owns global options and top-level help order. Only `main(argv)` and
+`build_parser()` are [public CLI entry points](versioning.md#what-compatibility-covers)
+for Python callers.
+
+Keep each command under its existing parent. For example,
+[Connections](../engine/core/connections_cli.py) registers on the root
+parser and [publishing](../engine/cli/publishing.py) registers
+[chart export](../engine/core/charts_cli.py) under `export`.
 When changing arguments or output, follow the [CLI contract checks](cli-contracts.md#checking-a-change)
 and update the [command reference](cli-reference.md).
+
+## Replacing an operation in a CLI test
+
+Patch the name the command looks up. For `record apply`, patch
+`engine.__main__.apply_record_bundle` because `_main` passes that function
+to [`records.run`](../engine/cli/records.py). For `coverage`, patch
+`engine.cli.reports.build_coverage` because [`reports.run`](../engine/cli/reports.py)
+looks it up in its own module.
 
 ## Adding a chart option
 
@@ -18,10 +30,12 @@ and update the [command reference](cli-reference.md).
    to `render_chart` in `charts_cli.run(args, root, db_path)`. The adapter
    syncs unless the caller passes `--no-sync`, then opens SQLite read-only.
    The branch tree uses a lineage slug in the same position as a person ID.
-3. Check both success and refusal. Keep `--variant` free text. For example,
-   `pedigree --variant curved` must produce a JSON report with an
-   `unsupported` reason, exit 2 and no file. An argparse choice would lose
-   that report. A successful export prints the report and returns 0.
+3. Keep `--variant` free text so the renderer can explain refusals in JSON.
+   For example, `python -m engine --root ../my-family-tree export chart pedigree I12 --variant curved -o tree.html`
+   must report an `unsupported` reason and exit 2 without writing the chart.
+   The renderer checks the variant before looking up the person. To test
+   success, omit `--variant curved` and use an existing person ID. The
+   command writes the chart, prints the report and returns 0.
 
 The default audience is private. With `--shared`, the renderer checks
 clearance before writing. A failed check raises `SharedEditionBlocked`.
@@ -31,11 +45,12 @@ can use preloaded branch data and produce a separate list.
 
 ## Other boundaries
 
-Keep canonical edits in the workspace operations used by CLI, batch and
-Desk. [Sync](../engine/core/db.py) rebuilds the [SQLite projection](database-architecture.md). Research queries
-interpret evidence. Keep private research details out of visitor data and
-apply each output's visibility rules. See the [design](superpowers/specs/2026-12-29-engine-boundaries-design.md)
-for the differences between pedigree charts, reports and the website.
+Keep canonical edits in the workspace operations shared by the CLI, batch
+and Desk. [Sync](../engine/core/db.py) updates the [SQLite projection](database-architecture.md).
+Follow the [recovery rules](database-rebuild.md) when changing how readers
+handle a failed sync. Check changes to research recommendations against the
+[known answers](research-accuracy.md). Before exposing a field, check
+[which outputs may show it](privacy-contracts.md).
 
 The [skill manifest](../engine/skills/manifest.json) selects instructions
 for a workspace. Write command examples in inline code or shell fences.
@@ -49,8 +64,9 @@ workspace state, permissions or argument values.
 ## Focused checks
 
 ```sh
-uvx --from pytest pytest -q tests/test_charts_cli.py tests/test_chart_report_contract.py \
-  tests/test_cli_lifecycle.py tests/test_wing_charts.py::test_cli_exports_the_wing_kinds \
+uvx --from pytest pytest -q tests/test_command_boundaries.py tests/test_cli_lifecycle.py \
+  tests/test_charts_cli.py tests/test_chart_report_contract.py \
+  tests/test_wing_charts.py::test_cli_exports_the_wing_kinds \
   tests/test_branch_chart.py::test_the_command_takes_a_lineage_slug \
   tests/test_couple_chart.py::test_shared_chart_passes_clearance_and_blocks_a_leak
 uvx --from pytest pytest -q tests/test_skill_commands.py tests/test_docs_lint.py \
