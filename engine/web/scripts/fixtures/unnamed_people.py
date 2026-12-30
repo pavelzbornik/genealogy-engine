@@ -4,13 +4,15 @@ from pathlib import Path
 
 from engine.core.db import default_db_path, sync_db
 from engine.core.storage import CanonicalStore
+from engine.core.scaffold import URL_POLICIES
 
 
 def make(root, locale):
     if any(Path(root).iterdir()):
         raise ValueError("The test needs an empty workspace")
     store = CanonicalStore(root)
-    store.save_project({"id": "tree", "name": "Family Tree", "locale": locale, "adapters": ["global"], "root_person_id": "rose"})
+    store.save_project({"id": "tree", "name": "Family Tree", "locale": locale, "adapters": ["global"],
+                        "url_policy": URL_POLICIES[locale], "root_person_id": "rose"})
     store.upsert_sharded_dict(store.volumes_path(), {"vol_x": {"title": "Civil registers", "portal": "iiif"}})
     links = {}
     unknown = {"kind": "unknown"}
