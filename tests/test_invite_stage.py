@@ -53,8 +53,8 @@ def check_imports(staged):
             continue
         text = file.read_text(encoding="utf-8")
         if file.is_relative_to(staged / "src"):
-            # db.ts probes workspace locations only when no explicit database or media root was set.
-            if file == staged / "src/lib/db.ts":
+            # The reader probes workspace locations only when no explicit database or media root was set.
+            if file == staged / "src/lib/database/access.ts":
                 text = re.sub(r"path\.resolve\(process\.cwd\(\), '[.][.]'[^)]*\)", "", text)
             assert not re.search(r"""\b(?:join|resolve|readFileSync|readFile)\([^)]*['"`]\.\.(?:/|['"`])""", text), file
         for name in imports.findall(text):

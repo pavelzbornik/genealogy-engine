@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { schema } from './fixtureSchema.mjs';
 import { getPersonProfile, getPersonUrlsByIds, getPlacePage, hiddenRecordMediaIds, isPrivateRecordMedia, listStaticSlugs, searchFts, withDb, withUnfilteredDb } from '../src/lib/db.ts';
 import { copyInUse } from '../src/lib/restricted.ts';
 
@@ -15,8 +16,6 @@ const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name,
 // g8 in the log only looks similar and has to stay.
 const plain = (value) => (JSON.stringify(value, (key, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)) ?? '').replaceAll('Zorkville and I770', '');
 
-// The engine's own schema, so a new column is checked too. Required columns get a default, to keep the fixture short.
-const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
 const project = { locale: 'en', name: 'T', root_person_id: 'I1', living_policy: { show_on_web: true }, lineages: [{ slug: 'l', root_person_id: 'zork' }],
   branch_redirects: { branches: {}, persons: { '/rod/l/old/zork-quill/': 'zork', '/rod/l/old/carl/': 'I3' } } };
 
@@ -954,11 +953,11 @@ test('nothing else on the site opens the database or reads around the filter', (
   const src = path.resolve(import.meta.dirname, '../src');
   const files = fs.readdirSync(src, { recursive: true }).filter((f) => /\.(ts|js|astro)$/.test(f)).map((f) => f.split(path.sep).join('/'));
   const found = (re) => files.filter((f) => re.test(fs.readFileSync(path.join(src, f), 'utf8')));
-  assert.deepEqual(found(/new DatabaseSync/).sort(), ['lib/db.ts', 'lib/restricted.ts']);
-  assert.deepEqual(found(/withUnfilteredDb/).sort(), ['lib/bookLibrary.ts', 'lib/db.ts']);
+  assert.deepEqual(found(/new DatabaseSync/).sort(), ['lib/database/access.ts', 'lib/restricted.ts']);
+  assert.deepEqual(found(/withUnfilteredDb/).sort(), ['lib/bookLibrary.ts', 'lib/database/access.ts']);
   assert.deepEqual(found(/\b(FROM|JOIN|INTO)\s+(main|temp)\s*\./i), ['lib/restricted.ts']);
   assert.deepEqual(found(/\bATTACH\b|loadExtension|node:child_process.*sqlite/), []);
-  assert.deepEqual(found(/['"`/]data\/(persons|events|records|relationships|log)|project\.json/), ['lib/db.ts', 'lib/logCoverage.ts']); // the folder layout, and a file name inside a query
+  assert.deepEqual(found(/['"`/]data\/(persons|events|records|relationships|log)|project\.json/).sort(), ['lib/database/access.ts', 'lib/logCoverage.ts']); // the folder layout, and a file name inside a query
 });
 
 test('restricted ranges and rough years disappear from the profile and stored year text', (t) => {

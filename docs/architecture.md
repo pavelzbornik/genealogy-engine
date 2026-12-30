@@ -32,7 +32,7 @@ can use preloaded branch data and produce a separate list.
 ## Other boundaries
 
 Keep canonical edits in the workspace operations used by CLI, batch and
-Desk. [Sync](../engine/core/db.py) rebuilds the database. Research queries
+Desk. [Sync](../engine/core/db.py) rebuilds the [SQLite projection](database-architecture.md). Research queries
 interpret evidence. Keep private research details out of visitor data and
 apply each output's visibility rules. See the [design](superpowers/specs/2026-12-29-engine-boundaries-design.md)
 for the differences between pedigree charts, reports and the website.

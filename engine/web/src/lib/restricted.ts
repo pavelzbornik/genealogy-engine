@@ -7,7 +7,7 @@
  *
  *  The person stays as a position in the tree: a neutral label under a made-up id, because real ids can hold names.
  *  Records that name them are left out like in the books (core/publication_privacy.py, core/book_model.py).
- *  Not covered here: the search index, which the sync filters (visitor_fts in core/db.py), and free text by others. */
+ *  Sync filters the search index (visitor_fts in database/indexing.py). Free text by others is outside this filter. */
 import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -257,7 +257,7 @@ function livingHidden(db: DatabaseSync): boolean {
   }
 }
 
-// `is_living` is the engine's one answer (core/db.py). Someone it says nothing about counts as living, as in the books.
+// `is_living` is the engine's one answer (database/derived.py). Someone it says nothing about counts as living, as in the books.
 const LIVING_PEOPLE = 'SELECT p.id FROM persons p LEFT JOIN person_computed c ON c.person_id = p.id WHERE coalesce(c.is_living, 1) <> 0';
 
 /** Whether anyone is hidden: marked, or living on a site that does not show living people. */
@@ -265,7 +265,7 @@ export function anyHidden(db: DatabaseSync): boolean {
   return anyRestricted(db) || (livingHidden(db) && db.prepare(`${LIVING_PEOPLE} LIMIT 1`).get() !== undefined);
 }
 
-/** Whether anyone is marked. Both conditions have a partial index (core/db.py), so the usual no costs nothing. */
+/** Whether anyone is marked. Both conditions have a partial index (database/schema.py), so the usual no costs nothing. */
 export function anyRestricted(db: DatabaseSync): boolean {
   const has = db.prepare("SELECT count(*) AS n FROM pragma_table_xinfo('persons') WHERE name IN ('privacy', 'extra_json')").get() as { n: number };
   if (has.n !== 2) {

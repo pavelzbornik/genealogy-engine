@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { schema } from './fixtureSchema.mjs';
 import { getPersonProfile } from '../src/lib/db.ts';
 import { groupSearches, likelyYears, yearSpans } from '../src/lib/personSearches.ts';
 
@@ -135,8 +136,6 @@ test('what is hidden about someone else in the search counts for that search', (
   assert.equal(groupSearches([search(['birth'])], [], facts), null);
   assert.equal(groupSearches([search(['birth']), search([])], [], facts).total, 1);
 });
-
-const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
 
 function site(t, { show = false, sql = '' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-checked-'));

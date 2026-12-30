@@ -230,7 +230,7 @@ def _classify_ref_kind(raw_kind: str, official_name: str = "") -> Tuple[str, str
 
 
 def _record_is_private(rec_obj: Dict[str, Any], volumes: Any) -> bool:
-    """Match engine/core/db.py canonical privacy rules (record.private, volume.private,
+    """Match the privacy rules in engine/database/projection.py (record.private, volume.private,
     volume.extra.private, unpublished family/gedcom portal, or missing volume)."""
     if bool(rec_obj.get("private")):
         return True
