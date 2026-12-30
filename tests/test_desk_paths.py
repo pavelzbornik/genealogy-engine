@@ -38,6 +38,7 @@ def test_cited_paths_and_overlap():
     rows = [dict(id="a", person_ids=["l", "m", "j"], priority="high"),
             dict(id="b", person_ids=[], priority=""), dict(id="c", person_ids=["x"], priority="")]
     result = paths.grouped(rows, None, {}, 0, 12)
+    assert result["counts"] == {"all": 3, "direct": 1, "other": 1, "unlinked": 1, "uncited": 1}
     assert result["count"] == 3 and result["total"] == 4
     first, second = result["rows"][:2]
     assert first["total"] == 1 and first["high"] == 1 and first["rows"][0]["closest"]["id"] == "m"

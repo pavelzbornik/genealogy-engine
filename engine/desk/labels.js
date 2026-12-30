@@ -15,6 +15,23 @@ post|Post|Pošta|Courrier
 data_box|Data box|Datová schránka|Boîte de données
 web_form|Web form|Webový formulář|Formulaire en ligne
 in_person|In person|Osobně|Sur place
+searchOrders|Search orders, providers or questions|Hledat zakázky, poskytovatele nebo otázky|Commandes, prestataires ou questions
+allBranches|All branches|Všechny větve|Toutes les branches
+openOrder|Open order|Otevřít zakázku|Ouvrir la commande
+orderRef|Order|Zakázka|Commande
+closeTask|Close details|Skrýt podrobnosti|Fermer les détails
+trackerRecord|Tracker record|Záznam žádosti|Fiche de suivi
+oneTask|task|úkol|tâche
+fewTask|tasks|úkoly|tâches
+manyTask|tasks|úkolů|tâches
+oneQuestion|question|otázka|question
+fewQuestion|questions|otázky|questions
+manyQuestion|questions|otázek|questions
+oneLink|link to|vazba k osobě|lien vers
+fewLink|links to|vazby k osobě|liens vers
+manyLink|links to|vazeb k osobě|liens vers
+highCount|high priority|s vysokou prioritou|de priorité haute
+citationGap|A family path exists, but at least one link lacks a supporting record.|Rodinná vazba existuje, ale nejméně jeden krok není doložen.|Un lien familial existe, mais il manque une source pour au moins une étape.
 searchMail|Search people, requests or orders|Hledat osoby, žádosti nebo zakázky|Personnes, demandes ou commandes
 orders|Research orders|Badatelské zakázky|Commandes de recherche
 branchTasks|Tasks by branch|Úkoly podle větví|Tâches par branche
@@ -96,7 +113,6 @@ relative|Relative|Příbuzný|Proche
 sibling|Sibling|Sourozenec|Frère ou sœur
 couple|Partner|Partner|Partenaire
 pathRecords|Records behind this path|Doklady pro tuto cestu|Sources du lien
-distance|Documented links|Doložené vazby|Liens documentés
 connectionTo|Connection to|Vztah k osobě|Lien avec
 more|More|Další|Plus
 less|Less|Méně|Moins

@@ -374,6 +374,8 @@ class Desk:
             out.update(order_revision=private["revision"], order_undo=private["can_undo"])
         if op == "pick":
             return inbox.pick(args.get("kind"), value, offset, PAGE)
+        if op in ("queue", "branchTasks"):
+            out["root"] = self.paths.info(self.paths.root) if self.paths.root else None
         if op in ("home", "branches", "quality", "ontology", "fs", "branchTasks", "questions", "activity", "researchers",
                   "people", "cases"):
             out["selection"] = self.analytics.selection(scope)
@@ -434,7 +436,6 @@ class Desk:
             listing = self.research.page(ids, "questions", {"status": "open", "search": filters.get("search")},
                                          0, len(self.research.items) + 1)
             out["page"] = self.paths.grouped(listing["rows"], ids, filters, offset, PAGE, starts)
-            out["root"] = self.paths.info(self.paths.root) if self.paths.root else None
             if value and any(r["id"] == value for g in out["page"]["rows"] for r in g["rows"]):
                 out["detail"] = self.research.detail(value)
                 out["task"] = next((t for t in tasks if t["item_id"] == value), None)

@@ -982,12 +982,46 @@ function questionLinks(ids) {
 // The register and inbox share one reading pane. Only opaque navigation IDs enter history.
 const stages = ["planned", "quoted", "progress", "complete"];
 const stageName = (key) => t(key === "progress" ? "inProgress" : key);
-const quote = (o) => (o.quote ? esc(o.quote + " " + o.currency) : t("noQuote"));
+const quote = (o) =>
+  o.quote
+    ? esc(
+        new Intl.NumberFormat(lang, {
+          style: "currency",
+          currency: o.currency,
+          minimumFractionDigits: 0,
+          maximumFractionDigits: 4,
+        }).format(o.quote),
+      )
+    : t("noQuote");
+function counted(value, noun) {
+  const form = new Intl.PluralRules(lang).select(value);
+  return n(value) + " " + t((["one", "few"].includes(form) ? form : "many") + noun);
+}
+function branchPicker() {
+  const text = report.selection?.branch;
+  return btn(
+    "branchPicker",
+    text ? groupName({ key: scope().branch, label: text }) : t("allBranches"),
+    () => editPrivate("branches"),
+    "secondary",
+  );
+}
+function statusLabel(text, key) {
+  const urgent = ["overdue", "replied", "blocked", "manual"].includes(key);
+  const tone = urgent
+    ? tones[1]
+    : ["waiting", "sent", "quoted", "planned"].includes(key)
+      ? tones[2]
+      : ["unknown", "archived", "closed", "unclear"].includes(key)
+        ? tones[3]
+        : tones[0];
+  return '<b class="mailStatus' + (urgent ? " warning" : "") + '">' + dot(tone) + " " + text + "</b>";
+}
 const threadName = (r) => r.recipient || r.source || r.id;
 const mailState = (r) => (r.overdue ? "overdue" : r.plan);
 const mailLabel = (k) => t({ replied: "replyNeeded", closed: "filed", sent: "requestWait" }[k] || k);
 const chip = (html, cls = "") => '<span class="stamp ' + cls + '">' + html + "</span>";
-const orderJump = (id, html = esc(id)) =>
+const orderJump = (id, html = t("orderRef") + " " + esc(id)) =>
   jump("orders", html, { value: id, scope: {}, chosen: true }, "stamp commission", "openOrder");
 const threadJump = (r) =>
   r.missing
@@ -1037,6 +1071,7 @@ function inboxTabs(orders) {
   return (
     '<div class="tabs">' +
     keys
+      .filter((k) => k === selected || report.counts[k] || !["send_now", "blocked", "unclear"].includes(k))
       .map((k) =>
         btn(
           "show-" + k,
@@ -1073,11 +1108,11 @@ function readRow(r, orders) {
     : esc(r.preview);
   const names = r.person_ids || [];
   const tags = orders
-    ? chip(t("linkedQuestions") + " " + n(r.question_count))
+    ? chip(counted(r.question_count, "Question"))
     : (names.length
         ? chip(esc(report.names[names[0]] || names[0]), "name") +
           (names.length > 1 ? " +" + (names.length - 1) : "")
-        : "") + (r.order ? chip(esc(r.order), "commission") : "");
+        : "") + (r.order ? chip(t("orderRef") + " " + esc(r.order), "commission") : "");
   return btn(
     "readRow",
     '<span class="rowTop"><b>' +
@@ -1088,11 +1123,8 @@ function readRow(r, orders) {
       esc(orders ? r.brief : r.title) +
       '</strong><span class="excerpt">' +
       desc +
-      '</span><span class="tags"><b class="' +
-      (r.overdue || r.plan === "replied" ? "warning" : "") +
-      '">● ' +
-      tag +
-      "</b>" +
+      '</span><span class="tags">' +
+      statusLabel(tag, orders ? (r.archived ? "archived" : r.stage) : mailState(r)) +
       tags +
       "</span>",
     async () => {
@@ -1127,15 +1159,13 @@ function threadDetail(r) {
             esc(text) +
             "</p>"
           : hint(t("noText"))) +
-        details("details", e) +
         "</details>"
       );
     })
     .join("");
   return (
-    '<b class="mailStatus">' +
-    mailLabel(mailState(r)) +
-    "</b><h2>" +
+    statusLabel(mailLabel(mailState(r)), mailState(r)) +
+    "<h2>" +
     esc(r.title) +
     "</h2>" +
     hint(
@@ -1166,17 +1196,17 @@ function threadDetail(r) {
     "</b>" +
     ([...new Set(step)].map((s) => "<p>" + esc(s) + "</p>").join("") || hint(t("plan"))) +
     (r.commission
-      ? orderJump(r.order, esc(r.order) + " · " + quote(r.commission) + arrow)
+      ? orderJump(r.order, t("openOrder") + " " + esc(r.order) + " · " + quote(r.commission) + arrow)
       : btn("planOrder", t("planOrder"), () => editPrivate("new", r), "primary")) +
     "</div>" +
-    orderQuestions(r.questions)
+    orderQuestions(r.questions) +
+    (r.events.total ? details("trackerRecord", r.events.rows) : "")
   );
 }
 function orderDetail(o) {
   return (
-    '<div class="rowTop"><b>' +
-    stageName(o.archived ? "archived" : o.stage) +
-    "</b>" +
+    '<div class="rowTop">' +
+    statusLabel(stageName(o.archived ? "archived" : o.stage), o.archived ? "archived" : o.stage) +
     esc(o.id) +
     "</div><h2>" +
     esc(o.brief) +
@@ -1224,10 +1254,10 @@ function readingPane() {
     r = report.selected;
   const top =
     '<div class="action">' +
-    searchForm("searchMail") +
+    searchForm(orders ? "searchOrders" : "searchMail") +
     (orders
       ? btn("newOrder", "+ " + t("newOrder"), () => editPrivate("new"), "primary")
-      : btn("branchPicker", t("branch"), () => editPrivate("branches"), "secondary") +
+      : branchPicker() +
         (current.linked || current.filters?.id ? jump("letters", t("allMail"), { scope: {} }) : "")) +
     "</div>";
   return (
@@ -1540,7 +1570,9 @@ function relationText(p) {
   return (
     (p.lead ? t("possible") + " · " : "") +
     t(p.relation) +
-    (p.distance == null ? "" : " · " + t("distance") + " " + n(p.distance))
+    (p.distance == null
+      ? ""
+      : "<small> " + counted(p.distance, "Link") + " " + esc(report.root.name) + "</small>")
   );
 }
 function familyPath(p) {
@@ -1588,11 +1620,16 @@ function familyPath(p) {
     "</div>"
   );
 }
-function branchBody(d) {
+function branchBody(d, g) {
   return (
     '<article class="taskBody" tabindex="-1"><div class="splitTask"><div><h2>' +
     esc(d.title) +
-    "</h2><p>" +
+    "</h2>" +
+    '<div class="tags">' +
+    statusLabel(t(d.status), d.status) +
+    personChips(d) +
+    (g.key === "unassigned" ? "" : chip(groupName(g))) +
+    "</div><p>" +
     esc(d.next_step || label("plan", lang)) +
     "</p>" +
     "<label>" +
@@ -1601,6 +1638,11 @@ function branchBody(d) {
     ["", "high", "normal", "low"].map((p) => option(p, t(p || "unset"), p === d.priority)).join("") +
     "</select></label>" +
     jump("question", t("assessment") + arrow, { value: d.id }, "link threadLink", "taskQuestion") +
+    (report.task
+      ? jump("queue", t("queue") + " · " + t(report.task.status) + arrow)
+      : d.status === "ai" && !report.stale
+        ? editor(d, "add")
+        : "") +
     "</div><div><h3>" +
     t("connectionTo") +
     " " +
@@ -1613,6 +1655,12 @@ function branchBody(d) {
     head("threads") +
     (d.letters.map(threadJump).join("") || hint(t("noThreads"))) +
     chunk("letters", d.totals.letters) +
+    btn("closeTask", t("closeTask"), async () => {
+      const row = $(".taskBody").previousElementSibling;
+      const index = [...view.querySelectorAll(".taskRow")].indexOf(row);
+      await navigate({ ...current, value: "" }, "replace");
+      view.querySelectorAll(".taskRow")[index]?.focus();
+    }) +
     "</article>"
   );
 }
@@ -1632,16 +1680,16 @@ function taskGroup(g) {
         [
           p && esc(p.name),
           !row.next_step && t("plan"),
-          row.person_ids.length > 1 ? "+" + (row.person_ids.length - 1) : "",
+          row.participants > 1 ? "+" + (row.participants - 1) : "",
         ]
           .filter(Boolean)
           .join(" · ") +
         "</small></span>" +
         "<span>" +
         relationText(p) +
-        '</span><span><b class="taskStatus">' +
-        t(row.status) +
-        "</b><small>" +
+        "</span><span>" +
+        statusLabel(t(row.status), row.status) +
+        "<small>" +
         t("priority") +
         " · " +
         t(row.priority || "unset") +
@@ -1659,7 +1707,7 @@ function taskGroup(g) {
           },
           "taskRow",
           'aria-expanded="' + active + '"',
-        ) + (active && report.detail ? branchBody(report.detail) : "")
+        ) + (active && report.detail ? branchBody(report.detail, g) : "")
       );
     })
     .join("");
@@ -1672,11 +1720,8 @@ function taskGroup(g) {
         "</span><b>" +
         (g.key === "unassigned" ? t("unassigned") : groupName(g)) +
         '</b><span class="space"></span><small>' +
-        n(g.total) +
-        " · " +
-        t("high") +
-        " " +
-        n(g.high) +
+        counted(g.total, "Task") +
+        (g.high ? " · " + n(g.high) + " " + t("highCount") : "") +
         "</small>",
       () => {
         const set = new Set(current.closed);
@@ -1709,7 +1754,7 @@ function branchTasks() {
     .map(([v, k]) =>
       btn(
         "relation-" + k,
-        t(k),
+        t(k) + " " + n(report.page.counts[v || "all"] || 0),
         () => go("branchTasks", { filters: { ...f, relation: v } }),
         "",
         'aria-pressed="' + (v === (f.relation || "")) + '"',
@@ -1719,11 +1764,13 @@ function branchTasks() {
   return (
     '<div class="action branchControls">' +
     searchForm() +
-    btn("branchPicker", t("branch"), () => editPrivate("branches"), "secondary") +
+    branchPicker() +
     "</div>" +
     '<div class="tabs">' +
     controls +
-    '</div><div class="action branchControls"><b>' +
+    "</div>" +
+    (f.relation === "uncited" ? hint(t("citationGap")) : "") +
+    '<div class="action branchControls"><b>' +
     t("branchRoot") +
     " · " +
     (esc(report.root?.name) || t("noRoot")) +

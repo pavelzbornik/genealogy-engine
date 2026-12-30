@@ -1,5 +1,5 @@
 """Root-relative paths inside the private desk's current snapshot."""
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 
 
 def _walk(root, edges, citations=None):
@@ -137,21 +137,28 @@ class Paths:
 
     def grouped(self, rows, ids, filters, offset, limit, starts=None):
         grouped = defaultdict(list)
+        counts = Counter()
         count = 0
         for row in rows:
             matches = defaultdict(list)
+            categories = set()
             for pid in row["person_ids"]:
                 if ids is not None and pid not in ids:
                     continue
-                if filters.get("relation") and self.info(pid)["category"] != filters["relation"]:
+                category = self.info(pid)["category"]
+                categories.add(category)
+                if filters.get("relation") and category != filters["relation"]:
                     continue
                 for key in self.members.get(pid, ["unmatched"]):
                     matches[key].append(pid)
+            if categories or (not row["person_ids"] and ids is None):
+                counts.update(categories | {"all"})
             if not row["person_ids"] and ids is None and not filters.get("relation"):
                 matches["unassigned"] = []
             count += bool(matches)
             for key, participants in matches.items():
-                grouped[key].append(dict(row, closest=self.closest(participants)))
+                preview = {k: row.get(k) for k in ("id", "title", "next_step", "priority", "status")}
+                grouped[key].append(dict(preview, participants=len(row["person_ids"]), closest=self.closest(participants)))
         keys = [k for k in self.groups if grouped.get(k)]
         groups = []
         for key in keys[offset:offset + limit]:
@@ -164,4 +171,4 @@ class Paths:
             start = (starts or {}).get(key, 0)
             groups.append(dict(key=key, label=self.groups[key], total=len(entries), offset=start,
                                high=sum(r["priority"] == "high" for r in entries), rows=entries[start:start + limit]))
-        return dict(rows=groups, total=len(keys), count=count)
+        return dict(rows=groups, total=len(keys), count=count, counts=counts)

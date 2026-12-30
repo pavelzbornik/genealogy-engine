@@ -1605,13 +1605,11 @@ summary {
   margin-top: 9px;
   font-size: 12px;
 }
-.tags b,
-.reader .mailStatus,
-.taskStatus {
+.mailStatus {
   color: var(--green);
   font-weight: 600;
 }
-.tags .warning {
+.mailStatus.warning {
   color: var(--rust);
 }
 .stamp {
@@ -1718,6 +1716,7 @@ button.stamp:hover,
   flex: none;
 }
 .reader .action .threadLink {
+  margin-right: 16px;
   flex: 1;
 }
 .backList {
@@ -1881,6 +1880,7 @@ button.stamp:hover,
   .taskBody {
     padding: 13px 10px;
   }
+  #view:has(.reading.picked) > .cap [data-action="back"],
   .reading:not(.picked) .reader,
   .picked .mailTools,
   .picked aside {
@@ -1915,7 +1915,7 @@ button.stamp:hover,
     display: inline-block;
     margin-left: 6px;
   }
-  .taskRow b:first-child:not(.taskStatus) {
+  .taskRow b:first-child:not(.mailStatus) {
     display: block;
   }
   .houseBar {
