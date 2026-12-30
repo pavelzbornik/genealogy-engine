@@ -1,10 +1,14 @@
 """Contracts between sync and the SQLite implementation."""
+import ast
+import json
 import sqlite3
 import sys
 from contextlib import closing
+from importlib.util import resolve_name
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from engine.core import db
 
@@ -61,3 +65,51 @@ def test_file_projection_uses_the_same_connection_as_search(tmp_path):
         con.execute("ROLLBACK TO before_load")
         assert not db.fts_search(con, "weiss")
         assert not con.execute("SELECT id FROM persons").fetchall()
+
+
+def test_cli_search_keeps_the_facade_and_person_metadata(tmp_path, capsys):
+    from engine.__main__ import main
+    from engine.database import search
+    from test_engine_bridges import _seed_family
+
+    assert db.fts_search is search.fts_search
+    root, path = _seed_family(tmp_path)
+    assert main(["--root", root, "--db", path, "search", "Jan Novak", "--type", "person"]) == 0
+    hits = json.loads(capsys.readouterr().out)
+    assert [(h["entity_id"], h["familysearch_id"]) for h in hits] == [("I2", "FS-222")]
+    with closing(db.connect_db(path, read_only=True)) as con:
+        con.execute("BEGIN")
+        assert hits == search.fts_search(con, "Jan Novak", "person")
+        assert con.in_transaction
+
+
+def _imports(path):
+    package = ".".join(path.parent.relative_to(ROOT).parts)
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = resolve_name("." * node.level + (node.module or ""), package)
+            yield from (base + "." + alias.name for alias in node.names)
+
+
+def test_database_dependency_direction():
+    # Cover local imports inside functions as well as startup imports.
+    allowed = {
+        "__init__": set(),
+        "schema": set(),
+        "search": set(),
+        "indexing": {"search"},
+        "logs": {"indexing"},
+        "projection": {"indexing"},
+        "derived": set(),
+    }
+    folder = ROOT / "engine" / "database"
+    assert {p.stem for p in folder.glob("*.py")} == allowed.keys()
+    for path in folder.glob("*.py"):
+        for name in _imports(path):
+            if name.startswith("engine.database."):
+                assert name.split(".")[2] in allowed[path.stem], (path, name)
+            elif name.startswith("engine."):
+                assert path.stem not in {"schema", "search"}, (path, name)
+                assert name.startswith("engine.core.") and name.split(".")[2] != "db", (path, name)

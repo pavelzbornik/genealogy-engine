@@ -6,13 +6,7 @@ import re
 from collections import Counter
 from typing import Any, Dict, List
 
-
-# Let unicode61 remove accents, preserving letters that ASCII encoding would drop.
-_SEARCH_LETTERS = str.maketrans({"ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "ß": "ss", "ẞ": "SS"})
-
-
-def fold_search(text):
-    return (text or "").translate(_SEARCH_LETTERS)
+from .search import fold_search
 
 
 def index_text(con, kind, key, path, title, body):
