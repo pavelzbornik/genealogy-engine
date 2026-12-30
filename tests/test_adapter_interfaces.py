@@ -215,6 +215,7 @@ def route(monkeypatch, request):
     proxies = {scheme: "http://%s:%d" % PROXY} if proxied else {}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
     monkeypatch.setattr(urllib.request, "_opener", opener)   # urlopen() keeps its first opener for the whole process
+    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host, proxies=None: False)   # NO_PROXY, system settings
 
     def connect(address, *args, **kwargs):
         raise Contacted(address)
