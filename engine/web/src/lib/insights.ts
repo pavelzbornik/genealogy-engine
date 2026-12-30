@@ -250,8 +250,9 @@ export function getOverviewInsights(dbPath?: string) {
       }
     }
 
+    const surname = db.prepare("SELECT 1 FROM pragma_table_info('persons') WHERE name='surname'").get() ? 'p.surname' : 'NULL';
     const personRows = db.prepare(`
-      SELECT p.id, p.given_name, p.surname, p.full_name, p.slug, p.sex,
+      SELECT p.id, p.given_name, ${surname} AS surname, p.full_name, p.slug, p.sex,
              pc.is_direct_ancestor, pc.is_living, pc.primary_kekule, pc.all_kekules_json,
              ${YEAR_COLUMNS}
       FROM persons p
