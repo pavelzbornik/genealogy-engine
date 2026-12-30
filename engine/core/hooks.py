@@ -19,7 +19,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import stat
 import subprocess
 import sys
@@ -43,6 +42,7 @@ from .interpreter import (GUARD_HOOKS, HOOK_MARKER, guard_script, hook_file, lau
                           repair_command, require_repository_top)
 from .ontology import load_ontology
 from .reasoner import run_reasoner
+from .scratch_snapshot import snapshot_db
 from .skills_sync import ENGINE_SKILLS_DIR, skills_drift
 from .storage import CanonicalStore
 from .write_checks import _kind_for_rel
@@ -264,10 +264,7 @@ def _build_head_db(root: str, temp_dir: str, tmp_db: str, dirty: Set[str], ont, 
     live_db = db_path or default_db_path(root)
     has_head = _git_has_head(root)
     if os.path.isfile(live_db):
-        shutil.copy2(live_db, tmp_db)
-        for ext in ("-wal", "-shm"):
-            if os.path.isfile(live_db + ext):
-                shutil.copy2(live_db + ext, tmp_db + ext)
+        snapshot_db(live_db, tmp_db)
         if not dirty:
             sync_db(root, db_path=tmp_db)
         elif has_head:
@@ -506,10 +503,7 @@ def check_working_tree(root: str, db_path: Optional[str] = None) -> Dict[str, An
     with tempfile.TemporaryDirectory(prefix="engine_checkall_") as temp_dir:
         tmp_db = os.path.join(temp_dir, "engine.sqlite")
         if os.path.isfile(live_db):
-            shutil.copy2(live_db, tmp_db)
-            for ext in ("-wal", "-shm"):
-                if os.path.isfile(live_db + ext):
-                    shutil.copy2(live_db + ext, tmp_db + ext)
+            snapshot_db(live_db, tmp_db)
         sync_db(root, db_path=tmp_db)
         con = connect_db(tmp_db, read_only=True)
         try:

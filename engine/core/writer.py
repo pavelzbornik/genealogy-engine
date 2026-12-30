@@ -11,7 +11,6 @@ import glob
 import json
 import os
 import re
-import shutil
 import sqlite3
 import tempfile
 import unicodedata
@@ -25,6 +24,7 @@ from .db import _iso_ymd, connect_db, default_db_path, sync_db
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
 from .scratch import VALIDATION_PREFIX, scratch_dir
+from .scratch_snapshot import snapshot_db
 from .stale_copies import record_person_ids, stale_copy_warnings
 from .history import LOG_FIELDS, OUTCOMES, apply_log_patch, log_history, validate_coverage
 from .storage import (
@@ -1073,7 +1073,7 @@ def validate_record_bundle(
     # Dry-run ontology reasoner on a temporary copy of engine.sqlite with bundle applied!
     with scratch_dir(VALIDATION_PREFIX) as tmp_dir:
         tmp_db = os.path.join(tmp_dir, "val.sqlite")
-        shutil.copy2(target_db, tmp_db)
+        snapshot_db(target_db, tmp_db)
         con = connect_db(tmp_db, read_only=False)
         try:
             baseline = run_reasoner(con, ont=ont, write_results=False)
