@@ -32,6 +32,7 @@ class FamilyIndex:
         self.filters = dict(tree.branches)
         self.locale = project.get("locale")
         root = project.get("root_person_id")
+        self.root = tree.names.get(root)
         parents = defaultdict(list)
         for pid, edges in tree.edges.items():
             parents[pid] = [(other, rid, role) for other, role, rid in edges if role in ("father", "mother")]
@@ -97,9 +98,10 @@ class FamilyIndex:
               and query in self.aliases[r["key"]] and fold(r["label"]).startswith(letter)]
         rows = self.other if tier == "other" else az if tier == "az" else main
         start = offset if offset < len(rows) else 0
-        return dict(rows=rows[start:start + limit], total=len(rows), offset=start, limit=limit,
+        branch_limit = min(limit, 6)
+        return dict(root=self.root, branch_limit=branch_limit, rows=rows[start:start + limit], total=len(rows), offset=start, limit=limit,
                     main=len(main), az=len(az), other=len(self.other),
                     letters=sorted({fold(r["label"])[0].upper() for r in self.az
                                     if r["key"] not in self.primary and fold(r["label"])}),
-                    children=children[child_offset:child_offset + limit], child_total=len(children),
+                    children=children[child_offset:child_offset + branch_limit], child_total=len(children),
                     child_offset=child_offset)

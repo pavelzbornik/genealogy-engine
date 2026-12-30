@@ -225,16 +225,17 @@ export function explorer(ui) {
   const initial = mode === "groups" && !Object.keys(base).length;
   const pickerState = c.picker || { tier: "main" };
   const tierNames = { main: "mainFamilies", az: "familyAz", other: "familyOthers" };
-  function ancestor(row) {
+  function ancestor(row, root) {
     if (!row) return "";
     if (row.reason) return hint(t(row.reason));
     const steps = row.path.map(
       (step) =>
         `<li class="${step.cited ? "" : "uncitedStep"}"><small>${t(step.cited ? "treeCited" : "treeUncited")}</small>${esc(step.name)} · ${t(step.role)}</li>`,
     );
-    return `<strong>${t("rootPerson")}</strong><ol>${steps.join("")}</ol>`;
+    return `<strong>${t("rootPerson")} · ${esc(root)}</strong><ol>${steps.join("")}</ol>`;
   }
   async function familyPicker(state = {}, offset = 0, childOffset = null) {
+    const target = $("#familyBox");
     const query = state.query || "";
     const tier = state.tier || "main";
     const data = await request("/api", {
@@ -255,6 +256,7 @@ export function explorer(ui) {
       for (const field of ["children", "child_offset", "child_total"]) data[field] = children[field];
     }
     c.childOffset = childOffset;
+    if (!target?.isConnected) return;
     c.familyPage = data;
     renderPicker(data, c.picker);
     const focus = $("#familyBox [aria-expanded=true].familyRow") || $("#familyQuery");
@@ -264,7 +266,7 @@ export function explorer(ui) {
     const box = $("#familyBox"),
       { tier = "main", expand, query = "", letter = "" } = state;
     const opened = tier === "main" && data.rows.find((v) => v.slug === expand);
-    const path = ancestor(opened);
+    const path = ancestor(opened, data.root);
     const choose = (row, html, key = "branch") =>
       btn(
         key === "branch" ? "familyBranch" : "familyName",
@@ -303,8 +305,8 @@ export function explorer(ui) {
        ${row.path.length ? `<small>${t("familyCitations")} · ${n(row.path.filter((x) => x.cited).length)} / ${n(row.path.length)}</small>` : ""}
        <details class="mobilePath"><summary>${t("familyPath")}</summary>${path}</details>
        ${row.count ? choose(row, t("familyAll")) : ""}${choices || hint(t("empty"))}
-       ${data.child_offset ? move(-data.limit, "prevBranches") : ""}
-       ${data.child_total > data.child_offset + data.limit ? move(data.limit, "nextBranches") : ""}</div>`;
+       ${data.child_offset ? move(-data.branch_limit, "prevBranches") : ""}
+       ${data.child_total > data.child_offset + data.branch_limit ? move(data.branch_limit, "nextBranches") : ""}</div>`;
     }
     const headings = `<div class="familyRow familyHeading"><span>${t("familyList")}</span><span>${t("rootPerson")}</span><span>${t("branches")}</span><span>${t("people")}</span></div>`;
     const rows = data.rows
@@ -378,7 +380,7 @@ export function explorer(ui) {
          'aria-expanded="false"',
        )
      : ""
- }<div class="treeFields">${btn("pickFamily", t("familyList") + " ›", () => familyPicker(), "secondary", 'id="tree-family"')}${["area", "place", "role"].map(selector).join("")}</div>
+ }<div class="treeFields${initial ? " initialFilters" : ""}">${initial ? "" : btn("pickFamily", t("familyList") + " ›", () => familyPicker(), "secondary", 'id="tree-family"')}${["area", "place", "role"].map(selector).join("")}</div>
  <div id="treeChoices"></div><div id="familyBox"></div>
  ${chips ? `<div class="action">${chips}${clear()}</div>` : ""}
  <div class="treeStats treeCount" aria-live="polite" data-count="${r.size}"><b>${n(r.size)} / ${ui.counted(r.population, "TreePerson")}</b>${counts(r.households, "treeHouseholds")}${r.unplaced ? btn("treeUnplaced", n(r.unplaced) + " " + t("treeUnplaced") + " →", () => visit("people", { ...base, place: "?" })) : ""}</div>`;

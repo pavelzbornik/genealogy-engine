@@ -459,6 +459,7 @@ class Desk:
             out["fs"] = self.fs.summary(ids)
         thread_start = history_offset if filters.get("history") == "threads" else 0
         if op == "person":
+            out["person"] = self.analytics.profile(value, filters.get("section"), history_offset, PAGE)
             start = history_offset if filters.get("section") == "timeline" else 0
             timeline = self.evidence.timeline(value)
             out.update(timeline=timeline[start:start + PAGE], timeline_total=len(timeline))
@@ -467,10 +468,22 @@ class Desk:
             history = history_page(self.research.logs, value, self.research.volumes,
                                    history_offset if filters.get("section") == "searches" else 0,
                                    PAGE, filters.get("log"))
+            linked = self.analytics.record_ids(value)
+            out["root_name"] = self.tree.names.get(self.paths.root)
+            out["record_count"] = len(linked)
             for entry in history["rows"]:
-                entry["references"] = [self.analytics.record_summary(rid) for rid in entry["record_ids"]]
+                entry["references"] = []
+                for rid in entry["record_ids"]:
+                    ref = dict(self.analytics.record_summary(rid), linked=rid in linked)
+                    # Compare only when one event can be identified, including beyond the timeline page.
+                    matches = [e for e in timeline if e["kind"] == ref.get("kind")]
+                    if len(matches) == 1:
+                        event = matches[0]
+                        ref["tree"] = dict(date=event["date_iso"] or event["orig_date"] or event["year"],
+                                           place=event["place"], records=[r for r in event["records"]
+                                                                         if r["id"] in linked])
+                    entry["references"].append(ref)
             out["searches"] = history
-            out["person"] = self.analytics.profile(value, filters.get("section"), history_offset, PAGE)
             out["sync"] = next(iter(self.fs.page({value}, "eligible", 0, 1)["rows"]), None)
             out["page"] = self.research.page({value}, "questions", {}, offset, PAGE)
             out["selection"] = self.analytics.selection(scope)

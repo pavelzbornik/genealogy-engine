@@ -21,7 +21,7 @@ def _subject(kind, role):
 
 
 def _direct(kind, record):
-    if record["confidence"] in ("prob", "mh", "fam", "disputed") or record["portal"] == "gedcom":
+    if record["confidence"] != "doc" or record["portal"] == "gedcom":
         return False
     return record["kind"] == kind or (kind in ("occupation", "residence") and record["kind"] == "census")
 
@@ -53,7 +53,7 @@ class Evidence:
             pid, eid, kind = row["person_id"], row["id"], row["kind"]
             if pid not in self.states or not _subject(kind, row["role"]):
                 continue
-            for key in {kind, "occupation"} if row["occupation"] else (kind,):
+            for key in (kind, "occupation") if row["occupation"] and kind != "occupation" else (kind,):
                 if key not in KINDS or (pid, eid, key) in seen:
                     continue
                 seen.add((pid, eid, key))
@@ -108,9 +108,11 @@ def source(con, root, pid, rid, offset):
         FROM person_records pr JOIN records r ON pr.record_id=r.id
         LEFT JOIN private_record_texts p ON p.record_id=r.id WHERE pr.person_id=?
         ORDER BY coalesce(p.year,r.year) IS NULL,coalesce(p.year,r.year),r.id,pr.role,pr.via""", (pid,)):
-        item = entries.setdefault(key, dict(id=key, title=title, kind=kind, year=year, scan=scan, roles=[]))
-        if (role or via) not in item["roles"]:
-            item["roles"].append(role or via)
+        item = entries.setdefault(key, dict(id=key, title=title, kind=kind, year=year, scan=scan,
+                                            roles=[], relationships=[]))
+        roles = item["relationships" if via == "relationship" else "roles"]
+        if (role or via) not in roles:
+            roles.append(role or via)
     if rid and rid not in entries:
         raise ValueError("Record is not linked")
     if not entries:

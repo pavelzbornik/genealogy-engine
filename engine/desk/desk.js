@@ -1,3 +1,4 @@
+import { profileSections } from "./profile.js";
 import { label, languages } from "./labels.js";
 
 import { eventControls } from "./evidence.js";
@@ -729,7 +730,12 @@ function profile(row) {
 function detailRow(row) {
   const finding =
     row.message || row.group || (row.child ? row.child.full_name + " → " + row.parent.full_name : "");
-  const context = { finding, rule: row.rule_id || row.code, explanation: row.explanation_chain };
+  const context = {
+    finding,
+    logId: row.code === "incomplete_search" ? row.entity_ids?.[0] : "",
+    rule: row.rule_id || row.code,
+    explanation: row.explanation_chain,
+  };
   if (row.person)
     return card(
       personLink(row.person.id, row.person.full_name, context) + ev.icons(row.person.id),
@@ -758,7 +764,12 @@ function detailRow(row) {
 }
 function chunk(key, total, kind = "history") {
   if (!total || total <= 12) return "";
-  const at = current.filters?.[kind] === key ? current.history_offset || 0 : 0;
+  const at =
+    key === "searches"
+      ? report.searches.offset
+      : current.filters?.[kind] === key
+        ? current.history_offset || 0
+        : 0;
   const turn = (k, to, off) =>
     btn(
       k,
@@ -767,7 +778,7 @@ function chunk(key, total, kind = "history") {
         navigate({
           ...current,
           history_offset: to,
-          filters: { ...current.filters, history: "", section: "", [kind]: key },
+          filters: { ...current.filters, history: "", section: "", log: "", [kind]: key },
         }),
       "secondary",
       off ? "disabled" : "",
@@ -787,6 +798,25 @@ function chunk(key, total, kind = "history") {
 function person() {
   const p = report.person,
     d = report.detail;
+  profileView = profileSections({
+    t,
+    n,
+    esc,
+    btn,
+    option,
+    report,
+    current,
+    ev,
+    joinText,
+    localDate,
+    hint,
+    empty,
+    details,
+    chunk,
+    request,
+    navigate,
+    run,
+  });
   const date = (k) =>
     joinText([
       p[k + "_date"] || p[k + "_year"],
@@ -794,14 +824,15 @@ function person() {
       p[k + "_precision"] !== "year" && p[k + "_precision"],
       p[k + "_place"],
     ]);
-  const meta = hint([date("birth"), joinText([p.branches?.join(", "), p.id])].filter(Boolean).join(" · "));
+  const meta = hint(
+    [date("birth"), date("death"), p.memberships.map(groupName).join(", ")].filter(Boolean).join(" • "),
+  );
+  const path = report.connection.length
+    ? `<details class="profilePath"><summary>${t(report.relation.relation)} · ${esc(report.root_name)} · ${t("familyCitations")} ${n(report.connection.filter((s) => s.cited).length)} / ${n(report.connection.length)}</summary>
+  <ol>${report.connection.map((step) => `<li>${esc(step.name)} · ${t(step.role)} · ${t(step.cited ? "treeCited" : "treeUncited")}</li>`).join("")}</ol></details>`
+    : hint(t(report.relation.relation));
   const origin = current.finding
-    ? '<div class="finding"><h2>' +
-      esc(current.finding) +
-      "</h2>" +
-      hint(esc(current.rule)) +
-      (current.explanation ? evidence(current.explanation) : "") +
-      "</div>"
+    ? `<div class="finding"><h2>${current.logId ? t("historyWarning") : current.rule && lang !== "en" ? t("profileRule") : esc(current.finding)}</h2>${current.logId ? profileView.inspectSearch(current.logId) : ""}${current.rule ? details("historyTech", { rule: current.rule, finding: current.finding, explanation: current.explanation }) : ""}</div>`
     : "";
   const family = p.family_url
     ? '<a class="family secondary" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank" href="' +
@@ -834,34 +865,31 @@ function person() {
             : list.rows
                 .map((r) =>
                   card(
-                    esc(r.message || r.group || r.child?.full_name + " → " + r.parent?.full_name),
-                    joinText([r.rule_id || r.code, r.level && label(r.level, lang)]),
-                    details("details", r),
+                    r.code === "incomplete_search"
+                      ? t("historyWarning")
+                      : esc(
+                          r.group ||
+                            (r.child
+                              ? r.child.full_name + " → " + r.parent.full_name
+                              : lang === "en"
+                                ? r.message
+                                : ""),
+                        ) || t(k),
+                    t(r.child ? "profileGap" : "profileRule"),
+                    (r.code === "incomplete_search" ? profileView.inspectSearch(r.entity_ids?.[0]) : "") +
+                      details("historyTech", r),
                   ),
                 )
                 .join("") + chunk(k, list.total, "section")) +
           "</details>",
     )
     .join("");
-  const sources = p.sources
-    .map(
-      (r) =>
-        "<details><summary>" +
-        esc(r.title || r.record_id) +
-        "</summary>" +
-        hint(joinText([r.volume_id, r.scan, r.confidence, r.role])) +
-        esc(r.summary) +
-        "</details>",
-    )
-    .join("");
   const relatives = p.related
     .map(
-      (r) =>
-        '<div class="fact">' +
-        personLink(r.id, r.name, {}, "relative") +
-        "<span>" +
-        joinText([r.year, label(r.role, lang), label(r.status, lang), r.confidence.join(", ")]) +
-        "</span></div>",
+      (
+        r,
+      ) => `<div class="fact">${personLink(r.id, r.name, {}, "relative")}<span>${joinText([r.year, label(r.role, lang), label(r.status, lang)])}
+  <small>${t(r.confidence.length ? "treeCited" : "treeUncited")}${!r.confidence.length || r.status === "disputed" ? " · " + t("profileGap") : ""}</small></span></div>`,
     )
     .join("");
   const questions =
@@ -872,23 +900,26 @@ function person() {
           esc(r.title) + " · " + t(r.status),
           () =>
             r.id === report.detail?.id
-              ? $(".finding").scrollIntoView({ block: "nearest" })
+              ? $("#panel-checks .finding").scrollIntoView({ block: "nearest" })
               : navigate({ ...current, question: r.id, history_offset: 0 }),
           "choice",
           'aria-pressed="' + (d?.id === r.id) + '"',
         ),
       )
       .join("") + pager(report.page.total);
-  const left =
-    origin +
-    (d ? questionFocus(d) : "") +
-    panel("records", (sources || empty()) + chunk("sources", p.sources_total, "section")) +
-    panel("related", (relatives || empty()) + chunk("related", p.related_total, "section"));
+  const life =
+    pair(
+      panel("events", profileView.timeline()),
+      panel("related", (relatives || empty()) + chunk("related", p.related_total, "section")),
+    ) + panel("profileChecks", facts);
+  const warning = report.searches.warning
+    ? `<div class="finding">${t("historyWarning")} ${profileView.inspectSearch()}</div>`
+    : "";
+  const left = warning + (d ? questionFocus(d) : "") + issues;
   const right =
     (report.thread_count
       ? panel("threads", report.threads.map(threadJump).join("") + chunk("threads", report.thread_count))
       : "") +
-    panel("profileChecks", facts) +
     (d ? decisions(d) : "") +
     (report.page.total > 1 ? panel("personQuestions", questions) : "");
   return (
@@ -897,9 +928,15 @@ function person() {
     jump("tree", t("treeShow"), { scope: {}, kind: "graph", value: p.id }, "secondary", "treeProfile") +
     family +
     "</div>" +
-    pair("<div>" + left + "</div>", "<div>" + right + "</div>") +
-    issues +
-    (d ? historyPanels(d) : "")
+    (p.variants.length ? hint(t("profileNames") + " · " + joinText(p.variants)) : "") +
+    path +
+    ev.icons(p.id) +
+    origin +
+    (current.question && d ? hint(esc(d.title) + " · " + esc(d.next_step)) : "") +
+    profileView.tabs(
+      life,
+      pair("<div>" + left + "</div>", "<div>" + right + "</div>") + (d ? historyPanels(d) : ""),
+    )
   );
 }
 function quality() {
@@ -2107,14 +2144,16 @@ function historyPanels(d) {
     (sources || d.source_errors?.length ? panel("sources", sources + evidence(d.source_errors)) : "") +
     (current.op === "person" ? "" : show("letters", d.letters, letter)) +
     show("cases", d.cases, caseRow) +
-    show("logs", d.logs, (log) =>
-      card(
-        esc(log.volume_id || log.id),
-        joinText([localDate(log.date), log.match, log.outcome]),
-        esc(log.text) + details("details", log),
-      ),
-    ) +
-    ["events", "history", "records"]
+    (current.op === "person"
+      ? ""
+      : show("logs", d.logs, (log) =>
+          card(
+            esc(log.volume_id || log.id),
+            joinText([localDate(log.date), log.match, log.outcome]),
+            esc(log.text) + details("details", log),
+          ),
+        )) +
+    (current.op === "person" ? ["events", "history"] : ["events", "history", "records"])
       .map((k) =>
         d[k].length
           ? details(
@@ -2257,7 +2296,7 @@ function queue() {
     panel("history", history),
   );
 }
-let ev;
+let ev, profileView;
 function draw() {
   ev = eventControls({ t, esc, btn, n, report, request, go, lang, localDate });
   actions = [];
@@ -2381,6 +2420,7 @@ function draw() {
         : scopeBar()) +
     page();
   ev.mount(view);
+  if (op === "person") profileView.mount();
   if (tree) tree.mount();
   if (op === "home" && !Object.keys(scope()).length)
     view
@@ -2394,7 +2434,7 @@ function draw() {
 }
 function reset() {
   draftEditor = null;
-  token = lang = current = report = null;
+  token = lang = current = report = profileView = ev = null;
   pages = [];
   position = 0;
   actions = [];
@@ -2477,6 +2517,10 @@ async function navigate(next, mode = "push", result = null) {
     pickerOffset,
     childOffset,
     familyPage,
+    tab,
+    record,
+    recordKind,
+    logId,
     ...query
   } = next;
   const data = result || (await request("/api", query));
@@ -2595,6 +2639,7 @@ async function refresh() {
     button.textContent = label("refresh", lang);
   }
   try {
+    delete current.familyPage;
     await navigate(current, "replace");
   } catch {
     await navigate({ op: "home" }, "replace");
@@ -2627,7 +2672,7 @@ async function signout() {
   await logout;
 }
 $("main").addEventListener("click", (event) => {
-  const cell = event.target.closest("tbody td");
+  const cell = event.target.closest("table:not(.historyTable) tbody td");
   if (cell)
     cell.parentElement.querySelectorAll("button").forEach((b) => (b.tabIndex = b === event.target ? 0 : -1));
   const button = event.target.closest("[data-idx]");
@@ -2645,7 +2690,7 @@ $("main").addEventListener("keydown", (event) => {
     rows[rows.indexOf(row) + (event.key === "ArrowUp" ? -1 : 1)]?.focus();
     return;
   }
-  const cell = event.target.closest("tbody td");
+  const cell = event.target.closest("table:not(.historyTable) tbody td");
   if (!cell || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
   const target = (
     event.key === "ArrowLeft" ? cell.previousElementSibling : cell.nextElementSibling

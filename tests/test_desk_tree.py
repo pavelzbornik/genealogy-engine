@@ -252,3 +252,22 @@ def test_family_picker(con):
     con.execute("DELETE FROM relationship_evidence")
     tree = Tree(con, build(con).facts, groups, project, {})
     assert tree.picker({}, 0)["rows"][1]["path"][0]["cited"] is False
+
+
+def test_picker_keeps_the_root_and_a_partial_path(con):
+    from engine.core.desk_paths import Paths
+    con.executescript("""
+        UPDATE relationships SET status='accepted' WHERE id='r5';
+        INSERT INTO relationships(id,kind,from_person_id,to_person_id,role,status,source_file)
+          VALUES ('r6','parent_child','u','d','mother','accepted','');
+        INSERT INTO records(id,source_file) VALUES ('book','');
+        INSERT INTO relationship_evidence(relationship_id,record_id,source_file)
+          VALUES ('r2','book',''),('r6','book','');
+    """)
+    facts = build(con).facts
+    assert Tree(con, facts, [], {}, {}).picker({}, 0)["total"] == 0
+    project = dict(root_person_id="c", lineages=[dict(slug="reed", anchor_person_id="u")])
+    data = Tree(con, facts, [], project, {}).picker({}, 0)
+    assert data["root"] == "Mara Reed"
+    assert [s["cited"] for s in data["rows"][0]["path"]] == [True, False, True]
+    assert Paths(con, "c", []).info("u")["distance"] is None

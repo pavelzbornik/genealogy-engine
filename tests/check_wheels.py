@@ -23,7 +23,7 @@ def check_desk(engine_dir):
         thread = threading.Thread(target=desk.serve_forever)
         thread.start()
         try:
-            for name in ("index.html", "desk.js", "labels.js", "desk.css"):
+            for name in ("index.html", "desk.js", "profile.js", "evidence.js", "tree.js", "labels.js", "desk.css"):
                 client = HTTPConnection(*desk.server_address, timeout=5)
                 client.request("GET", "/" if name == "index.html" else "/" + name)
                 response = client.getresponse()

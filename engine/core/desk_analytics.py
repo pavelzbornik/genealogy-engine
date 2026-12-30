@@ -169,7 +169,7 @@ def _profiles(con):
     configured = re.fullmatch(r"https?://[a-zA-Z0-9.-]+(?::[0-9]+)?", origin)
     hidden = restricted._marks(con)[0] | restricted.living_ids(con) if configured else set()
     for row in con.execute("""
-        SELECT c.birth_date, c.death_date, c.has_conflict, c.profile_url, p.id, p.full_name, p.extra_json, c.person_id, c.is_direct_ancestor, c.in_main_component,
+        SELECT c.birth_date, c.death_date, c.has_conflict, c.profile_url, p.id, p.full_name, p.extra_json, p.name_variants_json, c.person_id, c.is_direct_ancestor, c.in_main_component,
                c.is_living, c.all_kekules_json, c.derived_status,
                c.birth_year, c.birth_precision, c.birth_year_end, b.name AS birth_place, c.birth_place_derived,
                c.death_year, c.death_precision, c.death_year_end, d.name AS death_place, c.death_place_derived
@@ -184,6 +184,9 @@ def _profiles(con):
         safe = re.fullmatch(r"(?:/[\w~-][\w.~-]*)+/", path)
         person["family_url"] = origin + path if configured and safe and row["id"] not in hidden else None
         person["kekules"] = json.loads(person.pop("all_kekules_json"))
+        variants = json.loads(person.pop("name_variants_json"))
+        person["variants"] = [v if isinstance(v, str) else v["name"] for v in variants
+                              if isinstance(v, str) or isinstance(v, dict) and v.get("name")]
         person["unnamed"] = json.loads(person.pop("extra_json")).get("unnamed_parents") or {}
         person.update(parents={}, disputed={}, sources=[])
         people[row["id"]] = person
@@ -204,7 +207,8 @@ def _profiles(con):
 
 def _relatives(con, people):
     proofs = defaultdict(list)
-    for rid, confidence in con.execute("SELECT relationship_id, confidence FROM relationship_evidence"):
+    for rid, confidence in con.execute("""SELECT e.relationship_id, e.confidence
+            FROM relationship_evidence e JOIN records r ON r.id=e.record_id"""):
         proofs[rid].append(confidence)
     related = defaultdict(list)
     for rid, kind, a, b, role, status in con.execute(
@@ -296,6 +300,9 @@ class Analytics:
             self._reports["weak_links"] = _Rows(weak)
             self._reports["line_ends"] = _Rows(_line_ends(con))
 
+    def record_ids(self, pid):
+        return {s["record_id"] for s in self._people[pid]["sources"]}
+
     def record_summary(self, rid):
         return self._titles.get(rid, {"id": rid})
 
@@ -320,6 +327,8 @@ class Analytics:
             start = offset if section == key else 0
             result[key + "_total"] = len(rows)
             result[key] = rows[start:start + limit]
+        result["memberships"] = [dict(key=g["key"], label=g["label"], kind=g["kind"])
+                                 for g in self._groups["branch"].values() if pid in g["ids"] and g["kind"] != "part"]
         result["sources"] = [dict(row, **self._titles.get(row["record_id"], {})) for row in result["sources"]]
         return result
 

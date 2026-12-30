@@ -56,7 +56,7 @@ def test_extract_standalone_engine_repo_is_self_contained(tmp_path: Path):
     assert res["copied_engine_files"] > 50
     for folder in (ROOT, pkg_dir):
         metadata = (folder / "pyproject.toml").read_text(encoding="utf-8")
-        for asset in ("desk.js", "tree.js", "labels.js", "index.html", "desk.css"):
+        for asset in ("desk.js", "profile.js", "evidence.js", "tree.js", "labels.js", "index.html", "desk.css"):
             assert (folder / "engine" / "desk" / asset).is_file()
             assert f'"desk/{asset}"' in metadata
     assert (pkg_dir / "README.md").is_file()

@@ -29,7 +29,7 @@ engine = [
     "adapters/cz/mvcr_orp_map.json", "adapters/cz/ontology.json",
     "adapters/fr/ad38.tsv", "adapters/fr/ad69-73.tsv", "adapters/fr/ontology.json",
     "adapters/global/ontology.json", "adapters/it/ontology.json",
-    "desk/desk.css", "desk/desk.js", "desk/index.html", "desk/labels.js", "desk/tree.js", "desk/evidence.js",
+    "desk/desk.css", "desk/desk.js", "desk/index.html", "desk/labels.js", "desk/tree.js", "desk/evidence.js", "desk/profile.js",
     "ontology/census_years.json", "ontology/core.json", "ontology/glossary.json",
     "ontology/coverage/cs.json", "ontology/coverage/de.json", "ontology/coverage/en.json",
     "ontology/coverage/fr.json", "ontology/coverage/it.json", "ontology/coverage/la.json",

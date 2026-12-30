@@ -2007,6 +2007,9 @@ button.stamp:hover,
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
 }
+.treeFields.initialFilters {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .treeFields label {
   display: flex;
   flex-direction: column;
@@ -2231,7 +2234,8 @@ button.stamp:hover,
   }
 }
 @media (max-width: 560px) {
-  .treeFields {
+  .treeFields,
+  .treeFields.initialFilters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .treeFields label:last-child {
@@ -2826,4 +2830,425 @@ button.stamp:hover,
     font-size: 13px;
     padding: 5px;
   }
+}
+
+.profileNav,
+.slideBar,
+.scanTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.profileNav {
+  border-bottom: 1px solid var(--line);
+  margin: 14px 0 16px;
+}
+.profileTab {
+  padding: 9px 14px;
+  font-weight: 600;
+  color: var(--dim);
+  border-bottom: 3px solid transparent;
+}
+.profileTab:hover,
+.profileTab[aria-pressed="true"] {
+  color: var(--green);
+  border-bottom-color: currentColor;
+  background: var(--selected);
+}
+.profilePath {
+  padding: 6px 0;
+  border: none;
+}
+.lifeEntry {
+  display: grid;
+  grid-template-columns: minmax(110px, 32%) 1fr;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.lifeEntry small,
+.fact small {
+  display: block;
+  color: var(--dim);
+  font-size: 13px;
+  margin: 4px 0;
+}
+.slideBar {
+  margin: 0 0 16px;
+}
+.slideBar select {
+  max-width: 100%;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.recordSlide:focus-visible,
+.recordFull:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+.readingGrid {
+  display: grid;
+  grid-template-columns: minmax(200px, 30%) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 16px;
+}
+.readingGrid h3 {
+  margin: 14px 0 6px;
+}
+.passages button {
+  display: block;
+  width: 100%;
+  margin-bottom: 5px;
+  border-color: transparent;
+  border-radius: 4px;
+  text-align: left;
+}
+.passages button[aria-pressed="true"] {
+  color: var(--green);
+  border-left: 3px solid var(--green);
+  background: var(--selected);
+}
+.readingHint {
+  color: var(--rust);
+}
+.scanTools {
+  justify-content: end;
+  margin-bottom: 8px;
+}
+.scanWindow {
+  overflow: auto;
+  max-height: 46vh;
+  overscroll-behavior: contain;
+}
+.scanPaper {
+  position: relative;
+}
+.scanPaper img {
+  width: 100%;
+  display: block;
+}
+.scanBox {
+  position: absolute;
+  background: rgb(255 191 40 / 26%);
+  border: 2px solid var(--gold);
+  pointer-events: none;
+}
+.reading {
+  white-space: pre-wrap;
+  font:
+    17px/1.55 Georgia,
+    serif;
+  margin: 0;
+}
+.reading mark {
+  color: inherit;
+  background: #ffe5ac;
+}
+.recordFull {
+  width: min(1350px, 96vw);
+  max-height: 94vh;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.recordFull::backdrop {
+  background: rgb(32 24 16 / 55%);
+}
+.recordFull > button {
+  float: right;
+}
+#panel-searches {
+  container-type: inline-size;
+}
+#view #history .historyTable {
+  white-space: normal;
+}
+#view #history .historyTable * {
+  overflow-wrap: anywhere;
+}
+#view #history .historyTable :is(td, th) {
+  max-width: none;
+  line-height: 1.45;
+  height: auto;
+  position: static;
+  background: white;
+  border-right: none;
+}
+#view #history .historyTable button {
+  min-height: 28px;
+  width: auto;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#view #history .historyTable .original p {
+  white-space: pre-wrap;
+}
+@media (max-width: 720px) {
+  .profileNav {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 2px;
+  }
+  .profileTab {
+    padding: 8px;
+    align-self: stretch;
+  }
+  .readingGrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .slideBar {
+    gap: 6px;
+  }
+  .slideBar select {
+    flex-basis: 100%;
+  }
+}
+
+#view #history .historyTable {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+#view #history .historyTable caption {
+  text-align: left;
+  font:
+    21px/1.35 Georgia,
+    serif;
+  margin: 0 0 11px;
+}
+#view #history .historyTable :is(td, th) {
+  vertical-align: top;
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+#view #history .historyTable th {
+  font-weight: 650;
+}
+#view #history .historyTable thead th {
+  padding-block: 6px;
+  color: var(--dim);
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+}
+#view #history .group th {
+  background: var(--selected);
+  color: var(--green);
+  padding-block: 7px;
+}
+#view #history .group th {
+  font-size: 13px;
+}
+#view #history .group.mentions th {
+  background: #faf1de;
+  color: #704310;
+}
+#view #history .findingRow span {
+  display: block;
+  color: var(--dim);
+  font-weight: 400;
+  margin: 2px 0;
+}
+#view #history .findingRow th span {
+  color: var(--ink);
+}
+#view #history .findingRow .unclear {
+  color: #8e5016;
+}
+#view #history .findingRow:hover td,
+#view #history .findingRow:hover th {
+  background: #fbfaf7;
+}
+#view #history .findingRow:focus {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+#view #history .historyTable .logged {
+  color: var(--dim);
+  font-size: 12px;
+  white-space: nowrap;
+  text-align: right;
+}
+#view #history .logcol {
+  width: 102px;
+}
+#view #history .dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 14px;
+  color: var(--dim);
+  font-size: 12px;
+  margin: 6px 0;
+}
+#view #history .dates > div {
+  flex: 0 0 auto;
+}
+#view #history .dates > div + div {
+  padding-left: 13px;
+  border-left: 1px solid var(--line);
+}
+#view #history .dates b {
+  display: block;
+  color: var(--ink);
+  font-weight: 550;
+  font-size: 13px;
+}
+#view #history .dates em {
+  font-style: normal;
+  font-weight: 700;
+}
+#view #history .dates div + div em {
+  background: #ffe5ac;
+  padding: 1px 2px;
+  color: #6b3906;
+}
+#view #history .historyTable .original {
+  padding: 3px 0 0;
+  background: none;
+  margin: 0;
+  border: none;
+}
+#view #history .historyTable .original summary {
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#view #history .historyTable .original p {
+  font-size: 13px;
+  padding: 8px 10px;
+  background: var(--paper);
+  border-left: 2px solid var(--green);
+}
+
+#view #history .historyTable button {
+  font-weight: 550;
+}
+@container (max-width:850px) {
+  #view #history .historyTable :is(td, th) {
+    padding: 8px;
+  }
+  #view #history .logcol {
+    width: 0;
+  }
+  #view #history thead .logged {
+    display: none;
+  }
+  #view #history .findingRow {
+    position: relative;
+  }
+  #view #history .findingRow .logged {
+    display: block;
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    text-align: left;
+    padding: 0;
+    border: none;
+    font-size: 11px;
+    background: none;
+  }
+  #view #history .findingRow .logged:before {
+    content: attr(data-label) " ";
+  }
+  #view #history .findingRow th {
+    padding-bottom: 32px;
+  }
+  #view #history .dates {
+    gap: 4px 9px;
+  }
+  #view #history .dates > div + div {
+    padding-left: 9px;
+  }
+}
+@container (max-width:610px) {
+  #view #history .historyTable,
+  #view #history .historyTable caption,
+  #view #history .historyTable tbody,
+  #view #history .historyTable tr,
+  #view #history .historyTable td,
+  #view #history .historyTable th {
+    display: block;
+    width: 100%;
+  }
+  #view #history .historyTable colgroup {
+    display: none;
+  }
+  #view #history .historyTable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  #view #history .historyTable .findingRow {
+    border-bottom: 1px solid var(--line);
+    padding: 11px 6px;
+  }
+  #view #history .historyTable .findingRow :is(th, td) {
+    padding: 0;
+    border: none;
+  }
+  #view #history .historyTable .findingRow th {
+    font-size: 14px;
+    padding-bottom: 5px;
+  }
+  #view #history .findingRow th span {
+    display: inline;
+    font-size: 13px;
+  }
+  #view #history .findingRow th span:before {
+    content: " · ";
+  }
+  #view #history .historyTable .findingRow td:nth-child(2) {
+    color: var(--dim);
+    font-size: 12px;
+    padding-bottom: 6px;
+  }
+  #view #history .historyTable td:nth-child(2) span {
+    display: inline;
+  }
+  #view #history .historyTable td:nth-child(2) span:not(:first-child):before {
+    content: " · ";
+  }
+  #view #history .historyTable .findingRow td button {
+    display: block;
+  }
+  #view #history .historyTable .findingRow .logged {
+    position: static;
+    font-size: 11px;
+    margin-top: 5px;
+  }
+  #view #history .historyTable .findingRow td > strong {
+    font-size: 14px;
+  }
+  #view #history .dates {
+    gap: 8px 20px;
+  }
+  #view #history .dates > div + div {
+    padding-left: 19px;
+  }
+
+  #view #history .historyTable .group th {
+    padding: 8px 6px;
+  }
+}
+
+#view #history .historyTable button:focus-visible,
+#view #history .historyTable summary:focus-visible {
+  outline-offset: 1px;
+}
+#view #history .findingRow .dates b {
+  white-space: nowrap;
+}
+#view #history .historyTable td .dates {
+  margin: 5px 0;
+}
+#view #history .findingRow th:focus-visible {
+  outline-offset: -2px;
 }

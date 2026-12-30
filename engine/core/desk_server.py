@@ -10,6 +10,7 @@ from pathlib import Path
 
 _ASSETS = {
     "/": ("index.html", "text/html"),
+    "/profile.js": ("profile.js", "text/javascript"),
     "/evidence.js": ("evidence.js", "text/javascript"),
     "/tree.js": ("tree.js", "text/javascript"),
     "/desk.js": ("desk.js", "text/javascript"),

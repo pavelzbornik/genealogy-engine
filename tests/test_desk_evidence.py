@@ -86,3 +86,17 @@ def test_history_groups_and_focus(con):
     focused = history_page(logs, "a", {}, 0, 1, "maybe")
     assert focused["offset"] == 1 and focused["rows"][0]["match"] == "possible"
     assert focused["rows"][0]["outcome"] == "found"
+
+
+def test_uncertain_confidence_does_not_prove_event(con):
+    con.execute("UPDATE event_evidence SET confidence='unk' WHERE event_id='w'")
+    assert Evidence(con).timeline("a")[1]["state"] == "partial"
+
+
+def test_limited_history_warns_even_with_some_coverage(con):
+    from engine.core.desk_research import history_page
+    row = dict(id="limited", date="2026-03-01", volume_id=None, outcome="limited",
+               coverage=[dict(checked="index", access="blocked", repository="Archive")],
+               links=[dict(person_id="a", role="searched", how="id")])
+    page = history_page({"a": {"limited": row}}, "a", {}, 0, 12)
+    assert page["warning"] == "limited"

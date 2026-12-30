@@ -28,6 +28,53 @@ eventQuestions|Open questions about this person|Otevřené otázky k této osob�
 eventClose|Close|Zavřít|Fermer
 eventRetry|Retry|Zkusit znovu|Réessayer
 eventError|Evidence unavailable|Doklady nejsou dostupné|Sources indisponibles
+lifeTab|Life and family|Život a rodina|Vie et famille
+checksTab|Questions and checks|Otázky a kontroly|Questions et vérifications
+researchTab|Research|Výzkum|Recherche
+historyTitle|Research history|Historie výzkumu|Historique des recherches
+historyEvent|Event and place|Událost a místo|Événement et lieu
+historySource|Source and coverage|Zdroj a rozsah|Source et étendue
+historyResult|Result and next step|Výsledek a další krok|Résultat et prochaine étape
+historyDate|Logged|Zapsáno|Consigné le
+historyLinked|Linked searches|Přiřazené rešerše|Recherches associées
+historyPossible|Possible mentions|Možné zmínky|Mentions possibles
+historyLimit|Identity unconfirmed|Totožnost není ověřena|Identité à confirmer
+historyNegative|No entry in the range checked|V prohledaném rozsahu bez nálezu|Aucun acte dans la partie consultée
+historyLimited|Incomplete search|Neúplná rešerše|Recherche incomplète
+historyFound|Entry found|Záznam nalezen|Acte trouvé
+historyElsewhere|Entry found elsewhere|Záznam nalezen jinde|Acte trouvé ailleurs
+historyMixed|Mixed results|Různé výsledky|Résultats divers
+historyUnknown|Outcome not recorded|Výsledek nebyl zapsán|Résultat non consigné
+historyMissing|Coverage not recorded|Rozsah nebyl zapsán|Étendue non précisée
+historyWarning|Check what was searched before ruling out a register.|Před vyloučením matriky ověřte rozsah hledání.|Vérifiez les pages consultées avant d’écarter un registre.
+historyReview|Inspect search|Otevřít rešerši|Vérifier la recherche
+historyMany|Note about several people|Poznámka k více osobám|Note sur plusieurs personnes
+historyNote|Full note|Celá poznámka|Note complète
+historyRegister|Register|Matrika|Registre
+historyCatalog|Catalogue|Katalog|Catalogue
+historyCompiled|Compiled research|Zpracované rešerše|Travaux antérieurs
+historyBlocked|Access blocked|Přístup odepřen|Accès bloqué
+historyPages|Pages|Strany|Pages
+historyScan|Scan|Snímek|Vue
+historyTree|In the tree|V rodokmenu|Dans l’arbre
+historyEntry|In the source|V prameni|Dans la source
+historyTech|Technical details|Technické údaje|Détails techniques
+historyCompare|Compare dates|Porovnat údaje|Comparer les dates
+profileNames|Names used|Další jména|Autres noms
+profileGap|Look for a record naming both people and their relationship.|Vyhledejte doklad se jmény obou osob a jejich vztahem.|Cherchez un acte qui nomme les deux personnes et précise leur lien.
+profileRule|Review conflicting or incomplete facts against the records.|Porovnejte rozporné nebo neúplné údaje s doklady.|Comparez les informations contradictoires ou incomplètes avec les actes.
+recordFull|View full source|Celý pramen|Voir la source complète
+recordPick|Choose a record|Vybrat záznam|Choisir un acte
+recordText|Transcription|Přepis|Transcription
+recordTranslation|Translation|Překlad|Traduction
+recordSummary|Interpretation|Výklad|Interprétation
+recordUncertain|Uncertain reading|Nejisté čtení|Lecture incertaine
+recordNoText|No transcription available.|Přepis není k dispozici.|Transcription indisponible.
+recordNoScan|No local image available.|Místní snímek není k dispozici.|Aucune image locale.
+recordNoMark|No matching annotation.|Chybí odpovídající označení.|Aucune annotation correspondante.
+recordReset|Reset zoom|Obnovit velikost|Réinitialiser le zoom
+recordPassages|Marked passages|Označená místa|Passages annotés
+recordUnavailable|This record is unavailable. Try again or choose another record.|Záznam není dostupný. Zkuste to znovu nebo vyberte jiný.|Acte indisponible. Réessayez ou choisissez un autre acte.
 treeEarlier|Earlier generation|Předchozí generace|Génération précédente
 treeLater|Later generation|Další generace|Génération suivante
 treeNextHome|Next household|Další rodina|Foyer suivant
