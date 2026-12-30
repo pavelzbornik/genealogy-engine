@@ -310,11 +310,17 @@ def reader_tests(root):
 def python_checks(root, tmp, report, engine):
     report.start("full-gate")
     results = tmp / "gate.xml"
-    pytest = ("uvx", "--from", "pytest", "--with", "pytest-xdist", "pytest")
-    env = {"UV_PYTHON": sys.executable, "UV_ISOLATED": "1"}
-    report.row["python"] = sys.version.split()[0]
-    command(root, *pytest, "--version", env=env, setup="uvx, pytest or pytest-xdist")
-    command(root, *pytest, "-q", "-n", "4", "--junitxml", results, "--basetemp", tmp / "gate", env=env)
+    runner = ("uvx", "--from", "pytest", "--with", "pytest-xdist")
+    # Keep uvx's normal choice, which can differ from the verifier's own Python.
+    probe = "import sys, pytest, xdist; print(sys.version.split()[0]); print(sys._base_executable)"
+    selected = command(root, *runner, "python", "-I", "-c", probe, env={"UV_ISOLATED": "1"},
+                       setup="uvx, pytest or pytest-xdist")
+    version, _, executable = selected.partition("\n")
+    if not re.fullmatch(TRIPLE, version) or not Path(executable).is_absolute():
+        raise Incomplete("gate interpreter unavailable")
+    report.row["python"] = version
+    command(root, *runner, "pytest", "-q", "-n", "4", "--junitxml", results, "--basetemp", tmp / "gate",
+            env={"UV_ISOLATED": "1", "UV_PYTHON": executable})
     gate = outcomes(results)
     report.passed(**gate.counts())
     for name, modules in GROUPS.items():

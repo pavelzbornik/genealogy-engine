@@ -50,8 +50,8 @@ repeat the whole run on the intended commit.
 ## What the verifier runs
 
 * The [version guide](versioning.md), source and CLI must agree. The
-  [four-worker gate](../AGENTS.md#gate) uses the Python interpreter that
-  launched the verifier and records its version. It supplies JUnit results for the
+  [four-worker gate](../AGENTS.md#gate) uses the interpreter that uvx
+  selects and records its version. It supplies JUnit results for the
   version and packaging tests, [CLI contracts](cli-contracts.md#checking-a-change)
   and [migration tests](workspace-upgrades.md#repeat-the-checks).
 * The [reader checks](reader-compatibility.md#running-the-checks) run

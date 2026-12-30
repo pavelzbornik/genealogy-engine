@@ -240,6 +240,7 @@ def test_website_commands_must_include_all_privacy_suites(tmp_path):
     ("skip migration", "migration"), ("skip privacy", "minimum-privacy"),
     ("same Node", "tools"), ("changed", "final-source"), ("missing reader file", "renderers"),
     ("mismatched dependencies", "minimum-install"), ("missing privacy render", "renderers"),
+    ("missing gate interpreter", "full-gate"),
 ])
 def test_matrix_offline(checkout, monkeypatch, capsys, tmp_path, problem, stop):
     """Use real Git and report parsing. Only simulate the expensive commands."""
@@ -282,6 +283,9 @@ def test_matrix_offline(checkout, monkeypatch, capsys, tmp_path, problem, stop):
             return "genealogy-engine 1.2.3"
         if args[0] == "magick":
             return "Version: ImageMagick 7.1.2-3 Q16"
+        if args[:6] == ("uvx", "--from", "pytest", "--with", "pytest-xdist", "python"):
+            assert "UV_PYTHON" not in env
+            return "" if problem == "missing gate interpreter" else f"3.12.8\n{tmp_path / 'gate-python'}"
         if "--versions" in args:
             minimum = (env or {}).get("PATH", "").startswith(str(tmp_path / "minimum"))
             node = "22.23.4" if minimum or problem == "same Node" else "24.22.3"
@@ -290,7 +294,7 @@ def test_matrix_offline(checkout, monkeypatch, capsys, tmp_path, problem, stop):
             path = Path(args[args.index("--junitxml") + 1])
             if "4" in args:
                 assert args[:8] == ("uvx", "--from", "pytest", "--with", "pytest-xdist", "pytest", "-q", "-n")
-                assert env["UV_PYTHON"] == sys.executable
+                assert env["UV_PYTHON"] == str(tmp_path / "gate-python")
                 passed = [("tests." + m, "test_ok") for group in release.GROUPS.values() for m in group]
                 skipped = [pdf, ("", "tests.test_book_layout")]
                 if problem == "skip migration":
@@ -352,7 +356,7 @@ def test_matrix_offline(checkout, monkeypatch, capsys, tmp_path, problem, stop):
     else:
         assert report["status"] == "passed" and report["schema_version"] == 1
         assert report["checks"]["full-gate"]["skipped"] == 2
-        assert report["checks"]["full-gate"]["python"] == sys.version.split()[0]
+        assert report["checks"]["full-gate"]["python"] == "3.12.8"
         assert report["checks"]["gate-skips"]["covered"] == 2
         assert [row[0] for row in runs] == ["ci", "test", "run"] * 2
         assert runs.count(("run", "test:privacy")) == 2
