@@ -55,7 +55,8 @@ repeat the whole run on the intended commit.
 * The [reader checks](reader-compatibility.md#running-the-checks) run
   with two workers in a fresh environment with WeasyPrint 70.0, PyMuPDF,
   Pillow, DuckDB and PyArrow. The verifier requires real PDF, edition
-  and portrait checks. The gate keeps its original skip count. Each skip
+  and portrait checks, including withdrawal of portrait permission.
+  The gate keeps its original skip count. Each skip
   needs a matching pass here, including the parameter ID. A collection
   skip for the book layout module needs passing tests from that module.
   Any remaining skip leaves verification incomplete.
@@ -69,7 +70,8 @@ repeat the whole run on the intended commit.
   This check uses local dependency metadata. It makes no advisory queries.
 * Each installation runs `npm test` with the fictional database and
   added news item from the reader guide, then `npm run test:privacy`
-  with its own fixtures. Both need positive test counts and zero skips.
+  with research, living person and cross-output fixtures. Both commands
+  need positive test counts and zero skips.
 
 Run the verifier's offline controls with
 `uvx --offline --from pytest pytest -q tests/test_verify_release.py`

@@ -187,6 +187,11 @@ def test_website_commands_must_include_all_privacy_suites(tmp_path):
         release.require_web_suites(tmp_path)
     manifest["scripts"]["test:privacy"] += " scripts/livingPrivacy.mjs"
     path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(release.Incomplete):
+        release.require_web_suites(tmp_path)
+    (scripts / "crossOutputPrivacy.mjs").touch()
+    manifest["scripts"]["test:privacy"] += " scripts/crossOutputPrivacy.mjs"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
     release.require_web_suites(tmp_path)
     (scripts / "extraPrivacy.mjs").touch()
     with pytest.raises(release.Incomplete):
@@ -197,7 +202,7 @@ def test_website_commands_must_include_all_privacy_suites(tmp_path):
     ("", None), ("missing libraries", "optional-install"), ("missing PDF", "renderers"),
     ("skip migration", "migration"), ("skip privacy", "minimum-privacy"),
     ("same Node", "tools"), ("changed", "final-source"), ("missing reader file", "renderers"),
-    ("mismatched dependencies", "minimum-install"),
+    ("mismatched dependencies", "minimum-install"), ("missing privacy render", "renderers"),
 ])
 def test_matrix_offline(checkout, monkeypatch, capsys, tmp_path, problem, stop):
     """Use real Git and report parsing. Only simulate the expensive commands."""
@@ -205,10 +210,12 @@ def test_matrix_offline(checkout, monkeypatch, capsys, tmp_path, problem, stop):
     web.mkdir()
     manifest = {"engines": {"node": ">=22.23.4"},
                 "scripts": {"test": "node --test scripts/*.test.mjs",
-                            "test:privacy": "node --test scripts/researchPrivacy.mjs scripts/livingPrivacy.mjs"}}
+                            "test:privacy": "node --test scripts/researchPrivacy.mjs scripts/livingPrivacy.mjs "
+                                            "scripts/crossOutputPrivacy.mjs"}}
     (web / "scripts").mkdir()
     (web / "scripts/researchPrivacy.mjs").touch()
     (web / "scripts/livingPrivacy.mjs").touch()
+    (web / "scripts/crossOutputPrivacy.mjs").touch()
     tree = {"css-what": {"version": "8.1.0"}, "domutils": {"version": "4.1.2"}}
     lock = {"packages": {"": manifest, **{"node_modules/" + key: item for key, item in tree.items()}}}
     (web / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -257,6 +264,8 @@ def test_matrix_offline(checkout, monkeypatch, capsys, tmp_path, problem, stop):
                          ("tests.test_publication_package", "test_real_edition_contains_only_approved_artwork_stories_and_portraits"),
                          ("tests.test_publication_package", "test_reader_portraits_are_no_larger_than_1600_px")]
                 cases.extend(("tests." + m, "test_ok") for m in modules)
+                if problem != "missing privacy render" and "tests/test_privacy_contracts.py" in args:
+                    cases.append(("tests.test_privacy_contracts", "test_approval_and_reader_files_follow_portrait_permission"))
                 if problem != "missing PDF":
                     cases.append(pdf)
                 junit(path, cases)

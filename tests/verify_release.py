@@ -138,7 +138,7 @@ def require_web_suites(web):
     privacy = scripts.get("test:privacy", "").split()
     if (scripts.get("test") != "node --test scripts/*.test.mjs"
             or privacy[:2] != ["node", "--test"]
-            or not {"scripts/researchPrivacy.mjs", "scripts/livingPrivacy.mjs"} <= suites
+            or not {"scripts/researchPrivacy.mjs", "scripts/livingPrivacy.mjs", "scripts/crossOutputPrivacy.mjs"} <= suites
             or not suites <= set(privacy)):
         raise Incomplete("website or privacy suite missing")
 
@@ -275,10 +275,11 @@ def main(source=ROOT):
 LIBRARIES = ("weasyprint", "pymupdf", "pillow", "duckdb", "pyarrow")
 READER_TESTS = (
     "reader_compatibility", "optional_data_readers", "*gedcom*", "publication*", "*chart*", "book_*",
-    "export_book", "pdf_facts", "layout", "organic_sizes", "lifelines_hourglass",
+    "export_book", "pdf_facts", "privacy_contracts", "layout", "organic_sizes", "lifelines_hourglass",
     "it_rubrica", "batch", "open_data",
 )
 REAL_RENDERERS = {
+    ("tests.test_privacy_contracts", "test_approval_and_reader_files_follow_portrait_permission"),
     ("tests.test_gedcom_privacy", "test_real_book_pdfs_keep_restrictions_and_drop_protected_branches_when_shared"),
     ("tests.test_publication_package", "test_real_edition_contains_only_approved_artwork_stories_and_portraits"),
     ("tests.test_publication_package", "test_reader_portraits_are_no_larger_than_1600_px"),
