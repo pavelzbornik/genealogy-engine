@@ -30,7 +30,7 @@ If `fsStatus` is not defined, the document is new. Its state is unknown: evaluat
 | Reason | Meaning |
 |---|---|
 | `signed-out` | the tab is on `ident.familysearch.org` or a sign-in path |
-| `no-request-named` | neither `page` (`image`/`profile`) nor a valid `request` path was passed |
+| `no-request-named` | neither `page` (`image`/`profile`, on a profile URL with a person ID) nor a valid `request` path was passed |
 | `own-request-missing` | the named request is not in the list, or belongs to the image before |
 | `own-request-not-found` | the named request answered 404 or 410 (for example, a deleted profile) |
 | `own-request-not-200` | the named request answered only with another status below 400 (no 200) |
