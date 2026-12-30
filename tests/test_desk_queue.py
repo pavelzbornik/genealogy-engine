@@ -12,6 +12,7 @@ from threading import Barrier
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from engine.core.desk_orders import Orders
 from engine.core.desk_queue import DeskQueue, QueueConflict
 
 
@@ -52,6 +53,8 @@ def test_linked_checkout_uses_private_main_work_folder(tmp_path):
     git("worktree", "add", "-q", "--detach", str(linked))
     other = DeskQueue(linked / "family")
     saved = add(other)
+    ref = Orders(other.path).change(0, "save", {"brief": "Check the index"}, set(), set(), set())
+    assert Orders(DeskQueue(workspace).path).read()["orders"][ref]["brief"] == "Check the index"
     private = workspace / "pracovni" / "desk.sqlite3"
     assert private.is_file() and not (linked / "family" / "pracovni").exists()
     if os.name == "posix":
