@@ -486,6 +486,7 @@ function familyGraph(ui, pagination, openPerson) {
     positions.has(id)
       ? navigate({
           ...c,
+          openEvent: c.openEvent?.pid === id ? c.openEvent : null,
           filters: { ...c.filters, home, center },
           value: id,
           history_offset: 0,
@@ -560,7 +561,7 @@ function familyGraph(ui, pagination, openPerson) {
   );
   const papers = (records) =>
     records
-      .map((id) => esc(p.sources.find((s) => s.id === id)?.title))
+      .map((id) => esc(r.citation_titles[id] || p.sources.find((s) => s.id === id)?.title))
       .filter(Boolean)
       .join(", ");
   const record = (row) =>

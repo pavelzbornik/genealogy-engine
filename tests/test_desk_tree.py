@@ -271,3 +271,18 @@ def test_picker_keeps_the_root_and_a_partial_path(con):
     assert data["root"] == "Mara Reed"
     assert [s["cited"] for s in data["rows"][0]["path"]] == [True, False, True]
     assert Paths(con, "c", []).info("u")["distance"] is None
+
+
+def test_invalid_pedigree_number_keeps_the_family(con):
+    project = dict(root_person_id="a", lineages=[dict(slug="reed", legacy_k="unresolved")])
+    data = Tree(con, build(con).facts, [], project, {}).picker({}, 0)
+    assert data["rows"][0]["reason"] == "noAnchor"
+
+
+def test_czech_letter_picker_distinguishes_ch(con):
+    con.execute("UPDATE persons SET surname='Chalupa' WHERE id='b'")
+    con.execute("UPDATE persons SET surname='Cibule' WHERE id='d'")
+    tree = Tree(con, build(con).facts, [], dict(locale="cs"), {})
+    menu = tree.picker({"tier": "az", "letter": "C"}, 0)
+    assert "Ch" in menu["letters"]
+    assert [r["label"] for r in menu["rows"]] == ["Cibule"]

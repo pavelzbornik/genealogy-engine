@@ -20,10 +20,15 @@ def _subject(kind, role):
     return role == "principal"
 
 
-def _direct(kind, record):
+def _direct(kind, event_kind, record):
     if record["confidence"] != "doc" or record["portal"] == "gedcom":
         return False
-    return record["kind"] == kind or (kind in ("occupation", "residence") and record["kind"] == "census")
+    # Only an explicit citation of this accepted event can support it. A baptism
+    # alone still does not create a birth, nor a burial a death.
+    if kind == "occupation" and record["kind"] == event_kind:
+        return True
+    related = {"birth": "baptism", "death": "burial", "residence": "census", "occupation": "census"}
+    return record["kind"] == kind or record["kind"] == related.get(kind, "-")
 
 
 class Evidence:
@@ -58,7 +63,7 @@ class Evidence:
                     continue
                 seen.add((pid, eid, key))
                 records = proofs.get(eid, [])
-                status = "ok" if any(_direct(key, r) for r in records) else "partial"
+                status = "ok" if any(_direct(key, kind, r) for r in records) else "partial"
                 self.events[pid].append(dict(row, kind=key, state=status, records=records))
         for pid, events in self.events.items():
             for kind in KINDS:

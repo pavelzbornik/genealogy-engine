@@ -148,7 +148,7 @@ export function eventControls({ t, esc, btn, n, report, request, go, current, lo
     view.onkeydown = (e) => {
       if (e.key === "Escape") {
         hide();
-        dismiss?.();
+        if (e.target.closest(".eventPane,.eventIcon")) dismiss?.();
       }
     };
     view.onpointerdown = hide;

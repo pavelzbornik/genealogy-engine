@@ -382,12 +382,13 @@ class Desk:
             if result["record"]:
                 rid = result["record"]["id"]
                 result["record"]["facts"] = [dict(kind=e["kind"], year=e["year"], place=e["place"],
-                                                       date=e["date_iso"] or e["orig_date"], detail=e["detail"])
+                                                       date=e["date_iso"] or e["orig_date"], original=e["orig_date"],
+                                                       detail=e["occupation"] if e["kind"] == "occupation" else e["detail"])
                                               for e in self.evidence.timeline(value)
                                               if any(r["id"] == rid for r in e["records"])]
             return result
         if op == "event":
-            if value not in self.evidence.states:
+            if value not in self.evidence.states or value not in self.tree.names:
                 raise ValueError("Unknown person")
             kind = filters.get("event")
             events = [e for e in self.evidence.timeline(value) if e["kind"] == kind]
@@ -409,7 +410,9 @@ class Desk:
                                                         "missing", "sources", "family_url")}
                 out["person"]["display_name"] = self.tree.names[value]
                 out["questions"] = self.research.page({value}, "questions", {"status": "open"}, 0, 4)
-            if out["mode"] == "graph":
+                out["citation_titles"] = {
+                    rid: self.analytics.record_summary(rid).get("title") for row in out["relatives"]["rows"]
+                    for rid in row["records"]}
                 out["states"] = self.evidence.summary(p["id"] for p in out["graph"]["nodes"])
                 out["states"].update(self.evidence.summary([value]))
             elif out["mode"] == "people":

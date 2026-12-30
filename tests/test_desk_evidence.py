@@ -100,3 +100,20 @@ def test_limited_history_warns_even_with_some_coverage(con):
                links=[dict(person_id="a", role="searched", how="id")])
     page = history_page({"a": {"limited": row}}, "a", {}, 0, 12)
     assert page["warning"] == "limited"
+
+
+def test_parish_entries_and_recorded_occupation(con):
+    con.executescript("""
+        UPDATE records SET kind='baptism' WHERE id='birth';
+        UPDATE event_evidence SET record_id='birth' WHERE event_id='b';
+        UPDATE records SET kind='burial' WHERE id='other';
+        UPDATE events SET status='accepted' WHERE id='d';
+        INSERT INTO event_evidence(event_id,record_id,confidence,source_file)
+          VALUES ('d','other','doc','');
+        UPDATE event_participants SET occupation='Miller' WHERE event_id='w' AND person_id='a';
+    """)
+    states = Evidence(con).states["a"]
+    assert states["birth"] == states["death"] == states["occupation"] == "ok"
+    # An occupation merely mentioned in a different record remains indirect.
+    con.execute("UPDATE event_evidence SET record_id='birth' WHERE event_id='w'")
+    assert Evidence(con).states["a"]["occupation"] == "partial"

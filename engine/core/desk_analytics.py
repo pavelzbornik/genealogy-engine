@@ -301,7 +301,7 @@ class Analytics:
             self._reports["line_ends"] = _Rows(_line_ends(con))
 
     def record_ids(self, pid):
-        return {s["record_id"] for s in self._people[pid]["sources"]}
+        return {s["record_id"] for s in self._people[pid]["sources"] if s["record_id"] in self._titles}
 
     def record_summary(self, rid):
         return self._titles.get(rid, {"id": rid})

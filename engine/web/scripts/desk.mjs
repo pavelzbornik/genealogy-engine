@@ -133,10 +133,12 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     kind: "death",
     title: "Certificate",
     date: { year: 1962 },
-    transcription: "Ada died in 1962.",
+    transcription: "Ada died on 3 January 1962. Miller.",
   };
   records.index = { id: "index", kind: "birth", title: "Birth index", date: { year: 1902 }, scan: "8" };
   records.house = { id: "house", kind: "census", title: "Household", date: { year: 1920 } };
+  events.d1.date = { year: 1962, iso: "1962-01-03", orig_text: "3 January 1962", precision: "exact" };
+  events.d1.participants[0].occupation = "Miller";
   events.d1.evidence = [{ record_id: "death", confidence: "doc" }];
   events.house = {
     id: "house",
@@ -177,7 +179,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
         persons: mention,
         outcome: "found",
         coverage: [{ ...checked, years: "1902", checked: "index" }],
-        record_ids: ["index"],
+        record_ids: ["index", "death"],
       },
       {
         id: "hintMany",
@@ -495,6 +497,12 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   assert.equal(await page.locator(".treeDetail .eventInfo").count(), 1);
   assert.equal(await page.locator(".treeCanvas").getAttribute("style"), beforeEvent);
   assert.match(await page.locator(".treeDetail .eventInfo").innerText(), /Register entry 1/);
+  await page.locator(".treeNode").filter({ hasText: "Leon Vale" }).click();
+  await page.locator("main[aria-busy=false]").waitFor();
+  assert.match(await page.locator(".treeDetail h2").first().innerText(), /Leon Vale/);
+  assert.equal(await page.locator(".treeDetail .eventInfo").count(), 0);
+  await page.goBack();
+  await page.locator(".treeDetail .eventInfo").waitFor();
   await capture("inline");
   await act("eventSource");
   await page.locator(".recordSlide mark").waitFor();
@@ -540,8 +548,20 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.locator(".fact").first().waitFor();
   await page.locator("#view .eventLegend").first().waitFor();
   await capture("life");
+  const mediaResponse = page.waitForResponse(
+    (response) => response.url() === base + "/api" && response.request().postDataJSON()?.op === "record",
+  );
+  const mediaStart = performance.now();
   await act("profile-records");
   await page.locator(".recordSlide").waitFor();
+  const media = await (await mediaResponse).body();
+  t.diagnostic(
+    "record with fictional scan " +
+      (performance.now() - mediaStart).toFixed(1) +
+      " ms, " +
+      media.byteLength +
+      " bytes",
+  );
   assert.match(await page.locator(".recordSlide mark").innerText(), /Ada Vale, born/);
   await page.locator("[data-action=passage]").last().click();
   assert.match(await page.locator(".recordSlide mark").innerText(), /Father Leon/);
@@ -579,10 +599,14 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await act("nextRecord");
   await page.getByText("No transcription available.", { exact: true }).waitFor();
   await page.locator(".recordSlide").press("ArrowRight");
-  await page.getByText("Ada died in 1962.").waitFor();
+  await page.locator(".originalText").filter({ hasText: "Ada died on" }).waitFor();
+  assert.equal(await page.locator(".recordSlide mark").innerText(), "3 January 1962");
+  await page.locator("[data-action=recordFact]").filter({ hasText: "Miller" }).click();
+  assert.equal(await page.locator(".recordSlide mark").innerText(), "Miller");
   await act("profile-searches");
   assert.equal(await page.locator(".historyTable .findingRow").count(), 4);
   await capture("history");
+  assert.equal(await page.locator(".historyTable .dates").count(), 1);
   const tableText = await page.locator(".historyTable").innerText();
   assert.match(tableText, /Check the parish boundary/);
   assert.match(tableText, /1900/);

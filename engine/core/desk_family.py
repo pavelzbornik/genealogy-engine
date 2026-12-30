@@ -51,7 +51,11 @@ class FamilyIndex:
                 continue
             anchor = line.get("anchor_person_id")
             if anchor not in tree.names:
-                anchor = numbers.get(int(line.get("legacy_k") or line.get("root_kekule") or 0))
+                try:
+                    number = int(line.get("legacy_k") or line.get("root_kekule") or 0)
+                except (ValueError, TypeError, OverflowError):
+                    number = 0
+                anchor = numbers.get(number) if number > 0 else None
             label = line.get("name") or slug
             key = json.dumps([slug])
             groups = [g for g in tree.branches.values() if g.get("lineage") == slug and g["ids"]]
@@ -81,6 +85,8 @@ class FamilyIndex:
                          _order(label, self.locale), k) for k, label in tree.spellings.items()}
         self.az = [dict(key=k, label=tree.spellings[k], count=counts[k])
                    for k in sorted(counts, key=self.keys.get) if self.keys[k][0] != 2]
+        self.letters = {r["key"]: ("Ch" if self.locale == "cs" and fold(r["label"]).startswith("ch")
+                                  else fold(r["label"])[:1].upper()) for r in self.az}
         self.aliases = {k: fold(label) + " " + k for k, label in tree.spellings.items()}
         for name, (key, _) in tree.aliases.items():
             if key in self.aliases:
@@ -95,13 +101,13 @@ class FamilyIndex:
         child_offset = offset if tier == "children" and offset < len(children) else 0
         main = [r for r in self.main if query in self.terms[r["slug"]]]
         az = [r for r in self.az if (query or r["key"] not in self.primary)
-              and query in self.aliases[r["key"]] and fold(r["label"]).startswith(letter)]
+              and query in self.aliases[r["key"]] and (not letter or fold(self.letters[r["key"]]) == letter)]
         rows = self.other if tier == "other" else az if tier == "az" else main
         start = offset if offset < len(rows) else 0
         branch_limit = min(limit, 6)
         return dict(root=self.root, branch_limit=branch_limit, rows=rows[start:start + limit], total=len(rows), offset=start, limit=limit,
                     main=len(main), az=len(az), other=len(self.other),
-                    letters=sorted({fold(r["label"])[0].upper() for r in self.az
-                                    if r["key"] not in self.primary and fold(r["label"])}),
+                    letters=sorted({v for k, v in self.letters.items() if k not in self.primary and v},
+                                   key=lambda v: _order(v, self.locale)),
                     children=children[child_offset:child_offset + branch_limit], child_total=len(children),
                     child_offset=child_offset)

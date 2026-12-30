@@ -41,5 +41,5 @@ Depends on: 4
 Depends on: 5
 
 - [x] Check the full journey with at least 10,000 fictional profiles in the browser test. Measure time and bytes and save the built screen beside the mock. Update `docs/research-tracking.md`.
-- [ ] Run `uvx --from pytest --with pytest-xdist pytest -q -n 4`. In `engine/web` run `npm ci`, `PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install chromium`, `npm test` and `npm run test:privacy`.
+- [x] Run `uvx --from pytest --with pytest-xdist pytest -q -n 4`. In `engine/web` run `npm ci`, `PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install chromium`, `npm test` and `npm run test:privacy`.
 - [ ] Verify the design checklist, review, push and open the PR. Follow the repository's merge and rollout rules.

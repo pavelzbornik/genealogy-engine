@@ -117,7 +117,10 @@ export function profileSections({
   function comparison(ref) {
     const tree = ref.tree,
       value = ref.date || ref.year;
-    if (!tree?.date || !value || String(tree.date) === String(value)) return "";
+    if (!tree?.date || !value) return "";
+    const dates = [String(tree.date), String(value)].sort((a, b) => a.length - b.length);
+    if (dates[0] === dates[1] || (/^\d{4}(-\d{2})?$/.test(dates[0]) && dates[1].startsWith(dates[0] + "-")))
+      return "";
     return (
       `<div class="dates"><div>${t("historyTree")}<b>${when(tree.date)}</b></div><div>${t("historyEntry")}<b><em>${when(value)}</em></b></div></div>` +
       tree.records.map((r) => sourceLink(r, ref.kind)).join(" · ")
@@ -242,9 +245,14 @@ export function profileSections({
     const passages = r.marks.filter(
       (m) => unique(m.text) && r.marks.filter((x) => x.text === m.text).length === 1,
     );
+    // A trade can share an event's date. Match the occupational wording itself.
+    const candidates = (f) =>
+      (f.kind === "occupation" ? [f.detail] : [f.original, f.date, f.year]).filter(Boolean).map(String);
     const facts = r.facts.map((f) => {
-      const value = String(f.date || f.year || "");
-      const match = unique(value) && r.facts.filter((x) => String(x.date || x.year) === value).length === 1;
+      const value = candidates(f).find(
+        (text) => unique(text) && r.facts.every((other) => other === f || !candidates(other).includes(text)),
+      );
+      const match = Boolean(value);
       const region = match
         ? passages.filter((m) => m.text.includes(value) && (!m.person_id || m.person_id === p.id))
         : [];
