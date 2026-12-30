@@ -7,7 +7,6 @@ Implements three deterministic reasoning layers over SQLite:
 """
 from __future__ import annotations
 
-import contextlib
 import datetime
 import json
 import math
@@ -289,6 +288,26 @@ def run_reasoner(
     When `write_results` is True, persists inferred search windows into `person_computed`
     and findings into `reasoner_findings`.
     """
+    if not write_results or con.in_transaction:
+        # Sync owns its transaction through the final manifest check.
+        return _run_reasoner(con, ont, write_results, only_main_component)
+
+    from .db import _advance_generation
+    with con:
+        # Reserve the writer before reading. Otherwise a sync can change
+        # both the evidence and its privacy before we store the findings.
+        con.execute("BEGIN IMMEDIATE")
+        result = _run_reasoner(con, ont, write_results, only_main_component)
+        _advance_generation(con, synced=False)
+        return result
+
+
+def _run_reasoner(
+    con: sqlite3.Connection,
+    ont: Optional[Ontology],
+    write_results: bool,
+    only_main_component: bool,
+) -> Dict[str, Any]:
     proj_row = con.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()
     proj = json.loads(proj_row[0]) if proj_row else {}
     if ont is None:
@@ -872,29 +891,23 @@ def run_reasoner(
                      for f in conflict.visible_forms(private_records)])
 
     if write_results:
-        # A sync owns its transaction through the final manifest check.
-        standalone = not con.in_transaction
-        with con if standalone else contextlib.nullcontext():
-            con.executemany(
-                """UPDATE person_computed
-                   SET est_birth_min=?, est_birth_max=?, est_death_min=?, est_death_max=?
-                   WHERE person_id=?""",
-                [(w[0], w[1], w[2], w[3], pid) for pid, w in inferred_windows.items()],
-            )
-            con.execute("DELETE FROM reasoner_findings")
-            con.executemany(
-                """INSERT INTO reasoner_findings(
-                    severity, rule_id, entity_ids_json, message, explanation_chain_json, exception_id
-                ) VALUES (?,?,?,?,?,?)""",
-                [
-                    (f.severity, f.rule_id, json.dumps(f.entity_ids, ensure_ascii=False),
-                     f.message, json.dumps(f.explanation_chain, ensure_ascii=False), f.exception_id)
-                    for f in findings
-                ],
-            )
-            if standalone:
-                from .db import _advance_generation
-                _advance_generation(con, synced=False)
+        con.executemany(
+            """UPDATE person_computed
+               SET est_birth_min=?, est_birth_max=?, est_death_min=?, est_death_max=?
+               WHERE person_id=?""",
+            [(w[0], w[1], w[2], w[3], pid) for pid, w in inferred_windows.items()],
+        )
+        con.execute("DELETE FROM reasoner_findings")
+        con.executemany(
+            """INSERT INTO reasoner_findings(
+                severity, rule_id, entity_ids_json, message, explanation_chain_json, exception_id
+            ) VALUES (?,?,?,?,?,?)""",
+            [
+                (f.severity, f.rule_id, json.dumps(f.entity_ids, ensure_ascii=False),
+                 f.message, json.dumps(f.explanation_chain, ensure_ascii=False), f.exception_id)
+                for f in findings
+            ],
+        )
 
     active_hard = [f for f in findings if f.severity == "hard"]
     active_soft = [f for f in findings if f.severity == "soft" and not f.exception_id]
