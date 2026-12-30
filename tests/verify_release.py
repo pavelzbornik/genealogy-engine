@@ -260,8 +260,11 @@ def verify(source, tmp, report):
 
 def main(source=ROOT):
     report = Report()
+    previous_tmp = os.environ.get("TMPDIR")
     try:
         with tempfile.TemporaryDirectory(prefix="verify-release-") as directory:
+            # Node fixtures and nested test commands create their own temporary directories.
+            os.environ["TMPDIR"] = directory
             verify(source, Path(directory), report)
     except (Failure, Incomplete) as exc:
         report.row.update(status="failed" if isinstance(exc, Failure) else "incomplete", reason=exc.args[0])
@@ -269,6 +272,11 @@ def main(source=ROOT):
             report.row["exit_code"] = exc.args[1]
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         report.row.update(status="incomplete", reason="invalid or unavailable evidence")
+    finally:
+        if previous_tmp is None:
+            os.environ.pop("TMPDIR", None)
+        else:
+            os.environ["TMPDIR"] = previous_tmp
     return report.finish()
 
 

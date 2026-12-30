@@ -1,5 +1,6 @@
 """Offline controls for the release report. Never start the release matrix in pytest."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -77,6 +78,24 @@ def test_failed_child_produces_a_redacted_failure(checkout, monkeypatch, capsys)
     result = json.loads(out)
     assert result["checks"]["version"]["exit_code"] == 1 and result["status"] == "failed"
     assert "private-" not in out + err and str(checkout) not in out + err
+
+
+def test_child_scratch_stays_in_the_run_on_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    sentinel = tmp_path / "existing"
+    sentinel.touch()
+    created = []
+
+    def interrupt(source, tmp, report):
+        created.append(Path(release.command(tmp, sys.executable, "-c",
+                                           "import tempfile; print(tempfile.mkdtemp(prefix='gate-'))")))
+        assert created[0].is_dir()
+        raise release.Incomplete("interrupted")
+
+    monkeypatch.setattr(release, "verify", interrupt)
+    assert release.main() == 2
+    assert not created[0].exists()
+    assert sentinel.is_file() and os.environ["TMPDIR"] == str(tmp_path)
 
 
 def test_wheel_builds_need_both_installs_and_matching_versions():
