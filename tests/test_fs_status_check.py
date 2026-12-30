@@ -435,3 +435,36 @@ def test_sentry_404_distinguishes_optional_from_unexpected():
     assert unk["notFound"][0]["seen"] == "sentry"
     assert "ABCD" not in json.dumps(unk)
 
+
+@needs_node
+def test_profile_preset_requires_the_requested_person_id():
+    other_only = run(
+        "const p = makePage({ path: '/en/tree/person/details/ABCD-123' }); p.load();"
+        "p.add('/service/tree/tree-data/v8/person/ZZZZ-999/card', 200);"
+        "return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });"
+    )
+    assert (other_only["verdict"], other_only["reasons"]) == ("unknown", ["own-request-missing"])
+    non_profile = run(
+        "const p = makePage({ path: '/en/tree/pedigree' }); p.load();"
+        "p.add('/service/tree/tree-data/v8/person/ABCD-123/summary', 200);"
+        "return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });"
+    )
+    assert (non_profile["verdict"], non_profile["reasons"]) == ("unknown", ["no-request-named"])
+
+
+@needs_node
+def test_broad_service_prefix_ignores_optional_portrait_404():
+    out = run(
+        "const p = makePage({ path: '/en/tree/person/details/ABCD-123' }); p.load();"
+        "p.add('/service/tree/tree-data/v8/person/ABCD-123/summary', 200);"
+        "p.add('/service/memories/tps/persons/ABCD-123/portrait', 404);"
+        "return p.window.fsStatus.check({ request: '/service/', waitMs: 0 });"
+    )
+    assert (out["verdict"], out["reasons"], out["optional404"]) == ("ok", [], 1)
+    only_opt = run(
+        "const p = makePage({ path: '/en/tree/person/details/ABCD-123' }); p.load();"
+        "p.add('/service/memories/tps/persons/ABCD-123/portrait', 404);"
+        "return p.window.fsStatus.check({ request: '/service/', waitMs: 0 });"
+    )
+    assert (only_opt["verdict"], only_opt["reasons"]) == ("unknown", ["own-request-missing"])
+

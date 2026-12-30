@@ -7,8 +7,11 @@
   const SIZE = 5000;
   const BLOCK = /access denied|too many requests|just a moment|captcha|forbidden|unusual traffic/i;
   const PAGE_REQUESTS = {
-    image: ['/records/images/orchestration/'],
-    profile: ['/service/tree/tree-data/v8/person/'],
+    image: () => ['/records/images/orchestration/'],
+    profile: () => {
+      const m = location.pathname.match(/^\/(?:[a-z]{2}\/)?tree\/person\/[^/]+\/([A-Z0-9]{4}-[A-Z0-9]{2,4})(?:\/|$)/);
+      return m ? [`/service/tree/tree-data/v8/person/${m[1]}/`] : null;
+    },
   };
   // Known optional endpoints on www.familysearch.org where HTTP 404 means "no data", never a refusal.
   // 403, 429, 503 and other >= 400 statuses on these paths are still refusals.
@@ -142,7 +145,7 @@
     if (checkedAddress !== null && checkedAddress !== address()) reasons.add('page-changed');
     else checkedAddress = address();
 
-    const preset = typeof pageKind === 'string' && Object.hasOwn(PAGE_REQUESTS, pageKind) ? PAGE_REQUESTS[pageKind] : null;
+    const preset = typeof pageKind === 'string' && Object.hasOwn(PAGE_REQUESTS, pageKind) ? PAGE_REQUESTS[pageKind]() : null;
     const rawRequest = request !== undefined ? request : preset;
     const wanted = Array.isArray(rawRequest) ? rawRequest : [rawRequest];
 
@@ -152,7 +155,9 @@
       reasons.add('no-request-named');
     } else {
       for (const path of wanted) {
-        const own = list.filter((e) => onSite(e.url) && e.start >= since && under(e.url.pathname, path));
+        const own = list.filter(
+          (e) => onSite(e.url) && e.start >= since && under(e.url.pathname, path) && !isOptional404(e.url, e.status),
+        );
         if (!own.length) reasons.add('own-request-missing');
         else if (own.some((e) => e.status === 404 || e.status === 410)) reasons.add('own-request-not-found');
         else if (!own.some((e) => e.status === 200) && own.some((e) => e.status > 0 && e.status < 400)) {

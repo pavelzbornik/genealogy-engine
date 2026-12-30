@@ -8,14 +8,14 @@ Always open image addresses with `?view=explore`. Without it, FamilySearch rewri
 2. Evaluate the check. It waits 10 seconds for the page to finish, then answers:
    ```js
    fsStatus.check({ page: 'image' })     // image pages (/records/images/orchestration/)
-   fsStatus.check({ page: 'profile' })   // person profile pages (/service/tree/tree-data/v8/person/)
+   fsStatus.check({ page: 'profile' })   // person profile pages (/service/tree/tree-data/v8/person/<ID>/)
    ```
    You can still pass an explicit `request` path (or list of paths) for other pages.
 3. On an image page, also look at a snapshot and confirm that the image is visible. Requests to other hosts always read status 0, so a refusal from the image host can't show in the list. `ok` without a visible image is not enough.
 
 `request` is the path, or a list of paths, of the requests on `www.familysearch.org` that must succeed with status 200. A path counts from its start and in whole parts: `/a/b` matches `/a/b/5` but not `/a/bc`. Both `page: 'image'` and `page: 'profile'` were tested on real pages. For other pages, name a request you have seen that page make for the content you need. Don't guess: without `page` or `request`, the verdict is `unknown`.
 
-After a sign-in redirect back to `www.familysearch.org`, the browser may already have loaded more than 250 entries before `fs-status-check.js` runs, producing `prepared-late`. Once the signed-in tab shows the account menu, either load your target page fresh with `preview_navigate` (`readiness: "none"`) and inject `fs-status-check.js` right away, or use the workspace browser helper (`window.fs`), which checks every API response itself.
+After a sign-in redirect back to `www.familysearch.org`, the browser may already have loaded more than 250 entries before `fs-status-check.js` runs, producing `prepared-late`. **Only when `verdict` is `unknown` with `prepared-late` as its sole reason** (never on `refused`, `block-text`, or any other reason — those stops always hold), and once the tab shows the account menu, either load your target page fresh with `preview_navigate` (`readiness: "none"`) and inject `fs-status-check.js` right away, or use the workspace browser helper (`window.fs`), which checks every API response itself.
 
 If `fsStatus` is not defined, the document is new. Its state is unknown: evaluate the file and check again.
 
