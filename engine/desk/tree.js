@@ -81,8 +81,15 @@ export function explorer(ui) {
   const openGroup = (gs, gp) => visit("homes", { ...base, gs, gp });
   const openPerson = (id, home = "") =>
     visit("graph", home ? { ...f, home, center: id } : base, { value: id });
-  const counts = (v, k) =>
-    `<span><b>${n(v)}</b> ${t(v === 1 && k === "people" ? "treePerson" : v === 1 && k === "treeHouseholds" ? "treeHousehold" : k)}</span>`;
+  const counts = (v, k) => {
+    const noun = {
+      people: "TreePerson",
+      treeHouseholds: "TreeFamily",
+      treeSurname: "TreeName",
+      treePlaces: "TreePlace",
+    }[k];
+    return noun ? `<span>${ui.counted(v, noun)}</span>` : `<span>${t(k)} · <b>${n(v)}</b></span>`;
+  };
   function groups() {
     return `<div class="treeGroups">${page.rows
       .map((g) =>
@@ -90,7 +97,7 @@ export function explorer(ui) {
           "treeGroup",
           `<span class="groupTitle"><b>${label("surname", g.label)}</b> · ${label("place", g.town)}</span>` +
             miniature(g.preview) +
-            `<span class="treeStats">${counts(g.count, "people")}<span>${n(g.households)} ${t("treeHouseholds")} →</span></span><small>${t("treeGaps")} · ${n(g.gaps)}</small>`,
+            `<span class="treeStats">${counts(g.count, "people")}<span>${ui.counted(g.households, "TreeFamily")} →</span></span><small>${t("treeGaps")} · ${n(g.gaps)}</small>`,
           () => openGroup(g.surname, g.place),
           "treeGroup",
         ),
@@ -124,7 +131,7 @@ export function explorer(ui) {
   function places() {
     const dots = r.markers
       .map((m) => {
-        const title = m.towns === 1 ? esc(m.label) : n(m.towns) + " " + t("treePlaces");
+        const title = m.towns === 1 ? esc(m.label) : ui.counted(m.towns, "TreePlace");
         return btn(
           "treeMarker",
           `${n(m.count)}<span>${title}</span>`,
@@ -161,7 +168,7 @@ export function explorer(ui) {
   function index() {
     const max = Math.max(1, ...page.rows.flatMap((row) => row.cells.map((cell) => cell.count)));
     return (
-      `<div class="tablewrap" tabindex="0"><table class="treeMatrix"><thead><tr><th>${t("treeSurname")}</th>${r.columns.map((place) => `<th scope="col">${label("place", place.label)}</th>`).join("")}</tr></thead><tbody>${page.rows.map((row) => `<tr><th scope="row">${label("surname", row.label)}</th>` + row.cells.map((cell, i) => `<td style="--pct:${Math.round(32 * Math.sqrt(cell.count / max))}%">${cell.count ? btn("treeCell", `${counts(cell.count, "people")}<small>${n(cell.households)} ${t("treeHouseholds")}</small>`, () => openGroup(row.key, r.columns[i].key)) : "—"}</td>`).join("") + "</tr>").join("")}</tbody></table></div>` +
+      `<div class="tablewrap" role="region" aria-label="${t("treeIndex")}" tabindex="0"><table class="treeMatrix"><thead><tr><th>${t("treeSurname")}</th>${r.columns.map((place) => `<th scope="col">${label("place", place.label)}</th>`).join("")}</tr></thead><tbody>${page.rows.map((row) => `<tr><th scope="row">${label("surname", row.label)}</th>` + row.cells.map((cell, i) => `<td style="--pct:${Math.round(32 * Math.sqrt(cell.count / max))}%">${cell.count ? btn("treeCell", `${counts(cell.count, "people")}<small>${ui.counted(cell.households, "TreeFamily")}</small>`, () => openGroup(row.key, r.columns[i].key)) : "—"}</td>`).join("") + "</tr>").join("")}</tbody></table></div>` +
       pagination(
         r.column_start,
         r.column_count,
@@ -222,14 +229,14 @@ export function explorer(ui) {
  }<div class="treeFields">${Object.keys(fields).map(selector).join("")}</div>
  <div id="treeChoices"></div>
  ${chips ? `<div class="action">${chips}${clear()}</div>` : ""}
- <div class="treeStats treeCount" aria-live="polite" data-count="${r.size}"><b>${n(r.size)} / ${n(r.population)} ${t("people")}</b>${counts(r.households, "treeHouseholds")}${r.unplaced ? btn("treeUnplaced", n(r.unplaced) + " " + t("treeUnplaced") + " →", () => visit("people", { ...base, place: "?" })) : ""}</div>`;
+ <div class="treeStats treeCount" aria-live="polite" data-count="${r.size}"><b>${n(r.size)} / ${ui.counted(r.population, "TreePerson")}</b>${counts(r.households, "treeHouseholds")}${r.unplaced ? btn("treeUnplaced", n(r.unplaced) + " " + t("treeUnplaced") + " →", () => visit("people", { ...base, place: "?" })) : ""}</div>`;
   const crumb = r.group_label
     ? `<div class="action">${btn("upGroups", t("treeGroups"), () => visit("groups"))} › ${btn("upHomes", label("surname", r.group_label[0]) + " · " + label("place", r.group_label[1]), () => openGroup(f.gs, f.gp))}</div>`
     : "";
   const diagram = mode === "graph" && familyGraph(ui, pagination, openPerson);
   const views = { groups, homes, branches, places, index, people, graph: () => diagram.html };
   const content = page?.total === 0 ? `<p class="treeEmpty">${t("empty")} · ${clear()}</p>` : views[mode]();
-  const html = `<div class="tree ${mode === "graph" ? "treeGraph" : ""}">${bar}${r.moved_tree ? `<p role="status">${t("treeMoved")}</p>` : ""}<div class="treeResults" tabindex="-1">${crumb}${content}${page ? pagination(page.offset, page.total, mode === "places" ? 12 : 8, (offset) => navigate({ ...c, offset })) : ""}</div>${hint(t("treeHelp"))}</div>`;
+  const html = `<div class="tree ${mode === "graph" ? "treeGraph" : ""}">${bar}${r.moved_tree ? `<p role="status">${t("treeMoved")}</p>` : ""}<div class="treeResults" tabindex="-1">${crumb}${["groups", "index", "branches"].includes(mode) ? hint(t("treeOverlap")) : ""}${mode === "index" && r.columns.length > 1 ? `<small class="treeScroll">${t("treeScroll")}</small>` : ""}${content}${page ? pagination(page.offset, page.total, mode === "places" ? 12 : 8, (offset) => navigate({ ...c, offset })) : ""}</div>${mode === "groups" ? hint(t("treeHelp")) : ""}</div>`;
   async function picker(field, search = "", offset = 0) {
     const data = await request("/api", {
       op: "tree",
@@ -262,7 +269,11 @@ export function explorer(ui) {
       $("#tree-" + k).onchange = (e) => {
         const v = e.target.value;
         e.target.value = f[k] || "";
-        run(() => (v === "::more::" ? picker(k) : filter(k, v)));
+        run(async () => {
+          if (v === "::more::") return picker(k);
+          await filter(k, v);
+          $("#tree-" + k)?.focus({ preventScroll: true });
+        });
       };
     $("#treeSearch").onsubmit = (e) => {
       e.preventDefault();
@@ -372,10 +383,12 @@ function familyGraph(ui, pagination, openPerson) {
     t("treeChildren"),
   );
   const papers = (records) => records.map(esc).join(", ");
+  const record = (row) =>
+    `<p><b>${esc(row.title || row.id || row.record_id)}</b><br>${[row.id || row.record_id, row.volume_id, row.scan, row.confidence].filter(Boolean).map(esc).join(" · ")}<br>${esc(row.summary)}</p>`;
   const leads = r.leads
     .map(
       (lead) =>
-        `<div class="treeLead"><b>${t("possible")} · ${t(lead.role)} · ${esc(lead.guest)}</b>${hint(t("treeLead"))}<div>${papers(lead.records)}</div>${btn("treeLead", esc(lead.person.name) + " →" + (lead.outside ? " · " + t("treeOutside") : ""), () => openPerson(lead.person.id))}</div>`,
+        `<div class="treeLead"><b>${t("possible")} · ${esc(lead.person.name)}</b><p>${t(lead.role)} · ${esc(lead.guest)} ${t("treeShared")}</p>${hint(t("treeLead"))}<details><summary>${t("treeViewRecords")}</summary>${lead.evidence.map(record).join("")}</details>${btn("treeLead", esc(lead.person.name) + " →" + (lead.outside ? " · " + t("treeOutside") : ""), () => openPerson(lead.person.id))}</div>`,
     )
     .join("");
   const site = `<div class="treeChart"><div class="treeSurface" role="group" aria-label="${t("tree")}">
@@ -388,7 +401,7 @@ function familyGraph(ui, pagination, openPerson) {
     .map((v) =>
       btn(
         "treeRelative",
-        `${t(v.role)} · ${esc(v.name)} ›<small>${v.records.length ? papers(v.records) : t("treeUncited")}${v.outside ? " · " + t("treeOutside") : ""}</small>`,
+        `${t(v.role)} · ${esc(v.name)} ›<small>${v.records.length ? t("treeCited") + " · " + papers(v.records) : t("treeUncited")}${v.outside ? " · " + t("treeOutside") : ""}</small>`,
         () => select(v.id),
       ),
     )
@@ -402,12 +415,7 @@ function familyGraph(ui, pagination, openPerson) {
         `<div class="treeQuestion">${jump("question", esc(q.title), { value: q.id }, "link", "treeOpenQuestion")}<small>${t(q.status)}${q.next_step ? " · " + esc(q.next_step) : ""}</small></div>`,
     )
     .join("");
-  const records = p.sources
-    .map(
-      (row) =>
-        `<p><b>${esc(row.title || row.record_id)}</b><br>${esc(row.record_id)} · ${esc(row.confidence)}<br>${esc(row.summary)}</p>`,
-    )
-    .join("");
+  const records = p.sources.map(record).join("");
   const eventLabel = (k) =>
     t(
       {
@@ -440,11 +448,11 @@ function familyGraph(ui, pagination, openPerson) {
   ${r.events.length ? hint([r.events[0].place, r.events[0].address].filter(Boolean).map(esc).join(" · ") + " · " + eventLabel(r.events[0].role)) : ""}
   ${r.outside ? hint(t("treeOutside")) : ""}
   ${relatives ? `<h3>${t("treeRelative")}</h3>${relatives}${relativePage}` : ""}
-  <h3>${t("treeEvidence")}</h3>${gaps.length ? `<p class="treeGap">${t("treeMissing")} · ${gaps.join(", ")}</p>` : ""}
+  <h3>${t("treeEvidence")}</h3>${gaps.length ? `<p class="treeGap">${p.missing.length ? t("treeMissing") + " · " : ""}${gaps.join(", ")}</p>` : ""}
   ${records || events ? `<details class="treeEvidence"><summary>${t("treeViewRecords")}</summary>${records}${events ? "<h3>" + t("treeEvents") + "</h3>" + events : ""}</details>` : ""}
   ${questions ? `<h3>${t("openQuestions")} · ${n(r.questions.total)}</h3>${questions}` : ""}
   ${jump("person", t("treeProfile") + " →", { value: p.id }, "primary", "treePerson")}</aside>`;
-  const html = `<div class="treeHeading">${next}</div><div class="treeSplit">${site}${detail}${leads ? "<div class=treeLeads>" + leads + "</div>" : ""}</div>`;
+  const html = `<div class="treeHeading"><h2>${[r.household.title, r.household.address, r.household.year].filter(Boolean).map(esc).join(" · ")}</h2>${next}</div><div class="treeSplit">${site}${detail}${leads ? "<div class=treeLeads>" + leads + "</div>" : ""}</div>`;
   let surface, canvas;
   function paint() {
     const v = c.viewport;
@@ -492,20 +500,29 @@ function familyGraph(ui, pagination, openPerson) {
     }
     let drag;
     surface.onpointerdown = (e) => {
-      if (e.target.closest("button") || !e.isPrimary) return;
-      drag = { x: e.clientX, y: e.clientY };
-      surface.setPointerCapture(e.pointerId);
+      if (e.target.closest(".treeTools") || !e.isPrimary || e.button !== 0) return;
+      drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
     };
     surface.onpointermove = (e) => {
-      if (!drag || !surface.hasPointerCapture(e.pointerId)) return;
-      pan(e.clientX - drag.x, e.clientY - drag.y);
-      drag = { x: e.clientX, y: e.clientY };
+      if (!drag || drag.id !== e.pointerId || !e.buttons) return;
+      const dx = e.clientX - drag.x,
+        dy = e.clientY - drag.y;
+      if (!surface.hasPointerCapture(e.pointerId)) {
+        if (Math.hypot(dx, dy) < 6) return;
+        surface.setPointerCapture(e.pointerId);
+      }
+      pan(dx, e.pointerType === "touch" ? 0 : dy);
+      drag.x = e.clientX;
+      drag.y = e.clientY;
     };
-    surface.onlostpointercapture = () => {
-      drag = null;
-    };
+    surface.onpointerup =
+      surface.onpointercancel =
+      surface.onlostpointercapture =
+        () => {
+          drag = null;
+        };
     surface.onwheel = (e) => {
-      if (e.ctrlKey || e.metaKey) return;
+      if (e.ctrlKey || e.metaKey || !e.shiftKey) return;
       e.preventDefault();
       zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12);
     };

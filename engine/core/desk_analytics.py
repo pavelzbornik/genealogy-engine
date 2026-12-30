@@ -294,6 +294,9 @@ class Analytics:
             self._reports["weak_links"] = _Rows(weak)
             self._reports["line_ends"] = _Rows(_line_ends(con))
 
+    def record_summary(self, rid):
+        return self._titles.get(rid, {"id": rid})
+
     def tree_facts(self):
         return {pid: (p["birth_year"], p["death_year"], any(pid not in ids for ids in self._filled.values()))
                 for pid, p in self._people.items()}

@@ -78,6 +78,11 @@ class Tree:
             seat_label = self.places.get("p:" + (seat or place), self.places[town])["label"]
             self.parishes[key] = dict(area=area, label=f"{name} · {seat_label}")
             self.jurisdictions[town].append((key, start, end))
+        self.bounds = {}
+        for axis in ("lat", "lon"):
+            coords = [v[axis] for v in self.places.values() if v[axis] is not None]
+            if coords:
+                self.bounds[axis] = min(coords), max(coords)
         self._locations(con)
         self._families(con)
         self.options = dict(surname=self.spellings, branch={k: g["label"] for k, g in self.branches.items()},
@@ -247,7 +252,7 @@ class Tree:
             return []
         def positions(axis):
             values = [self.places[k][axis] for k in mapped]
-            lo, hi = min(values), max(values)
+            lo, hi = self.bounds[axis]
             return [(v - lo) / (hi - lo) if hi > lo else .5 for v in values]
         grid = defaultdict(list)
         for key, x, y in zip(mapped, positions("lon"), positions("lat")):
@@ -362,6 +367,7 @@ class Tree:
                     if key:
                         out["moved_tree"] = True
                     key = min(self.homes[center], key=lambda k: (-len(self.families[k][1]), k))
+                out["household"] = self._home(key, groups[bucket] if key in homes else {center}, bucket[1])
                 if key in homes and homes.index(key) + 1 < len(homes):
                     out["next_home"] = self._home(homes[homes.index(key) + 1], ids, bucket[1])
                 out.update(self._graph(center, key, value, matches, offset, history_offset, f))

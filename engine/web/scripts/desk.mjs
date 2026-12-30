@@ -315,6 +315,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await selectTree("area", "River Valley");
   await selectTree("branch", scope.branch);
   await selectTree("surname", "vale");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "tree-surname");
   for (const mode of ["branches", "places", "index", "groups"]) {
     await act("tree-" + mode);
     assert.equal(Number(await page.locator(".treeCount").getAttribute("data-count")), subset.size);
@@ -350,6 +351,10 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     }),
   );
   if (process.env.DESK_GRAPH) await page.screenshot({ path: process.env.DESK_GRAPH, fullPage: true });
+  assert.match(await page.locator(".treeHeading").innerText(), /Profile 2 Vale/);
+  assert.match(await page.locator(".treeLead b").first().innerText(), /Profile 82 Vale/);
+  await page.locator(".treeLead summary").first().click();
+  assert.match(await page.locator(".treeLead").first().innerText(), /Register entry 82/);
   await act("zoomIn");
   await act("panRight");
   await page.locator(".treeEvidence summary").first().click();

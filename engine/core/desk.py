@@ -378,6 +378,8 @@ class Desk:
                 return self.tree.choices(value, filters.get("area"), filters.get("search"), offset)
             out.update(self.tree.report(filters, kind, value, offset, history_offset))
             if out["mode"] == "graph":
+                for lead in out["leads"]:
+                    lead["evidence"] = [self.analytics.record_summary(rid) for rid in lead["records"]]
                 person = self.analytics.profile(value, limit=6)
                 out["person"] = {k: person[k] for k in ("id", "full_name", "birth_year", "death_year",
                                                         "missing", "sources", "family_url")}

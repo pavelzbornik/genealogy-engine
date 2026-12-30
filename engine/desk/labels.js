@@ -59,11 +59,23 @@ treeNoName|Unknown surname|Neznámé příjmení|Nom inconnu
 treeNoArea|Unknown area|Neznámá oblast|Région inconnue
 treeUnplaced|No known place|Bez známého místa|Sans lieu connu
 treeUnmapped|Unmapped|Bez souřadnic|Sans coordonnées
-treePerson|Person|Osoba|Personne
-treeHousehold|Household|Rodina|Foyer
-treeHouseholds|Households|Rodiny|Foyers
+oneTreePerson|person|osoba|personne
+fewTreePerson|people|osoby|personnes
+manyTreePerson|people|osob|personnes
+oneTreeFamily|family|rodina|famille
+fewTreeFamily|families|rodiny|familles
+manyTreeFamily|families|rodin|familles
+oneTreePlace|place|místo|lieu
+fewTreePlace|places|místa|lieux
+manyTreePlace|places|míst|lieux
+oneTreeName|surname|příjmení|nom de famille
+fewTreeName|surnames|příjmení|noms de famille
+manyTreeName|surnames|příjmení|noms de famille
+treeOverlap|Each person counts once. Someone can belong to several families as a child, parent or partner.|Každou osobu počítáme jednou. Jako dítě, rodič či partner může patřit do více rodin.|Chaque personne compte une fois. Elle peut figurer dans plusieurs familles comme enfant, parent ou partenaire.
+treeShared|appears in both records.|se objevuje v obou záznamech.|figure dans les deux actes.
+treeScroll|Scroll sideways for more places.|Další místa zobrazíte posunem do strany.|Faites défiler horizontalement pour voir les autres lieux.
 treeGaps|People with evidence gaps|Osoby s chybějícími doklady|Personnes avec des lacunes
-treeHelp|Each person counts once in the selection and may appear in several groups. Earlier households start higher.|Každá osoba se ve výběru počítá jednou a může být ve více skupinách. Starší rodiny jsou výše.|Chaque personne compte une fois dans la sélection et peut figurer dans plusieurs groupes. Les foyers les plus anciens sont plus hauts.
+treeHelp|Each diagram previews up to four families. Earlier families start higher.|Náhled zobrazuje až čtyři rodiny. Starší rodiny jsou výše.|Chaque diagramme présente jusqu’à quatre familles. Les plus anciennes sont plus haut.
 treeGeo|Choose a town or an area to see its families. A witness may have lived elsewhere.|Vyberte obec nebo oblast a zobrazte rodiny. Svědek mohl bydlet jinde.|Sélectionnez une commune ou une région pour voir les familles. Un témoin pouvait habiter ailleurs.
 treeMap|Recorded coordinates|Zaznamenané souřadnice|Coordonnées enregistrées
 treeClear|Clear all|Zrušit vše|Tout effacer

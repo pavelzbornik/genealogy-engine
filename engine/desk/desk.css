@@ -2050,8 +2050,11 @@ button.stamp:hover,
   justify-content: center;
   margin: 10px auto;
 }
+.treeResults:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
 .treeResults {
-  outline: none;
   overflow-wrap: anywhere;
 }
 .treeGroups {
@@ -2157,7 +2160,8 @@ button.stamp:hover,
   display: block;
   left: 50%;
   transform: translateX(-50%);
-  width: 100px;
+  width: max-content;
+  max-width: 130px;
   top: 100%;
   background: #fbf9f4e8;
   color: var(--ink);
@@ -2179,6 +2183,23 @@ button.stamp:hover,
 .treeMatrix {
   width: 100%;
   min-width: 0;
+}
+.treeMatrix th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--paper);
+  min-width: 105px;
+  z-index: 1;
+}
+.treeScroll {
+  display: none;
+}
+@media (max-width: 850px) {
+  .treeScroll {
+    display: block;
+    color: var(--dim);
+    margin-bottom: 5px;
+  }
 }
 .treeMatrix td {
   background: color-mix(in srgb, var(--green) var(--pct), white);
@@ -2232,7 +2253,9 @@ button.stamp:hover,
     max-height: 96px;
   }
   .treeMarker span {
-    max-width: 62px;
+    max-width: 90px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   #treeSearch {
     width: 100%;
@@ -2267,7 +2290,10 @@ button.stamp:hover,
 }
 .treeHeading {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
   margin-bottom: 8px;
 }
 .treeSurface {
@@ -2280,7 +2306,7 @@ button.stamp:hover,
   border-radius: 8px;
   overflow: clip;
   cursor: grab;
-  touch-action: none;
+  touch-action: pan-y pinch-zoom;
   user-select: none;
 }
 .treeSurface:active {
@@ -2335,8 +2361,11 @@ button.stamp:hover,
 .treeNode small {
   color: var(--rust);
 }
-.treeNode[aria-pressed="true"],
 .treeNode:hover {
+  background: #f4f8f6;
+  border-color: var(--green);
+}
+.treeNode[aria-pressed="true"] {
   background: var(--selected);
   color: var(--green);
   border: 2px solid var(--green);
@@ -2456,9 +2485,6 @@ button.stamp:hover,
 }
 .treeChart {
   align-self: start;
-}
-.treeTools {
-  grid-template-columns: repeat(6, 34px);
 }
 .treeLeads {
   align-self: start;

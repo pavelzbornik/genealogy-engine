@@ -93,6 +93,9 @@ def test_views(con):
     assert tree.report(f)["page"]["rows"][0]["count"] == 2
     assert tree.report(f, "index")["page"]["rows"][0]["cells"][0]["count"] == 2
     assert tree.report({}, "places")["unplaced"] == 1
+    mapped = {m["place"]: m for m in tree.report({}, "places")["markers"]}
+    marker = tree.report({"place":"p:m"}, "places")["markers"][0]
+    assert marker["x"] == mapped["p:m"]["x"]
     assert tree.report(dict(gs="vale", gp="p:m"), "homes")["page"]["total"] == 3
     assert tree.report({"area": "lost"})["moved_tree"]
     assert tree.report({}, "graph", "gone")["mode"] == "groups"

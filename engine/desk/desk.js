@@ -2309,7 +2309,22 @@ function draw() {
     btn("signout", t("signout"), signout);
   const tree =
     op === "tree" &&
-    explorer({ current, report, btn, t, n, esc, option, jump, groupName, run, navigate, request, hint });
+    explorer({
+      current,
+      report,
+      btn,
+      t,
+      n,
+      esc,
+      option,
+      jump,
+      groupName,
+      run,
+      navigate,
+      request,
+      hint,
+      counted,
+    });
   const page =
     {
       tree: () => tree.html,
