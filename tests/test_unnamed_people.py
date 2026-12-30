@@ -173,3 +173,91 @@ def test_last_name_citation(family):
                                            "role": "mentioned"})
     with pytest.raises(ValueError, match="name_status"):
         remove_event_participant(family, "ev_b", "u1", "Mistaken attribution")
+
+
+def facts(root, pid):
+    with connect_db(default_db_path(root)) as con:
+        row = con.execute("SELECT is_living, death_date, reader_facts_json FROM person_computed WHERE person_id=?",
+                          (pid,)).fetchone()
+        return row[0], row[1], json.loads(row[2])
+
+
+def test_outcomes(tmp_path):
+    root = _workspace(tmp_path)
+    data = bundle()
+    data["new_persons"] = data["new_persons"][:1]
+    data["events"] = data["events"][:1]
+    data["relationships"] = []
+    data["record"]["date"] = "2024-01-02"
+    for ev in data["events"]:
+        ev["participants"] = ev["participants"][:1]
+        ev["date"] = data["record"]["date"]
+    apply_record_bundle(root, data)
+    assert facts(root, "a") == (0, None, {"name_status": "never_named", "birth_outcome": "stillborn"})
+    sync_db(root, force=True)
+    assert facts(root, "a")[0] == 0
+    from engine.core.edits import set_person_living, update_record
+    set_person_living(root, "a", True)
+    assert facts(root, "a")[0] == 1
+    set_person_living(root, "a", None)
+    update_record(root, "rec_twins", {"private": True})
+    assert facts(root, "a")[0] == 1
+    assert facts(root, "a")[2].get("birth_outcome") is None
+
+
+def test_conflicting_outcomes(family):
+    from engine.core.audit import run_audit
+    data = bundle()
+    data.pop("new_persons")
+    data.pop("relationships")
+    data["events"] = [dict(data["events"][0], id="d_a", kind="death", birth_outcome=LIVE)]
+    apply_record_bundle(family, data)
+    assert summary(family, "a")["birth_outcome"] is None
+    assert "birth_outcome" not in facts(family, "a")[2]
+    with connect_db(default_db_path(family)) as con:
+        hits = run_audit(con, family, sections=["content"])["findings"]
+        assert any(f["code"] == "birth_outcome_conflict" and "a" in f["entity_ids"] for f in hits)
+    update_event(family, "d_a", {"status": "superseded"})
+    assert summary(family, "a")["birth_outcome"] == "stillborn"
+    update_event(family, "d_a", {"birth_outcome": None, "status": "accepted", "date": "1870-05-07"})
+    assert summary(family, "a")["birth_outcome"] is None
+
+
+def test_audit_names(family):
+    from engine.core.audit import run_audit
+    before = snapshot(family)
+    with connect_db(default_db_path(family)) as con:
+        labels = ["? ?", "?", "", "N.N.", "Anonymus Reed", "Anonyma Reed", "Fille Reed", "Child Reed",
+                  "(mrtvě narozený syn) Reed", "Stillborn son Reed", "Enfant sans vie Reed", "Dítě Reed",
+                  "Name unknown", "Father of Joan", "[jméno neuvedeno] Reed"]
+        good = ["Reed (?)", "N. Reed", "Ann Child", "Martha Childs", "Anonymussen", "Jean-Pierre", "Marie"]
+        for n, label in enumerate(labels + good):
+            con.execute("INSERT INTO persons(id, full_name,source_file) VALUES(?,?,'')", (f"x{n}", label))
+        con.execute("UPDATE persons SET full_name='?',given_name='',surname='',extra_json='{}' WHERE id='pa'")
+        con.execute("UPDATE persons SET extra_json=? WHERE id='I4'", (json.dumps({"name_status": "bogus"}),))
+        con.execute("UPDATE persons SET extra_json=? WHERE id='a'",
+                    (json.dumps({"name_status": dict(NEVER, record_id="missing")}),))
+        def findings(main=False):
+            return run_audit(con, family, sections=["content"], main_only=main)["findings"]
+        report = findings()
+        assert report == findings()
+        hits = [f for f in report if f["code"] == "placeholder_name"]
+        assert {f["entity_ids"][0] for f in hits} == {"pa"} | {f"x{i}" for i in range(len(labels))}
+        assert any("father" in f["message"] and "rec_twins" in f["entity_ids"] for f in hits)
+        assert not any(f["code"] == "placeholder_name" for f in findings(True))
+        assert {"invalid_name_status", "missing_name_citation"} <= {f["code"] for f in report}
+    assert snapshot(family) == before
+
+
+def test_stated_age_and_private_source(family):
+    from engine.core.edits import update_record
+    data = bundle()
+    data.pop("new_persons")
+    data.pop("relationships")
+    data["events"] = [dict(data["events"][1], id="d_b", kind="death",
+                           participants=[{"person_id": "b", "role": "principal", "age_text": "two hours"}])]
+    apply_record_bundle(family, data)
+    assert facts(family, "b")[2]["death_age"] == [2, "hour"]
+    update_record(family, "rec_twins", {"private": True})
+    assert facts(family, "b")[2] == {"name_status": "unknown"}
+    assert facts(family, "a")[2] == {"name_status": "unknown"}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 
 VITAL = ("birth", "baptism", "death", "burial")
@@ -54,17 +55,136 @@ def linked_record(con, pid, rid):
                           WHERE pr.person_id=? AND pr.record_id=? LIMIT 1""", (pid, rid)).fetchone() is not None
 
 
+def birth_claims(con):
+    """Return accepted claims, contradictions and malformed entries, including private evidence."""
+    claims, problems = {}, []
+    for eid, kind, status, raw in con.execute("""
+            SELECT id,kind,status,extra_json FROM events
+            WHERE instr(extra_json,'birth_outcome') > 0 ORDER BY id"""):
+        extra = json.loads(raw)
+        if "birth_outcome" not in extra:
+            continue
+        claim = extra["birth_outcome"]
+        people = [{"person_id": p[0], "role": "principal"} for p in con.execute(
+            "SELECT person_id FROM event_participants WHERE event_id=? AND role='principal'", (eid,))]
+        sources = [{"record_id": s[0]} for s in con.execute(
+            "SELECT record_id FROM event_evidence JOIN records ON id=record_id WHERE event_id=?", (eid,))]
+        problem = outcome_error(dict(kind=kind, participants=people, evidence=sources, birth_outcome=claim))
+        if problem:
+            problems.append((eid, [p["person_id"] for p in people], problem))
+        elif status == "accepted":
+            claims.setdefault(people[0]["person_id"], []).append((claim["kind"], eid, claim["record_id"]))
+    conflicts = set()
+    for pid, rows in claims.items():
+        kinds = {row[0] for row in rows}
+        if len(kinds) > 1 or ("stillborn" in kinds and later_life(con, pid)):
+            conflicts.add(pid)
+    return claims, conflicts, problems
+
+
+def later_life(con, pid):
+    """A later burial is compatible with stillbirth. A death days later is not."""
+    births, deaths = [], []
+    for kind, role, iso, precision, age in con.execute("""
+            SELECT e.kind,ep.role,e.date_iso,e.precision,ep.age_text
+            FROM event_participants ep JOIN events e ON e.id=ep.event_id
+            WHERE ep.person_id=? AND e.status='accepted'""", (pid,)):
+        if role in ("bride", "groom", "witness", "officiant", "midwife", "godparent", "household_head"):
+            return True
+        if role != "principal":
+            continue
+        if kind in ("marriage", "occupation", "military", "divorce"):
+            return True
+        if kind in ("death", "burial") and age and re.search(r"\b[1-9]\d*\b|\b(?:one|two|three|four|five)\b", age, re.I):
+            return True
+        if iso and precision == "exact" and len(iso) == 10:
+            if kind == "birth":
+                births.append(iso)
+            if kind == "death":
+                deaths.append(iso)
+    return bool(births and deaths and max(deaths) > min(births)) or bool(con.execute(
+        "SELECT 1 FROM relationships WHERE kind='parent_child' AND status='accepted' AND from_person_id=?", (pid,)
+    ).fetchone())
+
+
 def outcomes(con):
-    """Accepted outcomes keyed by person. A missing conclusion is distinct from live birth."""
-    values = {}
-    for pid, raw, rid in con.execute("""
-        SELECT p.person_id,e.extra_json,ee.record_id FROM events e
-        JOIN event_participants p ON p.event_id=e.id AND p.role='principal'
-        JOIN event_evidence ee ON ee.event_id=e.id
-        JOIN records r ON r.id=ee.record_id
-        WHERE e.status='accepted' AND e.kind IN ('birth','baptism','death','burial')
-          AND e.extra_json LIKE '%birth_outcome%'"""):
-        claim = json.loads(raw).get("birth_outcome")
-        if isinstance(claim, dict) and claim.get("record_id") == rid and claim.get("kind") in ("stillborn", "live_birth"):
-            values.setdefault(pid, set()).add(claim["kind"])
-    return {pid: next(iter(kinds)) for pid, kinds in values.items() if len(kinds) == 1}
+    claims, conflicts, _ = birth_claims(con)
+    return {pid: rows[0][0] for pid, rows in claims.items() if pid not in conflicts}
+
+
+def _short_age(text, units):
+    """Only print an unambiguous single age. Never pass free text through to a label."""
+    from .calendars import fold_ascii
+    from .numbers import parse_number
+
+    match = re.fullmatch(r"([a-z]+|[0-9]{1,3})\s+([a-z]+)\.?", fold_ascii(text or "").strip().lower())
+    if not match:
+        return None
+    numeral, word = match.groups()
+    unit = units.get(word)
+    if unit not in ("minute", "hour", "day", "week"):
+        return None
+    english = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
+    n = english.index(numeral) if numeral in english else parse_number(numeral)
+    return (n, unit) if n and n > 0 else None
+
+
+def project_reader_facts(con, ont):
+    """Project only eligible facts. Never put source IDs, age text or editorial labels in the reader column."""
+    from .restricted import event_marks, restricted_evidence
+
+    marked = {pid: (given, surname, full, raw) for pid, given, surname, full, raw in con.execute(
+        "SELECT id,given_name,surname,full_name,extra_json FROM persons WHERE instr(extra_json,'name_status')>0")}
+    claims, conflicts, _ = birth_claims(con)
+    if not marked and not claims:
+        return
+    records, events = restricted_evidence(con)
+    records.update(r[0] for r in con.execute("SELECT id FROM records WHERE private<>0"))
+    living = {}
+    for rid, pid in con.execute("""SELECT pr.record_id,pr.person_id FROM person_records pr
+            JOIN person_computed pc ON pc.person_id=pr.person_id WHERE pc.is_living=1"""):
+        living.setdefault(rid, set()).add(pid)
+    units = ont.age_units()
+    for pid in marked.keys() | claims.keys():
+        def visible(rid):
+            return rid not in records and not (living.get(rid, set()) - {pid})
+
+        row = con.execute("""SELECT p.extra_json,p.privacy,p.living_override,pc.is_living
+            FROM persons p JOIN person_computed pc ON p.id=pc.person_id WHERE p.id=?""", (pid,)).fetchone()
+        if not row or row[1] not in ("", "default"):
+            continue
+        hidden = event_marks(row[0])
+        if hidden is None:
+            continue
+        restricted = bool(hidden.intersection(VITAL))
+        facts = {}
+        if pid in marked:
+            given, surname, full, raw = marked[pid]
+            status = json.loads(raw).get("name_status")
+            if status and not name_error(dict(given_name=given, surname=surname, full_name=full, name_status=status)):
+                rid = status.get("record_id")
+                facts["name_status"] = ("never_named" if rid and not restricted and visible(rid)
+                                        and linked_record(con, pid, rid) else "unknown")
+        if pid not in conflicts and not restricted:
+            for outcome, eid, rid in claims.get(pid, ()):
+                if visible(rid) and eid not in events:
+                    facts["birth_outcome"] = outcome
+                    break
+        still = facts.get("birth_outcome") == "stillborn"
+        if row[3] and not (still and row[2] is None):
+            continue
+        if facts and not restricted and not still and pid not in conflicts:
+            ages = set()
+            for eid, text in con.execute("""SELECT e.id,ep.age_text FROM events e
+                    JOIN event_participants ep ON ep.event_id=e.id WHERE ep.person_id=? AND ep.role='principal'
+                    AND e.status='accepted' AND e.kind='death' AND ep.age_text IS NOT NULL""", (pid,)):
+                proofs = [r[0] for r in con.execute("""SELECT r.id FROM event_evidence ee
+                          LEFT JOIN records r ON r.id=ee.record_id WHERE ee.event_id=?""", (eid,))]
+                if eid not in events and proofs and all(r and visible(r) for r in proofs):
+                    ages.add(_short_age(text, units))
+            if len(ages) == 1 and None not in ages:
+                facts["death_age"] = ages.pop()
+        if facts:
+            con.execute("""UPDATE person_computed SET reader_facts_json=?,
+                        is_living=CASE WHEN ? THEN 0 ELSE is_living END WHERE person_id=?""",
+                        (json.dumps(facts), still, pid))
