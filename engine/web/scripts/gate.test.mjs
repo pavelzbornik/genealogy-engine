@@ -119,8 +119,9 @@ test('cookie name with quotes cannot break out of the generated source', async (
 
 // --- generator -------------------------------------------------------------------------------------------------
 
-function workspace({ site, invites, legacy }) {
+function workspace(t, { site, invites, legacy }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'data'));
   fs.writeFileSync(path.join(root, 'project.json'), JSON.stringify({ name: 'Famille Test', locale: 'fr', site }));
   if (invites) fs.writeFileSync(path.join(root, 'data', 'invites.json'), JSON.stringify(invites));
@@ -131,15 +132,15 @@ function workspace({ site, invites, legacy }) {
   return { root, webDir, outDir };
 }
 
-test('readInvites reads English and legacy Czech files', () => {
-  const a = workspace({ invites: [{ id: 'p1', name: 'Anne', hash: 'aa', created: '2026-12-07' }] });
+test('readInvites reads English and legacy Czech files', (t) => {
+  const a = workspace(t, { invites: [{ id: 'p1', name: 'Anne', hash: 'aa', created: '2026-12-07' }] });
   assert.deepEqual(readInvites(a.root).map((i) => i.hash), ['aa']);
-  const b = workspace({ legacy: [{ id: 'p1', jmeno: 'Jana', otisk: 'bb', vytvoreno: '2026-11-04' }] });
+  const b = workspace(t, { legacy: [{ id: 'p1', jmeno: 'Jana', otisk: 'bb', vytvoreno: '2026-11-04' }] });
   assert.deepEqual(readInvites(b.root), [{ id: 'p1', name: 'Jana', hash: 'bb', created: '2026-11-04' }]);
 });
 
-test('writeGate writes the gate and the login page for netlify-invites', () => {
-  const w = workspace({ site: { auth_mode: 'netlify-invites', contact: { who: 'Lucie' } },
+test('writeGate writes the gate and the login page for netlify-invites', (t) => {
+  const w = workspace(t, { site: { auth_mode: 'netlify-invites', contact: { who: 'Lucie' } },
     invites: [{ id: 'p2', name: 'B', hash: 'h2' }, { id: 'p1', name: 'A', hash: 'h1' }] });
   const legacyGate = path.join(w.webDir, 'netlify', 'edge-functions', 'brana.js');
   fs.mkdirSync(path.dirname(legacyGate), { recursive: true });
@@ -157,19 +158,19 @@ test('writeGate writes the gate and the login page for netlify-invites', () => {
   assert.ok(login.includes('<meta name="genealogy-invite-gate" content="login">'), 'deploy.py GATE_MARKER');
 });
 
-test('writeGate honours a configured cookie name', () => {
-  const w = workspace({ site: { auth_mode: 'netlify-invites', invite_cookie: 'arbre' }, invites: [{ id: 'p1', name: 'A', hash: 'h' }] });
+test('writeGate honours a configured cookie name', (t) => {
+  const w = workspace(t, { site: { auth_mode: 'netlify-invites', invite_cookie: 'arbre' }, invites: [{ id: 'p1', name: 'A', hash: 'h' }] });
   writeGate({ repoRoot: w.root, webDir: w.webDir, outDir: w.outDir });
   assert.ok(fs.readFileSync(path.join(w.webDir, 'netlify', 'edge-functions', 'gate.js'), 'utf8').includes('"arbre"'));
 });
 
-test('writeGate refuses a gated site without any invite', () => {
-  const w = workspace({ site: { auth_mode: 'netlify-invites' } });
+test('writeGate refuses a gated site without any invite', (t) => {
+  const w = workspace(t, { site: { auth_mode: 'netlify-invites' } });
   assert.throws(() => writeGate({ repoRoot: w.root, webDir: w.webDir, outDir: w.outDir }), /no invite/i);
 });
 
-test('writeGate removes old gates when the site is not gated', () => {
-  const w = workspace({ site: {} });
+test('writeGate removes old gates when the site is not gated', (t) => {
+  const w = workspace(t, { site: {} });
   const dir = path.join(w.webDir, 'netlify', 'edge-functions');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'gate.js'), 'old');
@@ -185,18 +186,18 @@ test('renderLogin escapes project text', () => {
 
 // --- review round 1 ----------------------------------------------------------------------------------------------
 
-test('an empty scaffold invites.json defers to a filled pozvanky.json, like the Python CLI', () => {
-  const w = workspace({ invites: [], legacy: [{ id: 'p1', jmeno: 'Jana', otisk: 'bb' }] });
+test('an empty scaffold invites.json defers to a filled pozvanky.json, like the Python CLI', (t) => {
+  const w = workspace(t, { invites: [], legacy: [{ id: 'p1', jmeno: 'Jana', otisk: 'bb' }] });
   assert.deepEqual(readInvites(w.root).map((i) => i.hash), ['bb']);
 });
 
-test('two filled invite files are refused', () => {
-  const w = workspace({ invites: [{ id: 'p1', name: 'A', hash: 'aa' }], legacy: [{ id: 'p1', jmeno: 'J', otisk: 'bb' }] });
+test('two filled invite files are refused', (t) => {
+  const w = workspace(t, { invites: [{ id: 'p1', name: 'A', hash: 'aa' }], legacy: [{ id: 'p1', jmeno: 'J', otisk: 'bb' }] });
   assert.throws(() => readInvites(w.root), /both/i);
 });
 
-test('writeGate stamps the workspace and the invite list for the deploy', () => {
-  const w = workspace({ site: { auth_mode: 'netlify-invites' }, invites: [{ id: 'p2', name: 'B', hash: 'h2' }, { id: 'p1', name: 'A', hash: 'h1' }] });
+test('writeGate stamps the workspace and the invite list for the deploy', (t) => {
+  const w = workspace(t, { site: { auth_mode: 'netlify-invites' }, invites: [{ id: 'p2', name: 'B', hash: 'h2' }, { id: 'p1', name: 'A', hash: 'h1' }] });
   writeGate({ repoRoot: w.root, webDir: w.webDir, outDir: w.outDir });
   const stamp = JSON.parse(fs.readFileSync(path.join(w.webDir, '.static-build.json'), 'utf8'));
   assert.equal(stamp.root, w.root);

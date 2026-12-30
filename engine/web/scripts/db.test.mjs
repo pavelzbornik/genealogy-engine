@@ -1920,9 +1920,10 @@ test('organization people cards and person timelines show from-to, open-ended si
   assert.equal(activeFr.people.find((p) => p.id === 'I2').years, 'depuis 2013');
 });
 
-test('listResearchLog excludes internal removal and merge entries', async () => {
+test('listResearchLog excludes internal removal and merge entries', async (t) => {
   const { listResearchLog } = await import('../src/lib/views.ts');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-log-removal-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
   const dbPath = path.join(tmpDir, 'test.sqlite');
   const db = new DatabaseSync(dbPath);
   try {
