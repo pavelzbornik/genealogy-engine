@@ -218,3 +218,37 @@ def test_recorded_residence_and_witness_only_in_selected_geography(con):
 def test_malformed_place_metadata(con):
     con.execute("UPDATE places SET extra_json='[]' WHERE id='m'")
     assert build(con).places["p:m"]["area"] == "?"
+
+
+def test_family_picker(con):
+    con.executescript("""
+        INSERT INTO records(id,source_file) VALUES ('book','');
+        INSERT INTO relationship_evidence(relationship_id,record_id,source_file) VALUES ('r2','book','');
+        UPDATE persons SET surname='(?)' WHERE id='e';
+    """)
+    groups = [
+        dict(key=key, label=label, kind=kind, ids=set(ids), lineage="vale")
+        for key, label, kind, ids in [
+            ("side", "Vale / East", "side", "b"), ("off", "Vale / Offshoots", "twig", "ab"),
+            ("line", "Vale / Main", "line", "a"), ("away", "Vale / Lost", "unlinked", "d")]]
+    project = dict(root_person_id="c", lineages=[
+        dict(slug="vale", name="Vale", anchor_person_id="a", forms=["Vale", "Val"]),
+        dict(slug="absent", name="Absent")])
+    tree = Tree(con, build(con).facts, groups, project, {})
+    main = tree.picker({}, 0)["rows"]
+    assert [r["label"] for r in main] == ["Absent", "Vale"]
+    assert main[0]["reason"] == "noAnchor"
+    assert main[1]["count"] == 3 and main[1]["path"][0]["cited"]
+    assert main[1]["path"][0]["role"] == "mother"
+    assert set(tree.select({"branch": main[1]["key"]})) == {"a", "b", "d"}
+    assert [r["key"] for r in tree.picker({"expand": "vale"}, 0)["children"]] == ["line", "side", "off", "away"]
+    assert tree.picker({"query": "éast"}, 0)["rows"] == [main[1]]
+    assert tree.picker({"query": "Val"}, 0)["rows"][-1]["label"] == "Vale"
+    assert tree.report({})["page"]["rows"][0]["surname"] == "vale"
+    assert tree.picker({"tier": "az"}, 0)["rows"][0]["label"] == "Reed"
+    other = tree.picker({"tier": "other"}, 0)["rows"]
+    assert {row["kind"] for row in other} >= {"unknown", "uncertain"}
+    assert tree.picker({"tier": "az", "letter": "Z"}, 0)["total"] == 0
+    con.execute("DELETE FROM relationship_evidence")
+    tree = Tree(con, build(con).facts, groups, project, {})
+    assert tree.picker({}, 0)["rows"][1]["path"][0]["cited"] is False

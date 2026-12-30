@@ -56,7 +56,7 @@ def _branch_groups(con, project, people):
         lineages[key] = dict(key=key, label=name, ids=members[line], kind="lineage", lineage=line)
         for kind, label in _PARTS.items():
             key = json.dumps([line, kind])
-            branches[key] = dict(key=key, label=f"{name} / {label}", ids=parts[line, kind, ""],
+            branches[key] = dict(key=key, label=f"{name} / {label}", short_label=label, ids=parts[line, kind, ""],
                                  kind=kind, lineage=line)
     for line, slug, kind, root, name, parent in con.execute(
             "SELECT line_slug,slug,kind,root_person_id,name,parent_slug FROM derived_branches "
@@ -70,7 +70,8 @@ def _branch_groups(con, project, people):
                 if pid not in ids:
                     ids.add(pid)
                     stack.extend(children[line, pid])
-        branches[key] = dict(key=key, label=f"{names.get(line, line)} / {name or slug}", ids=ids,
+        branches[key] = dict(key=key, label=f"{names.get(line, line)} / {name or slug}",
+                             short_label=name or slug, ids=ids,
                              kind=kind, lineage=line, parent=json.dumps([line, "branch", parent]) if parent else None)
     unmatched = people.difference(*members.values())
     for dimension in (lineages, branches):

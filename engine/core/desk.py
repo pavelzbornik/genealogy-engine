@@ -374,6 +374,8 @@ class Desk:
                    tasks=tasks[:3], can_undo=state["can_undo"])
         if op == "tree":
             kind = args.get("kind") or "groups"
+            if kind == "picker":
+                return self.tree.picker(filters, offset)
             if kind == "choices":
                 return self.tree.choices(value, filters.get("area"), filters.get("search"), offset)
             out.update(self.tree.report(filters, kind, value, offset, history_offset))
