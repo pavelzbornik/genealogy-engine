@@ -18,8 +18,12 @@ for (const [locale, missing, partial, never, still, age, burial] of [
 ]) test(`linked relatives and evidence in ${locale}`, (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reed-'));
   t.after(() => { releaseCopy(); fs.rmSync(root, { recursive: true, force: true }); });
-  const db = execFileSync('python3', ['-m', 'engine.web.scripts.fixtures.unnamed_people', root, locale],
-    { cwd: '../..', encoding: 'utf8' }).trim();
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace);
+  const otherDb = path.join(root, 'other.sqlite');
+  const db = execFileSync('python3', ['-m', 'engine.web.scripts.fixtures.unnamed_people', workspace, locale],
+    { cwd: '../..', encoding: 'utf8', env: { ...process.env, GENEALOGY_ENGINE_DB: otherDb } }).trim();
+  assert.equal(fs.existsSync(otherDb), false);
   const profile = (pid) => getPersonProfile(pid, db);
   const family = profile('thomas');
   const father = family.parents.find((p) => p.role === 'father').person;

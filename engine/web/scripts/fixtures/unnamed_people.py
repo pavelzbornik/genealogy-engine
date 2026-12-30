@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-from engine.core.db import default_db_path, sync_db
+from engine.core.db import sync_db
 from engine.core.storage import CanonicalStore
 from engine.core.scaffold import URL_POLICIES
 
@@ -79,8 +79,9 @@ def make(root, locale):
     person("recent", living_override=None)
     event("recent", "birth", 2024, "live_birth")
     store.upsert_sharded_dict(store.relationship_shard_path("parent_child"), links)
-    sync_db(root, force=True)
-    return default_db_path(root)
+    db = str(Path(root) / "work" / "engine.sqlite")
+    sync_db(root, db_path=db, force=True)
+    return db
 
 
 if __name__ == "__main__":
