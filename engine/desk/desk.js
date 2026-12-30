@@ -14,6 +14,8 @@ const routes = [
   "branches",
   "quality",
   "letters",
+  "orders",
+  "branchTasks",
   "fs",
   "activity",
   "ontology",
@@ -118,6 +120,11 @@ function pager(total, field = "offset") {
       t(key),
       () => {
         const next = { ...current, [field]: at };
+        if (field === "offset" && ["letters", "orders", "branchTasks"].includes(current.op)) {
+          delete next.value;
+          next.history_offset = 0;
+          next.chosen = false;
+        }
         if (field === "offset" && ["questions", "person"].includes(current.op)) {
           delete next.question;
           next.history_offset = 0;
@@ -860,6 +867,7 @@ function person() {
     panel("records", (sources || empty()) + chunk("sources", p.sources_total, "section")) +
     panel("related", (relatives || empty()) + chunk("related", p.related_total, "section"));
   const right =
+    (report.threads.length ? panel("threads", report.threads.map(threadJump).join("")) : "") +
     panel("profileChecks", facts) +
     (d ? decisions(d) : "") +
     (report.page.total > 1 ? panel("personQuestions", questions) : "");
@@ -971,6 +979,722 @@ function questionLinks(ids) {
     "</div>"
   );
 }
+// The register and inbox share one reading pane. Only opaque navigation IDs enter history.
+const stages = ["planned", "quoted", "progress", "complete"];
+const stageName = (key) => t(key === "progress" ? "inProgress" : key);
+const quote = (o) => (o.quote ? esc(o.quote + " " + o.currency) : t("noQuote"));
+const threadName = (r) => r.recipient || r.source || r.id;
+const mailState = (r) => (r.overdue ? "overdue" : r.plan);
+const mailLabel = (k) => t({ replied: "replyNeeded", closed: "filed", sent: "requestWait" }[k] || k);
+const chip = (html, cls = "") => '<span class="stamp ' + cls + '">' + html + "</span>";
+const orderJump = (id, html = esc(id)) =>
+  jump("orders", html, { value: id, scope: {}, chosen: true }, "stamp commission", "openOrder");
+const threadJump = (r) =>
+  r.missing
+    ? hint(t("missing") + " · " + esc(r.id))
+    : jump(
+        "letters",
+        esc(r.title || r.id) + " · " + mailLabel(mailState(r)) + arrow,
+        { scope: {}, filters: { id: r.id }, chosen: true },
+        "link threadLink",
+        "openThread",
+      );
+const editAction = (action, key, fields, cls = "link") =>
+  btn(key, t(key), () => organize(action, fields), cls);
+function personChips(row) {
+  return row.person_ids
+    .map((id) =>
+      Object.hasOwn(report.names, id)
+        ? jump(
+            "person",
+            esc(report.names[id]),
+            { value: id, finding: row.title || row.brief },
+            "stamp name",
+            "openPerson",
+          )
+        : chip(t("missing") + " · " + esc(id)),
+    )
+    .join("");
+}
+function orderQuestions(items) {
+  return (
+    head("linkedQuestions") +
+    items
+      .map((q) =>
+        q.missing
+          ? hint(t("missing") + " · " + esc(q.id))
+          : jump("question", esc(q.title) + arrow, { value: q.id }, "link threadLink", "openQuestion"),
+      )
+      .join("")
+  );
+}
+function inboxTabs(orders) {
+  const f = current.filters || {},
+    selected = orders ? f.stage || "active" : f.overdue ? "overdue" : f.plan || "all";
+  const keys = orders
+    ? ["active", ...stages, "archived"]
+    : ["all", "replied", "overdue", "sent", "closed", "send_now", "blocked", "unclear"];
+  return (
+    '<div class="tabs">' +
+    keys
+      .map((k) =>
+        btn(
+          "show-" + k,
+          (orders ? stageName(k) : mailLabel(k)) + " " + n(report.counts[k] || 0),
+          () => {
+            const filter = orders
+              ? { stage: k }
+              : k === "overdue"
+                ? { overdue: "yes" }
+                : k === "all"
+                  ? {}
+                  : { plan: k };
+            return go(current.op, { linked: current.linked, filters: { ...filter, search: f.search } });
+          },
+          "",
+          'aria-pressed="' + (k === selected) + '"',
+        ),
+      )
+      .join("") +
+    "</div>"
+  );
+}
+function readRow(r, orders) {
+  const active = report.selected?.id === r.id;
+  const tag = orders ? stageName(r.archived ? "archived" : r.stage) : mailLabel(mailState(r));
+  const top = orders ? esc(r.id) + " · " + (esc(r.provider) || t("undecided")) : esc(threadName(r));
+  const side = orders ? quote(r) : esc(localDate(r.date));
+  const desc = orders
+    ? (r.due ? t("due") + " " + esc(localDate(r.due)) : t("noDate")) +
+      " · " +
+      t("threads") +
+      " " +
+      n(r.thread_count)
+    : esc(r.preview);
+  const names = r.person_ids || [];
+  const tags = orders
+    ? chip(t("linkedQuestions") + " " + n(r.question_count))
+    : (names.length
+        ? chip(esc(report.names[names[0]] || names[0]), "name") +
+          (names.length > 1 ? " +" + (names.length - 1) : "")
+        : "") + (r.order ? chip(esc(r.order), "commission") : "");
+  return btn(
+    "readRow",
+    '<span class="rowTop"><b>' +
+      top +
+      "</b><small>" +
+      side +
+      "</small></span><strong>" +
+      esc(orders ? r.brief : r.title) +
+      '</strong><span class="excerpt">' +
+      desc +
+      '</span><span class="tags"><b class="' +
+      (r.overdue || r.plan === "replied" ? "warning" : "") +
+      '">● ' +
+      tag +
+      "</b>" +
+      tags +
+      "</span>",
+    async () => {
+      await navigate({ ...current, value: r.id, chosen: true, history_offset: 0 });
+      $(".reader")?.focus({ preventScroll: true });
+      if (matchMedia("(max-width: 720px)").matches) window.scrollTo(0, 0);
+    },
+    "readRow",
+    'aria-pressed="' + active + '"',
+  );
+}
+function threadDetail(r) {
+  const step = r.questions.map((q) => q.next_step).filter(Boolean);
+  const records = r.events.rows
+    .map((e, i) => {
+      const text = e.text || e.note || e.summary;
+      const from =
+        e.kind === "odeslani" || e.kind === "koncept"
+          ? t("senderYou")
+          : e.kind === "odpoved"
+            ? esc(threadName(r))
+            : esc(e.actor);
+      return (
+        "<details " +
+        (i === 0 ? "open" : "") +
+        "><summary>" +
+        [from, t(e.kind), esc(localDate(e.date))].filter(Boolean).join(" · ") +
+        "</summary>" +
+        (text
+          ? '<p class="letterText">' +
+            (e.summary && !e.text && !e.note ? t("summary") + " · " : "") +
+            esc(text) +
+            "</p>"
+          : hint(t("noText"))) +
+        details("details", e) +
+        "</details>"
+      );
+    })
+    .join("");
+  return (
+    '<b class="mailStatus">' +
+    mailLabel(mailState(r)) +
+    "</b><h2>" +
+    esc(r.title) +
+    "</h2>" +
+    hint(
+      joinText([
+        threadName(r),
+        r.channel?.kind,
+        r.status,
+        r.due && label("due", lang) + " " + localDate(r.due),
+      ]),
+    ) +
+    '<div class="tags">' +
+    personChips(r) +
+    (r.order ? orderJump(r.order) : "") +
+    "</div>" +
+    '<div class="action">' +
+    btn("editPeople", t("editPeople"), () => editPrivate("people", r)) +
+    btn("chooseOrder", t(r.order ? "changeOrder" : "linkOrder"), () => editPrivate("orders", r)) +
+    "</div>" +
+    (r.blocked_by?.length ? hint(t("waitsFor") + " · " + esc(r.blocked_by.join(", "))) : "") +
+    r.warnings.map((w) => '<p class="warning">' + esc(w) + "</p>").join("") +
+    (r.note ? hint(esc(r.note)) : "") +
+    '<div class="thread">' +
+    (records || hint(t("noText"))) +
+    (r.events.total ? pager(r.events.total, "history_offset") : "") +
+    "</div>" +
+    '<div class="nextAction"><b>' +
+    t("next_step") +
+    "</b>" +
+    ([...new Set(step)].map((s) => "<p>" + esc(s) + "</p>").join("") || hint(t("plan"))) +
+    (r.commission
+      ? orderJump(r.order, esc(r.order) + " · " + quote(r.commission) + arrow)
+      : btn("planOrder", t("planOrder"), () => editPrivate("new", r), "primary")) +
+    "</div>" +
+    orderQuestions(r.questions)
+  );
+}
+function orderDetail(o) {
+  return (
+    '<div class="rowTop"><b>' +
+    stageName(o.archived ? "archived" : o.stage) +
+    "</b>" +
+    esc(o.id) +
+    "</div><h2>" +
+    esc(o.brief) +
+    "</h2>" +
+    hint(esc(o.provider) || t("undecided")) +
+    '<div class="orderFacts"><div><small>' +
+    t("quote") +
+    "</small>" +
+    quote(o) +
+    "</div><div><small>" +
+    t("due") +
+    "</small>" +
+    (esc(localDate(o.due)) || t("noDate")) +
+    "</div></div>" +
+    '<div class="tags">' +
+    personChips(o) +
+    '</div><div class="action">' +
+    btn("editOrder", t("editOrder"), () => editPrivate("edit", o), "primary") +
+    editAction(o.archived ? "restore" : "archive", o.archived ? "restoreOrder" : "archiveOrder", {
+      id: o.id,
+    }) +
+    (o.archived
+      ? o.threads.length
+        ? hint(t("unlinkFirst"))
+        : editAction("remove", "remove", { id: o.id })
+      : "") +
+    "</div>" +
+    orderQuestions(o.items) +
+    head("threads") +
+    (o.threads
+      .map(
+        (r) =>
+          '<div class="action">' + threadJump(r) + editAction("link", "unlink", { thread: r.id }) + "</div>",
+      )
+      .join("") || hint(t("noThreads"))) +
+    (!o.archived ? btn("linkMail", t("linkMail"), () => editPrivate("threads", o)) : "") +
+    head("result") +
+    '<p class="letterText">' +
+    (esc(o.result) || t("noResult")) +
+    "</p>"
+  );
+}
+function readingPane() {
+  const orders = current.op === "orders",
+    r = report.selected;
+  const top =
+    '<div class="action">' +
+    searchForm() +
+    (orders
+      ? btn("newOrder", "+ " + t("newOrder"), () => editPrivate("new"), "primary")
+      : current.linked || current.filters?.id
+        ? jump("letters", t("allMail"), { scope: {} })
+        : "") +
+    "</div>";
+  return (
+    '<div class="reading ' +
+    (current.chosen && r ? "picked" : "") +
+    '"><div class="mailTools">' +
+    top +
+    inboxTabs(orders) +
+    '</div><div class="pane">' +
+    "<aside>" +
+    report.page.rows.map((row) => readRow(row, orders)).join("") +
+    pager(report.page.total) +
+    "</aside>" +
+    (r
+      ? '<article class="reader" tabindex="-1">' +
+        btn(
+          "backList",
+          "← " + t(current.op),
+          () => navigate({ ...current, chosen: false }, "replace"),
+          "link backList",
+        ) +
+        (orders ? orderDetail(r) : threadDetail(r)) +
+        "</article>"
+      : "") +
+    "</div></div>"
+  );
+}
+
+// Edits stay local until Save. The version belongs to the form, including across a refresh.
+let draftEditor = null;
+function editPrivate(kind, source = {}) {
+  const chosen =
+    kind === "people"
+      ? source.labels.map((id) => [id, report.names[id] || id])
+      : (kind === "edit" ? source.items : source.questions || []).map((q) => [q.id, q.title || q.id]);
+  draftEditor = { kind, source, chosen: new Map(chosen), revision: report.order_revision };
+  const editor = document.createElement("div");
+  editor.id = "privateEditor";
+  const picker = kind === "edit" || kind === "new" ? "questions" : kind;
+  const field = (k, value = "", type = "text", attrs = "") =>
+    "<label>" +
+    t(k) +
+    (type === "textarea"
+      ? '<textarea name="' + k + '" ' + attrs + ">" + esc(value) + "</textarea>"
+      : '<input type="' + type + '" name="' + k + '" value="' + esc(value) + '" ' + attrs + ">") +
+    "</label>";
+  const orderForm = picker === "questions",
+    existing = kind === "edit";
+  const title = existing
+    ? "editOrder"
+    : orderForm
+      ? "planOrder"
+      : kind === "people"
+        ? "editPeople"
+        : kind === "orders"
+          ? "linkOrder"
+          : "linkMail";
+  editor.innerHTML =
+    '<form id="privateForm"><div class="cap"><h2 tabindex="-1">' +
+    t(title) +
+    "</h2>" +
+    btn("cancel", t("cancel"), cancelEdit) +
+    "</div>" +
+    (orderForm
+      ? hint(t("draftOnly")) +
+        field("brief", source.brief || source.title, "textarea", 'required maxlength="1000"') +
+        field("provider", source.provider || source.recipient, "text", 'maxlength="200"') +
+        '<div class="orderFields">' +
+        field("quote", source.quote, "text", 'inputmode="decimal" pattern="[0-9]+([.,][0-9]{1,4})?"') +
+        field("currency", source.currency || "EUR", "text", 'required pattern="[a-zA-Z]{3}" maxlength="3"') +
+        field("due", source.due && existing ? source.due : "", "date") +
+        "</div>" +
+        "<label>" +
+        t("stage") +
+        '<select name="stage">' +
+        stages.map((k) => option(k, stageName(k), source.stage === k)).join("") +
+        "</select></label>"
+      : hint(esc(source.title || source.brief))) +
+    (kind === "people"
+      ? hint(t("inherited") + " · " + joinText(source.inherited.map((id) => report.names[id] || id)))
+      : "") +
+    (kind === "orders" && source.order ? editAction("link", "unlink", { thread: source.id }) : "") +
+    '<fieldset class="picker"><legend>' +
+    t(picker === "questions" ? "linkedQuestions" : picker === "people" ? "labels" : picker) +
+    '</legend><div class="chosenLinks"></div><div class="action"><input type="search" aria-label="' +
+    t("search") +
+    '" placeholder="' +
+    t("search") +
+    '">' +
+    btn("findLinks", t("search"), () => findLinks(0), "secondary") +
+    '</div><div class="matches"></div></fieldset>' +
+    (orderForm ? field("result", source.result, "textarea", 'maxlength="10000"') : "") +
+    (orderForm || kind === "people"
+      ? '<button class="primary" data-action="' +
+        (orderForm ? "saveOrder" : "savePeople") +
+        '">' +
+        t(orderForm ? "saveOrder" : "savePeople") +
+        "</button>"
+      : "") +
+    '<div class="editError" role="alert"></div></form>';
+  view.replaceChildren(editor);
+  editor.querySelector("h2").focus();
+  editor.querySelector("input[type=search]").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      run(() => findLinks(0));
+    }
+  });
+  renderChosen();
+  return findLinks(0);
+}
+function cancelEdit() {
+  draftEditor = null;
+  draw();
+}
+function renderChosen() {
+  const selected = draftEditor.chosen;
+  $(".chosenLinks").innerHTML = Array.from(selected, ([key, title]) =>
+    btn(
+      "unselect",
+      esc(title) + " ×",
+      () => {
+        selected.delete(key);
+        renderChosen();
+        for (const input of document.querySelectorAll(".matches input"))
+          if (input.value === key) input.checked = false;
+      },
+      "stamp name",
+    ),
+  ).join("");
+}
+async function findLinks(offset) {
+  const { kind, source, chosen } = draftEditor;
+  const picker = kind === "edit" || kind === "new" ? "questions" : kind;
+  const page = await request("/api", { op: "pick", kind: picker, value: $(".picker input").value, offset });
+  const results = $(".matches");
+  results.innerHTML =
+    page.rows
+      .map((r) => {
+        const text = joinText([
+          r.title || r.brief,
+          r.id,
+          r.year,
+          r.branches?.join(", "),
+          r.provider,
+          r.recipient,
+        ]);
+        if (picker === "questions" || picker === "people")
+          return (
+            '<label><input type="checkbox" value="' +
+            esc(r.id) +
+            '" ' +
+            (chosen.has(r.id) ? "checked" : "") +
+            ">" +
+            text +
+            "</label>"
+          );
+        const thread = kind === "threads" ? r.id : source.id;
+        const old = kind === "threads" ? r.order : source.order;
+        const id = kind === "threads" ? source.id : r.id;
+        return (
+          '<div class="action">' +
+          text +
+          " " +
+          esc(old) +
+          (id === old
+            ? ""
+            : btn(
+                "bind",
+                t(old ? "moveHere" : "link"),
+                () => organize("link", { id, thread }),
+                "secondary",
+              )) +
+          "</div>"
+        );
+      })
+      .join("") || empty();
+  results.onchange = (e) => {
+    const id = e.target.value;
+    if (e.target.checked) chosen.set(id, page.rows.find((row) => row.id === id).title);
+    else chosen.delete(id);
+    renderChosen();
+  };
+  if (page.total > 12)
+    results.insertAdjacentHTML(
+      "beforeend",
+      '<div class="action">' +
+        (offset ? btn("prevPick", t("previous"), () => findLinks(offset - 12)) : "") +
+        (page.total > offset + 12 ? btn("nextPick", t("next"), () => findLinks(offset + 12)) : "") +
+        "</div>",
+    );
+}
+function submitPrivate(form) {
+  const { kind, source, chosen } = draftEditor;
+  if (kind === "people") return organize("labels", { thread: source.id, people: [...chosen.keys()] });
+  if (!["new", "edit"].includes(kind)) return;
+  const data = Object.fromEntries(new FormData(form));
+  data.quote = data.quote.replace(",", ".");
+  return organize("save", {
+    ...data,
+    questions: [...chosen.keys()],
+    id: kind === "edit" ? source.id : "",
+    thread: kind === "new" && source.plan ? source.id : "",
+  });
+}
+async function organize(action, fields, revision = draftEditor?.revision ?? report.order_revision) {
+  let saved;
+  try {
+    saved = await request("/api", { op: "organize", action, order_revision: revision, ...fields });
+  } catch (err) {
+    if (!draftEditor || !$(".editError")) throw err;
+    $(".editError").textContent = label(err.message === "conflict" ? "orderConflict" : "saveFailed", lang);
+    if (err.message === "conflict")
+      $(".editError").insertAdjacentHTML(
+        "beforeend",
+        btn("reviewChanges", t("reviewChanges"), reviewChanges),
+      );
+    $(".editError").scrollIntoView({ block: "nearest" });
+    return;
+  }
+  draftEditor = null;
+  const next =
+    action === "save"
+      ? { op: "orders", scope: {}, chosen: true, value: saved.id }
+      : action === "remove"
+        ? { op: "orders", scope: {}, filters: { stage: "archived" } }
+        : current;
+  try {
+    await navigate(next, action === "save" && !fields.id ? "push" : "replace");
+  } catch (err) {
+    if (!token) throw err;
+    report.stale = true;
+    draw();
+    showNotice("savedStale");
+    return;
+  }
+  const status = document.createElement("div");
+  status.className = "notice";
+  status.role = "status";
+  status.innerHTML =
+    t("saved") +
+    (action !== "undo"
+      ? " " + btn("undoOrder", t("undo"), () => organize("undo", {}, saved.order_revision))
+      : "");
+  view.prepend(status);
+  status.scrollIntoView({ block: "nearest" });
+}
+async function reviewChanges() {
+  const latest = await request("/api", current);
+  const { kind, source } = draftEditor;
+  if (kind === "edit" && latest.selected?.id !== source.id) return;
+  $(".editError").innerHTML = t("reviewDraft") + evidence(latest.selected || latest.related_orders || []);
+  draftEditor.revision = latest.order_revision;
+}
+function relatedOrders(d) {
+  return (
+    '<div class="orderLinks">' +
+    report.related_orders
+      .map((o) =>
+        orderJump(
+          o.id,
+          esc(o.id) + " · " + esc(o.brief) + " · " + stageName(o.archived ? "archived" : o.stage),
+        ),
+      )
+      .join("") +
+    btn("planOrder", "+ " + t("planOrder"), () => editPrivate("new", { title: d.title, questions: [d] })) +
+    "</div>"
+  );
+}
+function relationText(p) {
+  if (!p) return t("unassigned");
+  return t(p.relation) + (p.distance == null ? "" : " · " + t("distance") + " " + n(p.distance));
+}
+function familyPath(p) {
+  const steps = p.steps
+    .map(
+      (s) =>
+        "<li>" +
+        personLink(s.id, s.name, {}, "pathPerson") +
+        "<small>" +
+        t(s.role || "rootPerson") +
+        "</small></li>",
+    )
+    .join("");
+  const records = p.steps
+    .slice(1)
+    .map(
+      (s) =>
+        "<li>" +
+        esc(s.name) +
+        s.records
+          .map((r) => "<p>" + joinText([r.title, r.id, label(r.confidence, lang), r.summary]) + "</p>")
+          .join("") +
+        "</li>",
+    )
+    .join("");
+  return (
+    '<div class="connection"><b>' +
+    esc(p.name) +
+    " · " +
+    relationText(p) +
+    "</b>" +
+    (steps ? '<ol class="path">' + steps + "</ol>" : "") +
+    (records
+      ? "<details><summary>" + t("pathRecords") + "</summary><ol>" + records + "</ol></details>"
+      : "") +
+    "</div>"
+  );
+}
+function branchBody(d) {
+  return (
+    '<article class="taskBody" tabindex="-1"><div class="splitTask"><div><h2>' +
+    esc(d.title) +
+    "</h2><p>" +
+    esc(d.next_step || label("plan", lang)) +
+    "</p>" +
+    "<label>" +
+    t("yourPriority") +
+    ' <select id="taskPriority">' +
+    ["", "high", "normal", "low"].map((p) => option(p, t(p || "unset"), p === d.priority)).join("") +
+    "</select></label>" +
+    jump("question", t("assessment") + arrow, { value: d.id }, "link threadLink", "taskQuestion") +
+    "</div><div><h3>" +
+    t("connectionTo") +
+    " " +
+    (esc(report.root?.name) || t("noRoot")) +
+    "</h3>" +
+    (report.paths.map(familyPath).join("") || hint(t("unassigned"))) +
+    "</div></div>" +
+    head("orders") +
+    relatedOrders(d) +
+    head("threads") +
+    (d.letters.map(threadJump).join("") || hint(t("noThreads"))) +
+    chunk("letters", d.totals.letters) +
+    "</article>"
+  );
+}
+function taskGroup(g) {
+  const expanded = !(current.closed || []).includes(g.key);
+  const turn = (at) => navigate({ ...current, starts: { ...current.starts, [g.key]: at }, value: "" });
+  const rows = g.rows
+    .map((row) => {
+      const active = row.id === current.value && current.group === g.key;
+      const p = row.closest;
+      const body =
+        '<span class="chev">' +
+        arrow +
+        "</span><span><b>" +
+        esc(row.next_step || row.title) +
+        "</b><small>" +
+        [
+          p && esc(p.name),
+          !row.next_step && t("plan"),
+          row.person_ids.length > 1 ? "+" + (row.person_ids.length - 1) : "",
+        ]
+          .filter(Boolean)
+          .join(" · ") +
+        "</small></span>" +
+        "<span>" +
+        relationText(p) +
+        '</span><span><b class="taskStatus">' +
+        t(row.status) +
+        "</b><small>" +
+        t("priority") +
+        " · " +
+        t(row.priority || "unset") +
+        "</small></span>";
+      return (
+        btn(
+          "taskRow",
+          body,
+          async () => {
+            await navigate({ ...current, group: g.key, value: active ? "" : row.id, history_offset: 0 });
+            if (!active) {
+              $(".taskBody")?.focus({ preventScroll: true });
+              $(".taskBody")?.previousElementSibling.scrollIntoView({ block: "start" });
+            }
+          },
+          "taskRow",
+          'aria-expanded="' + active + '"',
+        ) + (active && report.detail ? branchBody(report.detail) : "")
+      );
+    })
+    .join("");
+  return (
+    '<div class="house">' +
+    btn(
+      "toggleHouse",
+      '<span class="chev">' +
+        arrow +
+        "</span><b>" +
+        groupName(g) +
+        '</b><span class="space"></span><small>' +
+        n(g.total) +
+        " · " +
+        t("high") +
+        " " +
+        n(g.high) +
+        "</small>",
+      () => {
+        const set = new Set(current.closed);
+        if (expanded) set.add(g.key);
+        else set.delete(g.key);
+        current.closed = [...set];
+        draw();
+        document.querySelectorAll(".houseBar")[report.page.rows.indexOf(g)].focus({ preventScroll: true });
+      },
+      "houseBar",
+      'aria-expanded="' + expanded + '"',
+    ) +
+    (expanded
+      ? rows +
+        (g.offset ? btn("prevGroup", t("previous"), () => turn(g.offset - 12)) : "") +
+        (g.total > g.offset + 12 ? btn("nextGroup", t("next"), () => turn(g.offset + 12)) : "")
+      : "") +
+    "</div>"
+  );
+}
+function branchTasks() {
+  const f = current.filters || {};
+  const controls = Object.entries({
+    "": "all",
+    direct: "directLine",
+    other: "otherKin",
+    unlinked: "noLink",
+    uncited: "uncited",
+  })
+    .map(([v, k]) =>
+      btn(
+        "relation-" + k,
+        t(k),
+        () => go("branchTasks", { filters: { ...f, relation: v } }),
+        "",
+        'aria-pressed="' + (v === (f.relation || "")) + '"',
+      ),
+    )
+    .join("");
+  return (
+    searchForm() +
+    '<div class="tabs">' +
+    controls +
+    '</div><div class="action branchControls"><b>' +
+    t("branchRoot") +
+    " · " +
+    (esc(report.root?.name) || t("noRoot")) +
+    '</b><span class="space"></span>' +
+    btn("collapseAll", t("collapseAll"), () => {
+      current.closed = report.page.rows.map((g) => g.key);
+      draw();
+    }) +
+    btn("expandAll", t("expandAll"), () => {
+      current.closed = [];
+      draw();
+    }) +
+    "<label>" +
+    t("sortGroup") +
+    ' <select id="taskSort">' +
+    option("", t("yourPriority"), !f.sort) +
+    option("closest", t("closest"), f.sort === "closest") +
+    "</select></label></div>" +
+    hint(t("tasks") + " · " + n(report.page.count) + " · " + t("taskOverlap")) +
+    report.page.rows.map(taskGroup).join("") +
+    pager(report.page.total)
+  );
+}
+
 function letter(row) {
   return card(
     esc(row.title || row.source_id || row.id),
@@ -1069,6 +1793,7 @@ function listing() {
       .join("") + pager(report.page.total);
   const active = current.filters?.status || current.filters?.reason || current.filters?.actor;
   return (
+    jump("branchTasks", t("branchTasks") + arrow, {}, "secondary") +
     focusTabs() +
     '<details class="other"><summary>' +
     t("moreFilters") +
@@ -1127,6 +1852,7 @@ function questionFocus(d) {
         ),
       )
       .join(" ") +
+    relatedOrders(d) +
     (d.stalled ? hint(t("stalled")) : "") +
     "</div>"
   );
@@ -1390,6 +2116,10 @@ function job(row, index) {
     "</span><div>" +
     jump("question", esc(row.title || row.item_id), { value: row.item_id }) +
     "<small>" +
+    relationText(row.closest) +
+    " · " +
+    esc(row.branches.join(", ")) +
+    "</small><small>" +
     [label(row.status, lang), row.source, row.session, row.claimed_at, row.reason]
       .filter(Boolean)
       .map(esc)
@@ -1420,6 +2150,7 @@ function queue() {
 }
 function draw() {
   actions = [];
+  draftEditor = null;
   const op = current.op;
   document.documentElement.lang = lang;
   const icon =
@@ -1486,6 +2217,9 @@ function draw() {
       fs,
       question,
       queue,
+      letters: readingPane,
+      orders: readingPane,
+      branchTasks,
     }[op] || listing;
   const title =
     op === "person"
@@ -1520,6 +2254,7 @@ function draw() {
   showFields();
 }
 function reset() {
+  draftEditor = null;
   token = lang = current = report = null;
   pages = [];
   position = 0;
@@ -1721,6 +2456,17 @@ $("main").addEventListener("click", (event) => {
   if (button) run(actions[button.dataset.idx]);
 });
 $("main").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && draftEditor && !busy) {
+    cancelEdit();
+    return;
+  }
+  const row = event.target.closest(".readRow,.taskRow");
+  if (row && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+    event.preventDefault();
+    const rows = [...view.querySelectorAll(".readRow,.taskRow")];
+    rows[rows.indexOf(row) + (event.key === "ArrowUp" ? -1 : 1)]?.focus();
+    return;
+  }
   const cell = event.target.closest("tbody td");
   if (!cell || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
   const target = (
@@ -1741,6 +2487,26 @@ $("main").addEventListener("change", (event) => {
       lang = el.value;
       draw();
     });
+  if (el.id === "taskSort") run(() => go("branchTasks", { filters: { ...current.filters, sort: el.value } }));
+  if (el.id === "taskPriority")
+    run(async () => {
+      const d = report.detail;
+      try {
+        const answer = await request("/api", {
+          op: "decide",
+          status: "priority",
+          item_id: d.id,
+          priority: el.value,
+          fingerprint: d.fingerprint,
+          revision: report.revision,
+        });
+        await navigate(current, "replace");
+        showNotice(answer.stale ? "savedStale" : report.detail ? "saved" : "changedList");
+      } catch (err) {
+        el.value = d.priority;
+        throw err;
+      }
+    });
   if (el.id === "group") run(() => navigate({ ...current, by: el.value, offset: 0 }));
 });
 $("main").addEventListener("submit", (event) => {
@@ -1753,10 +2519,14 @@ $("main").addEventListener("submit", (event) => {
       token = (await request("/session", { key })).token;
       return navigate({ op: "home" });
     }
+    if (form.id === "privateForm") return submitPrivate(form);
     if (form.id === "withdrawForm") return decide($("#decisionForm"), true);
     if (form.id === "decisionForm") return decide(form, false);
     if (form.id === "search")
-      return go(current.op, { filters: { ...current.filters, search: form.querySelector("input").value } });
+      return go(current.op, {
+        linked: current.linked,
+        filters: { ...current.filters, id: undefined, search: form.querySelector("input").value },
+      });
     const { op, item, claim } = form.dataset;
     const text = form.querySelector("textarea").value;
     return write(op, {

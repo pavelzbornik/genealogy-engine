@@ -3,6 +3,88 @@ export const languages = { en: "English", cs: "Čeština", fr: "Français" };
 const labels = new Map(
   `
 worklist|Review in worklist|Projít seznam|Examiner la liste
+orders|Research orders|Badatelské zakázky|Commandes de recherche
+branchTasks|Tasks by branch|Úkoly podle větví|Tâches par branche
+newOrder|New order|Nová zakázka|Nouvelle commande
+planOrder|Plan an order|Naplánovat zakázku|Préparer une commande
+saveOrder|Save order|Uložit zakázku|Enregistrer la commande
+editOrder|Edit order|Upravit zakázku|Modifier la commande
+archiveOrder|Archive order|Archivovat zakázku|Archiver la commande
+restoreOrder|Restore order|Obnovit zakázku|Restaurer la commande
+unlinkFirst|Unlink conversations before removing this order.|Před odstraněním odpojte konverzace.|Dissociez les conversations avant de supprimer la commande.
+brief|Research brief|Zadání výzkumu|Objet de la recherche
+provider|Provider|Poskytovatel|Prestataire
+undecided|Provider undecided|Poskytovatel neurčen|Prestataire à définir
+quote|Quote|Cenová nabídka|Devis
+noQuote|No quote yet|Bez nabídky|Aucun devis
+currency|Currency|Měna|Devise
+noDate|No date set|Bez termínu|Sans échéance
+stage|Stage|Fáze|Étape
+active|Active|Aktivní|Actives
+planned|Planned|Plánováno|Prévues
+quoted|Quote received|Nabídka přijata|Devis reçu
+inProgress|In progress|Probíhá|En cours
+complete|Complete|Dokončeno|Terminées
+archived|Archived|Archivováno|Archivées
+linkedQuestions|Research questions|Badatelské otázky|Questions de recherche
+threads|Conversations|Konverzace|Conversations
+editPeople|Edit people|Upravit osoby|Modifier les personnes
+savePeople|Save labels|Uložit štítky|Enregistrer les étiquettes
+labels|Person labels|Štítky osob|Étiquettes de personnes
+inherited|From questions|Z otázek|Liens issus des questions
+linkOrder|Link order|Připojit zakázku|Associer une commande
+changeOrder|Change order|Změnit zakázku|Changer de commande
+linkMail|Link conversation|Připojit konverzaci|Associer une conversation
+unlink|Unlink|Odpojit|Dissocier
+link|Link|Připojit|Associer
+moveHere|Move here|Přesunout sem|Déplacer ici
+noThreads|No conversation yet.|Zatím žádná konverzace.|Aucune conversation.
+noResult|No result recorded yet.|Zatím bez výsledku.|Aucun résultat enregistré.
+noText|No message text recorded.|Text zprávy není uložen.|Texte du message absent.
+replyNeeded|Reply needed|K vyřízení|Réponse à traiter
+filed|Filed|Uzavřeno|Classées
+requestWait|Waiting|Čeká se|En attente
+waitsFor|Waiting for|Čeká na|Dépend de
+senderYou|You|Vy|Vous
+summary|Summary|Shrnutí|Résumé
+odeslani|Sent|Odesláno|Envoyé
+odpoved|Reply|Odpověď|Réponse
+koncept|Draft|Koncept|Brouillon
+konec_zadosti|Request closed|Žádost uzavřena|Demande close
+draftOnly|Saving changes here never sends a request or accepts a quote.|Uložení neodešle žádost ani nepotvrdí nabídku.|Enregistrer ne transmet aucune demande et ne valide aucun devis.
+orderConflict|Another edit was saved. Your draft is still here. Review changes before saving again.|Někdo uložil změnu. Před dalším uložením zkontrolujte svůj návrh.|Une modification a été enregistrée. Vérifiez votre brouillon avant de le soumettre à nouveau.
+reviewChanges|Review latest version|Zkontrolovat změny|Vérifier la dernière version
+saveFailed|Could not save. Check the fields and references.|Uložení selhalo. Zkontrolujte pole a odkazy.|Enregistrement impossible. Vérifiez les champs et les références.
+branchRoot|Root person|Výchozí osoba|Personne de départ
+collapseAll|Collapse all|Sbalit vše|Tout réduire
+expandAll|Expand all|Rozbalit vše|Tout développer
+sortGroup|Sort within branch|Řadit ve větvi|Tri dans la branche
+closest|Closest first|Nejbližší první|Plus proches en premier
+taskOverlap|A question can appear in several branches. The total counts it once.|Otázka se může objevit ve více větvích. Celkem se počítá jednou.|Une question peut figurer dans plusieurs branches. Le total la compte une fois.
+directLine|Direct line|Přímá linie|Ligne directe
+otherKin|Other relatives|Další příbuzní|Autres proches
+noLink|Unlinked|Nepropojení|Sans lien
+noRoot|No root configured|Výchozí osoba není nastavena|Racine non définie
+missingPerson|Missing person|Chybějící osoba|Personne manquante
+noPath|No documented path|Bez doložené cesty|Aucun lien documenté
+uncited|Missing citation|Chybí doklad|Source manquante
+marriage|By marriage or partnership|Sňatkem nebo partnerstvím|Par alliance
+rootPerson|Root person|Výchozí osoba|Personne de départ
+ancestor|Ancestor|Předek|Ancêtre
+grandmother|Grandmother|Babička|Grand-mère
+grandfather|Grandfather|Dědeček|Grand-père
+greatGrandmother|Great-grandmother|Prababička|Arrière-grand-mère
+greatGrandfather|Great-grandfather|Pradědeček|Arrière-grand-père
+greatUncle|Great-uncle|Prastrýc|Grand-oncle
+greatAunt|Great-aunt|Prateta|Grand-tante
+uncle|Uncle|Strýc|Oncle
+aunt|Aunt|Teta|Tante
+relative|Relative|Příbuzný|Proche
+sibling|Sibling|Sourozenec|Frère ou sœur
+couple|Partner|Partner|Partenaire
+pathRecords|Records behind this path|Doklady pro tuto cestu|Sources du lien
+distance|Documented links|Doložené vazby|Liens documentés
+connectionTo|Connection to|Vztah k osobě|Lien avec
 more|More|Další|Plus
 less|Less|Méně|Moins
 steps|Next steps|Další kroky|Prochaines étapes
@@ -117,7 +199,7 @@ branches|Branches|Větve|Branches
 quality|Data quality|Kvalita dat|Qualité des données
 ontology|Ontology|Ontologie|Ontologie
 questions|Worklist|Seznam úkolů|Liste de travail
-letters|Correspondence|Korespondence|Correspondance
+letters|Inbox|Doručená pošta|Boîte de réception
 activity|Activity|Aktivita|Activité
 researchers|Researchers|Badatelé|Chercheurs
 queue|Agent queue|Fronta pro agenta|File de l’agent

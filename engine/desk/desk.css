@@ -1547,3 +1547,381 @@ summary {
     font-size: 12px;
   }
 }
+
+/* Private correspondence and order register */
+.mailTools > .action,
+.branchControls {
+  justify-content: space-between;
+  margin: 10px 0;
+}
+.pane {
+  display: grid;
+  grid-template-columns: minmax(305px, 37%) minmax(0, 1fr);
+  border-block: 1px solid var(--line);
+  margin-top: 5px;
+}
+.pane aside {
+  min-width: 0;
+  border-right: 1px solid var(--line);
+}
+.readRow {
+  display: block;
+  padding: 15px 18px;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+}
+.rowTop,
+.tags,
+.houseBar,
+.orderFacts,
+.orderLinks,
+.chosenLinks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rowTop {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.readRow strong,
+.excerpt {
+  display: block;
+  margin: 4px 0;
+}
+.readRow strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.excerpt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+  font-size: 13px;
+}
+.tags {
+  margin-top: 9px;
+  font-size: 12px;
+}
+.tags b,
+.reader .mailStatus,
+.taskStatus {
+  color: var(--green);
+  font-weight: 600;
+}
+.tags .warning {
+  color: var(--rust);
+}
+.stamp {
+  display: inline-flex;
+  font-size: 13px;
+  align-items: center;
+  border-radius: 4px;
+  line-height: 1.35;
+  font-weight: 550;
+  padding: 4px 7px;
+  background: #eeeae3;
+  color: #584f44;
+  max-width: 100%;
+}
+.stamp.name {
+  color: #355680;
+  background: #e8eff7;
+}
+.stamp.commission {
+  background: #dceee5;
+  color: #205745;
+}
+button.stamp {
+  padding: 5px 9px;
+  min-height: 32px;
+}
+button.stamp:hover,
+.threadLink:hover {
+  text-decoration: underline;
+}
+.reader {
+  min-width: 0;
+  padding: 20px 24px;
+}
+.reader h2 {
+  margin: 9px 0;
+  font-size: 25px;
+}
+.reader .cap,
+.taskBody .cap {
+  margin: 20px 0 7px;
+}
+.reader .cap h2,
+.taskBody .cap h2 {
+  font-size: 19px;
+  margin: 0;
+}
+.reader .tags,
+.orderLinks {
+  margin: 12px 0;
+}
+.reader .action {
+  gap: 12px;
+}
+.orderFacts {
+  border-block: 1px solid var(--line);
+  padding: 16px 0;
+  margin-top: 12px;
+}
+.orderFacts div {
+  flex: 1;
+  font-weight: 600;
+}
+.orderFacts small,
+.taskRow small {
+  display: block;
+  font-weight: 400;
+  margin: 4px 0;
+}
+.thread {
+  margin: 12px 0;
+}
+.thread > details {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  margin: 0;
+}
+.letterText,
+.nextAction p {
+  margin: 12px 0;
+  white-space: pre-wrap;
+  max-width: 70ch;
+}
+.nextAction {
+  background: #faf5eb;
+  padding: 14px 16px;
+}
+.nextAction .stamp {
+  background: var(--green);
+  color: white;
+}
+.threadLink {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  padding-block: 10px;
+}
+.threadLink svg,
+.chev svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.reader .action .threadLink {
+  flex: 1;
+}
+.backList {
+  display: none;
+}
+#privateForm {
+  max-width: 720px;
+  margin: auto;
+}
+#privateForm label {
+  display: block;
+  margin: 12px 0;
+  font-weight: 550;
+}
+#privateForm :is(input:not([type="checkbox"]), textarea, select) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 5px;
+  font-weight: 400;
+  padding: 9px;
+  border-radius: 5px;
+  border: 1px solid #c9c4b8;
+  background: white;
+}
+#privateForm textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+.orderFields {
+  display: grid;
+  grid-template-columns: 1fr 0.8fr 1.4fr;
+  gap: 12px;
+}
+.picker {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  min-width: 0;
+  margin: 12px 0;
+  padding: 12px;
+}
+.picker .action input {
+  flex: 1;
+}
+#privateForm .matches label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.matches input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.matches {
+  max-height: 300px;
+  overflow: auto;
+}
+.matches .action {
+  margin: 9px 0;
+}
+.editError {
+  color: var(--rust);
+}
+.house {
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+.houseBar,
+.taskRow {
+  width: 100%;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+.houseBar {
+  background: #f5f2eb;
+  font-size: 15px;
+  margin-top: 4px;
+}
+.houseBar small {
+  font-size: 12px;
+}
+.houseBar[aria-expanded="true"] .chev,
+.taskRow[aria-expanded="true"] .chev {
+  transform: rotate(90deg);
+}
+.taskRow {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  align-items: center;
+  gap: 18px;
+  padding-left: 34px;
+}
+.taskRow:hover,
+.readRow:hover,
+.houseBar:hover {
+  background: #f4f4ef;
+}
+.taskRow[aria-expanded="true"],
+.readRow[aria-pressed="true"] {
+  background: var(--selected);
+  box-shadow: inset 3px 0 var(--green);
+}
+.taskBody {
+  padding: 18px 34px;
+  border-top: 1px solid var(--line);
+  box-shadow: inset 3px 0 var(--green);
+}
+.splitTask {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+}
+.splitTask > * {
+  min-width: 0;
+}
+.splitTask p,
+.splitTask label,
+.connection {
+  display: block;
+  margin: 12px 0;
+}
+.path {
+  list-style: none;
+  padding-left: 7px;
+}
+.path li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-left: 1px solid #7fa998;
+  padding-left: 18px;
+}
+.path li:before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  background: #fff;
+  border: 2px solid #7fa998;
+  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+}
+.path li:last-child:before {
+  background: var(--green);
+}
+@media (max-width: 720px) {
+  .pane,
+  .splitTask {
+    display: block;
+  }
+  .pane aside {
+    border: 0;
+  }
+  .reader,
+  .readRow,
+  .taskBody {
+    padding: 13px 10px;
+  }
+  .reading:not(.picked) .reader,
+  .picked .mailTools,
+  .picked aside {
+    display: none;
+  }
+  .backList {
+    display: inline-flex;
+  }
+  .reading .tabs {
+    flex-wrap: wrap;
+  }
+  .reading .filters {
+    width: 100%;
+    margin: 0;
+  }
+  .orderFields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .orderFields label:last-child {
+    grid-column: 1/-1;
+  }
+  .taskRow {
+    grid-template-columns: 14px minmax(0, 1fr);
+    gap: 5px 10px;
+    padding: 12px 8px;
+  }
+  .taskRow > span:nth-child(n + 3) {
+    grid-column: 2;
+    font-size: 13px;
+  }
+  .taskRow small {
+    display: inline-block;
+    margin-left: 6px;
+  }
+  .taskRow b:first-child:not(.taskStatus) {
+    display: block;
+  }
+  .houseBar {
+    padding: 10px 8px;
+  }
+  .branchControls {
+    gap: 5px;
+  }
+}

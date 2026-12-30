@@ -94,6 +94,8 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     if (i % 41 === 0)
       items["q" + i] = { id: "q" + i, title: "Identify the witness in entry " + i, person_ids: [id] };
   }
+  for (const id of ["father1", "father2", "father5", "father10", "mother20"])
+    links[id].evidence = [{ record_id: "r1", confidence: "doc" }];
   write("data/persons/p.json", people);
   write("data/relationships/r.json", links);
   write("data/places.json", {
@@ -121,6 +123,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
       kind: "odeslani",
       item_ids: ["q41"],
       request_id: "letter",
+      text: "Could you send a scan of the baptism register and the address index?",
     }) + "\n",
   );
   write("data/research/requests.json", {
@@ -219,6 +222,11 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   const person = await post("/api", { op: "person", value: "p1" });
   assert.equal(person.person.related.length, 2);
   assert.equal(person.person.sources[0].title, "Register entry 1");
+  const inbox = await post("/api", { op: "letters", filters: { search: "Milltown" } });
+  assert.equal(inbox.selected.id, "letter");
+  const branches = await post("/api", { op: "branchTasks" });
+  assert.equal(branches.page.count, home.questions.open);
+  await post("/api", { op: "branchTasks", value: "q41", filters: { search: "q41" } });
   await post("/logout", {});
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -244,6 +252,41 @@ test("private workspace, from a local assessment to a persisted handoff", async 
       .click();
     await page.locator('main[aria-busy="false"]').waitFor();
   };
+  await open();
+  await act("letters");
+  await act("planOrder");
+  await page.fill('[name="brief"]', "Two register scans");
+  await page.fill('[name="quote"]', "48.00");
+  await page.fill('[name="due"]', "2031-01-04");
+  await page.selectOption('[name="stage"]', "quoted");
+  await act("saveOrder");
+  assert.match(await page.locator(".reader").innerText(), /48.00/);
+  assert.match(await page.locator(".reader").innerText(), /Milltown register copies/);
+  await act("letters");
+  if (process.env.DESK_INBOX) await page.screenshot({ path: process.env.DESK_INBOX, fullPage: true });
+  await act("editPeople");
+  await page.fill(".picker input[type=search]", "Ada Vale");
+  await act("findLinks");
+  await page.locator(".matches input").first().check();
+  await act("savePeople");
+  await act("openOrder");
+  if (process.env.DESK_REGISTER) await page.screenshot({ path: process.env.DESK_REGISTER, fullPage: true });
+  await act("editOrder");
+  await page.fill('[name="result"]', "Index confirmed");
+  await act("saveOrder");
+  assert.match(await page.locator(".reader").innerText(), /Index confirmed/);
+  await act("archiveOrder");
+  await act("undoOrder");
+  await act("branchTasks");
+  await page.fill("#search input", "q41");
+  await page.locator("#search button").click();
+  await page.locator("main[aria-busy=false]").waitFor();
+  await act("taskRow");
+  if (process.env.DESK_TASKS) await page.screenshot({ path: process.env.DESK_TASKS, fullPage: true });
+  assert.match(await page.locator(".taskBody").innerText(), /Profile 41 Vale/);
+  await act("openOrder");
+  await page.goBack();
+  await page.locator(".taskBody").waitFor();
   await open();
   await page.mouse.move(1, 1);
   assert.match(await page.locator(".metric").last().innerText(), /Hard errors · [1-9]/);
