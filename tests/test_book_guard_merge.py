@@ -272,8 +272,9 @@ def test_a_living_person_merged_into_a_living_one_keeps_the_books(ws):
 def test_a_removed_or_hidden_living_person_hides_the_books(ws, pid, old_set):
     ws.build()
     if old_set:
-        del ws.guard["old_ids"], ws.guard["unclear_ids"]
-        assert ws.shown()
+        ws.guard["version"] = 1
+        assert not ws.shown()
+        ws.build()
     ws.save(**{pid: {"privacy": "private"}})
     assert not ws.shown()
     ws.save(**{pid: {"privacy": "default"}})
@@ -331,12 +332,10 @@ def test_another_living_person_on_the_scan_still_hides_the_books(ws):
     assert not ws.shown()
 
 
-def test_a_set_from_before_this_rule_keeps_the_strict_one(ws):
+def test_a_set_without_merge_history_is_not_safe_to_serve(ws):
     ws.build()
     del ws.guard["old_ids"], ws.guard["unclear_ids"]
-    assert ws.shown()
-    ws.save(A={"notes": "longer"})
-    assert ws.shown()
+    assert not ws.shown()
     ws.merge("A", "B")
     assert not ws.shown()
 
@@ -433,12 +432,12 @@ def test_a_living_person_who_gets_a_private_event_hides_the_books(ws):
     assert not ws.shown()
 
 
-def test_a_set_from_before_posters_keeps_its_rule_for_living_people(ws):
+def test_a_set_missing_living_event_permissions_hides_the_books(ws):
     ws.build()
     del ws.guard["living_events"]
-    assert ws.shown()
+    assert not ws.shown()
     ws.save(L={"restricted_events": ["birth"]})
-    assert ws.shown()
+    assert not ws.shown()
 
 
 @pytest.mark.parametrize("broken", [7, None, [], {"L": "birth"}])

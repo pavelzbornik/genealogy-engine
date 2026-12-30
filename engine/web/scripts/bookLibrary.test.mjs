@@ -8,7 +8,15 @@ import { catalog, library, asset } from '../src/lib/bookLibrary.ts';
 
 const SCHEMA = `CREATE TABLE _meta(key,value); INSERT INTO _meta VALUES('project_json','{"living_policy":{"show_on_web":true}}');
   CREATE TABLE persons(id,privacy,extra_json,notes); CREATE TABLE person_computed(person_id,is_living);
-  CREATE TABLE person_records(person_id,record_id); CREATE TABLE records(id,private); CREATE TABLE places(id,maps_json);`;
+  CREATE TABLE person_legacy_ids(legacy_id,person_id);
+  CREATE TABLE research_items(id,public_flag,public_title,extra_json);
+  CREATE TABLE research_item_persons(item_id,person_id);
+  CREATE TABLE events(id,kind); CREATE TABLE event_participants(event_id,person_id,role);
+  CREATE TABLE event_evidence(event_id,record_id); CREATE TABLE relationships(id,kind,to_person_id);
+  CREATE TABLE relationship_evidence(relationship_id,record_id);
+  CREATE TABLE person_records(person_id,record_id); CREATE TABLE records(id,private,kind,url); CREATE TABLE places(id,maps_json);`;
+
+const v2 = {version:2, research:{}, facts:[], pages:[], living_events:{}, old_ids:{}, unclear_ids:[]};
 
 test('SSR exposes only current listed books and previews, never working files', async t => {
   const root = mkdtempSync(join(tmpdir(), 'book-test-'));
@@ -25,7 +33,7 @@ test('SSR exposes only current listed books and previews, never working files', 
   writeFileSync(join(dir,'0-1.jpg'),'JPEG');
   writeFileSync(join(dir,'0.html'),'hidden');
   writeFileSync(join(root,'books','catalog.json'), JSON.stringify({id,volumes:[book],
-    guard:{version:1,living_policy:{show_on_web:true},people:[],living:[],restricted_events:{},records:[],images:[]}}));
+    guard:{...v2,living_policy:{show_on_web:true},people:[],living:[],restricted_events:{},records:[],images:[]}}));
   assert.equal(catalog(path).length,1);
   assert.equal(await asset(id+'/0.pdf',path).text(),'PDF');
   assert.equal(asset(id+'/0-1.jpg',path).status,200);
@@ -46,7 +54,7 @@ test('posters come with the books, under the same guard and with names of their 
   const poster = (n, size, edition) => ({slug:'kovar', size, edition, bytes:3, file:`p${n}.pdf`, image:`p${n}.jpg`, list:`p${n}-list.pdf`});
   const posters = [poster(0,'a3','general'), poster(5,'a2','personal')];
   for (const name of ['0.pdf', ...posters.flatMap(p => [p.file, p.image, p.list]), 'p0.html', 'p9.pdf']) writeFileSync(join(dir,name), name);
-  const guard = {version:1,living_policy:{show_on_web:true},people:[],living:['L1'],restricted_events:{},living_events:{},records:[],images:[]};
+  const guard = {...v2,living_policy:{show_on_web:true},people:[],living:['L1'],restricted_events:{},living_events:{},records:[],images:[]};
   const write = extra => writeFileSync(join(root,'books','catalog.json'), JSON.stringify({id,
     volumes:[{slug:'kovar',edition:'general',file:'0.pdf',images:[]}], posters, guard,
     previous:{[old]:{0:['kovar','general'],p7:['kovar','a2-personal'],p8:['kovar','a0-personal']}}, ...extra}));
@@ -72,13 +80,16 @@ test('posters come with the books, under the same guard and with names of their 
     assert.equal(await get(old+key).text(), name, key);
   }
   for (const key of ['/p8.pdf','/p0.pdf','/7.pdf']) assert.equal(get(old+key).status, 404, key);
-  // Sets from before the posters, or without the rule for living people, show the books alone.
-  for (const extra of [{posters:undefined}, {guard:{...guard,living_events:undefined}}]) {
-    write(extra);
-    assert.equal(library(path,root).volumes.length, 1);
-    assert.deepEqual(library(path,root).posters, []);
+  write({posters:undefined});
+  assert.equal(library(path,root).volumes.length, 1);
+  assert.deepEqual(library(path,root).posters, []);
+  assert.equal(get(id+'/p0.pdf').status, 404);
+  assert.equal(get(id+'/0.pdf').status, 200);
+  for (const bad of [{...guard,living_events:undefined}, {...guard,version:1}]) {
+    write({guard:bad});
+    assert.deepEqual(library(path,root), {volumes:[],posters:[]});
     assert.equal(get(id+'/p0.pdf').status, 404);
-    assert.equal(get(id+'/0.pdf').status, 200);
+    assert.equal(get(id+'/0.pdf').status, 404);
   }
   write();
   db.exec(`UPDATE persons SET extra_json='{"restricted_events":["birth"]}' WHERE id='L1'`);
@@ -103,7 +114,7 @@ test('an older set stays up after ordinary edits and hides when something it sho
   writeFileSync(join(root,'crops','survey.1840.jpg'),'JPEG');
   writeFileSync(join(root,'books',id,'0.pdf'),'NEW');
   writeFileSync(join(root,'books',id,'0-1.jpg'),'JPEG');
-  const guard = {version:1, living_policy:{show_on_web:true}, people:['I1','I2'], living:['L1'],
+  const guard = {...v2, living_policy:{show_on_web:true}, people:['I1','I2'], living:['L1'],
     restricted_events:{}, records:['r1','r2'], images:[{path:'crops/r1.jpg', record:'r1', withheld:['L1']},
       {path:'crops/survey.1840.jpg', record:null, withheld:[]}]};
   const volumes = [{slug:'kovar',edition:'general',file:'0.pdf',images:['0-1.jpg']}];
@@ -138,7 +149,7 @@ test('an older set stays up after ordinary edits and hides when something it sho
     rmSync(path, {force:true});
     const db = new DatabaseSync(path);
     db.exec(SCHEMA + `INSERT INTO persons VALUES('I1','default','{}',''),('I2','default','{}',''),('L1','default','{}','');
-      INSERT INTO person_computed VALUES('I1',0),('I2',0),('L1',1); INSERT INTO records VALUES('r1',0),('r2',0);
+      INSERT INTO person_computed VALUES('I1',0),('I2',0),('L1',1); INSERT INTO records(id,private) VALUES('r1',0),('r2',0);
       INSERT INTO person_records VALUES('I1','r1'),('L1','r1'); INSERT INTO places VALUES('p','[{"img":"survey.1840"}]');`);
     writeFileSync(join(root,'books','catalog.json'), JSON.stringify({id,volumes,guard,previous}));
     assert.equal(catalog(path,root).length, 1, name + ' (before)');
@@ -164,7 +175,7 @@ test('an older set stays up after ordinary edits and hides when something it sho
   t.mock.method(console, 'error', () => {});
   const without = key => Object.fromEntries(Object.entries(guard).filter(([k]) => k !== key));
   for (const [name, bad] of Object.entries({
-    missing: undefined, empty: {}, older: {...guard,version:0}, newer: {...guard,version:2}, text: 'x',
+    missing: undefined, empty: {}, older: {...guard,version:1}, newer: {...guard,version:3}, text: 'x',
     ...Object.fromEntries(Object.keys(guard).map(key => ['no ' + key, without(key)])),
     'broken list': {...guard,people:7}, 'text for a list': {...guard,people:''}, 'broken events': {...guard,restricted_events:7},
     'folder for a scan': {...guard,images:[{path:'crops',record:'r1',withheld:[]}]},
@@ -186,9 +197,9 @@ test('a sync that commits during the check cannot mix two states', t => {
   mkdirSync(join(root,'books'));
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode=WAL;' + SCHEMA + `INSERT INTO persons VALUES('I1','default','{}','');
-    INSERT INTO person_computed VALUES('I1',0); INSERT INTO records VALUES('r1',0);`);
+    INSERT INTO person_computed VALUES('I1',0); INSERT INTO records(id,private) VALUES('r1',0);`);
   writeFileSync(join(root,'books','catalog.json'), JSON.stringify({id:'a'.repeat(32), volumes:[{file:'0.pdf',images:[]}],
-    guard:{version:1, living_policy:{show_on_web:true}, people:['I1'], living:[], restricted_events:{}, records:['r1'], images:[]}}));
+    guard:{...v2, living_policy:{show_on_web:true}, people:['I1'], living:[], restricted_events:{}, records:['r1'], images:[]}}));
   const real = DatabaseSync.prototype.prepare;
   let seen = 0;
   const states = new Set();
@@ -230,7 +241,7 @@ test('tightening sensitive_organizations from show to hide invalidates an existi
     id,
     volumes: [{slug: null, edition: 'general', file: '0.pdf', images: []}],
     guard: {
-      version: 1,
+      ...v2,
       living_policy: {show_on_web: true, sensitive_organizations: {health: 'show', religion: 'show', union: 'show', party: 'hide'}},
       people: [], living: [], restricted_events: {}, records: [], images: [],
     },
@@ -245,7 +256,7 @@ test('tightening sensitive_organizations from show to hide invalidates an existi
     id,
     volumes: [{slug: null, edition: 'general', file: '0.pdf', images: []}],
     guard: {
-      version: 1,
+      ...v2,
       living_policy: {show_on_web: true, sensitive_organizations: {health: 'show', religion: 'show', union: 'show', party: 'show'}},
       people: [], living: [], restricted_events: {}, records: [], images: [],
     },

@@ -29,16 +29,18 @@ import tempfile
 from urllib.parse import unquote
 import uuid
 
+from .book_model import public_questions
 from .branch_chart import render_branch_tree
 from .branches import load_inputs
 from .db import connect_db
 from .export_book import export_book
 from .organizations import SENSITIVE_ORG_CATEGORIES, sensitive_organization_policy
 from .publication_privacy import SharedEditionBlocked, is_restricted, is_withheld, restricted_events
+from .restricted import restricted_evidence
 from .year_text import RoughYear
 
 REGISTER_VERSION = 9
-GUARD_VERSION = 1
+GUARD_VERSION = 2
 PICTURES = ".book_thumbs"  # the scaled pictures of one build
 KEEP_LINKS = 20  # earlier sets whose links still lead to the same volume of the current one
 POSTER_SIZES = ("a3", "a2", "a1", "a0")
@@ -75,10 +77,22 @@ def _withheld_on(db, record, people):
                    if pid not in people or people[pid][0]})
 
 
-def _restricted_records(db, people):
-    """Records that name a restricted person. A book leaves them out. `living_record_rules` decides about living people."""
-    return {rid for rid, pid in db.execute("SELECT record_id, person_id FROM person_records")
-            if pid in people and people[pid][1]}
+def _research(db, people, *, include_closed=False):
+    """Check the exact public wording without copying it into the catalog. See bookLibrary.ts."""
+    visible = {pid for pid, (withheld, _, _) in people.items() if not withheld}
+    return {qid: sha256(json.dumps([title, detail], ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+            for qid, title, detail in public_questions(db, visible, include_closed=include_closed)}
+
+
+def _facts(db):
+    return {eid for (eid,) in db.execute(
+        "SELECT id FROM events WHERE status='accepted' AND (occupation <> '' OR address_id <> '')")}
+
+
+def _printed_pages(markup):
+    """Stories can link to an archive page before any record cites it, even in a reused volume."""
+    return {sha256(html.unescape(url).strip().encode()).hexdigest()
+            for url in re.findall(r'href="([^"#][^"]*)"', markup)}
 
 
 def _old_ids(db):
@@ -131,7 +145,7 @@ def _place_images(db):
             for item in json.loads(raw or "[]") or []}
 
 
-def build_guard(db, root, images):
+def build_guard(db, root, images, links=()):
     """What a set made from this database may show. `bookLibrary.ts` checks the same fields on each request."""
     people = _people(db)
     old_ids = _old_ids(db)
@@ -140,6 +154,7 @@ def build_guard(db, root, images):
         for pid in targets if old not in people else ():
             known_as.setdefault(pid, []).append(old)
     records = {rid for (rid,) in db.execute("SELECT id FROM records WHERE private=0")}
+    hidden_records, hidden_events = restricted_evidence(db)
     listed = []
     for path in sorted(images):
         stem = Path(path).stem
@@ -153,7 +168,9 @@ def build_guard(db, root, images):
             "restricted_events": {pid: kinds for pid, (withheld, _, kinds) in people.items() if kinds and not withheld},
             "living_events": {pid: kinds for pid, (withheld, restricted, kinds) in people.items()
                               if kinds and withheld and not restricted},
-            "records": sorted(records - _restricted_records(db, people)), "images": listed}
+            "research": _research(db, people), "facts": sorted(_facts(db) - hidden_events),
+            "pages": sorted(links),
+            "records": sorted(records - hidden_records), "images": listed}
 
 
 def _strings(value):
@@ -165,12 +182,12 @@ def _lists(value):
 
 
 def _well_formed(guard):
-    return (all(_strings(guard.get(key)) for key in ("people", "living", "records"))
-            and _lists(guard.get("restricted_events"))
-            and ("living_events" not in guard or _lists(guard["living_events"]))
-            and ("old_ids" not in guard and "unclear_ids" not in guard
-                 or _lists(guard.get("old_ids"))
-                 and _strings(guard.get("unclear_ids")))
+    return (all(_strings(guard.get(key)) for key in ("people", "living", "records", "facts", "unclear_ids"))
+            and all(_lists(guard.get(key)) for key in ("restricted_events", "living_events", "old_ids"))
+            and isinstance(guard.get("research"), dict)
+            and _strings(guard.get("pages"))
+            and all(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
+                    for value in (*guard["research"].values(), *guard["pages"]))
             and isinstance(guard.get("images"), list)
             and all(isinstance(image, dict) and isinstance(image.get("path"), str) and _strings(image.get("withheld"))
                     and "record" in image and isinstance(image["record"], (str, type(None)))
@@ -219,11 +236,10 @@ def _broken_rule(db, root, guard):
     if not _living_policy_allows_guard(_living_policy(db), guard["living_policy"]):
         return "the living policy changed"
     people = _people(db)
-    # Sets from before `old_ids` follow no old id.
-    known_as = guard.get("old_ids", {})
-    old_ids = _old_ids(db) if "old_ids" in guard else {}
+    known_as = guard["old_ids"]
+    old_ids = _old_ids(db)
     slugs = _slugs(db) if known_as else {}
-    unclear = set(guard.get("unclear_ids", []))
+    unclear = set(guard["unclear_ids"])
     owners = {}
     for pid, names in known_as.items():
         for old in names:
@@ -245,22 +261,31 @@ def _broken_rule(db, root, guard):
         for now in (_current_id(pid, people, old_ids, unclear), *restored(pid)):
             if now is None or people[now][1]:
                 return "a living person became private, or was removed"
-            # A poster prints the birth year of a living person. A set from before the posters prints none.
-            if (now != pid or "living_events" in guard) and (
-                    set(people[now][2]) - set(guard.get("living_events", {}).get(pid, []))):
+            if set(people[now][2]) - set(guard["living_events"].get(pid, [])):
                 return "an event in it became private"
+    current = _research(db, people, include_closed=True)
+    if any(current.get(qid) != wording for qid, wording in guard["research"].items()):
+        return "a public question changed or became private"
     known = {rid: private for rid, private in db.execute("SELECT id, private FROM records")}
-    restricted = _restricted_records(db, people)
-    if any(known.get(rid) or rid in restricted for rid in guard["records"]):
-        return "a record in it became private"
+    restricted, hidden_events = restricted_evidence(db)
+    if any(known.get(rid, True) or rid in restricted for rid in guard["records"]):
+        return "a record in it became private or was removed"
+    if restricted and guard["pages"]:
+        pages = set(guard["pages"])
+        for rid, url in db.execute("SELECT id, url FROM records WHERE url <> ''"):
+            if rid in restricted and sha256(url.strip().encode()).hexdigest() in pages:
+                return "an archive page in it now includes a restricted entry"
+    if set(guard["facts"]) - (_facts(db) - hidden_events):
+        return "an address or occupation in it became private or was removed"
     places = _place_images(db)
     for image in guard["images"]:
         record = image["record"]
         if not os.path.isfile(os.path.join(root, image["path"])):
             return "a scan in it was removed"
         if record is None:
-            if Path(image["path"]).stem not in places:
-                return "a map in it was removed"
+            stem = Path(image["path"]).stem
+            if stem not in places or stem in restricted:
+                return "a map in it was removed or became restricted"
         elif record not in known or (set(_withheld_on(db, record, people)) - set(image["withheld"])
                                      - {_current_id(pid, people, old_ids, unclear) for pid in image["withheld"]}):
             return "a scan in it was removed or shows someone living or private"
@@ -279,7 +304,7 @@ def _permissions(db, salt):
         person = {"privacy": privacy, "extra_json": extra, "is_living": 1 if living is None else living}
         return [privacy, living, is_withheld(person), is_restricted(person), sorted(restricted_events(person))]
 
-    restricted = _restricted_records(db, _people(db))
+    restricted, _ = restricted_evidence(db)
     people = db.execute("SELECT p.id, p.privacy, p.extra_json, c.is_living FROM persons p "
                         "LEFT JOIN person_computed c ON c.person_id = p.id")
     return {"salt": salt, "living_policy": mark(_living_policy(db)),
@@ -360,10 +385,10 @@ def _book_key(markup, maker):
     return None if "file://" in content else sha256((maker + content).encode()).hexdigest()
 
 
-def _reusable(output, old, maker, db):
+def _reusable(output, old, maker, db, root):
     """What may be taken over from the set online, two empty dicts when nothing may:
     books {key: (PDF, its volume, its checksum)} and posters {key: (folder, poster, {its file: checksum})}."""
-    if not _generation(old.get("id")) or not maker:
+    if not _generation(old.get("id")) or not maker or guard_problem(db, root, old.get("guard")):
         return {}, {}
     folder = output / old["id"]
     try:
@@ -454,7 +479,8 @@ def _render(job, press=None):
                              target=target, edition=edition, basemap=True, layout=press,
                              thumb_dir=str(dest.parent / PICTURES))
     markup = dest.with_suffix(".html")
-    maps = sorted(set(re.findall(r"topo-[0-9a-f]+\.jpg", markup.read_text(encoding="utf-8"))))
+    content = markup.read_text(encoding="utf-8")
+    maps = sorted(set(re.findall(r"topo-[0-9a-f]+\.jpg", content)))
     markup.unlink()
     if press and press.taken:
         pages, checks = press.taken["pages"], press.taken["proof_checks"]
@@ -464,7 +490,7 @@ def _render(job, press=None):
     volume = dict(slug=target, edition=edition, file=dest.name, images=images, pages=pages,
                   size=dest.stat().st_size, years=result["years"], direct=result["direct"], proof_checks=checks)
     restored = [r["id"] for r in result["privacy"]["living_records"] if r.get("overrides") == "left_out"]
-    return {**volume, "sources": result["images"], "maps": maps, "restored": restored,
+    return {**volume, "sources": result["images"], "maps": maps, "links": _printed_pages(content), "restored": restored,
             "print": {"key": press and press.key, "sha256": sha256(dest.read_bytes()).hexdigest()}}
 
 
@@ -645,7 +671,7 @@ def publish(root, db_path, jobs=2, force=False):
         with closing(connect_db(str(snapshot), read_only=True)) as db:
             permissions = _permissions(db, uuid.uuid4().hex)
             maker = _maker()
-            reusable, kept_posters = ({}, {}) if force else _reusable(output, old, maker, db)
+            reusable, kept_posters = ({}, {}) if force else _reusable(output, old, maker, db, root)
         tasks = [[(root, snapshot, files / f"{i * len(editions) + j}.pdf", slug, edition)
                   for j, edition in enumerate(editions)] for i, slug in enumerate(targets)]
         # The family book, by far the longest, comes first, so that it doesn't run on alone at the end.
@@ -667,6 +693,7 @@ def publish(root, db_path, jobs=2, force=False):
         _keep_maps(pictures, maps, {name for volume in volumes for name in volume.pop("maps", ())})
         shutil.rmtree(pictures, ignore_errors=True)
         images = {path for volume in volumes for path in volume.pop("sources")}
+        pages = {digest for volume in volumes for digest in volume.pop("links", ())}
         memory = files / "reuse.json"
         memory.touch(mode=0o600)
         memory.write_text(json.dumps({
@@ -674,7 +701,7 @@ def publish(root, db_path, jobs=2, force=False):
             "posters": [poster.pop("print") for poster in posters],
         }), encoding="utf-8", newline="\n")
         with closing(connect_db(str(snapshot), read_only=True)) as db:
-            guard = build_guard(db, root, images)
+            guard = build_guard(db, root, images, pages)
         _switch(root, db_path, stage, {"id": generation, "revision": version, "register_version": REGISTER_VERSION,
                                        "guard": guard, "volumes": volumes, "posters": posters})
         return True

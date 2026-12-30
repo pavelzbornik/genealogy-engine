@@ -12,6 +12,7 @@ import unicodedata
 from typing import Any, Dict, FrozenSet, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from .calendars import fold_ascii
+from .event_restrictions import event_kinds
 
 # The person whose event it is. A parent, godparent or witness only takes part in it.
 SUBJECT = ("principal", "bride", "groom", "resident", "household_head")
@@ -34,15 +35,10 @@ class Restricted(NamedTuple):
 
 def event_marks(extra: Optional[str]) -> Optional[FrozenSet[str]]:
     """The restricted kinds of events in `extra_json`, with those that tell the same date, or None when unreadable."""
-    try:
-        found = json.loads(extra or "{}").get("restricted_events")
-    except (ValueError, AttributeError):
-        return None
+    found = event_kinds(extra)
     if found is None:
-        return frozenset()
-    if not isinstance(found, list) or not all(isinstance(k, str) and k.strip() for k in found):
         return None
-    return frozenset(kind for name in found for kind in _EVENTS_OF.get(str(name), (str(name),)))
+    return frozenset(kind for name in found for kind in _EVENTS_OF.get(name, (name,)))
 
 
 def _marks(con) -> Tuple[Set[str], Set[Tuple[str, str]]]:
@@ -182,12 +178,8 @@ def _strings(value: Any) -> Iterable[str]:
             yield from _strings(part)
 
 
-def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
-    """What to leave out, or None when nobody is marked. `also` counts more people as marked."""
-    people, kinds = _marks(con)
-    people |= set(also)
-    if not people and not kinds:
-        return None
+def _evidence(con, people, kinds):
+    """Events and records withheld by a person or event mark, including facts known only from withheld records."""
     concerned = people | {pid for pid, _ in kinds}
     near = {r[0] for pid in concerned for r in con.execute("SELECT event_id FROM event_participants WHERE person_id = ?", (pid,))}
     events, only_theirs = set(), set()
@@ -210,6 +202,22 @@ def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
         proofs = {r[0] for r in con.execute("SELECT record_id FROM event_evidence WHERE event_id = ?", (eid,))}
         if proofs and proofs <= named and _subjects(kind, parts) & {pid for pid, _ in kinds}:
             events.add(eid)
+    return named, events, only_theirs
+
+
+def restricted_evidence(con) -> Tuple[Set[str], Set[str]]:
+    """Record and event IDs withheld by source marks. Books apply living rules separately."""
+    named, events, _ = _evidence(con, *_marks(con))
+    return named, events
+
+
+def restricted_ids(con, also: Iterable[str] = ()) -> Optional[Restricted]:
+    """What to leave out, or None when nobody is marked. `also` counts more people as marked."""
+    people, kinds = _marks(con)
+    people |= set(also)
+    if not people and not kinds:
+        return None
+    named, events, only_theirs = _evidence(con, people, kinds)
     blank = {rid for rid in named if (con.execute("SELECT private FROM records WHERE id = ?", (rid,)).fetchone() or (0,))[0]}
     records, gone = named - blank, events | only_theirs  # `named` holds the private ones too
 

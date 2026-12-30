@@ -38,7 +38,8 @@ def site(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "_previews", lambda dest: (3, []))
     monkeypatch.setattr(library, "_renderer", lambda: "renderer 1")
     monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
-    monkeypatch.setattr("engine.core.export_book.shutil.which", lambda name: None)
+    which = shutil.which
+    monkeypatch.setattr("engine.core.export_book.shutil.which", lambda name: which(name) if name == "node" else None)
     return root, db, printer
 
 
@@ -98,6 +99,7 @@ def test_only_the_books_with_a_changed_text_are_printed(site):
     pytest.param("UPDATE persons SET extra_json='{\"restricted_events\": [\"birth\"]}' WHERE id='I32'", id="event private"),
     pytest.param("UPDATE records SET private=1 WHERE id='rec_1780_marr'", id="record private"),
     pytest.param("DELETE FROM records WHERE id='rec_1780_marr'", id="record removed"),
+    pytest.param("UPDATE research_items SET public_flag=0", id="research withdrawn"),
     pytest.param("INSERT INTO persons(id, privacy, source_file) VALUES ('I900', 'private', 'p'); "
                  "INSERT INTO person_records(person_id, record_id, via) VALUES ('I900', 'rec_1780_marr', 'x')",
                  id="record names someone private"),
@@ -110,6 +112,43 @@ def test_a_change_of_what_may_be_shown_prints_every_book_again(site, sql):
     build(site)
     assert build(site, *sql.split("; ")) == ALL
     assert build(site) == []
+
+
+def test_a_new_link_to_an_already_restricted_event_stops_reuse(site):
+    build(site, """UPDATE persons SET extra_json='{"restricted_events":["birth"]}' WHERE id='I8'""")
+    assert build(site, "INSERT INTO person_records(person_id, record_id, via) VALUES ('I8','rec_1750_bapt','x')") == ALL
+    assert build(site) == []
+
+
+def test_a_story_link_can_become_restricted_after_the_book_is_printed(site):
+    from test_book_permissions import check_download
+
+    root, db, _ = site
+    page = "https://example.invalid/ledger?v=1&p=2"
+    build(site, """UPDATE persons SET extra_json='{"restricted_events":["birth"]}' WHERE id='I8'""",
+          f"UPDATE stories SET body=replace(body, '## Dnes', '[Ledger]({page})' || char(10) || '## Dnes')")
+    assert build(site) == []  # the guard must survive reuse too
+    catalog, folder = online(site)
+    link = b'https://example.invalid/ledger?v=1&amp;p=2'
+    assert any(link in pdf.read_bytes() for pdf in folder.glob("*.pdf"))
+    assert "example.invalid" not in json.dumps(catalog)
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO records(id,kind,url,private,source_file) VALUES ('late','baptism',?,1,'x')", (page,))
+        con.execute("INSERT INTO person_records(person_id, record_id, via) VALUES ('I8','late','x')")
+    printed = build(site)
+    fresh, folder = online(site)
+    assert all(link not in pdf.read_bytes() for pdf in folder.glob("*.pdf"))
+    check_download(root, catalog["guard"], False)
+    check_download(root, fresh["guard"], True)
+    assert printed == ALL
+
+
+def test_a_legacy_catalog_never_supplies_a_cached_book(site):
+    build(site)
+    catalog, folder = online(site)
+    catalog["guard"]["version"] = 1
+    (folder.parent / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+    assert build(site) == ALL
 
 
 def test_an_undone_merge_prints_every_book_again(site):

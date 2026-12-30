@@ -5,13 +5,14 @@ A privacy restriction from the source and the living rule are separate facts. Ei
 from __future__ import annotations
 
 import html
-import json
 import re
 import unicodedata
 from collections import Counter
 from functools import lru_cache
 from typing import Any, Collection, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 from urllib.parse import unquote_plus
+
+from .event_restrictions import event_kinds
 
 PRIVACY_API_VERSION = 1
 
@@ -21,24 +22,18 @@ def is_restricted(person: Mapping[str, Any]) -> bool:
     return (person.get("privacy") or "default") != "default" or _event_kinds(person) is None
 
 
-def _event_kinds(person):
-    """None means the mark is unreadable. Withhold the whole person in that case."""
-    kinds = person.get("restricted_events")
+def _event_kinds(person: Mapping[str, Any]) -> Optional[FrozenSet[str]]:
     extra = person.get("extra_json")
-    if kinds is None and extra and "restricted_events" in extra:
-        try:
-            kinds = json.loads(extra).get("restricted_events")
-        except (ValueError, AttributeError):
-            return None
-    if kinds is None:
-        return []
-    return kinds if isinstance(kinds, list) and all(isinstance(k, str) and k.strip() for k in kinds) else None
+    kinds = person.get("restricted_events")
+    if kinds is None and (not extra or "restricted_events" not in extra):
+        return frozenset()
+    return event_kinds(extra, canonical=kinds)
 
 
 def restricted_events(person: Mapping[str, Any]) -> FrozenSet[str]:
     """Kinds of events the source restricted for this person (e.g. "birth"), from the canonical field or the
     `extra_json` column that sync stores it in. The marker carries no date, place or text."""
-    return frozenset(_event_kinds(person) or ())
+    return _event_kinds(person) or frozenset()
 
 
 def is_withheld(person: Mapping[str, Any]) -> bool:
@@ -249,7 +244,7 @@ _STORY_TEXT = re.compile(r'<(p|div|h4) class="(?:story-lead|prose-p|pull-quote|s
 
 def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[str],
                     records: Iterable[Mapping[str, Any]], names: Iterable[str] = ()) -> List[str]:
-    """Traces of records about, or mentioning, living people in a shared book; an empty list means none.
+    """Traces of withheld records in a shared book. An empty list means none.
 
     `records` are mappings with `id`, `left_out`, `url`, `summary`, `title` (summary and title empty when a printable
     record has the same) and `dates`, the forms the exact date is printed in. `images` are the source files of the
@@ -279,19 +274,19 @@ def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[
         rid = str(record["id"])
         summary, title = norm(record.get("summary")), norm(record.get("title"))
         if rid in scans:
-            problems.append(f"{rid}: scan of a record that involves a living person")
+            problems.append(f"{rid}: scan of a withheld record")
         if record.get("url") and record["url"] in links:
-            problems.append(f"{rid}: link to a page that names a living person")
+            problems.append(f"{rid}: link to a withheld record")
         # A short summary can be part of any sentence, so it counts when it stands alone.
         if printed(summary) if len(summary) >= 40 else (summary.count(" ") > 1 and summary in nodes and summary not in published):
-            problems.append(f"{rid}: summary of a record that involves a living person")
+            problems.append(f"{rid}: summary of a withheld record")
         if record.get("left_out"):
             dates = [norm(d) for d in record.get("dates") or () if d]
             if rid in printed_ids:
-                problems.append(f"{rid}: record about a living person is listed")
+                problems.append(f"{rid}: withheld record is listed")
             elif title and printed(title) and any(
                     d in text[max(0, m.start() - 200):m.end() + 200] for m in re.finditer(re.escape(title), text) for d in dates):
-                problems.append(f"{rid}: title and date of a record about a living person")
+                problems.append(f"{rid}: title and date of a withheld record")
     return problems
 
 
