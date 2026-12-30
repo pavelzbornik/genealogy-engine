@@ -1,0 +1,2462 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>
+    Explore the whole tree
+  </title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ink: #302d27;
+      --dim: #625e56;
+      --line: #dedbd2;
+      --paper: #fbf9f4;
+      --pine: #216052;
+      --rust: #974622;
+      --sel: #e3efe9;
+      --navy: #466489;
+      --gold: #a56115;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: var(--foreground, #282723);
+      font:
+        14px/1.45 system-ui,
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      background: transparent;
+      border: 0;
+      border-radius: 5px;
+      min-height: 36px;
+      padding: 7px 10px;
+    }
+    button:hover {
+      background: #e8eee8;
+      color: var(--pine);
+    }
+    button:focus-visible,
+    input:focus-visible,
+    summary:focus-visible {
+      outline: 3px solid #d88d29;
+      outline-offset: 1px;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    #ideas {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--border, #bbb);
+    }
+    #ideas button {
+      font-weight: 600;
+      flex: 1;
+      padding: 10px 4px;
+      white-space: nowrap;
+      border-bottom: 3px solid transparent;
+      border-radius: 0;
+    }
+    #ideas [aria-pressed="true"] {
+      border-bottom-color: #c88835;
+      color: var(--foreground, inherit);
+    }
+    #idea {
+      margin: 10px 0 15px;
+      max-width: 76ch;
+    }
+    section {
+      font-size: 14px;
+      color: var(--ink);
+      background: white;
+      --radius: 9px;
+      padding: 16px;
+      border-radius: var(--radius);
+      border: 1px solid var(--line);
+      color-scheme: light;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1,
+    h2 {
+      font:
+        normal 24px/1.13 Georgia,
+        serif;
+      letter-spacing: -0.02em;
+    }
+    h2 {
+      font-size: 21px;
+    }
+    h3 {
+      font-size: 14px;
+    }
+    small,
+    .dim {
+      font-size: 12px;
+      color: var(--dim);
+    }
+    .row,
+    .tools,
+    .crumb,
+    .key {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .row {
+      justify-content: space-between;
+    }
+    .tools {
+      margin: 14px 0 5px;
+    }
+    .tools input {
+      min-width: 120px;
+      flex: 1;
+      cursor: text;
+    }
+    .tools > *,
+    .button {
+      border: 1px solid #ccc6b9;
+    }
+    .tools button,
+    .button {
+      font-weight: 600;
+      color: var(--pine);
+    }
+    .brand {
+      font-weight: 600;
+      color: var(--pine);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .crumb {
+      gap: 4px;
+      margin: 6px 0 10px;
+      font-size: 13px;
+    }
+    .crumb button {
+      padding: 4px;
+      color: var(--pine);
+      font-weight: 600;
+    }
+    .crumb span {
+      color: var(--dim);
+    }
+    .key {
+      font-size: 12px;
+      color: var(--dim);
+      margin-top: 12px;
+      gap: 8px 16px;
+    }
+    .key i {
+      display: inline-block;
+      width: 20px;
+      vertical-align: middle;
+      border-bottom: 2px solid var(--pine);
+      margin-right: 5px;
+    }
+    .key .gap {
+      border-bottom: 2px dashed var(--rust);
+    }
+    .key .point {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--navy);
+      border: 0;
+    }
+    .groups {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .group {
+      padding: 10px 11px;
+      text-align: left;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      min-width: 0;
+      border-radius: 7px;
+    }
+    .group:hover,
+    .family:hover {
+      border-color: var(--pine);
+    }
+    .group strong,
+    .group small {
+      display: block;
+    }
+    .group strong {
+      font-size: 15px;
+    }
+    .group svg {
+      display: block;
+      width: 100%;
+      height: 98px;
+      margin: 4px 0;
+    }
+    .group b {
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .group .row {
+      gap: 1px;
+    }
+    .place {
+      display: block;
+      color: var(--dim);
+      font-size: 12px;
+    }
+    .matrix {
+      display: grid;
+      grid-template-columns: minmax(55px, 0.65fr) repeat(3, minmax(0, 1fr));
+      gap: 3px;
+      align-items: stretch;
+    }
+    .matrix > * {
+      padding: 15px 3px;
+      text-align: center;
+      align-content: center;
+    }
+    .matrix b {
+      text-align: left;
+    }
+    .matrix button {
+      font-size: 20px;
+      font-weight: 600;
+      background: color-mix(in srgb, #39826d var(--amount), white);
+    }
+    .matrix button:hover {
+      outline: 2px solid var(--pine);
+    }
+    .matrix small {
+      display: block;
+      font-weight: 400;
+    }
+    .era {
+      display: grid;
+      grid-template-columns: 110px 1fr;
+      align-items: center;
+      border-bottom: 1px solid var(--line);
+      padding: 10px 0;
+    }
+    .scale,
+    .lanes {
+      position: relative;
+      display: flex;
+      justify-content: space-between;
+    }
+    .lanes {
+      background: repeating-linear-gradient(to right, #dedbd2 0 1px, transparent 1px 25%);
+      height: 46px;
+    }
+    .era button {
+      min-height: 28px;
+      position: absolute;
+      top: 7px;
+      padding: 4px 8px;
+      white-space: nowrap;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--sel);
+      border-left: 3px solid var(--pine);
+      border-radius: 1px;
+    }
+    .era button:hover {
+      background: #c9e7da;
+    }
+    .note {
+      font-size: 13px;
+      color: var(--dim);
+      margin: 7px 0;
+    }
+    .families {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin: 14px 0;
+    }
+    .family {
+      border: 1px solid var(--line);
+      background: var(--paper);
+      text-align: left;
+      padding: 14px;
+    }
+    .family svg {
+      width: 100%;
+      height: 113px;
+      display: block;
+      margin: 10px auto;
+    }
+    .family b {
+      font-size: 15px;
+    }
+    .family .row {
+      color: var(--pine);
+    }
+    .detail {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 218px;
+      gap: 14px;
+    }
+    .canvas {
+      min-width: 0;
+      position: relative;
+      height: 342px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .scene {
+      position: absolute;
+      inset: 0;
+      transform-origin: 0 0;
+    }
+    .canvas.enlarged .scene {
+      cursor: grab;
+      touch-action: none;
+    }
+    .zoom {
+      position: absolute;
+      left: 8px;
+      top: 8px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      display: grid;
+      background: white;
+      z-index: 1;
+    }
+    .zoom button {
+      font-weight: bold;
+      font-size: 16px;
+      min-width: 32px;
+      padding: 2px;
+      color: var(--pine);
+    }
+    .canvas svg {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+    }
+    .person {
+      background: white;
+      border: 1px solid #bfb9ae;
+      position: absolute;
+      transform: translate(-50%, -50%);
+      width: 29%;
+      max-width: 152px;
+      font-weight: 600;
+      line-height: 1.22;
+      padding: 9px 2px;
+      font-size: 13px;
+      box-shadow: 0 2px 3px #302d2709;
+    }
+    .person[aria-pressed="true"] {
+      background: var(--sel);
+      color: var(--pine);
+      border: 2px solid var(--pine);
+    }
+    .person small {
+      display: block;
+      margin-top: 3px;
+      font-weight: 400;
+      font-size: 11px;
+    }
+    .person em {
+      display: block;
+      font-size: 10px;
+      color: var(--rust);
+      font-weight: 500;
+      font-style: normal;
+    }
+    .side {
+      border-left: 1px solid var(--line);
+      padding-left: 14px;
+      min-width: 0;
+    }
+    .side p {
+      margin: 5px 0;
+      font-size: 13px;
+    }
+    .side h3 {
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--dim);
+    }
+    .side .who {
+      color: var(--pine);
+      font-weight: 600;
+      padding: 3px 4px 3px 0;
+      font-size: 13px;
+      min-height: 27px;
+    }
+    .side .button {
+      margin-top: 10px;
+    }
+    .warn {
+      color: var(--rust);
+    }
+    .matches {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .matches button {
+      border: 1px solid var(--line);
+      text-align: left;
+    }
+    .matches small {
+      display: block;
+    }
+    .list {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      margin-top: 12px;
+      gap: 3px;
+    }
+    .list button {
+      text-align: left;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+    .list button:hover {
+      background: var(--sel);
+    }
+    .list b {
+      display: block;
+    }
+    .extra {
+      margin: 13px 0 0;
+      color: var(--foreground, #615a53);
+      font-size: 12px;
+    }
+    .extra summary {
+      cursor: pointer;
+    }
+    .extra p {
+      margin: 8px 0;
+    }
+    .primary {
+      background: var(--pine);
+      color: white;
+    }
+    .primary:hover {
+      color: white;
+      background: #143f36;
+    }
+    .tools .primary {
+      color: white;
+    }
+    .empty {
+      padding: 42px;
+      text-align: center;
+    }
+    #stage {
+      animation: appear 0.24s ease-out;
+    }
+    #stage.none {
+      animation: none;
+    }
+    @keyframes appear {
+      from {
+        transform: translateY(4px);
+        opacity: 1;
+      }
+      to {
+        transform: none;
+        opacity: 1;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #stage {
+        animation: none;
+      }
+    }
+    @media (min-width: 950px) {
+      .groups {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .group svg {
+        height: 135px;
+      }
+      .detail {
+        grid-template-columns: 1fr 310px;
+      }
+      .canvas {
+        height: 390px;
+      }
+      .group {
+        padding: 12px 20px;
+      }
+      .side {
+        padding-left: 22px;
+      }
+      .side p {
+        font-size: 14px;
+      }
+      .matrix button {
+        padding: 26px;
+      }
+    }
+    @media (max-width: 610px) {
+      section {
+        padding: 12px;
+      }
+      .groups {
+        grid-template-columns: 1fr 1fr;
+      }
+      .group {
+        padding: 8px;
+      }
+      .group svg {
+        height: 72px;
+        margin: 0;
+      }
+      .group .row {
+        font-size: 11px;
+      }
+      .detail {
+        grid-template-columns: 1fr;
+      }
+      .side {
+        border-left: 0;
+        border-top: 1px solid var(--line);
+        padding: 12px 0 0;
+      }
+      .canvas {
+        height: 290px;
+      }
+      .person {
+        font-size: 12px;
+        width: 30%;
+      }
+      .zoom {
+        left: 2px;
+        top: 3px;
+      }
+      .zoom button {
+        min-width: 30px;
+      }
+      .canvas .button {
+        font-size: 12px;
+      }
+      .person small {
+        font-size: 10px;
+      }
+      .matrix {
+        font-size: 11px;
+      }
+      .matrix small {
+        font-size: 10px;
+      }
+      .matrix button {
+        font-size: 16px;
+      }
+      .era {
+        grid-template-columns: 82px 1fr;
+        font-size: 12px;
+      }
+      .era button {
+        padding: 5px 2px;
+        font-size: 10px;
+      }
+      #ideas button {
+        font-size: 12px;
+      }
+      .families {
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      .family {
+        padding: 9px;
+      }
+      .family svg {
+        height: 82px;
+      }
+      .family b,
+      .family .row {
+        font-size: 13px;
+      }
+      .tools {
+        gap: 5px;
+      }
+      .tools button {
+        padding: 6px 8px;
+      }
+      .tools input {
+        width: 110px;
+        font-size: 13px;
+      }
+      .list {
+        grid-template-columns: 1fr;
+      }
+      .row h1 {
+        font-size: 22px;
+      }
+      .brand {
+        font-size: 12px;
+      }
+      .key {
+        gap: 6px;
+      }
+      .matches {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+  <style>
+    body {
+      color: var(--foreground, #302d27);
+      font-variant-numeric: tabular-nums;
+    }
+    section {
+      padding: 16px;
+      max-width: 1392px;
+      margin: 0 auto;
+    }
+    header {
+      background: #332d24;
+      border-top: 3px solid #d59d48;
+      color: #fff;
+      padding: 11px 15px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+      border-radius: 6px;
+    }
+    header b {
+      font:
+        18px Georgia,
+        serif;
+    }
+    header span {
+      font-size: 12px;
+      color: #eddfce;
+    }
+    header span:last-child {
+      margin-left: auto;
+    }
+    h1 {
+      font-size: 27px;
+    }
+    .tools {
+      margin: 12px 0;
+    }
+    .tools select {
+      min-width: 100px;
+      max-width: 40%;
+      font-size: 13px;
+    }
+    .view {
+      display: flex;
+      gap: 1px;
+      border-radius: 6px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      padding: 3px;
+    }
+    .view button {
+      min-height: 31px;
+      padding: 4px 11px;
+      font-size: 13px;
+    }
+    .view button[aria-pressed="true"] {
+      background: var(--pine);
+      color: #fff;
+    }
+    .stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 15px;
+      color: var(--dim);
+      font-size: 13px;
+      margin: 8px 0;
+    }
+    .stats b {
+      color: var(--ink);
+    }
+    .group {
+      padding: 12px 14px;
+      background: #fff;
+    }
+    .group svg {
+      background: var(--paper);
+      border-radius: 4px;
+      margin: 8px 0;
+    }
+    .group h3 {
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .group:hover {
+      background: #f4f9f6;
+    }
+    .group p {
+      margin: 7px 0 0;
+      font-size: 12px;
+      color: var(--dim);
+    }
+    .groups {
+      gap: 12px;
+    }
+    .group .row b {
+      font-size: 14px;
+    }
+    .group .row span {
+      color: var(--pine);
+      font-size: 12px;
+    }
+    .group small {
+      margin-top: 3px;
+    }
+    .place {
+      color: var(--dim);
+    }
+    .matrix {
+      grid-template-columns: 1fr repeat(4, 1fr);
+    }
+    .matrix button,
+    .matrix > * {
+      padding: 10px 0;
+    }
+    .matrix button {
+      font-size: 17px;
+    }
+    .matrix button small {
+      font-size: 11px;
+    }
+    .pager {
+      margin-top: 12px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: center;
+    }
+    .pager button,
+    .who {
+      color: var(--pine);
+      font-weight: 600;
+    }
+    .pager button:disabled {
+      color: var(--dim);
+    }
+    .crumb {
+      margin-top: 4px;
+    }
+    .who {
+      padding: 3px 4px;
+      min-height: 30px;
+    }
+    .houseitem {
+      display: grid;
+      grid-template-columns: 114px 1.5fr 1fr 22px;
+      gap: 10px;
+      text-align: left;
+      align-items: center;
+      width: 100%;
+      border-radius: 0;
+      border-bottom: 1px solid var(--line);
+      padding: 11px;
+    }
+    .houseitem svg {
+      width: 96px;
+      height: 53px;
+    }
+    .houseitem small {
+      display: block;
+    }
+    .houseitem strong {
+      font-size: 15px;
+    }
+    .houseitem em {
+      font-size: 12px;
+      font-style: normal;
+      color: var(--rust);
+    }
+    .houseitem .address {
+      font-size: 13px;
+    }
+    .side small {
+      display: block;
+      margin-bottom: 6px;
+    }
+    .side h3 {
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--ink);
+      border-top: 1px solid var(--line);
+      padding-top: 10px;
+    }
+    .side .who {
+      display: block;
+      text-align: left;
+    }
+    .side .who + .who {
+      margin-top: 3px;
+    }
+    .side .primary {
+      margin-top: 14px;
+    }
+    .side details {
+      margin-top: 8px;
+    }
+    .side summary {
+      cursor: pointer;
+      color: var(--pine);
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .side p {
+      line-height: 1.55;
+    }
+    .canvas {
+      height: 398px;
+      background:
+        radial-gradient(#e7e2d9 0.8px, transparent 1px) 0 0/16px 16px,
+        #fcfbf8;
+    }
+    .zoom {
+      left: 6px;
+      top: 6px;
+    }
+    .scene .person {
+      padding: 10px 3px;
+    }
+    .person .low {
+      color: var(--rust);
+    }
+    .person .selectedTag {
+      color: var(--pine);
+    }
+    .detail {
+      margin-top: 13px;
+    }
+    .miniActions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin: 8px 0;
+      align-items: center;
+    }
+    .miniActions button {
+      color: var(--pine);
+      font-weight: 600;
+    }
+    .miniActions button[aria-pressed="true"] {
+      background: var(--sel);
+    }
+    .case {
+      font-size: 13px;
+      color: var(--dim);
+      margin-top: 12px;
+    }
+    .headLabel {
+      color: var(--pine);
+      font-weight: 600;
+    }
+    .smalltext {
+      font-size: 12px;
+    }
+    .indexwrap {
+      overflow-x: auto;
+    }
+    .peopleList {
+      margin-top: 8px;
+    }
+    .scopeLine {
+      border-top: 1px solid var(--line);
+      padding-top: 10px;
+      margin-top: 8px;
+    }
+    .side {
+      padding-left: 16px;
+    }
+    .side .question {
+      background: #fbf5eb;
+      padding: 10px;
+      margin-top: 12px;
+      border-radius: 5px;
+    }
+    .side .question h3 {
+      padding: 0;
+      margin: 0;
+      border: 0;
+    }
+    .side .question p {
+      margin-bottom: 0;
+    }
+    .side .question small {
+      margin: 6px 0 0;
+      color: var(--rust);
+    }
+    .profiledata {
+      padding-top: 10px;
+      margin-top: 12px;
+      border-top: 1px solid var(--line);
+    }
+    .pinned {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .linkIcon {
+      color: var(--pine);
+      font-size: 20px;
+    }
+    .tag {
+      display: inline-block;
+      color: var(--pine);
+      font-size: 12px;
+    }
+    .empty button {
+      display: block;
+      margin: 10px auto;
+    }
+    .asideNote {
+      color: var(--dim);
+      font-size: 13px;
+      margin: 12px 0 0;
+    }
+    .record {
+      border-left: 2px solid var(--pine);
+      padding-left: 9px;
+      margin: 6px 0;
+    }
+    .selbar {
+      display: flex;
+      gap: 10px;
+      justify-content: space-between;
+      margin: 9px 0;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .selbar label {
+      font-size: 13px;
+      color: var(--dim);
+    }
+    .selbar input {
+      accent-color: var(--pine);
+      min-height: auto;
+      vertical-align: middle;
+    }
+    .crumb .sep {
+      color: #8f8475;
+    }
+    .lead {
+      border: 1px solid #d3b792;
+      border-radius: 5px;
+      padding: 10px;
+      margin-top: 13px;
+    }
+    .lead p {
+      margin: 4px 0;
+    }
+    .lead button {
+      padding-left: 0;
+    }
+    .person small,
+    .side .who {
+      overflow-wrap: anywhere;
+    }
+    @media (min-width: 1050px) {
+      .groups {
+        grid-template-columns: repeat(4, 1fr);
+      }
+      .canvas {
+        height: 480px;
+      }
+      .detail {
+        grid-template-columns: 1fr 310px;
+      }
+      .group svg {
+        height: 116px;
+      }
+      .matrix {
+        font-size: 15px;
+      }
+      .matrix button {
+        padding: 16px;
+      }
+      .tools {
+        max-width: 880px;
+      }
+      .person {
+        font-size: 15px;
+        max-width: 166px;
+      }
+      .side h2 {
+        font-size: 24px;
+      }
+      .houseitem {
+        grid-template-columns: 135px 1fr 1fr 30px;
+      }
+      .houseitem svg {
+        width: 110px;
+      }
+      .houseitem strong {
+        font-size: 16px;
+      }
+    }
+    @media (max-width: 610px) {
+      section {
+        padding: 10px;
+      }
+      header {
+        padding: 9px 10px;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      header b {
+        font-size: 16px;
+      }
+      header span {
+        font-size: 11px;
+      }
+      header span:last-child {
+        display: none;
+      }
+      .groups {
+        gap: 8px;
+      }
+      .group {
+        padding: 9px;
+      }
+      .group h3 {
+        font-size: 14px;
+      }
+      .group .row span {
+        font-size: 11px;
+      }
+      .group p {
+        font-size: 11px;
+      }
+      .tools {
+        margin-bottom: 6px;
+      }
+      .tools input {
+        min-width: 115px;
+      }
+      .tools select {
+        flex: 1;
+        min-width: 90px;
+        max-width: 47%;
+      }
+      .tools button {
+        font-size: 13px;
+      }
+      .group .row {
+        gap: 4px;
+      }
+      .group svg {
+        height: 70px;
+      }
+      h1 {
+        font-size: 22px;
+      }
+      .view button {
+        font-size: 12px;
+        padding: 5px 8px;
+      }
+      .side {
+        padding: 12px 0;
+      }
+      .matrix {
+        min-width: 410px;
+      }
+      .houseitem {
+        padding: 10px 0;
+        grid-template-columns: 62px minmax(0, 1fr) 12px;
+        gap: 2px 6px;
+      }
+      .houseitem strong {
+        font-size: 13px;
+      }
+      .houseitem svg {
+        width: 62px;
+        grid-row: span 2;
+      }
+      .houseitem .address {
+        grid-column: 2;
+        font-size: 12px;
+      }
+      .houseitem .linkIcon {
+        grid-row: 1/3;
+        grid-column: 3;
+      }
+      .scene .person {
+        padding: 7px 2px;
+      }
+      .canvas {
+        height: 315px;
+      }
+      .zoom {
+        left: 3px;
+        top: 4px;
+      }
+      .detail {
+        gap: 8px;
+      }
+      .pager {
+        font-size: 12px;
+        gap: 6px;
+      }
+      .stats {
+        font-size: 12px;
+      }
+      .scene .person em {
+        font-size: 10px;
+      }
+      .tools .placeChoice {
+        flex-basis: 120px;
+      }
+      .group .row b {
+        font-size: 13px;
+      }
+      .searchLine {
+        width: 100%;
+        display: flex;
+      }
+      .crumb {
+        font-size: 12px;
+      }
+      .selbar {
+        font-size: 12px;
+      }
+      .side .who {
+        display: inline-block;
+        margin-right: 8px;
+      }
+    }
+    @media (max-width: 610px) {
+      .detail {
+        display: flex;
+        flex-direction: column;
+      }
+      .detail > div:first-child {
+        display: contents;
+      }
+      .detail .lead {
+        order: 3;
+        margin-top: 3px;
+      }
+      .detail .key {
+        margin-top: 0;
+      }
+      .tools select {
+        max-width: 37%;
+      }
+      .tools input {
+        min-width: 100px;
+      }
+      .tools button {
+        padding-inline: 6px;
+      }
+      .zoom button {
+        min-width: 29px;
+      }
+      .group p {
+        font-size: 12px;
+      }
+      .matrix {
+        min-width: 394px;
+      }
+      .side {
+        padding-top: 8px;
+      }
+      .side h3 {
+        margin-top: 7px;
+      }
+      .side .who {
+        min-height: 34px;
+      }
+    }
+  </style>
+  <style>
+    .views {
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid var(--line);
+      margin: 7px 0 12px;
+    }
+    .views button {
+      font-weight: 600;
+      color: #605b53;
+      border-bottom: 3px solid transparent;
+      border-radius: 0;
+      padding: 9px 13px;
+    }
+    .views button[aria-pressed="true"] {
+      color: var(--pine);
+      border-color: #b47623;
+    }
+    .filters {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .filters label {
+      font-size: 12px;
+      color: var(--dim);
+      font-weight: 600;
+    }
+    .filters select {
+      display: block;
+      color: var(--ink);
+      font-weight: 400;
+      background: #fff;
+      margin-top: 3px;
+      width: 100%;
+      font-size: 13px;
+      border: 1px solid #ccc6b9;
+      padding: 6px;
+    }
+    .tools {
+      margin: 0;
+    }
+    .tools input {
+      max-width: 290px;
+    }
+    .tools .reset {
+      border-color: transparent;
+    }
+    .stats {
+      border-top: 1px solid var(--line);
+      padding-top: 8px;
+      margin-top: 12px;
+      align-items: center;
+    }
+    .stats .muted {
+      color: var(--dim);
+    }
+    .stats strong {
+      color: var(--pine);
+    }
+    .geography {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 14px;
+    }
+    .mapbox {
+      position: relative;
+      background: #edf1e8;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      height: 344px;
+    }
+    .mapbox svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .mapbox button {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      background: #fff;
+      font-size: 12px;
+      line-height: 1.28;
+      text-align: center;
+      padding: 6px 9px;
+      border: 1px solid #9fae9d;
+      box-shadow: 0 2px 6px #4d59451a;
+      white-space: nowrap;
+    }
+    .mapbox button:hover {
+      border-color: var(--pine);
+      box-shadow: 0 2px 6px #4d594542;
+    }
+    .mapbox button:before {
+      content: "";
+      position: absolute;
+      bottom: -14px;
+      left: calc(50% - 6px);
+      width: 10px;
+      height: 10px;
+      border: 2px solid white;
+      background: #216052;
+      border-radius: 50%;
+    }
+    .mapbox b {
+      display: block;
+      color: var(--pine);
+    }
+    .mapbox span {
+      position: absolute;
+      color: #526652;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .treeNav button {
+      display: flex;
+      width: 100%;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 8px;
+      text-align: left;
+      border-bottom: 1px solid var(--line);
+      border-radius: 0;
+    }
+    .treeNav button b {
+      font-size: 14px;
+    }
+    .treeNav small {
+      display: block;
+    }
+    .treeNav .child {
+      padding-left: 22px;
+      min-height: 44px;
+    }
+    .treeNav .region {
+      color: var(--pine);
+      background: var(--paper);
+    }
+    .barbox {
+      height: 6px;
+      background: #ece9e2;
+      border-radius: 2px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .barbox i {
+      display: block;
+      background: var(--pine);
+      height: 100%;
+    }
+    .branchRow > span:first-child {
+      width: 53%;
+    }
+    .branchRow .value {
+      color: var(--pine);
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .geoHint {
+      margin-top: 9px;
+      color: var(--dim);
+      font-size: 12px;
+    }
+    .geoHint b {
+      color: var(--pine);
+    }
+    .selectedScope {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .selectedScope button {
+      background: var(--sel);
+      color: var(--pine);
+      font-size: 12px;
+      min-height: 28px;
+      padding: 4px 8px;
+    }
+    .selectedScope:empty {
+      display: none;
+    }
+    .badge {
+      display: block;
+      font-size: 12px;
+      color: var(--pine);
+    }
+    .rightCount {
+      font-weight: 600;
+      color: var(--pine);
+      text-align: right;
+    }
+    .crumb {
+      border-top: 1px solid var(--line);
+      padding-top: 6px;
+      margin-top: 12px;
+    }
+    .groups {
+      align-items: stretch;
+    }
+    .filterhelp {
+      font-size: 12px;
+      color: var(--dim);
+      margin-top: 8px;
+    }
+    .treeNav button:hover {
+      background: #edf4ee;
+    }
+    .filters select:focus-visible {
+      outline: 2px solid var(--gold);
+    }
+    .filtermore {
+      display: none;
+    }
+    .titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .titlebar .tools {
+      flex: 1;
+      justify-content: end;
+    }
+    .filters .active {
+      color: var(--pine);
+      border-color: var(--pine);
+      background: var(--sel);
+    }
+    @media (max-width: 850px) {
+      .filters {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .filters label:last-child {
+        grid-column: span 2;
+      }
+      .tools input {
+        max-width: 210px;
+      }
+      .views button {
+        padding: 8px;
+      }
+      .geography {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr);
+      }
+    }
+    @media (max-width: 610px) {
+      .titlebar {
+        display: grid;
+        grid-template-columns: 1fr auto;
+      }
+      .tools {
+        justify-self: end;
+      }
+      .titlebar .tools input {
+        max-width: 140px;
+      }
+      .titlebar .tools .reset {
+        display: none;
+      }
+      .titlebar h1 {
+        font-size: 20px;
+      }
+      .views {
+        gap: 0;
+        justify-content: space-between;
+        margin: 9px 0;
+      }
+      .views button {
+        padding: 7px 3px;
+        font-size: 12px;
+      }
+      .filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px 8px;
+      }
+      .filters label:last-child {
+        grid-column: span 2;
+      }
+      .geography {
+        grid-template-columns: 1fr;
+      }
+      .mapbox {
+        height: 300px;
+      }
+      .treeNav button {
+        padding: 9px 4px;
+      }
+      .stats {
+        gap: 4px 8px;
+      }
+      .selectedScope {
+        gap: 3px;
+      }
+      .titlebar .tools button {
+        padding: 6px;
+      }
+      .selectedScope button {
+        min-height: 31px;
+      }
+      .titlebar .tools input {
+        width: 100px;
+        min-width: 80px;
+      }
+      .houseitem small {
+        font-size: 11px;
+      }
+    }
+  </style>
+  <body>
+    <section>
+      <header>
+        <svg width="20" height="19" viewBox="0 0 24 22" fill="none" stroke="#e9b55e" stroke-width="1.7">
+          <rect x="2" y="2" width="7" height="5" rx="1" />
+          <rect x="15" y="2" width="7" height="5" rx="1" />
+          <path d="M5 7v4h14V7M12 11v4" />
+          <rect x="8" y="15" width="8" height="5" rx="1" /></svg
+        ><b>Vale family</b><span>Private research</span><span>Fictional project</span>
+      </header>
+      <div class="titlebar">
+        <h1>Family tree</h1>
+        <div class="tools">
+          <input type="search" aria-label="Search every person" placeholder="Search" /><button data-a="back">
+            ← Back
+          </button>
+        </div>
+      </div>
+      <nav class="views" aria-label="Tree views">
+        <button data-a="m0">Family groups</button><button data-a="m1">Branches</button
+        ><button data-a="m2">Places</button><button data-a="m3">Index</button>
+      </nav>
+      <div class="filters">
+        <label>Surname<select id="surname"></select></label>
+        <label>Family branch<select id="branch"></select></label>
+        <label>Area<select id="area"></select></label>
+        <label>Town or parish<select id="where"></select></label>
+        <label>Connection to place<select id="kind"></select></label>
+      </div>
+      <div class="selectedScope"></div>
+      <div id="stage"></div>
+    </section>
+    <p class="extra">
+      Interactive mockup · 5,240 fictional profiles. Try Places → River Valley, then choose Mill line under
+      Family branch. Switch to Index to compare the matching households.
+    </p>
+    <script>
+      const $ = (q) => document.querySelector(q),
+        el = $("#stage"),
+        search = $("input");
+      const places = ["Milltown", "Eastbank", "North Quay", "Broadford"],
+        surnames = ["Vale", "Reed", "Bell", "Ash", "Hill"];
+      const groups = [49, 41, 48, 34, 42, 49, 35, 42, 50, 36, 43, 50, 37, 44, 51, 37, 45, 52, 38, 45].map(
+        (h, i) => ({ h, n: h * 6, s: surnames[Math.floor(i / 4)], p: places[i % 4], i }),
+      );
+      groups.push({ h: 0, n: 32, s: "Unplaced people", p: "No known place", i: 20 });
+      const names = [
+        "Elias",
+        "Rosa",
+        "Leon",
+        "Ada",
+        "Ruth",
+        "Mara",
+        "Jules",
+        "Elin",
+        "Louis",
+        "Rose",
+        "Leo",
+        "Kit",
+        "Paul",
+        "Marie",
+        "Elise",
+        "Anne",
+        "Tom",
+        "Jan",
+        "Louis",
+        "May",
+        "Carl",
+        "Lou",
+        "Jean",
+        "Nora",
+      ];
+      const streets = [
+        "Mill Lane",
+        "Station Road",
+        "Bridge Street",
+        "Market Square",
+        "Willow Court",
+        "Orchard Lane",
+        "Old Chapel Road",
+        "West Street",
+      ];
+      const address = (h) => 1 + Math.floor(h / 8) + " " + streets[h % 8];
+      let zoom = 1,
+        tx = 0,
+        ty = 0,
+        drag = null,
+        mode = 0,
+        group = -1,
+        house = -1,
+        sel = 2,
+        profile = false,
+        historyStack = [],
+        query = "",
+        place = "",
+        page = 0,
+        depth = 0,
+        onlyGaps = false;
+      let entries = [];
+      let families = groups.map((v, g) =>
+        Array.from({ length: v.h || 32 }, (_, h) => {
+          const year = 1785 + ((h * (13 + (g % 3) * 9) + g * 19) % 77);
+          return Array.from({ length: v.h ? 6 : 1 }, (_, i) => {
+            const name =
+              names[(i + 6 * h + g * 3 + Math.floor(h / 4)) % names.length] +
+              " " +
+              (v.h ? v.s : h % 2 === 0 ? "Vale" : "(unknown surname)");
+            const p = {
+              name,
+              b: year + [0, 4, 27, 29, 53, 79][i],
+              d: i === 2 ? "?" : year + [68, 73, 92, 102, 121, 154][i],
+              i,
+              g,
+              h,
+              id: "P" + (entries.length + 1),
+              gap: i === 2 || (i === 5 && h % 2 === 0) || !v.h,
+            };
+            entries.push(p);
+            return p;
+          });
+        }),
+      );
+      const family = (g, h) => families[g][h];
+      const f = (n) => n.toLocaleString("en");
+      const person = (p) => p.name + " · " + p.b;
+      const esc = (text) =>
+        String(text)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      const btn = (a, t, c = "") => '<button class="' + c + '" data-a="' + a + '">' + t + "</button>";
+      const matches = (p) => [p.name, p.b, p.d, groups[p.g].p, p.id].join(" ").toLowerCase();
+      function slice(items, limit, render, klass) {
+        let count = items.length,
+          start = page * limit;
+        if (start >= count) start = page = 0;
+        return (
+          '<div class="' +
+          klass +
+          '">' +
+          items
+            .slice(start, start + limit)
+            .map(render)
+            .join("") +
+          "</div>" +
+          (count > limit
+            ? '<div class="pager">' +
+              (start ? btn("prev", "← Previous") : "") +
+              "<span>" +
+              f(start + 1) +
+              "–" +
+              f(Math.min(count, start + limit)) +
+              " of " +
+              f(count) +
+              "</span>" +
+              (start + limit < count ? btn("next", "Next →") : "") +
+              "</div>"
+            : "")
+        );
+      }
+      function sample(n, offset, one = false) {
+        let svg = "";
+        for (let j = 0; j < n; j++) {
+          const h = one ? offset : families[offset].filter((a) => active(a[0]))[j][0].h,
+            g = one ? group : offset,
+            k = j + offset,
+            x = ((j + 0.5) * 240) / n,
+            dx = one ? 27 : 16;
+          const y = one ? 10 : 7 + (families[g][h][0].b - 1785) * 0.51;
+          const d = one ? 26 : 17;
+          const col = one ? "#216052" : ["#216052", "#466489", "#7a5a32", "#4b746c"][j];
+          const flip = k % 2 ? -1 : 1;
+          svg +=
+            '<g transform="translate(' +
+            x +
+            " " +
+            y +
+            ") scale(" +
+            flip +
+            ' 1)" stroke="' +
+            col +
+            '" fill="' +
+            col +
+            '"><path stroke-width="1.7" fill="none" d="M-' +
+            dx +
+            " 0 H" +
+            dx +
+            " M0 0 V" +
+            d / 2 +
+            " H-" +
+            dx +
+            " V" +
+            d +
+            " M0 " +
+            d / 2 +
+            " H" +
+            dx +
+            " V" +
+            2 * d +
+            '"/><path fill="none" stroke-width="1.7" ' +
+            (h % 2 ? "" : 'stroke="#974622" stroke-dasharray="3 3"') +
+            ' d="M' +
+            dx +
+            " " +
+            2 * d +
+            " V" +
+            3 * d +
+            '"/>' +
+            [
+              [-dx, 0],
+              [dx, 0],
+              [-dx, d],
+              [dx, d],
+              [dx, d * 2],
+              [dx, d * 3],
+            ]
+              .map(
+                ([x, y]) =>
+                  '<circle cx="' + x + '" cy="' + y + '" r="' + (one ? 6 : 4.7) + '" stroke="#fff"/>',
+              )
+              .join("") +
+            "</g>";
+        }
+        return (
+          '<svg aria-hidden="true" viewBox="' + (one ? "57 0 126 102" : "0 0 240 102") + '">' + svg + "</svg>"
+        );
+      }
+      function tile(g) {
+        return btn(
+          "g" + g.i,
+          "<h3>" +
+            g.s +
+            ' <span style="font-weight:400">· ' +
+            g.p +
+            "</span></h3>" +
+            sample(Math.min(g.h, 4), g.i) +
+            '<div class="row"><b>' +
+            g.n +
+            " people</b><span>" +
+            g.h +
+            " households →</span></div><p>" +
+            g.people.filter((p) => p.gap).length +
+            " people with evidence gaps</p>",
+          "group",
+        );
+      }
+      const lenses = ["Family groups", "Branches", "Places", "Index"];
+      const branches = [
+        "Mill line",
+        "Canal line",
+        "Hill farms",
+        "Quayside",
+        "Unlinked households",
+        "No branch",
+      ];
+      const areas = ["River Valley", "Coast", "Unknown area"];
+      const types = ["Residence", "Birth or baptism", "Marriage record", "Witness only", "Place unknown"];
+      const fields = ["surname", "branch", "area", "where", "kind"];
+      let filters = {};
+      const options = {
+        surname: ["All surnames", ...surnames, "Unknown surname"],
+        branch: ["All branches", ...branches],
+        area: ["All areas", ...areas],
+        where: ["All places", ...places, "No known place"],
+        kind: ["Any record", ...types],
+      };
+      for (const p of entries) {
+        const i = p.g,
+          h = p.h,
+          solo = i === 20;
+        p.area = solo ? areas[2] : areas[i % 4 < 2 ? 0 : 1];
+        p.where = groups[i].p;
+        p.surname = solo ? (h % 2 === 0 ? "Vale" : "Unknown surname") : groups[i].s;
+        p.branch = solo ? branches[5] : branches[h === 1 ? 4 : (h * 7 + i * 3 + Math.floor(h / 5)) % 5];
+        p.kind = solo ? types[4] : types[(h + Math.floor(i / 4)) % 4];
+      }
+      const active = (p) => fields.every((field) => !filters[field] || p[field] === filters[field]);
+      const status = () => entries.filter(active);
+      function refreshFilters() {
+        for (const field of fields) {
+          const control = $("#" + field),
+            opts = options[field];
+          control.innerHTML = opts
+            .map((v, i) => {
+              if (
+                field === "where" &&
+                i &&
+                filters.area &&
+                !entries.some((p) => p.where === v && p.area === filters.area)
+              )
+                return "";
+              return '<option value="' + (i ? v : "") + '">' + v + "</option>";
+            })
+            .join("");
+          control.value = filters[field] || "";
+          control.className = control.value ? "active" : "";
+        }
+        const chips = fields.filter((k) => filters[k]);
+        $(".selectedScope").innerHTML =
+          chips.map((k) => btn("x" + k, filters[k] + " ×")).join("") +
+          (chips.length ? btn("reset", "Clear all") : "");
+      }
+      function choose(field, value) {
+        if (field === "area") delete filters.where;
+        filters[field] = value;
+        page = 0;
+        group = house = -1;
+        onlyGaps = false;
+      }
+      $(".filters").onchange = (e) => {
+        remember();
+        choose(e.target.id, e.target.value);
+        draw();
+      };
+      function regionView(rows) {
+        const vals = places.map((name, i) => ({
+          name,
+          i,
+          count: rows.filter((p) => p.where === name).length,
+        }));
+        const markers = vals
+          .map(({ name, i, count }) =>
+            count
+              ? '<button data-a="town' +
+                i +
+                '" style="left:' +
+                [22, 37, 77, 69][i] +
+                "%;top:" +
+                [29, 66, 23, 70][i] +
+                '%">' +
+                name +
+                "<b>" +
+                f(count) +
+                "</b></button>"
+              : "",
+          )
+          .join("");
+        const map =
+          '<div class="mapbox"><svg viewBox="0 0 360 340" preserveAspectRatio="none" fill="none"><path fill="#f3ead9" d="M162 0L216 105 170 188 208 340H360V0Z"/><path d="M162 0L216 105 170 188 208 340" stroke="#afa689" stroke-dasharray="4 4"/><path d="M326 0Q331 54 305 88T320 174Q345 203 300 255L280 340H360V0Z" fill="#c6dfe8"/><path d="M-5 50C190 52 -26 280 302 247" stroke="#9dc7d7" stroke-width="8"/><path d="M71 0C48 150 232 158 122 345M0 173 Q170 211 353 53M16 330 Q213 260 271 41" stroke="white" stroke-width="5"/><path d="M71 0C48 150 232 158 122 345M0 173 Q170 211 353 53M16 330 Q213 260 271 41" stroke="#d4c7b5" stroke-width="1"/></svg><span style="left:6%;top:5%">River Valley</span><span style="right:17%;top:45%">Coast</span>' +
+          markers +
+          "</div>";
+        const areasList = areas
+          .slice(0, 2)
+          .map((a, i) => {
+            const towns = vals.filter((v) => Math.floor(v.i / 2) === i && v.count);
+            if (!towns.length) return "";
+            return (
+              btn(
+                "area" + i,
+                "<b>" + a + "</b><b>" + f(towns.reduce((s, v) => s + v.count, 0)) + " ›</b>",
+                "region",
+              ) +
+              towns
+                .map((v) =>
+                  btn("town" + v.i, v.name + '<span class="rightCount">' + f(v.count) + " ›</span>", "child"),
+                )
+                .join("")
+            );
+          })
+          .join("");
+        return (
+          '<div class="geography">' +
+          map +
+          '<div class="treeNav">' +
+          areasList +
+          '</div></div><p class="geoHint">Choose an area or town to open the matching families. This map uses fictional places. A record can name a witness who lived elsewhere.</p>'
+        );
+      }
+      function index() {
+        const rows = status(),
+          list = groups
+            .map((g) => {
+              const people = rows.filter((p) => p.g === g.i);
+              return { ...g, n: people.length, h: g.h ? people.length / 6 : 0, people };
+            })
+            .filter((g) => g.n),
+          known = list.filter((g) => g.h);
+        const count = rows.length,
+          hh = list.reduce((s, g) => s + g.h, 0),
+          solo = list.find((g) => !g.h);
+        let html =
+          '<div class="stats"><span><strong>' +
+          f(count) +
+          "</strong>" +
+          (count === 5240 ? " people" : " of 5,240 people") +
+          "</span><span>" +
+          hh +
+          " households</span>" +
+          (solo ? btn("g20", solo.n + " unplaced →", "who") : "") +
+          "</div>";
+        if (!count)
+          return (
+            html +
+            '<div class="empty">No people match these filters.' +
+            btn("reset", "Clear filters", "button") +
+            "</div>"
+          );
+        if (!known.length) return html + unplaced();
+        if (mode === 2) return html + regionView(rows);
+        if (mode === 1) {
+          const data = branches
+            .map((b, i) => ({ b, i, people: rows.filter((p) => p.branch === b) }))
+            .filter((d) => d.people.length)
+            .sort((a, b) => b.people.length - a.people.length);
+          return (
+            html +
+            '<div class="treeNav">' +
+            data
+              .map(({ b, i, people }) =>
+                btn(
+                  "branch" + i,
+                  "<span><b>" +
+                    b +
+                    '</b><div class="barbox"><i style="width:' +
+                    (people.length * 100) / data[0].people.length +
+                    '%"></i></div><small>' +
+                    new Set(people.map((p) => p.surname)).size +
+                    " surnames · " +
+                    new Set(people.map((p) => p.where)).size +
+                    ' places</small></span><span class="rightCount">' +
+                    f(people.length) +
+                    " people ›<small>" +
+                    f(people.filter((p) => p.gap).length) +
+                    " evidence gaps</small></span>",
+                  "branchRow",
+                ),
+              )
+              .join("") +
+            '</div><p class="geoHint">Select a research branch to open its family groups. Unlinked households have no confirmed link to the root family.</p>'
+          );
+        }
+        if (mode === 3) {
+          const cols = places.filter((p) => known.some((g) => g.p === p)),
+            names = surnames.filter((s) => known.some((g) => g.s === s));
+          html +=
+            '<div class="indexwrap"><div class="matrix" style="min-width:' +
+            Math.max(260, cols.length * 80 + 68) +
+            "px;grid-template-columns:.87fr repeat(" +
+            cols.length +
+            ',1fr)"><span></span>' +
+            cols.map((p) => "<strong>" + p + "</strong>").join("") +
+            names
+              .map(
+                (s) =>
+                  "<b>" +
+                  s +
+                  "</b>" +
+                  cols
+                    .map((p) => {
+                      const g = known.find((k) => k.s === s && k.p === p);
+                      return g
+                        ? '<button data-a="g' +
+                            g.i +
+                            '" style="--amount:' +
+                            Math.round(9 + (g.n * 43) / Math.max(...known.map((k) => k.n))) +
+                            '%">' +
+                            g.n +
+                            "<small>" +
+                            g.h +
+                            " homes</small></button>"
+                        : "<span>—</span>";
+                    })
+                    .join(""),
+              )
+              .join("") +
+            '</div></div><p class="note">Select a cell for its households. Darker cells have more distinct people.</p>';
+        } else
+          html +=
+            slice(known, 8, tile, "groups") +
+            '<p class="asideNote">Each diagram previews up to four households. Earlier families start higher. Only family records supply links.</p>';
+        return html;
+      }
+      function hit(p) {
+        return btn(
+          "j" + p.id.slice(1),
+          "<b>" +
+            person(p) +
+            "</b><small>" +
+            p.id +
+            " · " +
+            groups[p.g].p +
+            (p.g === 20 ? "" : " · " + address(p.h)) +
+            "</small>",
+        );
+      }
+      function unplaced() {
+        return (
+          '<h2>Unplaced people</h2><p class="note">No known place or family links. Select a person to see their evidence.</p>' +
+          slice(families[20].flat().filter(active), 10, hit, "matches")
+        );
+      }
+      function households() {
+        const g = groups[group];
+        if (!g.h) return unplaced();
+        const list = families[group].filter(([p], h) => active(p) && (!onlyGaps || h % 2 === 0));
+        return (
+          '<div class="row"><h2>' +
+          g.s +
+          " in " +
+          g.p +
+          "</h2><small>" +
+          list.length * 6 +
+          " people · " +
+          list.length +
+          ' households</small></div><div class="selbar"><span class="dim">No documented links between households</span><label><input id="gaps" type="checkbox" ' +
+          (onlyGaps ? "checked" : "") +
+          "> Missing relationship citation</label></div>" +
+          (!list.length
+            ? '<p class="empty">No households match. Clear the citation filter to see all households.</p>'
+            : "") +
+          slice(
+            list,
+            6,
+            (people) => {
+              const h = people[0].h;
+              return btn(
+                "h" + h,
+                sample(1, h, true) +
+                  "<div><strong>" +
+                  people[0].name +
+                  " &amp; " +
+                  people[1].name +
+                  "</strong><small>" +
+                  people[0].b +
+                  "–" +
+                  people[5].d +
+                  ' · 6 people</small></div><div class="address">' +
+                  address(h) +
+                  '<span class="badge">' +
+                  people[0].branch +
+                  " · " +
+                  people[0].kind +
+                  "</span>" +
+                  (h % 2 ? "<small>All family links cited</small>" : "<em>1 link missing a citation</em>") +
+                  '</div><span class="linkIcon">›</span>',
+                "houseitem",
+              );
+            },
+            "peopleList",
+          )
+        );
+      }
+      function move(center) {
+        const scene = $(".scene");
+        if (!scene) return;
+        const w = scene.clientWidth,
+          h = scene.clientHeight;
+        if (center) {
+          const p = $(".person[aria-pressed=true]");
+          tx = w / 2 - zoom * p.offsetLeft;
+          ty = h / 2 - zoom * p.offsetTop;
+        }
+        tx = Math.max((1 - zoom) * w, Math.min(0, tx));
+        ty = Math.max((1 - zoom) * h, Math.min(0, ty));
+        scene.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + zoom + ")";
+        $(".canvas").classList.toggle("enlarged", zoom > 1);
+        $("[data-a=plus]").disabled = zoom >= 2;
+        $("[data-a=minus]").disabled = zoom <= 1;
+      }
+      el.addEventListener("pointerdown", (e) => {
+        if (zoom <= 1 || !e.target.closest(".scene") || e.target.closest("button")) return;
+        drag = [e.clientX - tx, e.clientY - ty];
+        el.setPointerCapture(e.pointerId);
+      });
+      el.addEventListener("pointermove", (e) => {
+        if (drag) {
+          tx = e.clientX - drag[0];
+          ty = e.clientY - drag[1];
+          move(false);
+        }
+      });
+      el.addEventListener("lostpointercapture", () => (drag = null));
+      window.addEventListener("resize", () => move(true));
+      function tree() {
+        const g = groups[group],
+          people = family(group, house),
+          p = people[sel],
+          solo = !g.h;
+        const linked = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2, 4], [3, 5], [4]];
+        const roles = [
+          ["Partner", "Son", "Daughter"],
+          ["Partner", "Son", "Daughter"],
+          ["Father", "Mother", "Sister"],
+          ["Father", "Mother", "Brother", "Daughter"],
+          ["Mother", "Daughter"],
+          ["Mother"],
+        ];
+        let pos = [
+          [32, 15],
+          [68, 15],
+          [26, 49],
+          [74, 49],
+          [74, 80],
+          [74, 80],
+        ];
+        let lines = '<path d="M32 15 H68 M50 15 V31 M26 49 V31 H74 V49 M74 49 V80" stroke="#216052"/>',
+          show = [0, 1, 2, 3, 4];
+        if (depth) {
+          show = [2, 3, 4, 5];
+          pos[2] = [25, 15];
+          pos[3] = [75, 15];
+          pos[4] = [75, 48];
+          pos[5] = [75, 81];
+          lines =
+            '<path d="M25 15 V3 H75 V48" stroke="#216052"/><path d="M75 48 V81" ' +
+            (house % 2 ? 'stroke="#216052"' : 'stroke="#974622" stroke-dasharray="2 1.5"') +
+            "/>";
+        }
+        if (solo) {
+          show = [0];
+          pos[0] = [50, 50];
+          lines = "";
+        }
+        const selected = show
+          .map(
+            (i) =>
+              '<button class="person" data-a="p' +
+              i +
+              '" aria-pressed="' +
+              (sel === i) +
+              '" style="left:' +
+              pos[i][0] +
+              "%;top:" +
+              pos[i][1] +
+              '%">' +
+              people[i].name +
+              "<small>" +
+              people[i].b +
+              " – " +
+              people[i].d +
+              "</small>" +
+              (people[i].gap
+                ? "<em>" + (solo ? "Unplaced" : i === 2 ? "Burial missing" : "Citation gap") + "</em>"
+                : "") +
+              "</button>",
+          )
+          .join("");
+        const relatives = solo
+          ? "<p>No recorded relatives</p>"
+          : linked[sel]
+              .map((i, j) => btn("p" + i, roles[sel][j] + " · " + people[i].name + " ›", "who"))
+              .join(" ");
+        const question = solo
+          ? "Where did this person live?"
+          : sel === 2
+            ? "Which parish recorded the burial?"
+            : sel === 5 && p.gap
+              ? "Which register names the mother?"
+              : "Did the family move before the next census?";
+        const issue = solo
+          ? "Place and family unknown"
+          : sel === 2
+            ? "No burial or death date recorded"
+            : sel === 5 && p.gap
+              ? "The recorded parent link has no citation."
+              : "All visible family links have citations.";
+        const record = solo ? "Name index" : "Baptism register";
+        const proof =
+          '<div class="record">' +
+          record +
+          " · " +
+          p.b +
+          "<p>Book " +
+          (2 + house) +
+          ", page " +
+          (18 + sel) +
+          " · " +
+          p.id +
+          "</p></div>";
+        const detail =
+          '<aside class="side" aria-live="polite"><small>' +
+          (profile ? "PRIVATE PROFILE" : "SELECTED PERSON") +
+          " · " +
+          p.id +
+          "</small><h2>" +
+          p.name +
+          "</h2><p>" +
+          p.b +
+          " – " +
+          p.d +
+          " · " +
+          g.p +
+          "</p><h3>Relatives</h3>" +
+          relatives +
+          '<h3>Evidence</h3><p class="' +
+          (p.gap ? "warn" : "") +
+          '">' +
+          issue +
+          "</p><details><summary>View source</summary>" +
+          proof +
+          '</details><div class="question"><h3>Open question</h3><p>' +
+          question +
+          "</p><small>" +
+          (sel === 2 ? "Waiting for the parish" : "Needs assessment") +
+          "</small></div>" +
+          (profile
+            ? '<div class="profiledata"><b>Recorded facts</b><p>Birth · ' +
+              p.b +
+              "<br>Death · " +
+              (p.d === "?" ? "Unknown" : p.d) +
+              "<br>Record address · " +
+              (solo ? "Unknown" : address(house)) +
+              "</p>" +
+              proof +
+              "<h3>Research history</h3><p>" +
+              (sel === 2
+                ? "Requested a burial index search. Check the reply before ordering a scan."
+                : "Index entry transcribed. Check the place against the original register.") +
+              "</p></div>"
+            : "") +
+          btn(
+            "profile",
+            profile ? "Close profile" : "Open private profile →",
+            profile ? "button" : "primary",
+          ) +
+          "</aside>";
+        const nav = solo
+          ? ""
+          : btn(depth ? "up" : "down", depth ? "↑ Earlier generation" : "↓ Later generation", "button");
+        const caption = solo
+          ? "No recorded family connections"
+          : depth
+            ? "Two siblings and the next two generations"
+            : "Parents, children and a grandchild";
+        return (
+          '<div class="row"><h2>' +
+          (solo ? "Unplaced person" : address(house) + " · " + g.p) +
+          "</h2>" +
+          (solo || families[group].filter(([p]) => active(p) && (!onlyGaps || p.h % 2 === 0)).length < 2
+            ? ""
+            : btn("switch", "Next household →", "button")) +
+          '</div><p class="note">' +
+          p.branch +
+          " · " +
+          p.kind +
+          " · " +
+          caption +
+          '</p><div class="detail"><div><div class="canvas"><div class="zoom"><button data-a="plus" aria-label="Zoom in">+</button><button data-a="minus" aria-label="Zoom out">−</button></div><div class="scene"><svg viewBox="0 0 100 100" preserveAspectRatio="none" fill="none" stroke-width=".48">' +
+          lines +
+          "</svg>" +
+          selected +
+          '</div><div style="position:absolute;bottom:8px;left:8px">' +
+          nav +
+          '</div></div><div class="key"><span><i></i>Cited link</span><span><i class="gap"></i>Missing citation</span>' +
+          btn("fit", "Fit tree", "who") +
+          "</div>" +
+          (group === 0 && house < 2
+            ? '<div class="lead"><b>Possible connection · shared witness</b><p>Both households name Ira Bell in separate registers. This gives a lead, but no family path.</p>' +
+              btn(
+                "h" + (1 - house),
+                "Inspect " +
+                  address(1 - house) +
+                  (active(family(0, 1 - house)[0]) ? "" : " outside filters") +
+                  " →",
+                "who",
+              ) +
+              "</div>"
+            : "") +
+          "</div>" +
+          detail +
+          "</div>"
+        );
+      }
+      function draw(centre = true) {
+        document
+          .querySelectorAll(".views button")
+          .forEach((b, i) => b.setAttribute("aria-pressed", mode === i));
+        $("[data-a=back]").disabled = !historyStack.length && !query;
+        search.value = query;
+        refreshFilters();
+        let body = "";
+        if (query) {
+          const terms = query.toLowerCase().trim().split(/\s+/);
+          const hits = entries.filter((p) => active(p) && terms.every((k) => matches(p).includes(k)));
+          body = hits.length
+            ? '<div class="row"><b>' +
+              f(hits.length) +
+              " people</b>" +
+              btn("clear", "Clear search", "who") +
+              "</div>" +
+              slice(hits, 10, hit, "matches")
+            : '<div class="empty">No matches. Check the spelling or choose all places.' +
+              btn("reset", "Clear filters", "button") +
+              "</div>";
+        } else {
+          body =
+            group < 0
+              ? ""
+              : '<div class="crumb">' +
+                btn("root", lenses[mode]) +
+                " › " +
+                (house < 0
+                  ? "<b>" + groups[group].s + " · " + groups[group].p + "</b>"
+                  : btn("g" + group, groups[group].s + " · " + groups[group].p) +
+                    " › " +
+                    (group === 20 ? "Person" : "Household")) +
+                "</div>";
+          body += group < 0 ? index() : house < 0 ? households() : tree();
+        }
+        el.innerHTML = body;
+        move(centre);
+      }
+      function remember() {
+        historyStack.push({
+          state: [
+            mode,
+            group,
+            house,
+            sel,
+            profile,
+            zoom,
+            tx,
+            ty,
+            query,
+            page,
+            { ...filters },
+            depth,
+            onlyGaps,
+          ],
+          y: scrollY,
+          focus: document.activeElement?.dataset.a,
+          expanded: $("aside details")?.open,
+        });
+      }
+      function focusPerson(i) {
+        sel = i;
+        profile = false;
+        if (sel < 2) depth = 0;
+        if (sel === 5) depth = 1;
+      }
+      search.oninput = () => {
+        query = search.value;
+        page = 0;
+        draw();
+      };
+      el.onchange = (e) => {
+        if (e.target.id === "gaps") {
+          remember();
+          onlyGaps = e.target.checked;
+          page = 0;
+          draw();
+          $("#gaps").focus({ preventScroll: true });
+        }
+      };
+      document.addEventListener("click", (e) => {
+        const button = e.target.closest("button");
+        if (!button) return;
+        let a = button.dataset.a,
+          id = +a.slice(1);
+        if (a === "plus" || a === "minus" || a === "fit") {
+          zoom = a === "fit" ? 1 : Math.max(1, Math.min(2, zoom + (a === "plus" ? 0.5 : -0.5)));
+          move(true);
+          return;
+        }
+        if (a === "back") {
+          if (query) {
+            query = "";
+            page = 0;
+            draw();
+            return;
+          }
+          const old = historyStack.pop();
+          if (!old) return;
+          [mode, group, house, sel, profile, zoom, tx, ty, query, page, filters, depth, onlyGaps] = old.state;
+          draw(false);
+          if (old.expanded && $("aside details")) $("aside details").open = true;
+          $('[data-a="' + old.focus + '"]')?.focus({ preventScroll: true });
+          window.scrollTo(0, old.y);
+          return;
+        }
+        remember();
+        let stay = false;
+        if (a === "next" || a === "prev") page += a === "next" ? 1 : -1;
+        else if (a === "clear") {
+          query = "";
+          page = 0;
+        } else if (a === "profile") {
+          profile = !profile;
+          stay = true;
+        } else if (a === "up" || a === "down") {
+          depth = Number(a === "down");
+          zoom = 1;
+          if ((depth && sel < 2) || (!depth && sel === 5)) focusPerson(3);
+          stay = true;
+        } else if (/^p\d+$/.test(a)) {
+          focusPerson(id);
+          stay = true;
+        } else {
+          zoom = 1;
+          depth = 0;
+          profile = false;
+          page = 0;
+          query = "";
+          onlyGaps = false;
+          if (a === "root" || a === "reset" || a.startsWith("m")) {
+            if (a.startsWith("m")) mode = id;
+            if (a === "reset") filters = {};
+            group = house = -1;
+          } else if (a.startsWith("x")) {
+            choose(a.slice(1), "");
+          } else if (a.startsWith("area")) {
+            choose("area", areas[Number(a.slice(4))]);
+            mode = 0;
+          } else if (a.startsWith("town")) {
+            choose("where", places[Number(a.slice(4))]);
+            mode = 0;
+          } else if (a.startsWith("branch")) {
+            choose("branch", branches[Number(a.slice(6))]);
+            mode = 0;
+          } else if (a.startsWith("g")) {
+            group = id;
+            house = -1;
+          } else if (a.startsWith("j")) {
+            let p = entries[id - 1];
+            group = p.g;
+            house = p.h;
+            focusPerson(p.i);
+          } else if (a.startsWith("h") || a === "switch") {
+            if (a === "switch") {
+              onlyGaps = historyStack.at(-1).state.at(-1);
+              const houses = families[group]
+                .map((row) => row[0])
+                .filter((p) => active(p) && (!onlyGaps || p.h % 2 === 0));
+              house = (houses.find((p) => p.h > house) || houses[0]).h;
+            } else {
+              house = id;
+              if (!active(family(group, id)[0])) filters = {};
+            }
+            focusPerson(2);
+          }
+        }
+        draw();
+        if (!stay) window.scrollTo(0, 0);
+        if (a === "profile" && profile)
+          document.querySelector(".profiledata")?.scrollIntoView({ block: "nearest" });
+        if (e.detail === 0)
+          ($('[data-a="' + a + '"]') || $(".person[aria-pressed=true]") || $("#stage button"))?.focus({
+            preventScroll: true,
+          });
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") $("[data-a=back]").click();
+        if (!$(".scene") || e.target.matches("input,select")) return;
+        if (e.key === "+" || e.key === "-") $("[data-a=" + (e.key === "+" ? "plus" : "minus") + "]").click();
+        if (zoom > 1 && e.key.startsWith("Arrow")) {
+          e.preventDefault();
+          tx += e.key === "ArrowLeft" ? 40 : e.key === "ArrowRight" ? -40 : 0;
+          ty += e.key === "ArrowUp" ? 40 : e.key === "ArrowDown" ? -40 : 0;
+          move(false);
+        }
+      });
+      draw();
+    </script>
+  </body>
+</html>
