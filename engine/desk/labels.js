@@ -2,6 +2,44 @@
 export const languages = { en: "English", cs: "Čeština", fr: "Français" };
 const labels = new Map(
   `
+tree|Family tree|Rodokmen|Arbre familial
+treeGroups|Family groups|Rodinné skupiny|Groupes familiaux
+treePlaces|Places|Místa|Lieux
+treeIndex|Index|Rejstřík|Index
+treeSurname|Surname|Příjmení|Nom de famille
+treeBranch|Family branch|Rodinná větev|Branche familiale
+treeArea|Area|Oblast|Région
+treePlace|Town or parish|Obec nebo farnost|Commune ou paroisse
+treeRole|Connection to place|Vztah k místu|Lien avec le lieu
+treeAny|Any record|Všechny záznamy|Tous les actes
+treeAllNames|All surnames|Všechna příjmení|Tous les noms
+treeAllAreas|All areas|Všechny oblasti|Toutes les régions
+treeAllPlaces|All places|Všechna místa|Tous les lieux
+treeResidence|Residence|Bydliště|Résidence
+treeMarriage|Marriage|Sňatek|Mariage
+treeBaptism|Baptism|Křest|Baptême
+treeBirth|Birth|Narození|Naissance
+treeWitness|Witness only|Pouze svědek|Témoin uniquement
+treeNoName|Unknown surname|Neznámé příjmení|Nom inconnu
+treeNoArea|Unknown area|Neznámá oblast|Région inconnue
+treeUnplaced|No known place|Bez známého místa|Sans lieu connu
+treeUnmapped|Unmapped|Bez souřadnic|Sans coordonnées
+treePerson|Person|Osoba|Personne
+treeHousehold|Household|Rodina|Foyer
+treeHouseholds|Households|Rodiny|Foyers
+treeGaps|People with evidence gaps|Osoby s chybějícími doklady|Personnes avec des lacunes
+treeHelp|Each person counts once in the selection and may appear in several groups. Earlier households start higher.|Každá osoba se ve výběru počítá jednou a může být ve více skupinách. Starší rodiny jsou výše.|Chaque personne compte une fois dans la sélection et peut figurer dans plusieurs groupes. Les foyers les plus anciens sont plus hauts.
+treeGeo|Choose a town or an area to see its families. A witness may have lived elsewhere.|Vyberte obec nebo oblast a zobrazte rodiny. Svědek mohl bydlet jinde.|Sélectionnez une commune ou une région pour voir les familles. Un témoin pouvait habiter ailleurs.
+treeMap|Recorded coordinates|Zaznamenané souřadnice|Coordonnées enregistrées
+treeClear|Clear all|Zrušit vše|Tout effacer
+treeSearch|Name, year, place or ID|Jméno, rok, místo či ID|Nom, année, lieu ou identifiant
+treeMore|Find more…|Najít další…|Chercher plus…
+treeMoved|The selection changed after refresh. Showing the nearest available view.|Výběr se po aktualizaci změnil. Zobrazuje se nejbližší dostupný pohled.|La sélection a changé après actualisation. Voici la vue disponible la plus proche.
+treeMatched|Matching people|Odpovídající osoby|Personnes sélectionnées
+treeMembers|Family members|Členové rodiny|Membres de la famille
+treeShow|Show in tree|Zobrazit ve stromu|Voir dans l’arbre
+treeColumns|Places shown|Zobrazená místa|Lieux affichés
+treeNoMap|No coordinates for these places. Choose from the list.|Místa nemají souřadnice. Vyberte ze seznamu.|Ces lieux sont sans coordonnées. Choisissez dans la liste.
 worklist|Review in worklist|Projít seznam|Examiner la liste
 possible|Possible connection|Možná příbuznost|Lien possible
 witness|Shared witness|Společný svědek|Témoin commun

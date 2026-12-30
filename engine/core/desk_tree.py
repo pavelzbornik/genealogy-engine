@@ -248,6 +248,7 @@ class Tree:
             kind, moved = "groups", True
         out = dict(size=len(matches), population=len(self.names), households=len(self._homes(matches)),
                    unplaced=len(places.get("?", ())), mode=kind, moved_tree=moved, filters=f,
+                   selected_area=self.places.get(f.get("place"), {}).get("area"),
                    active={k: opts[f[k]] for k, opts in options.items() if f.get(k)},
                    options={k: self.choices(k, f.get("area"), "", 0) for k in options})
         def page(rows, render, limit=8):

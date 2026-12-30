@@ -96,11 +96,17 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   }
   for (const id of ["father1", "mother2", "father5", "father10", "mother20"])
     links[id].evidence = [{ record_id: "r1", confidence: "doc" }];
+  for (let i = 3601; i < 9801; i++) {
+    const surname = ["Reed", "Brook", "Hall", "Brook", "Lane"][Math.floor(i / 100) % 5];
+    people["p" + i].surname = surname;
+    people["p" + i].full_name = "Profile " + i + " " + surname;
+    if (i % 3 === 1 && events["b" + i]) events["b" + i].place_id = "quay";
+  }
   write("data/persons/p.json", people);
   write("data/relationships/r.json", links);
   write("data/places.json", {
-    town: { id: "town", name: "Milltown" },
-    quay: { id: "quay", name: "Miller's Quay" },
+    town: { id: "town", name: "Milltown", region: "River Valley", lat: 50, lon: 12 },
+    quay: { id: "quay", name: "Miller's Quay", region: "Coast", lat: 51, lon: 11 },
   });
   events.b82.place_id = "quay";
   write("data/events/unlinked/b.json", events);
@@ -255,6 +261,18 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   assert.equal(branches.page.count, home.questions.open);
   const expanded = await post("/api", { op: "branchTasks", value: "q41", filters: { search: "q41" } });
   assert.equal(expanded.paths[0].distance, 5);
+  const tree = (kind, fields = {}) => post("/api", { op: "tree", kind, ...fields });
+  const all = await tree("groups");
+  assert.equal(all.population, 10000);
+  assert.ok(all.page.rows.length <= 8 && all.page.total >= 8);
+  const filters = { surname: "vale", area: "River Valley", branch: scope.branch };
+  const subset = await tree("groups", { filters });
+  assert.ok(subset.size > 0 && subset.size <= 100);
+  assert.equal((await tree("places", { filters })).size, subset.size);
+  assert.ok((await tree("places")).markers.length >= 2);
+  assert.equal((await tree("index", { filters })).size, subset.size);
+  assert.equal((await tree("branches", { filters })).size, subset.size);
+  assert.equal((await tree("people", { filters })).size, subset.size);
   await post("/logout", {});
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -281,6 +299,30 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     await page.locator('main[aria-busy="false"]').waitFor();
   };
   await open();
+  await act("tree");
+  assert.equal(await page.locator(".treeGroup").count(), 8);
+  if (process.env.DESK_TREE) await page.screenshot({ path: process.env.DESK_TREE, fullPage: true });
+  await act("tree-places");
+  await act("treeArea");
+  const selectTree = async (field, value) => {
+    await page.selectOption("#tree-" + field, value);
+    await page.locator("main[aria-busy=false]").waitFor();
+  };
+  await selectTree("area", "River Valley");
+  await selectTree("branch", scope.branch);
+  await selectTree("surname", "vale");
+  for (const mode of ["branches", "places", "index", "groups"]) {
+    await act("tree-" + mode);
+    assert.equal(Number(await page.locator(".treeCount").getAttribute("data-count")), subset.size);
+    assert.equal(await page.locator(".treeRemove").count(), 3);
+  }
+  await act("treeGroup");
+  await page.locator(".treeHome").first().waitFor();
+  await act("remove-branch");
+  await selectTree("role", "residence");
+  await page.locator(".treeEmpty").waitFor();
+  await act("clearTree");
+  assert.equal(await page.locator(".treeRemove").count(), 0);
   await act("letters");
   assert.doesNotMatch(await page.locator(".reader").innerText(), /odeslano/);
   assert.equal(await page.locator(".reader .mailStatus.warning").count(), 1);
