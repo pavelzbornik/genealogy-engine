@@ -30,12 +30,12 @@ looks it up in its own module.
    to `render_chart` in `charts_cli.run(args, root, db_path)`. The adapter
    syncs unless the caller passes `--no-sync`, then opens SQLite read-only.
    The branch tree uses a lineage slug in the same position as a person ID.
-3. Check both success and refusal. Keep `--variant` free text. With a valid
-   person ID in `$id`, running
-   `python -m engine export chart pedigree "$id" --variant curved -o tree.html`
-   must print a JSON report with an `unsupported` reason, exit 2 and write
-   no file. An argparse choice would lose that report. A successful export
-   prints the report and returns 0.
+3. Keep `--variant` free text so the renderer can explain refusals in JSON.
+   For example, `python -m engine --root ../my-family-tree export chart pedigree I12 --variant curved -o tree.html`
+   must report an `unsupported` reason and exit 2 without writing the chart.
+   The renderer checks the variant before looking up the person. To test
+   success, omit `--variant curved` and use an existing person ID. The
+   command writes the chart, prints the report and returns 0.
 
 The default audience is private. With `--shared`, the renderer checks
 clearance before writing. A failed check raises `SharedEditionBlocked`.
