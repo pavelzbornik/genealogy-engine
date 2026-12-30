@@ -7,6 +7,7 @@ from engine.core.book_model import build_book_model
 from engine.core.branches import load_inputs
 from engine.core.branch_names import first_name
 from engine.core.db import connect_db, default_db_path
+from engine.core.desk import Desk
 from engine.core.descendants import build_descendants
 from engine.core.edits import update_record
 from engine.core.export_gedcom import export_gedcom
@@ -49,8 +50,30 @@ def test_labels(family, locale, missing, never, still):
         assert not any("Never named" in n for n in book.published_names)
 
 
+def test_explorer_keeps_descriptions_out_of_name_search(family):
+    desk = Desk(family, default_db_path(family))
+    try:
+        graph = desk(dict(op="tree", kind="graph", value="pa"))
+        nodes = {p["id"]: p["name"] for p in graph["graph"]["nodes"]}
+        assert nodes["pa"] == "Name unknown"
+        assert graph["person"]["display_name"] == nodes["pa"]
+        assert not graph["person"]["full_name"]
+        assert nodes["a"] == "Reed (Never named) · Stillborn"
+        assert nodes["b"] == "Reed (Given name unknown) · Born alive"
+        assert not desk.tree.select({"search": "Stillborn"})
+        assert "pa" in desk.tree.select({"search": "pa"})
+        assert {"a", "b"} <= set(desk.tree.select({"search": "Reed"}))
+    finally:
+        desk.close()
+
+
 def test_hidden_record(family):
     update_record(family, "rec_twins", {"private": True})
     with connect_db(default_db_path(family)) as con:
         names = [c.name for c in build_descendants(con, "pa", all_unions=True, locale="en").cards()]
         assert names.count("Reed (Given name unknown)") == 2
+    desk = Desk(family, default_db_path(family))
+    try:
+        assert desk.tree.names["a"] == "Reed (Given name unknown)"
+    finally:
+        desk.close()

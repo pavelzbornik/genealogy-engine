@@ -383,6 +383,7 @@ class Desk:
                 person = self.analytics.profile(value, limit=6)
                 out["person"] = {k: person[k] for k in ("id", "full_name", "birth_year", "death_year",
                                                         "missing", "sources", "family_url")}
+                out["person"]["display_name"] = self.tree.names[value]
                 out["questions"] = self.research.page({value}, "questions", {"status": "open"}, 0, 4)
             return out
         if op in ("home", "branches", "letters", "orders", "branchTasks", "person", "questions", "question", "pick"):

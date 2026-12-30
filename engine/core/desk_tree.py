@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import json
 
 from .branches import fold, surname_forms
+from .unnamed import reader_label
 
 
 def _places(con):
@@ -58,15 +59,16 @@ class Tree:
         self.places = _places(con)
         self.names, self.surname, self.spellings, self.search = {}, {}, {}, {}
         aliases = _spellings(project, surnames)
-        for pid, name, surname, maiden, variants in con.execute("""
-                SELECT id,full_name,surname,maiden_surname,name_variants_json FROM persons ORDER BY id"""):
+        for pid, name, surname, maiden, variants, reader_facts in con.execute("""
+                SELECT p.id,p.full_name,p.surname,p.maiden_surname,p.name_variants_json,c.reader_facts_json
+                FROM persons p LEFT JOIN person_computed c ON c.person_id=p.id ORDER BY p.id"""):
             birth, death, _ = facts[pid]
             original = (maiden or surname or "").strip() or "?"
             form = fold(original).removesuffix(" (?)") or original
             canonical, forms = aliases.get(form, (form, {form}))
             self.surname[pid] = canonical
             self.spellings.setdefault(canonical, original)
-            self.names[pid] = name or pid
+            self.names[pid] = reader_label(name, reader_facts, project.get("locale"))
             self.search[pid] = fold(" ".join(str(v) for v in (
                 name, surname, maiden, json.loads(variants), birth, death, *forms) if v))
         self.jurisdictions = defaultdict(list)
