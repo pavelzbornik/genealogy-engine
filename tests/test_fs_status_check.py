@@ -289,3 +289,149 @@ def test_the_check_and_its_note_reach_the_workspace(tmp_path: Path):
         assert (synced / name).read_bytes() == (SKILL / name).read_bytes()
         assert f"skills/genealogy-fs/{name}" in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "`status-check.md`" in (synced / "SKILL.md").read_text(encoding="utf-8")
+
+
+@needs_node
+def test_sentry_v7_hub_breadcrumbs_are_readable_and_catch_refusals():
+    v7 = (
+        "p.window.__SENTRY__ = { extensions: [], hub: { _version: 7.12,"
+        " _isolationScope: { _breadcrumbs: [{ data: { status_code: 200, url: '/service/tree/tree-data/v8/person/ABCD-123/summary' } }] },"
+        " _stack: [{ scope: { _breadcrumbs: [{ data: { status_code: %d, url: '/service/tree/tree-data/v8/person/ABCD-123/summary?token=secret' } }] } }] } };"
+    )
+    ok = run(GOOD + (v7 % 200) + "return p.check();")
+    assert (ok["verdict"], ok["reasons"], ok["sentry"]) == ("ok", [], True)
+    bad = run(GOOD + (v7 % 429) + "return p.check();")
+    assert bad["verdict"] == "refused"
+    assert bad["refusals"][0]["status"] == 429
+    assert "ABCD" not in json.dumps(bad) and "secret" not in json.dumps(bad)
+
+
+@needs_node
+def test_profile_page_preset_allows_optional_portrait_404_and_match_204():
+    case = (
+        "const p = makePage({ path: '/en/tree/person/details/ABCD-123' }); p.load();"
+        "p.add('/service/tree/tree-data/v8/person/ABCD-123/summary', 200);"
+        "p.add('/service/tree/tree-data/r9/family-members/person/ABCD-123', 200);"
+        "p.add('/service/tree/tree-data/match/persons/ABCD-123', 204);"
+        "p.add('/service/memories/tps/persons/ABCD-123/portrait', 404);"
+        "p.add('/service/external/hints/myheritage/persons/ABCD-123/hints', 404);"
+        "return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });"
+    )
+    out = run(case)
+    assert out["verdict"] == "ok"
+    assert out["reasons"] == []
+    assert out["optional404"] == 2
+
+
+@needs_node
+@pytest.mark.parametrize("status", [401, 403, 429, 500, 503])
+def test_optional_endpoint_refusal_still_triggers_refused(status: int):
+    case = (
+        "const p = makePage({ path: '/en/tree/person/details/ABCD-123' }); p.load();"
+        "p.add('/service/tree/tree-data/v8/person/ABCD-123/summary', 200);"
+        "p.add('/service/memories/tps/persons/ABCD-123/portrait', %d);"
+        "return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });"
+    ) % status
+    out = run(case)
+    assert out["verdict"] == "refused"
+    assert out["refusals"][0]["status"] == status
+
+
+@needs_node
+@pytest.mark.parametrize("status", [404, 410])
+def test_missing_or_gone_profile_is_unknown_not_refused(status: int):
+    case = (
+        "const p = makePage({ path: '/en/tree/person/details/ABCD-123' }); p.load();"
+        "p.add('/service/tree/tree-data/v8/person/ABCD-123/summary', %d);"
+        "return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });"
+    ) % status
+    out = run(case)
+    assert out["verdict"] == "unknown"
+    assert "own-request-not-found" in out["reasons"]
+    assert out["refusals"] == []
+    assert out["notFound"][0]["status"] == status
+    assert "ABCD" not in json.dumps(out)
+
+
+@needs_node
+def test_unexpected_404_is_unknown_not_refused():
+    case = (
+        "const p = makePage({ path: '/en/tree/person/details/ABCD-123' }); p.load();"
+        "p.add('/service/tree/tree-data/v8/person/ABCD-123/summary', 200);"
+        "p.add('/service/other/unexpected', 404);"
+        "return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });"
+    )
+    out = run(case)
+    assert out["verdict"] == "unknown"
+    assert "unexpected-404" in out["reasons"]
+    assert out["refusals"] == []
+    assert out["notFound"][0]["status"] == 404
+    # A 404 under the named request path itself is reported as own-request-not-found even alongside a 200 sibling.
+    own_404 = run(
+        "const p = makePage({ path: '/en/tree/person/details/ABCD-123' }); p.load();"
+        "p.add('/service/tree/tree-data/v8/person/ABCD-123/card', 200);"
+        "p.add('/service/tree/tree-data/v8/person/ABCD-123/summary', 404);"
+        "return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });"
+    )
+    assert own_404["verdict"] == "unknown"
+    assert "own-request-not-found" in own_404["reasons"]
+
+
+@needs_node
+def test_sign_in_redirect_reports_signed_out_unless_refused():
+    signin_base = (
+        "const p = makePage();"
+        "p.window.location = new URL('https://ident.familysearch.org/en/identity/login/?state=https://www.familysearch.org/en/tree/person/details/ABCD-123');"
+        "p.window.performance.getEntriesByType = (t) => t === 'navigation' ? [{ name: p.window.location.href, responseStatus: 200 }] : [];"
+        "p.load();"
+    )
+    out = run(signin_base + "return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });")
+    assert out["verdict"] == "signed_out"
+    assert "signed-out" in out["reasons"]
+    blocked = run(signin_base + "p.window.document.body.innerText = 'Too many requests'; return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });")
+    assert blocked["verdict"] == "unknown"
+    assert "block-text" in blocked["reasons"]
+    refused = run(
+        signin_base
+        + "p.window.performance.getEntriesByType = (t) => t === 'navigation' ? [{ name: p.window.location.href, responseStatus: 429 }] : [];"
+        + "return p.window.fsStatus.check({ page: 'profile', waitMs: 0 });"
+    )
+    assert refused["verdict"] == "refused"
+
+
+@needs_node
+def test_image_preset_matches_orchestration_request():
+    out = run(GOOD + "return p.window.fsStatus.check({ page: 'image', waitMs: 0 });")
+    assert out["verdict"] == "ok"
+
+
+@needs_node
+def test_broad_prefix_with_200_and_sibling_204_is_ok():
+    case = (
+        "const p = makePage({ path: '/en/tree/person/details/ABCD-123' }); p.load();"
+        "p.add('/service/tree/tree-data/v8/person/ABCD-123/summary', 200);"
+        "p.add('/service/tree/tree-data/match/persons/ABCD-123', 204);"
+        "return p.window.fsStatus.check({ request: '/service/tree/', waitMs: 0 });"
+    )
+    out = run(case)
+    assert out["verdict"] == "ok"
+
+
+@needs_node
+def test_sentry_404_distinguishes_optional_from_unexpected():
+    ok = run(
+        GOOD
+        + "p.crumbs([{ status_code: 404, url: '/service/memories/tps/persons/ABCD-123/portrait' }]);"
+        + "return p.check();"
+    )
+    assert (ok["verdict"], ok["optional404"]) == ("ok", 1)
+    unk = run(
+        GOOD
+        + "p.crumbs([{ status_code: 404, url: '/service/tree/tree-data/v8/person/ABCD-123/summary' }]);"
+        + "return p.check();"
+    )
+    assert unk["verdict"] == "unknown"
+    assert "unexpected-404" in unk["reasons"]
+    assert unk["notFound"][0]["seen"] == "sentry"
+    assert "ABCD" not in json.dumps(unk)
+
