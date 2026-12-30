@@ -45,10 +45,14 @@ class Inbox:
     def related(self, key):
         return [self._order(k) for k, o in self.orders.items() if key in o["questions"]]
 
-    def profile(self, pid):
-        return [self._thread(k) for k, row in self.report.letters.items()
+    def _threads(self, keys, start, limit):
+        return dict(threads=[self._thread(k) for k in keys[start:start + limit]], thread_count=len(keys))
+
+    def profile(self, pid, start, limit):
+        keys = [k for k, row in self.report.letters.items()
                 if pid in self._people(row["item_ids"]) or pid in self.state["labels"].get(k, [])
                 or pid in (row.get("person_ids") or [])]
+        return self._threads(keys, start, limit)
 
     def pick(self, kind, query, offset, limit):
         if kind == "branches":
@@ -109,7 +113,7 @@ class Inbox:
                           commission=self._order(thread["order"]) if thread["order"] else None)
         return dict(page=page, counts=counts, selected=detail)
 
-    def register(self, filters, selected, offset, limit):
+    def register(self, filters, selected, offset, limit, start):
         rows, counts = [], Counter()
         stage = filters.get("stage", "active")
         threads = Counter(self.links.values())
@@ -129,6 +133,7 @@ class Inbox:
         detail = None
         if key in self.orders:
             order = self.orders[key]
-            detail = dict(order, threads=[self._thread(k) for k, v in self.links.items() if v == key],
+            linked = [k for k, v in self.links.items() if v == key]
+            detail = dict(order, **self._threads(linked, start, limit),
                           items=self._questions(order["questions"]), person_ids=sorted(self._people(order["questions"])))
         return dict(page=page, counts=counts, selected=detail)

@@ -404,6 +404,7 @@ class Desk:
                 preview["rows"] = [{k: row.get(k) for k in columns} for row in preview["rows"]]
         if op in ("home", "fs"):
             out["fs"] = self.fs.summary(ids)
+        thread_start = history_offset if filters.get("history") == "threads" else 0
         if op == "person":
             out["person"] = self.analytics.profile(value, filters.get("section"), history_offset, PAGE)
             out["sync"] = next(iter(self.fs.page({value}, "eligible", 0, 1)["rows"]), None)
@@ -428,7 +429,7 @@ class Desk:
                 out.update(selection=self.analytics.selection(scope), size=len(self.analytics.members(scope)),
                            population=len(self.analytics.members({})))
         elif op == "orders":
-            out.update(inbox.register(filters, value, offset, PAGE))
+            out.update(inbox.register(filters, value, offset, PAGE, thread_start))
         elif op == "branchTasks":
             starts = args.get("starts", {})
             if not isinstance(starts, dict) or any(type(n) is not int or n < 0 for n in starts.values()):
@@ -471,7 +472,7 @@ class Desk:
             out["detail"] = self.research.detail(key)
             out["task"] = next((t for t in tasks if t["item_id"] == key), None)
         if op == "person":
-            out["threads"] = inbox.profile(value)
+            out.update(inbox.profile(value, thread_start, PAGE))
         if op == "cases":
             for i, row in enumerate(rows):
                 people = set(row.get("person_ids", []))
@@ -497,7 +498,8 @@ class Desk:
                 start = history_offset if field == key else 0
                 detail["totals"][key] = len(detail[key])
                 detail[key] = detail[key][start:start + PAGE]
-            detail["letters"] = [dict(r, **self.research.mail_info(r)) for r in detail["letters"]]
+            detail["letters"] = [dict({k: v for k, v in r.items() if k != "events"}, **self.research.mail_info(r))
+                                 for r in detail["letters"]]
             out["detail"] = detail
         out["names"] = self.analytics.names(ids_to_show)
         return out

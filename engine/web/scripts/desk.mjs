@@ -338,6 +338,13 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await act("saveOrder");
   await act("archiveOrder");
   await act("undoOrder");
+  await act("openThread");
+  await act("chooseOrder");
+  await act("bind");
+  assert.match(await page.locator(".reader .commission").first().innerText(), /R-\d+/);
+  assert.doesNotMatch(await page.locator(".reader .commission").first().innerText(), /R-1$/);
+  await act("undoOrder");
+  assert.match(await page.locator(".reader .commission").first().innerText(), /R-1$/);
   await act("orders");
   await act("newOrder");
   await page.fill('[name="brief"]', "Future plan");
@@ -561,6 +568,20 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   }
   for (const lang of ["en", "cs", "fr"]) {
     await page.selectOption("#lang", lang);
+    await act("letters");
+    await act("show-overdue");
+    await page.locator(".readRow").first().press("Enter");
+    await page.locator(".reader:visible").waitFor();
+    await act("openOrder");
+    await act("openQuestion");
+    await page.locator(".finding [data-action=person]").first().press("Enter");
+    await page.getByRole("heading", { name: "Profile 41 Vale", exact: true }).waitFor();
+    for (const selector of [".finding", ".orderFacts", ".nextAction"]) {
+      await page.goBack();
+      await page.locator(selector).first().waitFor();
+    }
+    await act("backList");
+    assert.equal(await page.locator("[data-action=show-overdue]").getAttribute("aria-pressed"), "true");
     for (const action of ["letters", "orders", "branchTasks"]) {
       await act(action);
       if (action === "branchTasks") await act("taskRow");

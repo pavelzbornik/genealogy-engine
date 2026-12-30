@@ -486,6 +486,7 @@ def test_inbox_uses_latest_events_and_pages_messages(family):
     assert reply["selected"]["blocked_by"] == ["mail"]
     assert reply["selected"]["events"]["total"] == 0
     assert app(dict(op="letters", filters={"id": "mail"}, history_offset=12))["selected"]["events"]["total"] == 14
+    assert "events" not in app(dict(op="question", value="q"))["detail"]["letters"][0]
     response = dict(id="reply", kind="odpoved", request_id="mail", date="2020-01-21", item_ids=["q"],
                     text="Bad reference")
     append_jsonl(log, response)
@@ -497,3 +498,21 @@ def test_inbox_uses_latest_events_and_pages_messages(family):
     append_jsonl(log, dict(id="cancel", corrects="reply", event=dict(response, cancel=True)))
     app({"op": "refresh"})
     assert app(dict(op="letters", filters={"overdue": "yes"}))["page"]["total"] == 1
+
+
+def test_linked_threads_page_independently_of_order_and_person(family):
+    directory = Path(CanonicalStore(family).research_dir())
+    requests = {str(i): dict(id=str(i), source_id="local", item_ids=["q"]) for i in range(13)}
+    write_json_atomic(directory / "requests.json", requests)
+    app = Desk(family, default_db_path(family))
+    order = app(dict(op="organize", action="save", brief="Copies", order_revision=0))["id"]
+    for rev, thread in enumerate(requests, 1):
+        app(dict(op="organize", action="link", thread=thread, id=order, order_revision=rev))
+    for op, value in (("person", "p1"), ("orders", order)):
+        pages = []
+        for offset in (0, 12):
+            page = app(dict(op=op, value=value, filters={"history": "threads"}, history_offset=offset))
+            pages.append(page.get("selected", page))
+        assert [len(p["threads"]) for p in pages] == [12, 1]
+        assert {t["id"] for p in pages for t in p["threads"]} == set(requests)
+        assert pages[0]["thread_count"] == 13

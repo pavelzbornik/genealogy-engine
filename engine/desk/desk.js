@@ -867,7 +867,9 @@ function person() {
     panel("records", (sources || empty()) + chunk("sources", p.sources_total, "section")) +
     panel("related", (relatives || empty()) + chunk("related", p.related_total, "section"));
   const right =
-    (report.threads.length ? panel("threads", report.threads.map(threadJump).join("")) : "") +
+    (report.thread_count
+      ? panel("threads", report.threads.map(threadJump).join("") + chunk("threads", report.thread_count))
+      : "") +
     panel("profileChecks", facts) +
     (d ? decisions(d) : "") +
     (report.page.total > 1 ? panel("personQuestions", questions) : "");
@@ -1229,7 +1231,7 @@ function orderDetail(o) {
       id: o.id,
     }) +
     (o.archived
-      ? o.threads.length
+      ? o.thread_count
         ? hint(t("unlinkFirst"))
         : editAction("remove", "remove", { id: o.id })
       : "") +
@@ -1242,6 +1244,7 @@ function orderDetail(o) {
           '<div class="action">' + threadJump(r) + editAction("link", "unlink", { thread: r.id }) + "</div>",
       )
       .join("") || hint(t("noThreads"))) +
+    chunk("threads", o.thread_count) +
     (!o.archived ? btn("linkMail", t("linkMail"), () => editPrivate("threads", o)) : "") +
     head("result") +
     '<p class="letterText">' +
@@ -1940,9 +1943,7 @@ function questionFocus(d) {
         jump(
           "letters",
           joinText([l.title || l.recipient || l.source_id, localDate(l.sent_date), label(l.plan, lang)]),
-          {
-            filters: { id: l.id },
-          },
+          { filters: { id: l.id }, scope: {}, chosen: true },
         ),
       )
       .join(" ") +
