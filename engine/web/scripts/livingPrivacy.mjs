@@ -1,14 +1,14 @@
 // The whole website of a made-up family with `living_policy.show_on_web` off and on, live and static.
 // Run with `npm run test:privacy`. Needs no family workspace and publishes nothing.
 import assert from 'node:assert/strict';
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { readAll } from './privacySite.mjs';
+import { privacySite, readAll } from './privacySite.mjs';
 
 const LABELS = { en: 'Living person', cs: 'Žijící osoba', fr: 'Personne vivante' };
 // Names, places, ids and addresses of the living, in any kind of file. Teodora's house number is 41.
@@ -45,17 +45,14 @@ test('living people on the live site and in static builds', async (t) => {
   t.after(() => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 }));
   /** A workspace and its own copy of the website's code, so builds can run side by side and leave the working tree alone. */
   const site = (name, show) => {
-    const root = path.join(temp, name), web = path.join(temp, `${name}-engine`, 'web');
-    for (const folder of [root, web]) fs.mkdirSync(folder, { recursive: true });
-    for (const part of ['src', 'scripts', 'gate', 'astro.config.mjs', 'package.json', 'tsconfig.json']) fs.cpSync(part, path.join(web, part), { recursive: true });
-    fs.symlinkSync(path.resolve('node_modules'), path.join(web, 'node_modules'), 'junction');
-    fs.cpSync('../ontology', path.join(web, '..', 'ontology'), { recursive: true }); // word lists that the site shares with the engine
-    const env = { ...process.env, GENEALOGY_MEDIA_ROOT: root, GENEALOGY_ENGINE_DB: path.join(root, 'work', 'engine.sqlite'),
-      GENEALOGY_STATIC_OUT: './dist-static', GENEALOGY_MODE: 'server', HOST: '127.0.0.1', PORT: '0' };
-    const set = (locale, shown) => execFileSync('python3', ['-m', 'engine.web.scripts.fixtures.living_family', root, locale, String(shown)], { cwd: '../..', env });
+    const root = path.join(temp, name), engine = path.join(temp, `${name}-engine`);
+    fs.mkdirSync(root);
+    fs.mkdirSync(engine);
+    const { web, env, python, out } = privacySite(t, engine, root, path.join(root, 'work', 'engine.sqlite'));
+    const set = (locale, shown) => python('-m', 'engine.web.scripts.fixtures.living_family', root, locale, String(shown));
     set('en', show);
     const build = (mode) => promisify(execFile)('npm', ['run', `build:${mode}`], { cwd: web, env, maxBuffer: 1e8 });
-    return { root, web, env, set, build, out: path.join(web, 'dist-static') };
+    return { root, web, env, set, build, out };
   };
   const off = site('off', false), on = site('on', true);
   await Promise.all([off.build('ssr'), on.build('static')]);
