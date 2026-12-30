@@ -278,8 +278,10 @@ def test_a_website_check_changed_since_the_recording_brings_the_website(tree, na
     """Only a recording knows which engine code a website check reaches, however it starts Python."""
     path = tree[0] / "engine/web" / name
     path.parent.mkdir(exist_ok=True)
+    assert "website checks changed since" not in pick(tree, "engine/leaf.py").reasons["engine/leaf.py"]
     path.write_text(text + "\n", encoding="utf-8")
-    assert pick(tree, "engine/leaf.py").web
+    choice = pick(tree, "engine/leaf.py")
+    assert choice.web and (choice.full or "website checks changed since" in choice.reasons["engine/leaf.py"])
 
 
 def test_a_test_whose_helper_changed_since_the_recording_counts_as_changed(tree):

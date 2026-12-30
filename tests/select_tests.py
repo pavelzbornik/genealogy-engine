@@ -252,7 +252,8 @@ def select(root, changed, recording):
                 moved = {t for caller in callers & drifted if runs.get(caller, "all") != "all" for t in runs[caller]}
                 late = sources.tests_using(stems, changed_tests | set(recording["partial"]))
                 tests = (set(runs[path]) | sources.tests_naming([_stem(path)]) | moved | late | unrecorded) & sources.tests
-                add(path, tests, "ran it when recorded, name it, or may since the recording",
+                add(path, tests, "ran it when recorded, name it, or may since the recording"
+                    + (", and website checks changed since" if new_web_checks else ""),
                     new_web_checks or bool(({path} | callers & drifted) & set(recording["web"])) or sources.web_names(path.removeprefix("engine/")))
         else:
             full(path, "no rule or recording covers it")
