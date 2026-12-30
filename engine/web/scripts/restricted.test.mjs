@@ -953,11 +953,11 @@ test('nothing else on the site opens the database or reads around the filter', (
   const src = path.resolve(import.meta.dirname, '../src');
   const files = fs.readdirSync(src, { recursive: true }).filter((f) => /\.(ts|js|astro)$/.test(f)).map((f) => f.split(path.sep).join('/'));
   const found = (re) => files.filter((f) => re.test(fs.readFileSync(path.join(src, f), 'utf8')));
-  assert.deepEqual(found(/new DatabaseSync/).sort(), ['lib/db.ts', 'lib/restricted.ts']);
-  assert.deepEqual(found(/withUnfilteredDb/).sort(), ['lib/bookLibrary.ts', 'lib/db.ts']);
+  assert.deepEqual(found(/new DatabaseSync/).sort(), ['lib/database/access.ts', 'lib/restricted.ts']);
+  assert.deepEqual(found(/withUnfilteredDb/).sort(), ['lib/bookLibrary.ts', 'lib/database/access.ts']);
   assert.deepEqual(found(/\b(FROM|JOIN|INTO)\s+(main|temp)\s*\./i), ['lib/restricted.ts']);
   assert.deepEqual(found(/\bATTACH\b|loadExtension|node:child_process.*sqlite/), []);
-  assert.deepEqual(found(/['"`/]data\/(persons|events|records|relationships|log)|project\.json/), ['lib/db.ts', 'lib/logCoverage.ts']); // the folder layout, and a file name inside a query
+  assert.deepEqual(found(/['"`/]data\/(persons|events|records|relationships|log)|project\.json/).sort(), ['lib/database/access.ts', 'lib/logCoverage.ts']); // the folder layout, and a file name inside a query
 });
 
 test('restricted ranges and rough years disappear from the profile and stored year text', (t) => {
