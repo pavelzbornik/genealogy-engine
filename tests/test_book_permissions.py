@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from engine.core.book_library import build_guard, guard_problem
+from engine.core.book_library import _printed_pages, build_guard, guard_problem
 from engine.core.db import connect_db, default_db_path
 from engine.core.export_book import export_book
 from privacy_family import create, withdraw
@@ -69,6 +69,23 @@ def test_book_guard_rejects_a_withdrawn_question(family):
     withdraw(family)
     check_download(family, guard, False)
     with closing(connect_db(default_db_path(str(family)), read_only=True)) as con:
+        check_download(family, build_guard(con, family, []), True)
+
+
+def test_a_place_map_becomes_restricted_evidence(family):
+    with closing(connect_db(default_db_path(str(family)))) as con:
+        con.execute("""UPDATE places SET maps_json='[{"img":"mill"}]' WHERE id='lane'""")
+        con.commit()
+        guard = build_guard(con, family, [family / "crops/mill.jpg"])
+        assert not guard["records"] and not guard["facts"] and not guard["pages"]
+        check_download(family, guard, True)
+        con.execute("INSERT INTO records(id,kind,private,source_file) VALUES ('mill','baptism',1,'file')")
+        con.execute("INSERT INTO event_evidence(event_id,record_id,source_file) VALUES ('christening','mill','file')")
+        con.commit()
+        check_download(family, guard, False)
+        con.execute("DELETE FROM records WHERE id='mill'")  # The restricted event still cites the scan.
+        con.commit()
+        check_download(family, guard, False)
         check_download(family, build_guard(con, family, []), True)
 
 
@@ -176,8 +193,6 @@ def test_new_restricted_record_on_an_already_printed_archive_page(family, tmp_pa
                     "VALUES ('ledger','other','Mill ledger',?,0,'file')", (page,))
         con.execute("INSERT INTO person_records(person_id,record_id,via) VALUES ('I1','ledger','file')")
         con.commit()
-        guard = build_guard(con, family, [])
-        assert page not in json.dumps(guard)
         path = tmp_path / "ledger.html"
         for restricted in (False, True):
             if restricted:
@@ -187,5 +202,8 @@ def test_new_restricted_record_on_an_already_printed_archive_page(family, tmp_pa
             text = path.read_text(encoding="utf-8")
             assert "Mill ledger" in text
             assert (page in text) != restricted
+            if not restricted:
+                guard = build_guard(con, family, [], _printed_pages(text))
+                assert page not in json.dumps(guard)
             check_download(family, guard, not restricted)
-        check_download(family, build_guard(con, family, []), True)
+        check_download(family, build_guard(con, family, [], _printed_pages(text)), True)

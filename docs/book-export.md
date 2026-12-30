@@ -307,7 +307,8 @@ After a sync a download can be out of date. SSR checks the catalog guard against
 - A person who could appear in the set becomes living or restricted, gets another restricted event, or is removed.
 - A person was merged or renamed and the old ID leads to a withheld person, nowhere, a cycle or several people. Undoing a merge checks the restored person too.
 - An eligible question disappears, loses permission, changes its public title or remaining work, or gains a link to a missing or withheld person.
-- A record becomes private, disappears or gains a link to restricted evidence, or a printed scan or map is removed. An archive page shared with a newly restricted entry also hides the set.
+- A record becomes private, disappears or gains a link to restricted evidence. Removing a printed scan or map, or marking it as restricted evidence, also hides the set.
+- A restricted record now points to a page linked from the book, even if the link appeared only in a story.
 - An event supplying an address or occupation disappears, loses those facts or depends solely on restricted evidence.
 - A living or restricted person is added to a printed scan, or a restricted one to a cited record.
 - A living person becomes restricted or is removed from the tree, even one the books do not name.

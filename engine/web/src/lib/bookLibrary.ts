@@ -173,7 +173,9 @@ function researchAllowed(db: DatabaseSync, guard: Guard) {
 /** Recheck the source marks used by restricted_evidence in core/restricted.py. The site's living
  *  setting cannot decide which records a book may print. */
 function evidenceAllowed(db: DatabaseSync, guard: Guard) {
-  if (!guard.records.length && !guard.facts.length && !guard.pages.length) return true;
+  const records = new Set(guard.records);
+  for (const image of guard.images) if (image.record === null) records.add(parse(image.path).name);
+  if (!records.size && !guard.facts.length && !guard.pages.length) return true;
   const hidden: string[] = [], marks: [string, string][] = [];
   for (const row of db.prepare(`SELECT id, extra_json, ${RESTRICTED} restricted FROM persons p
     WHERE ${RESTRICTED} OR instr(extra_json, 'restricted_events') > 0`).all()) {
@@ -206,10 +208,10 @@ function evidenceAllowed(db: DatabaseSync, guard: Guard) {
       SELECT s.event_id FROM subjects s JOIN event_evidence ee ON ee.event_id = s.event_id
       WHERE s.person_id IN (SELECT id FROM marks) GROUP BY s.event_id
       HAVING min(coalesce(ee.record_id IN (SELECT id FROM blocked_records), 0)))
-    SELECT r.id, r.url FROM records r JOIN blocked_records b ON b.id = r.id
+    SELECT b.id, r.url FROM blocked_records b LEFT JOIN records r ON r.id = b.id
     UNION ALL SELECT NULL, NULL FROM json_each(?) WHERE value IN (SELECT event_id FROM excluded UNION SELECT event_id FROM dependent)
     `).all(JSON.stringify(hidden), JSON.stringify(marks), JSON.stringify(guard.facts));
-  const records = new Set(guard.records), pages = new Set(guard.pages);
+  const pages = new Set(guard.pages);
   return blocked.every(row => row.id !== null && !records.has(String(row.id))
     && (!row.url || !pages.has(createHash('sha256').update(String(row.url).trim()).digest('hex'))));
 }

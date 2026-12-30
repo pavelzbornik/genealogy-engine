@@ -89,14 +89,10 @@ def _facts(db):
         "SELECT id FROM events WHERE status='accepted' AND (occupation <> '' OR address_id <> '')")}
 
 
-def _archive_pages(db, restricted):
-    """A public source can share an archive page with a different, withheld entry."""
-    public, hidden = set(), set()
-    for rid, url, private in db.execute("SELECT id, url, private FROM records WHERE url <> ''"):
-        if url.strip() and (not private or rid in restricted):
-            pages = hidden if rid in restricted else public
-            pages.add(sha256(url.strip().encode()).hexdigest())
-    return public - hidden, hidden
+def _printed_pages(markup):
+    """Stories can link to an archive page before any record cites it, even in a reused volume."""
+    return {sha256(html.unescape(url).strip().encode()).hexdigest()
+            for url in re.findall(r'href="([^"#][^"]*)"', markup)}
 
 
 def _old_ids(db):
@@ -149,7 +145,7 @@ def _place_images(db):
             for item in json.loads(raw or "[]") or []}
 
 
-def build_guard(db, root, images):
+def build_guard(db, root, images, links=()):
     """What a set made from this database may show. `bookLibrary.ts` checks the same fields on each request."""
     people = _people(db)
     old_ids = _old_ids(db)
@@ -173,7 +169,7 @@ def build_guard(db, root, images):
             "living_events": {pid: kinds for pid, (withheld, restricted, kinds) in people.items()
                               if kinds and withheld and not restricted},
             "research": _research(db, people), "facts": sorted(_facts(db) - hidden_events),
-            "pages": sorted(_archive_pages(db, hidden_records)[0]),
+            "pages": sorted(links),
             "records": sorted(records - hidden_records), "images": listed}
 
 
@@ -274,8 +270,11 @@ def _broken_rule(db, root, guard):
     restricted, hidden_events = restricted_evidence(db)
     if any(known.get(rid, True) or rid in restricted for rid in guard["records"]):
         return "a record in it became private or was removed"
-    if restricted and guard["pages"] and _archive_pages(db, restricted)[1].intersection(guard["pages"]):
-        return "an archive page in it now includes a restricted entry"
+    if restricted and guard["pages"]:
+        pages = set(guard["pages"])
+        for rid, url in db.execute("SELECT id, url FROM records WHERE url <> ''"):
+            if rid in restricted and sha256(url.strip().encode()).hexdigest() in pages:
+                return "an archive page in it now includes a restricted entry"
     if set(guard["facts"]) - (_facts(db) - hidden_events):
         return "an address or occupation in it became private or was removed"
     places = _place_images(db)
@@ -284,8 +283,9 @@ def _broken_rule(db, root, guard):
         if not os.path.isfile(os.path.join(root, image["path"])):
             return "a scan in it was removed"
         if record is None:
-            if Path(image["path"]).stem not in places:
-                return "a map in it was removed"
+            stem = Path(image["path"]).stem
+            if stem not in places or stem in restricted:
+                return "a map in it was removed or became restricted"
         elif record not in known or (set(_withheld_on(db, record, people)) - set(image["withheld"])
                                      - {_current_id(pid, people, old_ids, unclear) for pid in image["withheld"]}):
             return "a scan in it was removed or shows someone living or private"
@@ -479,7 +479,8 @@ def _render(job, press=None):
                              target=target, edition=edition, basemap=True, layout=press,
                              thumb_dir=str(dest.parent / PICTURES))
     markup = dest.with_suffix(".html")
-    maps = sorted(set(re.findall(r"topo-[0-9a-f]+\.jpg", markup.read_text(encoding="utf-8"))))
+    content = markup.read_text(encoding="utf-8")
+    maps = sorted(set(re.findall(r"topo-[0-9a-f]+\.jpg", content)))
     markup.unlink()
     if press and press.taken:
         pages, checks = press.taken["pages"], press.taken["proof_checks"]
@@ -489,7 +490,7 @@ def _render(job, press=None):
     volume = dict(slug=target, edition=edition, file=dest.name, images=images, pages=pages,
                   size=dest.stat().st_size, years=result["years"], direct=result["direct"], proof_checks=checks)
     restored = [r["id"] for r in result["privacy"]["living_records"] if r.get("overrides") == "left_out"]
-    return {**volume, "sources": result["images"], "maps": maps, "restored": restored,
+    return {**volume, "sources": result["images"], "maps": maps, "links": _printed_pages(content), "restored": restored,
             "print": {"key": press and press.key, "sha256": sha256(dest.read_bytes()).hexdigest()}}
 
 
@@ -692,6 +693,7 @@ def publish(root, db_path, jobs=2, force=False):
         _keep_maps(pictures, maps, {name for volume in volumes for name in volume.pop("maps", ())})
         shutil.rmtree(pictures, ignore_errors=True)
         images = {path for volume in volumes for path in volume.pop("sources")}
+        pages = {digest for volume in volumes for digest in volume.pop("links", ())}
         memory = files / "reuse.json"
         memory.touch(mode=0o600)
         memory.write_text(json.dumps({
@@ -699,7 +701,7 @@ def publish(root, db_path, jobs=2, force=False):
             "posters": [poster.pop("print") for poster in posters],
         }), encoding="utf-8", newline="\n")
         with closing(connect_db(str(snapshot), read_only=True)) as db:
-            guard = build_guard(db, root, images)
+            guard = build_guard(db, root, images, pages)
         _switch(root, db_path, stage, {"id": generation, "revision": version, "register_version": REGISTER_VERSION,
                                        "guard": guard, "volumes": volumes, "posters": posters})
         return True
