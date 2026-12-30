@@ -311,13 +311,17 @@ _SOURCE_LIST: Tuple[Source, ...] = (
     Source(
         name="matriky-online",
         hosts=("matriky.online",),
+        consent_per_tool=True,
+        request_gap=10,
+        image_gap=10,
         script_paths=_NO_SCRIPTS,
         ban_message=(
-            "matriky.online's robots.txt disallows AI agents by name (ClaudeBot, anthropic-ai, ChatGPT-User and others), so use "
-            "no scripts. An agent's browser needs the user's yes (`engine page layers matriky.online`; archives-cz, "
-            "indexes.md). Do not work around this (another User-Agent, tool or headers)."
+            "matriky.online's robots.txt disallows AI agents by name (ClaudeBot, anthropic-ai, ChatGPT-User and others). "
+            "Explain this and ask the user before using each tool: `engine page layers matriky.online` (archives-cz, "
+            "indexes.md)."
         ),
-        note="matriky.online (finding aid for registers in nine Czech archives): browser only (robots.txt names AI agents).",
+        note="matriky.online (finding aid for registers in nine Czech archives): the user decides separately for each tool "
+             "(robots.txt names AI agents).",
     ),
     Source(
         name="archivinazionali",

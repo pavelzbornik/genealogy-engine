@@ -8,11 +8,11 @@ Before you download one scan, run `python -I -X utf8 -m engine report volume <vo
 
 The regions of 1960–2000 decide which archive holds the registers, not today's regions: the Semily and Havlíčkův Brod districts are in Zámrsk (ARON), Pelhřimov in Třeboň, Prostějov at MZA Brno and Vsetín at ZA Opava. When a village is missing from a portal, check its district before you record the book as not online.
 
-## matriky.online register list (browser, with the user's yes)
+## matriky.online register list (each tool needs the user's yes)
 
 [matriky.online](https://matriky.online/) lists about 108,000 registers from nine sources in one table: SOA Litoměřice, ZA Opava, Porta Fontium, SOA Praha, SOA Třeboň, Zámrsk, MZA Brno, AHMP and the Jewish registers of the National Archives. Use it when you don't know which archive or parish has the book, or when a portal's own search fails.
 
-Its `robots.txt` bans AI agents by name, so no scripts. Tell the user that, and follow "Choosing an access layer" in `genealogy-core/trawl.md`: open it in a browser only while `engine page layers matriky.online --check browser` exits 0, and record the result with `--note browser`. Without a yes, give the user the link and ask them to paste the matching rows.
+Its `robots.txt` bans AI agents by name. Tell the user that, and ask before you use each tool, as "Choosing an access layer" in `genealogy-core/trawl.md` says. Prefer the browser: open the site only while `engine page layers matriky.online --check browser` exits 0, and record the result with `--note browser`. Without a yes, give the user the link and ask them to paste the matching rows.
 
 Open one filtered search per question, never a loop over result pages: `https://matriky.online/rejstrik?q=Lhota&rok_od=1780&rok_do=1800&has_n=1`. URL-encode the values. `q` takes a municipality, parish or shelfmark. `has_n`, `has_o` and `has_z` keep births, marriages and deaths. Add `archive=` to keep one archive: `litomerice`, `opava`, `plzen`, `praha_soa`, `trebon`, `zamrsk`, `brno`, `ahmp` or `nacr`. Note the archive, shelfmark and years of each matching row.
 
