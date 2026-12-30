@@ -97,11 +97,21 @@ The overview starts with everyone, including unconnected families and people men
 
 An open question can still have a lead while a letter is pending. A confirmed, permitted route takes priority. An unreviewed route stays under **Not assessed**. A blank field, a failed search or an exhausted source alone cannot exhaust a question. The correspondence register and queue cover the entire project. Overview letters follow the selection.
 
+### Read a private profile
+
+**Life and family** pairs the timeline with relatives. Select an event icon to see its evidence. A green check means a record directly supports that person's event. A witness at a wedding does not get credit for a marriage. An amber exclamation means information exists without direct support. A red cross means both the expected fact and its record are missing. A grey dash means the event may not apply. In branch coverage, each person counts once per event type. If someone married twice and only one marriage has direct support, the marriage count includes that person once in amber. Grey entries stay outside the rate.
+
+**Records** loads one local source at a time. Use the selector, arrow keys or a horizontal swipe to change records. At higher zoom, scroll the image to inspect the writing. Select a fact or passage to locate its words in the transcription. An outline on the image requires a matching annotation.
+
+**Questions and checks** keeps the next step, assessment and queue controls together. Follow a search warning to its row in **Research**. Compare the period and pages checked with the result and the date someone logged it. Possible mentions stay separate. A missing search range leaves the question open. A negative result applies only to the material checked for the named search target. Open the full note for context or a cited record to compare dates.
+
 ### Explore families and places
 
 Open **Family tree** to browse the whole database. **Show in tree** on a profile starts at that person. From **Branches**, select a branch name and choose **Show in tree** to start with its members.
 
-**Family groups** groups recorded surnames by place. Open a card to choose a household. The household list uses accepted parent and partner links. A single person can appear as a child in one family and a parent in another. Shared names and addresses alone never join households.
+**Family groups** starts with the main families in alphabetical order. Expand a family to see its branches and the path from the root person to the family ancestor. Expanding leaves the selection unchanged. Choose **Whole family** or a branch to narrow the results. Search by family, branch name or surname variant. **Other surnames A–Z** lists the remaining names. Search for a main family's surname here to find everyone with that name across branches. **Other groups** includes people with missing or uncertain surnames and people outside the configured families.
+
+Open a surname and place card to choose a household. The household list uses accepted parent and partner links. A single person can appear as a child in one family and a parent in another. Shared names and addresses alone never join households.
 
 Combine a family branch, surname, area, town or parish and connection to place. For example, choose **Residence** and a town to find household members on residence and census records there. **Witness only** excludes people with other roles in the selected town, parish or area. Without a geographic filter, the check applies to each town separately. A parish matches a town through its recorded jurisdiction for the event year. An undated event qualifies only when that assignment has no date limits. Search within the selection by name, spelling variant, year, place or ID. Clear a single label or choose **Clear all**.
 
