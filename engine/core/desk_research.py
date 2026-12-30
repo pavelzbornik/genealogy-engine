@@ -107,6 +107,24 @@ def _searches(by_person, people):
     return result
 
 
+def history_page(logs, pid, volumes, offset, limit, focus=""):
+    """Match the selected person independently of other participants in the same log."""
+    rows = sorted(_searches(logs, [pid]), key=lambda r: (r["match"] != "confirmed", _order(r)))
+    index = next((i for i, row in enumerate(rows) if row["id"] == focus), None)
+    if index is not None:
+        offset = index // limit * limit
+    if offset >= len(rows):
+        offset = 0
+    warning = next((r["id"] for r in rows if r["searched"] and
+                    (not r["coverage"] or r["outcome"] in ("limited", "not_found") and not r["negative"])), None)
+    selected = rows[offset:offset + limit]
+    for row in selected:
+        row["volume"] = volumes.get(row["volume_id"])
+        row["multiple"] = len({link["person_id"] for link in row["links"]}) > 1
+    return dict(rows=selected, total=len(rows), offset=offset, warning=warning,
+                focus=focus if index is not None else "")
+
+
 def _records(con, pid):
     rows = con.execute(
         "SELECT pr.*, r.volume_id, r.scan, COALESCE(p.title, r.title) AS title, "
@@ -257,7 +275,8 @@ class Research:
         letters_by_item = _by_item(self.letters)
         cases_by_item = _by_item(self.cases)
         revisions = _history(history, self.letters)
-        logs = _logs(con)
+        self.logs = logs = _logs(con)
+        self.volumes = {k: dict(title=t, archive=a) for k, t, a in con.execute("SELECT id,title,archive FROM volumes")}
         names = dict(con.execute("SELECT id, full_name FROM persons"))
         person_ids = {pid for item in view["items"].values() for pid in item.get("person_ids") or []}
         records = {pid: _records(con, pid) for pid in person_ids}

@@ -31,7 +31,10 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     locale: "en",
     layout: "english",
     root_person_id: "p1",
-    lineages: [{ slug: "vale", name: "Vale", anchor_person_id: "p1", forms: ["Vale"] }],
+    lineages: [
+      { slug: "vale", name: "Vale", anchor_person_id: "p1", forms: ["Vale"] },
+      { slug: "wells", name: "Wells", anchor_person_id: "p8", forms: ["Wells"] },
+    ],
   });
   const people = {},
     links = {},
@@ -49,7 +52,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
         : 1790 + Math.floor((i - 1) / 100) + (i % 100 === 1 ? 0 : 30);
   for (let i = 1; i <= 10000; i++) {
     const id = "p" + i,
-      name = i === 1 ? "Ada" : "Profile " + i,
+      name = ["", "Ada", "Leon", "Rosa", "Edwin", "Clara", "Oscar", "Mary"][i] || "Profile " + i,
       fsid = i === 1 ? "AB1-234" : "TEST-" + i;
     people[id] = {
       id,
@@ -102,6 +105,9 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     people["p" + i].full_name = "Profile " + i + " " + surname;
     if (i % 3 === 1 && events["b" + i]) events["b" + i].place_id = "quay";
   }
+  Object.assign(people.p8, { surname: "Wells", full_name: "Henry Wells" });
+  links.father4.evidence = [{ record_id: "r1", confidence: "doc" }];
+  people.p1.name_variants = [{ name: "Adelaide Vale" }];
   write("data/persons/p.json", people);
   write("data/relationships/r.json", links);
   write("data/places.json", {
@@ -110,8 +116,81 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   });
   events.b82.place_id = "quay";
   for (const id of ["b1", "b82"]) events[id].participants.push({ person_id: "p91", role: "witness" });
+  write("data/volumes.json", { book: { title: "Milltown births", archive: "River Archive" } });
+  Object.assign(records.r1, {
+    volume_id: "book",
+    kind: "birth",
+    date: { year: 1900, precision: "year" },
+    scan: "42",
+    transcription: { orig: "Ada Vale, born in Milltown in 1900. Father Leon Vale." },
+    marks: [
+      { id: "entry", box: [0.02, 0.12, 0.92, 0.43], text: "Ada Vale, born in Milltown in 1900" },
+      { id: "father", box: [0.02, 0.5, 0.6, 0.9], text: "Father Leon Vale", uncertain: true },
+    ],
+  });
+  records.death = {
+    id: "death",
+    kind: "death",
+    title: "Certificate",
+    date: { year: 1962 },
+    transcription: "Ada died on 3 January 1962. Miller.",
+  };
+  records.index = { id: "index", kind: "birth", title: "Birth index", date: { year: 1902 }, scan: "8" };
+  records.house = { id: "house", kind: "census", title: "Household", date: { year: 1920 } };
+  events.d1.date = { year: 1962, iso: "1962-01-03", orig_text: "3 January 1962", precision: "exact" };
+  events.d1.participants[0].occupation = "Miller";
+  events.d1.evidence = [{ record_id: "death", confidence: "doc" }];
+  events.house = {
+    id: "house",
+    kind: "census",
+    date: { year: 1920 },
+    participants: [{ person_id: "p1", role: "child" }],
+    evidence: [{ record_id: "house", confidence: "doc" }],
+  };
   write("data/events/unlinked/b.json", events);
   write("data/records/book.json", records);
+  const target = [{ id: "p1", role: "searched", how: "id" }],
+    mention = [{ id: "p1", role: "mentioned", how: "name" }];
+  const checked = {
+    repository: "River Archive",
+    collection: "Milltown births",
+    ref: "B 8",
+    years: "1899–1901",
+    pages: "84–117",
+    purpose: ["birth"],
+    access: "script",
+    checked: "register",
+  };
+  fs.mkdirSync(path.join(root, "data/log"));
+  fs.writeFileSync(
+    path.join(root, "data/log/month.jsonl"),
+    [
+      { id: "attemptDirect", date: "2026-03-01", persons: target, outcome: "not_found", coverage: [checked] },
+      {
+        id: "attemptLimited",
+        date: "2026-03-02",
+        persons: target,
+        outcome: "limited",
+        text: "Check the parish boundary.",
+      },
+      {
+        id: "hintIndex",
+        date: "2026-03-03",
+        persons: mention,
+        outcome: "found",
+        coverage: [{ ...checked, years: "1902", checked: "index" }],
+        record_ids: ["index", "death"],
+      },
+      {
+        id: "hintMany",
+        date: "2026-03-04",
+        persons: [...mention, { id: "p2", role: "mentioned", how: "id" }],
+        text: "Another Ada appears in the register for the same household. Review the witnesses.",
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n") + "\n",
+  );
   write("work/fs_sync/snapshot-one.json", { sources: snapshots });
   write("data/research/sources.json", {
     local: { id: "local", name: "Local copies", kind: "local" },
@@ -212,7 +291,12 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     const bytes = await response.arrayBuffer();
     if (path === "/api") {
       t.diagnostic(
-        payload.op + " " + (performance.now() - start).toFixed(1) + " ms, " + bytes.byteLength + " bytes",
+        [payload.op, payload.kind, payload.filters?.section].filter(Boolean).join(" ") +
+          " " +
+          (performance.now() - start).toFixed(1) +
+          " ms, " +
+          bytes.byteLength +
+          " bytes",
       );
       assert.ok(bytes.byteLength < 64000);
     }
@@ -253,9 +337,18 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   assert.equal(home.questions.steps, 3);
   assert.equal(home.questions.overdue, 1);
   assert.equal((await post("/api", { op: "people", filters: { search: "Ada Vale" } })).page.total, 1);
+  const reading = await post("/api", { op: "record", value: "p1", filters: { record: "r1" } });
+  assert.equal(reading.record.marks.length, 2);
+  assert.equal(reading.total, 3);
+  assert.deepEqual(reading.record.relationships, ["father"]);
   const person = await post("/api", { op: "person", value: "p1" });
   assert.equal(person.person.related.length, 2);
-  assert.equal(person.person.sources[0].title, "Register entry 1");
+  assert.ok(person.person.sources.some((r) => r.title === "Register entry 1"));
+  assert.equal(person.searches.total, 4);
+  assert.deepEqual(person.person.variants, ["Adelaide Vale"]);
+  assert.equal(person.searches.rows[2].references[0].linked, false);
+  await post("/api", { op: "person", value: "p1", filters: { section: "searches", log: "hintIndex" } });
+  await post("/api", { op: "tree", kind: "picker", filters: { expand: "vale" } });
   const inbox = await post("/api", { op: "letters", filters: { search: "Milltown" } });
   assert.equal(inbox.selected.id, "letter");
   const branches = await post("/api", { op: "branchTasks" });
@@ -281,6 +374,25 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const jpeg = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 680;
+    canvas.height = 170;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#f5e6ca";
+    ctx.fillRect(0, 0, 680, 170);
+    ctx.font = "italic 32px Georgia";
+    ctx.fillStyle = "#452f21";
+    ctx.fillText("Ada Vale, born in Milltown in 1900.", 24, 60);
+    ctx.fillText("Father Leon Vale.", 24, 130);
+    return canvas.toDataURL("image/jpeg").split(",")[1];
+  });
+  fs.mkdirSync(path.join(root, "crops"), { recursive: true });
+  fs.writeFileSync(path.join(root, "crops/r1.jpg"), Buffer.from(jpeg, "base64"));
+  const capture = async (name) => {
+    if (process.env.DESK_NAV)
+      await page.screenshot({ path: path.join(process.env.DESK_NAV, name + ".png"), fullPage: true });
+  };
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -304,10 +416,28 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   };
   await open();
   await act("tree");
-  assert.equal(await page.locator(".treeGroup").count(), 8);
+  assert.match(await page.locator(".familyPicker").innerText(), /Main families/);
+  await act("expandFamily");
+  assert.equal(await page.locator(".treeCount").getAttribute("data-count"), "10000");
+  assert.match(await page.locator(".familyChildren").innerText(), /Main line/);
+  assert.match(await page.locator(".familyPicker aside").innerText(), /Ada Vale/);
+  assert.ok((await page.locator(".familyChildren .familyChoice").count()) <= 7);
+  await page.locator(".familyRow").filter({ hasText: "Wells" }).click();
+  await page.getByText("Cited links · 2 / 3", { exact: true }).first().waitFor();
+  assert.match(await page.locator(".familyPicker aside").innerText(), /Henry Wells/);
+  assert.equal(await page.locator(".familyPicker aside .uncitedStep").count(), 1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".mobilePath summary").click();
+  await capture("path-390");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 1280, height: 900 });
   if (process.env.DESK_TREE) await page.screenshot({ path: process.env.DESK_TREE, fullPage: true });
+  await act("expandFamily");
   await page.selectOption("#lang", "cs");
-  assert.doesNotMatch(await page.locator("#tree-branch").innerText(), /Main line|Small offshoots|Unplaced/);
+  assert.doesNotMatch(
+    await page.locator(".familyChildren").innerText(),
+    /Main line|Small offshoots|Unplaced/,
+  );
   await page.selectOption("#lang", "en");
   await act("tree-places");
   await act("treeArea");
@@ -317,12 +447,28 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   };
   await selectTree("area", "River Valley");
   await act("tree-places");
-  await selectTree("branch", scope.branch);
+  await act("pickFamily");
+  await act("expandFamily");
+  const branch = page.locator("[data-family-key]");
+  while (
+    !(await branch.evaluateAll((els, key) => els.some((el) => el.dataset.familyKey === key), scope.branch))
+  ) {
+    await act("nextBranches");
+  }
+  await branch.evaluateAll(
+    (els, key) => els.find((el) => el.dataset.familyKey === key).click(),
+    scope.branch,
+  );
+  await page.locator("main[aria-busy=false]").waitFor();
   assert.equal(await page.locator(".treeGeo").count(), 1);
   await act("tree-index");
-  await selectTree("surname", "vale");
+  await act("pickFamily");
+  await page.fill("#familyQuery", "Vale");
+  await page.press("#familyQuery", "Enter");
+  await act("family-az");
+  await act("familyName");
   assert.equal(await page.locator(".treeMatrix").count(), 1);
-  assert.equal(await page.evaluate(() => document.activeElement.id), "tree-surname");
+  assert.equal(await page.locator("#tree-surname").count(), 0);
   for (const mode of ["branches", "places", "index", "groups"]) {
     await act("tree-" + mode);
     assert.equal(Number(await page.locator(".treeCount").getAttribute("data-count")), subset.size);
@@ -343,8 +489,30 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     await page.locator(".treeNode[aria-pressed=true]").waitFor();
   };
   await findAda();
+  assert.ok((await page.locator(".treeCanvas .eventIcon").count()) >= 6);
+  const beforeEvent = await page.locator(".treeCanvas").getAttribute("style");
+  await page.locator(".treeDetail .eventIcon").first().click();
+  await page.locator(".eventInfo").waitFor();
+  assert.match(await page.locator(".eventInfo").innerText(), /1900/);
+  assert.equal(await page.locator(".treeDetail .eventInfo").count(), 1);
+  assert.equal(await page.locator(".treeCanvas").getAttribute("style"), beforeEvent);
+  assert.match(await page.locator(".treeDetail .eventInfo").innerText(), /Register entry 1/);
+  await page.locator("#treeSearch input").press("Escape");
+  assert.equal(await page.locator(".treeDetail .eventInfo").count(), 1);
+  await page.locator(".treeNode").filter({ hasText: "Leon Vale" }).click();
+  await page.locator("main[aria-busy=false]").waitFor();
+  assert.match(await page.locator(".treeDetail h2").first().innerText(), /Leon Vale/);
+  assert.equal(await page.locator(".treeDetail .eventInfo").count(), 0);
+  await page.goBack();
+  await page.locator(".treeDetail .eventInfo").waitFor();
+  await capture("inline");
+  await act("eventSource");
+  await page.locator(".recordSlide mark").waitFor();
+  await page.goBack();
+  await page.locator(".treeDetail .eventInfo [data-action=eventSource]:focus").waitFor();
+  await page.keyboard.press("Escape");
   assert.ok(
-    await page.locator(".treeCanvas svg").evaluate((el) => el.clientWidth > 200 && el.clientHeight > 120),
+    await page.locator(".treeCanvas > svg").evaluate((el) => el.clientWidth > 200 && el.clientHeight > 120),
   );
   assert.ok((await page.locator("[data-action=treeEndpoint]").count()) >= 2);
   await page.locator(".treeCanvas .documented").first().waitFor({ state: "attached" });
@@ -359,7 +527,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     }),
   );
   if (process.env.DESK_GRAPH) await page.screenshot({ path: process.env.DESK_GRAPH, fullPage: true });
-  assert.match(await page.locator(".treeHeading").innerText(), /Profile 2 Vale/);
+  assert.match(await page.locator(".treeHeading").innerText(), /Leon Vale/);
   assert.match(await page.locator(".treeLead b").first().innerText(), /Profile 82 Vale/);
   await page.locator(".treeLead summary").first().click();
   assert.match(await page.locator(".treeLead").first().innerText(), /Register entry 82/);
@@ -375,11 +543,88 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   assert.equal(await page.locator("#treeSearch input").inputValue(), "Ada Vale 1900");
   await act("fitTree");
   await act("earlierTree");
-  assert.match(await page.locator(".treeDetail h2").innerText(), /Profile [23] Vale/);
+  assert.match(await page.locator(".treeDetail h2").innerText(), /(Leon|Rosa) Vale/);
   await act("laterTree");
   assert.match(await page.locator(".treeDetail h2").innerText(), /Ada Vale/);
   await act("treePerson");
   await page.locator(".fact").first().waitFor();
+  await page.locator("#view .eventLegend").first().waitFor();
+  await capture("life");
+  const mediaResponse = page.waitForResponse(
+    (response) => response.url() === base + "/api" && response.request().postDataJSON()?.op === "record",
+  );
+  const mediaStart = performance.now();
+  await act("profile-records");
+  await page.locator(".recordSlide").waitFor();
+  const media = await (await mediaResponse).body();
+  t.diagnostic(
+    "record with fictional scan " +
+      (performance.now() - mediaStart).toFixed(1) +
+      " ms, " +
+      media.byteLength +
+      " bytes",
+  );
+  assert.match(await page.locator(".recordSlide mark").innerText(), /Ada Vale, born/);
+  await page.locator("[data-action=passage]").last().click();
+  assert.match(await page.locator(".recordSlide mark").innerText(), /Father Leon/);
+  await page.locator(".scanBox").waitFor();
+  assert.match(await page.locator(".recordSlide").innerText(), /River Archive · Milltown births/);
+  await capture("records");
+  await act("zoomRecord");
+  assert.ok(await page.locator(".scanWindow").evaluate((el) => el.scrollWidth > el.clientWidth));
+  const swipe = async () =>
+    page.locator(".recordSlide").evaluate((el) => {
+      const touch = (type, x) =>
+        el.dispatchEvent(
+          new TouchEvent(type, {
+            touches:
+              type === "touchstart"
+                ? [new Touch({ identifier: 1, target: el, clientX: x, clientY: 100 })]
+                : [],
+            changedTouches: [new Touch({ identifier: 1, target: el, clientX: x, clientY: 100 })],
+          }),
+        );
+      touch("touchstart", 280);
+      touch("touchend", 50);
+    });
+  await swipe();
+  assert.equal(await page.inputValue("#viewer select"), "r1");
+  await act("resetRecord");
+  await act("fullRecord");
+  await page.locator("dialog .scanBox").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("dialog.recordFull").waitFor({ state: "detached" });
+  await swipe();
+  await page.getByText("No transcription available.", { exact: true }).waitFor();
+  await page.selectOption("#viewer select", "r1");
+  await page.locator(".scanBox").waitFor();
+  await act("nextRecord");
+  await page.getByText("No transcription available.", { exact: true }).waitFor();
+  await page.locator(".recordSlide").press("ArrowRight");
+  await page.locator(".originalText").filter({ hasText: "Ada died on" }).waitFor();
+  assert.equal(await page.locator(".recordSlide mark").innerText(), "3 January 1962");
+  await page.locator("[data-action=recordFact]").filter({ hasText: "Miller" }).click();
+  assert.equal(await page.locator(".recordSlide mark").innerText(), "Miller");
+  await act("profile-searches");
+  assert.equal(await page.locator(".historyTable .findingRow").count(), 4);
+  await capture("history");
+  assert.equal(await page.locator(".historyTable .dates").count(), 1);
+  const tableText = await page.locator(".historyTable").innerText();
+  assert.match(tableText, /Check the parish boundary/);
+  assert.match(tableText, /1900/);
+  assert.match(tableText, /1902/);
+  assert.match(tableText, /84–117/);
+  assert.doesNotMatch(tableText, /hintMany|not_found|Another Ada/);
+  await page.locator(".historyTable .original summary").last().click();
+  assert.match(await page.locator(".historyTable").innerText(), /Another Ada/);
+  await act("profile-checks");
+  await capture("checks");
+  await act("inspectSearch");
+  assert.equal(await page.locator(".historyTable .findingRow:focus").count(), 1);
+  await page.locator(".historyTable [data-action=historySource]").first().click();
+  await page.locator(".recordSlide mark").waitFor();
+  await act("profile-searches");
+  await page.locator(".historyTable [data-action=historySource]:focus").waitFor();
   await act("treeProfile");
   await page.locator(".treeDetail").waitFor();
   await act("letters");
@@ -507,6 +752,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.getByRole("heading", { name: "Profile 82 Vale", exact: true }).waitFor();
   await page.goBack();
   await page.getByRole("heading", { name: "Profile 41 Vale", exact: true }).waitFor();
+  await act("profile-checks");
   await page
     .locator(".historyPanels summary")
     .filter({ hasText: /^Events/ })
@@ -536,11 +782,13 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.fill("#search input", "Profile 82 Vale");
   await page.press("#search input", "Enter");
   await page.getByRole("button", { name: "Profile 82 Vale", exact: true }).click();
+  await act("profile-checks");
   await page.locator("#decision").waitFor();
   assert.match(await page.locator("#view .cap .caption").first().innerText(), /Miller's Quay/);
   assert.match(await page.locator("a.family").getAttribute("href"), /^https:\/\/family[.]invalid\//);
   assert.equal(await page.locator("a.family").getAttribute("rel"), "noopener noreferrer");
   assert.equal(await page.locator("a.family").getAttribute("referrerpolicy"), "no-referrer");
+  await act("profile-life");
   await act("relative");
   await act("relative");
   const pending = Promise.withResolvers();
@@ -558,6 +806,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   pending.resolve();
   await page.locator('main[aria-busy="false"]').waitFor();
   await page.getByRole("heading", { name: "Profile 82 Vale", exact: true }).waitFor();
+  await act("profile-checks");
   await page.selectOption("#priority", "high");
   await page.selectOption("#decision", "ai");
   await page.selectOption("#source", "office");
@@ -683,6 +932,29 @@ test("private workspace, from a local assessment to a persisted handoff", async 
       }).length;
     });
     assert.ok(fullyVisible >= 3, "Show Ada and both parents on phones");
+    await act("treePerson");
+    await act("profile-records");
+    await page.locator(".scanBox").waitFor();
+    await capture(lang + "-records");
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      "records " + lang,
+    );
+    await act("profile-searches");
+    await capture(lang + "-history");
+    assert.ok(
+      await page
+        .locator(".historyTable .group th")
+        .first()
+        .evaluate((h) => h.clientWidth > 300),
+    );
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      "history " + lang,
+    );
+    assert.equal(await page.locator(".historyTable .findingRow").count(), 4);
+    await page.goBack();
+    await page.locator(".treeDetail").waitFor();
     await act("treeRelative");
     await act("treePerson");
     await page.locator(".fact").first().waitFor();

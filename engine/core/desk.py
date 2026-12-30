@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from ..adapters.common import access, sources
 from .db import connect_db, sync_db
 from . import research as tracker
+from .desk_evidence import Evidence, source as linked_source
 from .desk_fs import FamilySearch
 from .desk_inbox import Inbox
 from .desk_orders import Orders
@@ -22,7 +23,7 @@ from .desk_paths import Paths
 from .desk_tree import Tree
 from .surnames import load_surnames
 from .desk_queue import DeskQueue, QueueConflict
-from .desk_research import Research, _classify
+from .desk_research import Research, _classify, history_page
 from .storage import CanonicalStore, read_json, workspace_lock
 
 
@@ -233,7 +234,9 @@ class Desk:
                 fs = FamilySearch(con, self.root)
                 branches = analytics.groups({}, "branch")
                 paths = Paths(con, project.get("root_person_id"), branches)
+                evidence = Evidence(con)
                 tree = Tree(con, analytics.tree_facts(), branches, project, load_surnames(self.root))
+        self.evidence = evidence
         self.tree = tree
         self.paths = paths
         self.project = project
@@ -372,8 +375,30 @@ class Desk:
         out = dict(project=self.project.get("name") or self.project.get("id"), locale=self.project.get("locale"),
                    as_of=self.as_of, stale=self.stale, revision=state["revision"], queued=len(tasks),
                    tasks=tasks[:3], can_undo=state["can_undo"])
+        if op == "record":
+            with closing(connect_db(self.db, read_only=True)) as con:
+                con.execute("BEGIN")
+                result = linked_source(con, self.root, value, filters.get("record"), offset)
+            if result["record"]:
+                rid = result["record"]["id"]
+                result["record"]["facts"] = [dict(kind=e["kind"], year=e["year"], place=e["place"],
+                                                       date=e["date_iso"] or e["orig_date"], original=e["orig_date"],
+                                                       detail=e["occupation"] if e["kind"] == "occupation" else e["detail"])
+                                              for e in self.evidence.timeline(value)
+                                              if any(r["id"] == rid for r in e["records"])]
+            return result
+        if op == "event":
+            if value not in self.evidence.states or value not in self.tree.names:
+                raise ValueError("Unknown person")
+            kind = filters.get("event")
+            events = [e for e in self.evidence.timeline(value) if e["kind"] == kind]
+            return dict(name=self.tree.names[value], states=self.evidence.states[value],
+                        events=_page(events, offset),
+                        questions=self.research.page({value}, "questions", {"status": "open"}, 0, 4))
         if op == "tree":
             kind = args.get("kind") or "groups"
+            if kind == "picker":
+                return self.tree.picker(filters, offset)
             if kind == "choices":
                 return self.tree.choices(value, filters.get("area"), filters.get("search"), offset)
             out.update(self.tree.report(filters, kind, value, offset, history_offset))
@@ -385,6 +410,17 @@ class Desk:
                                                         "missing", "sources", "family_url")}
                 out["person"]["display_name"] = self.tree.names[value]
                 out["questions"] = self.research.page({value}, "questions", {"status": "open"}, 0, 4)
+                out["citation_titles"] = {
+                    rid: self.analytics.record_summary(rid).get("title") for row in out["relatives"]["rows"]
+                    for rid in row["records"]}
+                out["states"] = self.evidence.summary(p["id"] for p in out["graph"]["nodes"])
+                out["states"].update(self.evidence.summary([value]))
+            elif out["mode"] == "people":
+                out["states"] = self.evidence.summary(p["id"] for p in out["page"]["rows"])
+            elif out["mode"] == "branches":
+                selected = self.tree.select(out["filters"]).keys()
+                for row in out["page"]["rows"]:
+                    row["coverage"] = self.evidence.coverage(self.tree.branches[row["key"]]["ids"] & selected)
             return out
         if op in ("home", "branches", "letters", "orders", "branchTasks", "person", "questions", "question", "pick"):
             private = self.orders.read()
@@ -401,6 +437,8 @@ class Desk:
             out["size"] = len(ids) if ids is not None else out["population"]
         if op in ("home", "branches", "quality", "ontology"):
             out["summary"] = self.analytics.summary(ids)
+        if op == "branches":
+            out["coverage"] = self.evidence.coverage(ids if ids is not None else self.evidence.states)
         if op in ("home", "branches", "questions"):
             out["questions"] = _counts(self.research, ids)
         if op in ("home", "branches"):
@@ -425,6 +463,30 @@ class Desk:
         thread_start = history_offset if filters.get("history") == "threads" else 0
         if op == "person":
             out["person"] = self.analytics.profile(value, filters.get("section"), history_offset, PAGE)
+            start = history_offset if filters.get("section") == "timeline" else 0
+            timeline = self.evidence.timeline(value)
+            out.update(timeline=timeline[start:start + PAGE], timeline_total=len(timeline))
+            out["connection"] = self.paths.connection(value)
+            out["relation"] = self.paths.info(value)
+            history = history_page(self.research.logs, value, self.research.volumes,
+                                   history_offset if filters.get("section") == "searches" else 0,
+                                   PAGE, filters.get("log"))
+            linked = self.analytics.record_ids(value)
+            out["root_name"] = self.tree.names.get(self.paths.root)
+            out["record_count"] = len(linked)
+            for entry in history["rows"]:
+                entry["references"] = []
+                for rid in entry["record_ids"]:
+                    ref = dict(self.analytics.record_summary(rid), linked=rid in linked)
+                    # Compare only when one event can be identified, including beyond the timeline page.
+                    matches = [e for e in timeline if e["kind"] == ref.get("kind")]
+                    if len(matches) == 1:
+                        event = matches[0]
+                        ref["tree"] = dict(date=event["date_iso"] or event["orig_date"] or event["year"],
+                                           place=event["place"], records=[r for r in event["records"]
+                                                                         if r["id"] in linked])
+                    entry["references"].append(ref)
+            out["searches"] = history
             out["sync"] = next(iter(self.fs.page({value}, "eligible", 0, 1)["rows"]), None)
             out["page"] = self.research.page({value}, "questions", {}, offset, PAGE)
             out["selection"] = self.analytics.selection(scope)
@@ -519,5 +581,17 @@ class Desk:
             detail["letters"] = [dict({k: v for k, v in r.items() if k != "events"}, **self.research.mail_info(r))
                                  for r in detail["letters"]]
             out["detail"] = detail
+        evidence_ids = set(ids_to_show)
+        if op == "person":
+            evidence_ids.add(value)
+        if op in ("people", "quality", "ontology"):
+            for row in rows:
+                evidence_ids.add(row.get("id"))
+                for key in ("person", "child", "parent"):
+                    evidence_ids.add((row.get(key) or {}).get("id"))
+        if op in ("queue", "branchTasks"):
+            tasks = rows if op == "queue" else [task for group in rows for task in group["rows"]]
+            evidence_ids.update(task["closest"]["id"] for task in tasks if task.get("closest"))
+        out["states"] = self.evidence.summary(evidence_ids)
         out["names"] = self.analytics.names(ids_to_show)
         return out

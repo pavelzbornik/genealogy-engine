@@ -352,6 +352,7 @@ def test_private_profile_relationships_and_family_visibility(family, tmp_path, m
     family.execute("UPDATE persons SET privacy='restricted' WHERE id='p3'")
     family.execute("UPDATE person_computed SET profile_url='//elsewhere.invalid/' WHERE person_id='p4'")
     family.execute("UPDATE records SET title='Birth book' WHERE id='rec'")
+    family.execute("INSERT INTO person_records(person_id,record_id,via,role) VALUES ('p1','unavailable','event','principal')")
     desk = Analytics(family, str(tmp_path))
     assert desk.page(None, "people", "ToWN", 0, 10)["total"] == 1
     assert desk.page({"p1"}, "people", "Town", 0, 10)["total"] == 0
@@ -360,6 +361,7 @@ def test_private_profile_relationships_and_family_visibility(family, tmp_path, m
     assert any(r["id"] == "p5" and r["status"] == "disputed" for r in profile["related"])
     assert any(r["id"] == "p1" and r["role"] == "child" for r in profile["related"])
     assert desk.profile("p1")["sources"][0]["title"] == "Birth book"
+    assert desk.record_ids("p1") == {"rec"}
     for pid in ("p1", "p3", "p4"):
         assert not desk.profile(pid)["family_url"]
     assert desk.profile("p12")["issues"]["audit"]["rows"][0]["code"] == "incomplete_search"

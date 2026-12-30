@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import json
 
 from .branches import fold, surname_forms
+from .desk_family import FamilyIndex
 from .unnamed import reader_label
 
 
@@ -58,14 +59,17 @@ class Tree:
         self.branches = {g["key"]: g for g in groups}
         self.places = _places(con)
         self.names, self.surname, self.spellings, self.search = {}, {}, {}, {}
-        aliases = _spellings(project, surnames)
+        self.aliases = _spellings(project, surnames)
+        uncertain = set()
         for pid, name, surname, maiden, variants, reader_facts in con.execute("""
                 SELECT p.id,p.full_name,p.surname,p.maiden_surname,p.name_variants_json,c.reader_facts_json
                 FROM persons p LEFT JOIN person_computed c ON c.person_id=p.id ORDER BY p.id"""):
             birth, death, _ = facts[pid]
             original = (maiden or surname or "").strip() or "?"
             form = fold(original).removesuffix(" (?)") or original
-            canonical, forms = aliases.get(form, (form, {form}))
+            if original.startswith("(") or original.endswith(" (?)") or original == "??":
+                uncertain.add(pid)
+            canonical, forms = self.aliases.get(form, (form, {form}))
             self.surname[pid] = canonical
             self.spellings.setdefault(canonical, original)
             self.names[pid] = reader_label(name, reader_facts, project.get("locale"))
@@ -91,7 +95,8 @@ class Tree:
                 self.bounds[axis] = min(coords), max(coords)
         self._locations(con)
         self._families(con)
-        self.options = dict(surname=self.spellings, branch={k: g["label"] for k, g in self.branches.items()},
+        self.index = FamilyIndex(self, con, project, surnames, uncertain)
+        self.options = dict(surname=self.spellings, branch={k: g["label"] for k, g in self.index.filters.items()},
                             area={p["area"]: p["area"] for p in self.places.values() if p["area"]},
                             place={k: p["label"] for k, p in self.places.items()})
         self.options["place"].update({k: p["label"] for k, p in self.parishes.items()})
@@ -188,9 +193,12 @@ class Tree:
         for pid in members:
             self.homes[pid].add(key)
 
+    def picker(self, filters, offset):
+        return self.index.page(filters, offset)
+
     def select(self, filters):
         branch, surname, area, place, role = (filters.get(k) for k in ("branch", "surname", "area", "place", "role"))
-        candidates = self.branches.get(branch, {}).get("ids", ()) if branch else self.names
+        candidates = self.index.filters.get(branch, {}).get("ids", ()) if branch else self.names
         tokens = fold(filters.get("search")).split()
         result = {}
         for pid in candidates:
@@ -257,7 +265,7 @@ class Tree:
         rows = [dict(key=k, label=options[k]) for k in keys[offset:offset + limit]]
         if field == "branch":
             for row in rows:
-                row["kind"] = self.branches[row["key"]].get("kind")
+                row["kind"] = self.index.filters[row["key"]].get("kind")
         return dict(rows=rows, total=len(keys))
 
     def _markers(self, places):
@@ -294,7 +302,7 @@ class Tree:
             for key in keys:
                 groups[name, key].add(pid)
                 places[key].add(pid)
-        names = sorted(surnames, key=lambda k: (-surnames[k], k))
+        names = sorted(surnames, key=self.index.keys.get)
         towns = sorted(places, key=lambda k: (-len(places[k]), k))
         bucket = (f.get("gs"), f.get("gp"))
         if kind == "graph" and value not in self.names:
@@ -304,7 +312,7 @@ class Tree:
         out = dict(size=len(matches), population=len(self.names), households=len(self._homes(matches)),
                    unplaced=len(places.get("?", ())), mode=kind, moved_tree=moved, filters=f,
                    selected_area=self._area(f.get("place")),
-                   branch_kind=self.branches.get(f.get("branch"), {}).get("kind"),
+                   branch_kind=self.index.filters.get(f.get("branch"), {}).get("kind"),
                    active={k: opts[f[k]] for k, opts in options.items() if f.get(k)},
                    options={k: self.choices(k, f.get("area"), "", 0) for k in options})
         def page(rows, render, limit=8):
@@ -325,6 +333,7 @@ class Tree:
                         preview=preview, **counts(ids))
 
         if kind == "groups":
+            out["picker"] = self.picker(f, history_offset)
             rank = {key: i for i, key in enumerate(names)}
             page(sorted(groups, key=lambda pair: (rank[pair[0]], -len(groups[pair]), pair[1])), group)
         elif kind == "branches":

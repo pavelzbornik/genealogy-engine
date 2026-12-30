@@ -123,6 +123,14 @@ class Paths:
                         "ancestor" if direct else "relative")
         return dict(id=pid, name=name, distance=distance, relation=relation, category=category, lead=self.leads.get(pid))
 
+    def connection(self, pid):
+        steps = []
+        while self.connected.get(pid):
+            prev, rid, role = self.connected[pid]
+            steps.append(dict(id=pid, name=self.people[pid][0], role=role, cited=bool(self.records.get(rid))))
+            pid = prev
+        return steps[::-1]
+
     def path(self, pid):
         result = []
         while pid in self.previous:

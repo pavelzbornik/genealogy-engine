@@ -58,6 +58,8 @@ export function explorer(ui) {
   };
   const clear = () => btn("clearTree", t("treeClear"), () => visit("groups", {}));
   const label = (k, v, row) => {
+    if (k === "branch" && ["unknown", "uncertain"].includes(r.branch_kind))
+      return t(r.branch_kind === "unknown" ? "treeNoName" : "uncertainName");
     if (k === "branch") return groupName(row || { key: f.branch, label: v, kind: r.branch_kind });
     return v === "?" ? t(fields[k][2]) : esc(v);
   };
@@ -120,13 +122,19 @@ export function explorer(ui) {
   }
   function branches() {
     return page.rows
-      .map((g) =>
-        btn(
-          "treeBranchRow",
-          `<b>${g.parent ? "↳ " : ""}${groupName(g)}</b><span>${counts(g.count, "people")} · ${counts(g.surnames, "treeSurname")} · ${counts(g.places, "treePlaces")}</span><small>${t("treeGaps")} · ${n(g.gaps)} →</small>`,
-          () => filter("branch", g.key),
-          "treeLine",
-        ),
+      .map(
+        (g) =>
+          btn(
+            "treeBranchRow",
+            `<b>${g.parent ? "↳ " : ""}${groupName(g)}</b><span>${counts(g.count, "people")} · ${counts(g.surnames, "treeSurname")} · ${counts(g.places, "treePlaces")}</span><small>${t("treeGaps")} · ${n(g.gaps)} →</small>`,
+            () => filter("branch", g.key),
+            "treeLine",
+          ) +
+          "<details><summary>" +
+          t("eventCover") +
+          "</summary>" +
+          ui.ev.coverage(g.coverage) +
+          "</details>",
       )
       .join("");
   }
@@ -182,13 +190,14 @@ export function explorer(ui) {
   }
   function people() {
     return page.rows
-      .map((p) =>
-        btn(
-          "treeHit",
-          `<b>${esc(p.name)}</b><span>${years(p)} · ${label("place", p.place)} · ${esc(p.id)} →</span>`,
-          () => openPerson(p.id),
-          "treeLine",
-        ),
+      .map(
+        (p) =>
+          btn(
+            "treeHit",
+            `<b>${esc(p.name)}</b><span>${years(p)} · ${label("place", p.place)} · ${esc(p.id)} →</span>`,
+            () => openPerson(p.id),
+            "treeLine",
+          ) + ui.ev.icons(p.id),
       )
       .join("");
   }
@@ -213,6 +222,151 @@ export function explorer(ui) {
       ),
     )
     .join("");
+  const initial = mode === "groups" && !Object.keys(base).length;
+  const pickerState = c.picker || { tier: "main" };
+  const tierNames = { main: "mainFamilies", az: "familyAz", other: "familyOthers" };
+  function ancestor(row, root) {
+    if (!row) return "";
+    if (row.reason) return hint(t(row.reason));
+    if (!row.path.length) return "<strong>" + esc(root) + "</strong>" + hint(t("familyRootAnchor"));
+    const steps = row.path.map(
+      (step) =>
+        `<li class="${step.cited ? "" : "uncitedStep"}"><small>${t(step.cited ? "treeCited" : "treeUncited")}</small>${esc(step.name)} · ${t(step.role)}</li>`,
+    );
+    return `<strong>${t("rootPerson")} · ${esc(root)}</strong><ol>${steps.join("")}</ol>`;
+  }
+  async function familyPicker(state = {}, offset = 0, childOffset = null) {
+    const target = $("#familyBox");
+    const query = state.query || "";
+    const tier = state.tier || "main";
+    const data = await request("/api", {
+      op: "tree",
+      kind: "picker",
+      filters: { ...state, tier, query },
+      offset,
+    });
+    c.picker = { ...state, tier, query };
+    c.pickerOffset = offset;
+    if (childOffset != null) {
+      const children = await request("/api", {
+        op: "tree",
+        kind: "picker",
+        filters: { ...c.picker, tier: "children" },
+        offset: childOffset,
+      });
+      for (const field of ["children", "child_offset", "child_total"]) data[field] = children[field];
+    }
+    c.childOffset = childOffset;
+    if (!target?.isConnected) return;
+    c.familyPage = data;
+    renderPicker(data, c.picker);
+    const focus = $("#familyBox [aria-expanded=true].familyRow") || $("#familyQuery");
+    focus?.focus({ preventScroll: true });
+  }
+  function renderPicker(data, state) {
+    const box = $("#familyBox"),
+      { tier = "main", expand, query = "", letter = "" } = state;
+    const opened = tier === "main" && data.rows.find((v) => v.slug === expand);
+    const path = ancestor(opened, data.root);
+    const choose = (row, html, key = "branch") =>
+      btn(
+        key === "branch" ? "familyBranch" : "familyName",
+        `<b>${html}</b><span>${n(row.count)} ›</span>`,
+        () => filter(key, row.key, mode),
+        "familyChoice",
+        `data-family-key="${esc(row.key)}"`,
+      );
+    const groupTitle = (key) =>
+      btn(
+        "family-" + key,
+        `<b>${tier === key ? "⌄" : "›"}　${t(tierNames[key])}</b><span>${n(data[key])}</span>`,
+        () => familyPicker({ tier: key, query }),
+        "familySection",
+        `aria-expanded="${tier === key}"`,
+      );
+    function children(row) {
+      const choices = data.children
+        .map((o) => {
+          const text = ["line", "twig", "rest"].includes(o.kind) ? t(o.kind) : esc(o.label);
+          const description = esc(o.parent);
+          const heading =
+            o.kind === "unlinked" &&
+            (data.children.indexOf(o) === 0 ||
+              data.children[data.children.indexOf(o) - 1].kind !== "unlinked")
+              ? "<h4>" + t("unlinked") + "</h4>"
+              : "";
+          return heading + choose(o, text + (description ? `<small>${description}</small>` : ""));
+        })
+        .join("");
+      const move = (step, key) =>
+        btn(key, t(step > 0 ? "next" : "previous"), () =>
+          familyPicker(state, data.offset, data.child_offset + step),
+        );
+      return `<div class="familyChildren">
+       ${row.path.length ? `<small>${t("familyCitations")} · ${n(row.path.filter((x) => x.cited).length)} / ${n(row.path.length)}</small>` : ""}
+       <details class="mobilePath"><summary>${t("familyPath")}</summary>${path}</details>
+       ${row.count ? choose(row, t("familyAll")) : ""}${choices || hint(t("empty"))}
+       ${data.child_total > data.branch_limit ? `<small>${n(data.child_offset + 1)}–${n(Math.min(data.child_total, data.child_offset + data.branch_limit))} / ${n(data.child_total)}</small>` : ""}
+       ${data.child_offset ? move(-data.branch_limit, "prevBranches") : ""}
+       ${data.child_total > data.child_offset + data.branch_limit ? move(data.branch_limit, "nextBranches") : ""}</div>`;
+    }
+    const headings = `<div class="familyRow familyHeading"><span>${t("familyList")}</span><span>${t("familyRelation")}</span><span>${t("branches")}</span><span>${t("people")}</span></div>`;
+    const rows = data.rows
+      .map((row) => {
+        if (tier === "az") return choose(row, esc(row.label), "surname");
+        if (tier === "other")
+          return choose(
+            row,
+            t({ unknown: "treeNoName", uncertain: "uncertainName", unmatched: "unmatched" }[row.kind]),
+          );
+        const side = row.path[0]?.role;
+        const desc = (side ? t(side + "Side") + " · " : "") + t(row.reason || row.relation);
+        return (
+          btn(
+            "expandFamily",
+            `<b>${esc(row.label)}</b><span>${desc}</span><span>${n(row.branches)}</span><span>${n(row.count)}　${row === opened ? "⌄" : "›"}</span>`,
+            () => familyPicker({ ...state, expand: row === opened ? "" : row.slug }, data.offset),
+            "familyRow",
+            `aria-expanded="${row === opened}"`,
+          ) + (row === opened ? children(row) : "")
+        );
+      })
+      .join("");
+    const letters =
+      tier === "az" && !query
+        ? `<div class="familyLetters">${["", ...data.letters].map((k) => btn("pickLetter", esc(k) || t("all"), () => familyPicker({ tier, letter: k }), "link", `aria-pressed="${letter === k}"`)).join("")}</div>`
+        : "";
+    const body =
+      letters +
+      (tier === "main" ? headings : "") +
+      (rows || hint(t("empty"))) +
+      pagination(data.offset, data.total, data.limit, (at) => familyPicker(state, at));
+    box.innerHTML = `<div class="familyPicker"><div>
+       <form id="familyFind"><input id="familyQuery" type="search" placeholder="${t("familyQuery")}" aria-label="${t("familyQuery")}" value="${esc(query)}"><button class="secondary">${t("search")}</button></form>
+       ${Object.keys(tierNames)
+         .map((key) => groupTitle(key) + (key === tier ? body : ""))
+         .join("")}
+       ${
+         initial
+           ? ""
+           : btn("closePicker", t("eventClose"), () => {
+               box.replaceChildren();
+               delete c.picker;
+               $("#tree-family").focus();
+             })
+       }
+       </div><aside><h3>${opened ? esc(opened.label) + " · " + t("familyPath") : t("familyPath")}</h3>
+       ${path || t("familyGuide")}${hint(t("familyCaution"))}</aside></div>`;
+    $("#familyFind").onsubmit = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      run(async () => {
+        const query = $("#familyQuery").value.trim();
+        await familyPicker({ tier: "main", query });
+        if (query && !$("#familyBox .familyRow[aria-expanded]")) await familyPicker({ tier: "az", query });
+      });
+    };
+  }
   const bar = `<div class="treeTop"><div class="tabs">${nav}</div><form id="treeSearch"><input type="search" value="${esc(f.search)}" placeholder="${t("treeSearch")}" aria-label="${t("treeSearch")}"><button class="secondary">${t("search")}</button></form></div>
  ${
    mode === "graph"
@@ -228,8 +382,8 @@ export function explorer(ui) {
          'aria-expanded="false"',
        )
      : ""
- }<div class="treeFields">${Object.keys(fields).map(selector).join("")}</div>
- <div id="treeChoices"></div>
+ }<div class="treeFields${initial ? " initialFilters" : ""}">${initial ? "" : btn("pickFamily", t("familyList") + " ›", () => familyPicker(), "secondary", 'id="tree-family"')}${["area", "place", "role"].map(selector).join("")}</div>
+ <div id="treeChoices"></div><div id="familyBox"></div>
  ${chips ? `<div class="action">${chips}${clear()}</div>` : ""}
  <div class="treeStats treeCount" aria-live="polite" data-count="${r.size}"><b>${n(r.size)} / ${ui.counted(r.population, "TreePerson")}</b>${counts(r.households, "treeHouseholds")}${r.unplaced ? btn("treeUnplaced", n(r.unplaced) + " " + t("treeUnplaced") + " →", () => visit("people", { ...base, place: "?" })) : ""}</div>`;
   const crumb = r.group_label
@@ -237,8 +391,12 @@ export function explorer(ui) {
     : "";
   const diagram = mode === "graph" && familyGraph(ui, pagination, openPerson);
   const views = { groups, homes, branches, places, index, people, graph: () => diagram.html };
-  const content = page?.total === 0 ? `<p class="treeEmpty">${t("empty")} · ${clear()}</p>` : views[mode]();
-  const html = `<div class="tree ${mode === "graph" ? "treeGraph" : ""}">${bar}${r.moved_tree ? `<p role="status">${t("treeMoved")}</p>` : ""}<div class="treeResults" tabindex="-1">${crumb}${["groups", "index", "branches"].includes(mode) ? hint(t("treeOverlap")) : ""}${mode === "index" && r.columns.length > 1 ? `<small class="treeScroll">${t("treeScroll")}</small>` : ""}${content}${page ? pagination(page.offset, page.total, mode === "places" ? 12 : 8, (offset) => navigate({ ...c, offset })) : ""}</div>${mode === "groups" ? hint(t("treeHelp")) : ""}</div>`;
+  const content = initial
+    ? ""
+    : page?.total === 0
+      ? `<p class="treeEmpty">${t("empty")} · ${clear()}</p>`
+      : views[mode]();
+  const html = `<div class="tree ${mode === "graph" ? "treeGraph" : ""}">${bar}${r.moved_tree ? `<p role="status">${t("treeMoved")}</p>` : ""}<div class="treeResults" tabindex="-1">${crumb}${["groups", "index", "branches"].includes(mode) ? hint(t("treeOverlap")) : ""}${mode === "index" && r.columns.length > 1 ? `<small class="treeScroll">${t("treeScroll")}</small>` : ""}${content}${page && !initial ? pagination(page.offset, page.total, mode === "places" ? 12 : 8, (offset) => navigate({ ...c, offset })) : ""}</div>${mode === "groups" && !initial ? hint(t("treeHelp")) : ""}</div>`;
   async function picker(field, search = "", offset = 0) {
     const data = await request("/api", {
       op: "tree",
@@ -269,7 +427,17 @@ export function explorer(ui) {
   }
   function mount() {
     if (diagram) diagram.mount();
-    for (const k of Object.keys(fields))
+    if (c.picker && c.familyPage) renderPicker(c.familyPage, c.picker);
+    else if (c.picker) runPicker();
+    else if (initial) renderPicker(r.picker, pickerState);
+    async function runPicker() {
+      try {
+        await familyPicker(c.picker, c.pickerOffset, c.childOffset);
+      } catch {
+        if ($("#familyBox")) $("#familyBox").innerHTML = hint(t("eventError"));
+      }
+    }
+    for (const k of ["area", "place", "role"])
       $("#tree-" + k).onchange = (e) => {
         const v = e.target.value;
         e.target.value = f[k] || "";
@@ -318,6 +486,7 @@ function familyGraph(ui, pagination, openPerson) {
     positions.has(id)
       ? navigate({
           ...c,
+          openEvent: c.openEvent?.pid === id ? c.openEvent : null,
           filters: { ...c.filters, home, center },
           value: id,
           history_offset: 0,
@@ -346,13 +515,16 @@ function familyGraph(ui, pagination, openPerson) {
   };
   const nodes = Array.from(positions.values());
   const node = (v) =>
+    `<div class="treeCard" style="top:${v.y}px;left:${v.x}px">` +
     btn(
       "treeNode",
-      `<b>${esc(v.name)}</b><span>${years(v)}</span>${v.gap ? `<small>${t("treeGap")}</small>` : ""}`,
+      `<b>${esc(v.name)}</b><span>${years(v)}</span>`,
       () => select(v.id),
       "treeNode",
-      `aria-pressed="${v.id === p.id}" style="top:${v.y}px;left:${v.x}px" title="${esc(v.name)} · ${esc(v.id)}"`,
-    );
+      `aria-pressed="${v.id === p.id}" title="${esc(v.name)} · ${esc(v.id)}"`,
+    ) +
+    ui.ev.icons(v.id) +
+    "</div>";
   const text = nodes
     .map((v) => btn("treeJump", esc(v.name) + " · " + years(v), () => select(v.id)))
     .join(" · ");
@@ -387,7 +559,11 @@ function familyGraph(ui, pagination, openPerson) {
       }),
     t("treeChildren"),
   );
-  const papers = (records) => records.map(esc).join(", ");
+  const papers = (records) =>
+    records
+      .map((id) => esc(r.citation_titles[id] || p.sources.find((s) => s.id === id)?.title))
+      .filter(Boolean)
+      .join(", ");
   const record = (row) =>
     `<p><b>${esc(row.title || row.id || row.record_id)}</b><br>${[row.id || row.record_id, row.volume_id, row.scan, row.confidence].filter(Boolean).map(esc).join(" · ")}<br>${esc(row.summary)}</p>`;
   const leads = r.leads
@@ -406,7 +582,7 @@ function familyGraph(ui, pagination, openPerson) {
     .map((v) =>
       btn(
         "treeRelative",
-        `${t(v.role)} · ${esc(v.name)} ›<small>${v.records.length ? t("treeCited") + " · " + papers(v.records) : t("treeUncited")}${v.outside ? " · " + t("treeOutside") : ""}</small>`,
+        `${t(v.role)} · ${esc(v.name)} ›<small>${v.records.length ? [t("treeCited"), papers(v.records)].filter(Boolean).join(" · ") : t("treeUncited")}${v.outside ? " · " + t("treeOutside") : ""}</small>`,
         () => select(v.id),
       ),
     )
@@ -450,9 +626,15 @@ function familyGraph(ui, pagination, openPerson) {
   const gaps = p.missing.map((k) =>
     t(k === "parents" ? "treeParentField" : k === "source" ? "treeSourceField" : k),
   );
-  if (r.uncited) gaps.push(t("treeUncited"));
+  if (r.uncited) {
+    const missing = r.relatives.rows
+      .filter((v) => !v.records.length)
+      .map((v) => t(v.role) + " · " + esc(v.name));
+    gaps.push([t("treeUncited"), ...missing].join(" · "));
+  }
   const detail = `<aside class="treeDetail" aria-label="${t("treeSelected")}"><h2>${esc(p.display_name)}</h2>
-  <div>${p.birth_year ?? "?"} – ${p.death_year ?? "?"} · ${esc(p.id)}</div>
+  <div>${p.birth_year ?? "?"} – ${p.death_year ?? "?"}</div>
+  ${ui.ev.icons(p.id)}${ui.ev.legend()}<div class="eventPane"></div>
   ${r.events.length ? hint([r.events[0].place, r.events[0].address].filter(Boolean).map(esc).join(" · ") + " · " + eventLabel(r.events[0].role)) : ""}
   ${r.outside ? hint(t("treeOutside")) : ""}
   ${relatives ? `<h3>${t("treeRelative")}</h3>${relatives}${relativePage}` : ""}
