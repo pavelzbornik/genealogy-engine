@@ -51,14 +51,16 @@ export function explorer(ui) {
   );
   const visit = (kind, filters = base, other = {}) =>
     navigate({ op: "tree", kind, filters, scope: {}, ...other });
-  const filter = (key, value) => {
+  const filter = (key, value, target = "groups") => {
     const next = { ...base, [key]: value };
     if (key === "area" && value && f.place && r.selected_area !== value) delete next.place;
-    return visit(next.search ? "people" : "groups", next);
+    return visit(["graph", "homes"].includes(target) ? "groups" : target, next);
   };
   const clear = () => btn("clearTree", t("treeClear"), () => visit("groups", {}));
-  const label = (k, v) =>
-    v === "?" ? t(fields[k][2]) : k === "branch" && v === "Unmatched" ? t("unmatched") : esc(v);
+  const label = (k, v, row) => {
+    if (k === "branch") return groupName(row || { key: f.branch, label: v, kind: r.branch_kind });
+    return v === "?" ? t(fields[k][2]) : esc(v);
+  };
   function selector(k) {
     const [title, all] = fields[k];
     let choices;
@@ -68,7 +70,7 @@ export function explorer(ui) {
         .join("");
     else {
       const { rows, total } = r.options[k];
-      choices = rows.map((o) => option(o.key, label(k, o.label), f[k] === o.key)).join("");
+      choices = rows.map((o) => option(o.key, label(k, o.label, o), f[k] === o.key)).join("");
       if (f[k] && !rows.some((o) => o.key === f[k])) choices += option(f[k], label(k, r.active[k]), true);
       if (rows.length < total) choices += option("::more::", t("treeMore"), false);
     }
@@ -206,7 +208,7 @@ export function explorer(ui) {
       btn(
         "remove-" + k,
         (k === "role" ? t(roles[f[k]]) : k === "search" ? esc(f[k]) : label(k, r.active[k])) + " ×",
-        () => filter(k, ""),
+        () => filter(k, "", mode),
         "secondary treeRemove",
       ),
     )
@@ -249,7 +251,9 @@ export function explorer(ui) {
     box.innerHTML =
       `<form><input type="search" aria-label="${t(fields[field][0])}" value="${esc(search)}"><button class="secondary">${t("search")}</button></form>` +
       (data.rows
-        .map((o) => btn("treeChoose", label(field, o.label), () => filter(field, o.key), "secondary"))
+        .map((o) =>
+          btn("treeChoose", label(field, o.label, o), () => filter(field, o.key, mode), "secondary"),
+        )
         .join(" ") || hint(t("empty"))) +
       pagination(offset, data.total, 40, (start) => picker(field, search, start)) +
       btn("treeCancel", t("cancel"), () => {
@@ -271,7 +275,7 @@ export function explorer(ui) {
         e.target.value = f[k] || "";
         run(async () => {
           if (v === "::more::") return picker(k);
-          await filter(k, v);
+          await filter(k, v, mode);
           $("#tree-" + k)?.focus({ preventScroll: true });
         });
       };
@@ -352,10 +356,11 @@ function familyGraph(ui, pagination, openPerson) {
   const text = nodes
     .map((v) => btn("treeJump", esc(v.name) + " · " + years(v), () => select(v.id)))
     .join(" · ");
+  const endpoint = (id) => btn("treeEndpoint", esc(positions.get(id).name), () => select(id));
   const links = g.links
     .map(
       (edge) =>
-        `<div>${esc(positions.get(edge.a).name)} ${edge.couple ? "↔" : "→"} ${esc(positions.get(edge.b).name)} · ${t(edge.cited ? "treeCited" : "treeUncited")}</div>`,
+        `<div>${endpoint(edge.a)} ${edge.couple ? "↔" : "→"} ${endpoint(edge.b)} · ${t(edge.cited ? "treeCited" : "treeUncited")}</div>`,
     )
     .join("");
   const control = (name, title, sign, handler) =>
@@ -420,6 +425,9 @@ function familyGraph(ui, pagination, openPerson) {
     t(
       {
         principal: "treePrincipal",
+        resident: "treeResident",
+        household_head: "treeHead",
+        census: "treeCensus",
         bride: "treeBride",
         groom: "treeGroom",
         witness: "treeAsWitness",

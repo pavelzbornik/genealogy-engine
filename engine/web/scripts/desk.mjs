@@ -306,6 +306,9 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await act("tree");
   assert.equal(await page.locator(".treeGroup").count(), 8);
   if (process.env.DESK_TREE) await page.screenshot({ path: process.env.DESK_TREE, fullPage: true });
+  await page.selectOption("#lang", "cs");
+  assert.doesNotMatch(await page.locator("#tree-branch").innerText(), /Main line|Small offshoots|Unplaced/);
+  await page.selectOption("#lang", "en");
   await act("tree-places");
   await act("treeArea");
   const selectTree = async (field, value) => {
@@ -313,8 +316,12 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     await page.locator("main[aria-busy=false]").waitFor();
   };
   await selectTree("area", "River Valley");
+  await act("tree-places");
   await selectTree("branch", scope.branch);
+  assert.equal(await page.locator(".treeGeo").count(), 1);
+  await act("tree-index");
   await selectTree("surname", "vale");
+  assert.equal(await page.locator(".treeMatrix").count(), 1);
   assert.equal(await page.evaluate(() => document.activeElement.id), "tree-surname");
   for (const mode of ["branches", "places", "index", "groups"]) {
     await act("tree-" + mode);
@@ -339,6 +346,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   assert.ok(
     await page.locator(".treeCanvas svg").evaluate((el) => el.clientWidth > 200 && el.clientHeight > 120),
   );
+  assert.ok((await page.locator("[data-action=treeEndpoint]").count()) >= 2);
   await page.locator(".treeCanvas .documented").first().waitFor({ state: "attached" });
   await page.locator(".treeCanvas .uncited").first().waitFor({ state: "attached" });
   assert.ok(

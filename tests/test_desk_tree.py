@@ -43,7 +43,7 @@ def con():
 
 
 def build(con):
-    groups = [dict(key="mill", label="Mill line", ids={"a", "b", "c"}),
+    groups = [dict(key="mill", label="Mill line", kind="line", ids={"a", "b", "c"}),
               dict(key="side", label="Side", ids={"b", "d"}),
               dict(key="unmatched", label="Unmatched", ids={"e", "u"})]
     facts = {pid: (year, None, False) for pid, year in zip("abcdeu", (1840, None, 1881, 1850, 1810, None))}
@@ -60,6 +60,14 @@ def test_selection(con):
     # A short ID can match many names. Put the exact match on the first page.
     assert tree.report({"search": "d"}, "people")["page"]["rows"][0]["id"] == "d"
     assert set(tree.select(dict(surname="?", place="?", branch="unmatched"))) == {"u"}
+
+
+def test_year_search_excludes_partial_ids(con):
+    facts = build(con).facts
+    con.execute("INSERT INTO persons(id,full_name,source_file) VALUES ('p18401','Ada Vale','')")
+    tree = Tree(con, {**facts, "p18401": (None, None, False)}, [], {}, {})
+    assert set(tree.select(dict(search="1840"))) == {"a"}
+    assert set(tree.select(dict(search="p18401"))) == {"p18401"}
 
 
 def test_places(con):
@@ -92,6 +100,8 @@ def test_views(con):
         report = tree.report(f, kind)
         assert report["size"] == 2 and report["population"] == 6
         assert report["page"]["rows"]
+    assert tree.report(f)["branch_kind"] == "line"
+    assert tree.choices("branch", "", "Mill line", 0)["rows"][0]["kind"] == "line"
     assert tree.report(f)["page"]["rows"][0]["count"] == 2
     assert tree.report(f, "index")["page"]["rows"][0]["cells"][0]["count"] == 2
     assert tree.report({}, "places")["unplaced"] == 1
@@ -182,3 +192,29 @@ def test_parish_filters_use_event_dates_and_roles(con):
     assert tree.report({"place": old})["size"] == 4
     assert tree.report({"place": new}, "graph", "a")["events"][0]["year"] == 1880
     assert tree.report({})["size"] == 6
+
+
+def test_recorded_residence_and_witness_only_in_selected_geography(con):
+    con.executescript("""
+        INSERT INTO events(id,kind,year,place_id,source_file)
+          VALUES ('census','census',1870,'x','');
+        INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES
+          ('census','b','resident',''),('census','c','household_head',''),('census','d','principal',''),
+          ('ev3','c','child',''),('ev3','d','spouse',''),('ev3','u','mentioned','');
+        INSERT INTO place_jurisdictions(place_id,kind,name,from_year,to_year,seat_place_id,source_file)
+          VALUES ('m','parish','Old Parish',1800,1890,'m',''), ('x','parish','Old Parish',1800,1890,'m','');
+    """)
+    tree = build(con)
+    parish = tree.choices("place", "River Valley", "Old Parish", 0)["rows"][0]["key"]
+    assert set(tree.select(dict(place="p:m", role="residence"))) == {"a", "c", "d"}
+    assert tree.report(dict(gs="reed", gp="p:m", role="residence"), "homes")["page"]["rows"][0]["address"] == "Old Mill"
+    assert set(tree.select(dict(place="p:x", role="residence"))) == {"b", "c", "d"}
+    assert set(tree.select(dict(place=parish, role="residence"))) == {"a", "b", "c", "d"}
+    assert set(tree.select(dict(place="p:m", role="witness"))) == {"b", "e"}
+    assert set(tree.select(dict(area="River Valley", role="witness"))) == {"e"}
+    assert set(tree.select(dict(place=parish, role="witness"))) == {"e"}
+
+
+def test_malformed_place_metadata(con):
+    con.execute("UPDATE places SET extra_json='[]' WHERE id='m'")
+    assert build(con).places["p:m"]["area"] == "?"

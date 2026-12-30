@@ -2463,7 +2463,7 @@ async function navigate(next, mode = "push", result = null) {
     next.kind = data.mode;
     next.filters = data.filters;
     if (data.moved_tree) {
-      next.offset = data.page?.offset || 0;
+      next.offset = data.graph?.offset ?? data.page?.offset ?? 0;
       if (data.mode !== "graph") delete next.value;
     }
   }
@@ -2498,9 +2498,8 @@ async function navigate(next, mode = "push", result = null) {
     if ($(".tablewrap")) $(".tablewrap").scrollLeft = restored.x || 0;
     window.scrollTo(0, restored.y || 0);
   } else if (mode === "push" && next.op === "tree") {
-    const target = view.querySelector(".treeNode[aria-pressed=true], .treeResults, h1");
     const result =
-      view.querySelector(".treeNode[aria-pressed=true]") || view.querySelector(".treeResults") || target;
+      view.querySelector(".treeNode[aria-pressed=true]") || view.querySelector(".treeResults");
     result.focus({ preventScroll: true });
     if (pages[position - 1]?.next.op !== "tree") window.scrollTo(0, 0);
     else if (result.getBoundingClientRect().top > innerHeight || result.getBoundingClientRect().bottom < 0)

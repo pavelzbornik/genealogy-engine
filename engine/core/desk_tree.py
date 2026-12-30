@@ -12,6 +12,8 @@ def _places(con):
     result = {}
     for key, name, parent, country, lat, lon, extra in rows:
         meta = json.loads(extra)
+        if not isinstance(meta, dict):
+            meta = {}
         area = next((v for v in (meta.get("area"), meta.get("region"), meta.get("district"),
                                 meta.get("departement"), meta.get("department"),
                                 names.get(parent), country) if isinstance(v, str) and v.strip()), "?")
@@ -29,7 +31,9 @@ def _connection(kind, role):
         return "witness"
     if kind == "marriage" and role in ("principal", "spouse", "bride", "groom"):
         return "marriage"
-    if role == "principal" and kind in ("birth", "baptism", "residence"):
+    if kind in ("residence", "census") and role in ("principal", "resident", "household_head", "spouse", "child"):
+        return "residence"
+    if role == "principal" and kind in ("birth", "baptism"):
         return kind
     return "other"
 
@@ -64,7 +68,7 @@ class Tree:
             self.spellings.setdefault(canonical, original)
             self.names[pid] = name or pid
             self.search[pid] = fold(" ".join(str(v) for v in (
-                pid, name, surname, maiden, json.loads(variants), birth, death, *forms) if v))
+                name, surname, maiden, json.loads(variants), birth, death, *forms) if v))
         self.jurisdictions = defaultdict(list)
         self.parishes = {}
         for place, name, start, end, seat in con.execute("""
@@ -190,19 +194,23 @@ class Tree:
         for pid in candidates:
             if surname and self.surname[pid] != surname:
                 continue
-            if tokens and not all(s in self.search[pid] for s in tokens):
+            if tokens and not all(s in self.search[pid] or s == fold(pid) for s in tokens):
                 continue
             # Intersect at the event location before projecting to people.
+            locations = self.locations[pid]
             if place in self.parishes:
-                hits = {event["place"] for event in self.events[pid]
-                        if self._event_matches(event, filters) and
-                        (role != "witness" or self.locations[pid][event["place"]] == {"witness"})}
-                if hits:
-                    result[pid] = hits
+                locations = defaultdict(set)
+                for event in self.events[pid]:
+                    if place in event["parishes"]:
+                        locations[event["place"]].add(_connection(event["kind"], event["role"]))
+            elif place:
+                locations = {place: locations[place]} if place in locations else {}
+            if area:
+                locations = {k: v for k, v in locations.items() if self.places[k]["area"] == area}
+            if role == "witness" and (area or place) and any(v != {"witness"} for v in locations.values()):
                 continue
-            hits = {key for key, roles in self.locations[pid].items()
-                    if (not place or key == place) and (not area or self.places[key]["area"] == area)
-                    and (not role or (roles == {"witness"} if role == "witness" else role in roles))}
+            hits = {key for key, roles in locations.items()
+                    if not role or (roles == {"witness"} if role == "witness" else role in roles)}
             if hits:
                 result[pid] = hits
         return result
@@ -228,8 +236,8 @@ class Tree:
         members = (*adults, *kids)
         focus = next(p for p in members if p in matches)
         address = next((e["address"] for p in members if p in matches for e in self.events.get(p, ())
-                        if e["place"] == place and e["address"] and e["kind"] == "residence"
-                        and e["role"] == "principal"), None)
+                        if e["place"] == place and e["address"]
+                        and _connection(e["kind"], e["role"]) == "residence"), None)
         return dict(key=key, adults=len(adults), children=len(kids), year=year if year != 9999 else None,
                     title=" & ".join(self.names[p] for p in (adults or kids)[:3]), address=address,
                     focus=focus, count=sum(pid in matches for pid in members), total=len(members))
@@ -244,7 +252,11 @@ class Tree:
             keys = [k for k in keys if self._area(k) == area]
         if query:
             keys = [k for k in keys if query in fold(options[k])]
-        return dict(rows=[dict(key=k, label=options[k]) for k in keys[offset:offset + limit]], total=len(keys))
+        rows = [dict(key=k, label=options[k]) for k in keys[offset:offset + limit]]
+        if field == "branch":
+            for row in rows:
+                row["kind"] = self.branches[row["key"]].get("kind")
+        return dict(rows=rows, total=len(keys))
 
     def _markers(self, places):
         mapped = [k for k in places if self.places[k]["lat"] is not None]
@@ -290,6 +302,7 @@ class Tree:
         out = dict(size=len(matches), population=len(self.names), households=len(self._homes(matches)),
                    unplaced=len(places.get("?", ())), mode=kind, moved_tree=moved, filters=f,
                    selected_area=self._area(f.get("place")),
+                   branch_kind=self.branches.get(f.get("branch"), {}).get("kind"),
                    active={k: opts[f[k]] for k, opts in options.items() if f.get(k)},
                    options={k: self.choices(k, f.get("area"), "", 0) for k in options})
         def page(rows, render, limit=8):

@@ -25,6 +25,9 @@ treeProfile|Open private profile|Otevřít soukromý profil|Ouvrir la fiche priv
 treeConnections|Family links in this view|Rodinné vazby v zobrazení|Liens familiaux affichés
 treeEvents|Places and roles|Místa a role|Lieux et rôles
 treeViewRecords|View records|Zobrazit záznamy|Voir les actes
+treeCensus|Census|Sčítání lidu|Recensement
+treeHead|Head of household|Hlava domácnosti|Chef de ménage
+treeResident|Resident|Obyvatel|Résident
 treePrincipal|Principal|Hlavní osoba|Personne concernée
 treeBride|Bride|Nevěsta|Épouse
 treeGroom|Groom|Ženich|Époux
