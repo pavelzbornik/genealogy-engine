@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import hashlib
 import json
 import os
@@ -77,8 +78,35 @@ def load_map(root):
         return None
 
 
+@functools.lru_cache(maxsize=None)
 def _stem(path):
     return Path(path).stem
+
+
+@functools.lru_cache(maxsize=None)
+def _uses(text):
+    """Names a file imports or loads: imports, and strings that hold a module name, a dotted one or a script path.
+
+    A test's bare strings are mostly data, so `tests_using` counts them for the engine only.
+    """
+    imported, strings = set(), set()
+    try:
+        nodes = list(ast.walk(ast.parse(text)))
+    except SyntaxError:   # half an edit: every word may be a use
+        words = set(re.findall(r"\w+", text))
+        return words, words
+    for node in nodes:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [alias.name for alias in node.names] + [getattr(node, "module", None) or ""]
+            imported.update(part for name in names for part in name.split("."))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if ".py" in node.value:
+                imported.update(re.findall(r"(\w+)\.py\b", node.value))
+            if "engine." in node.value:
+                imported.update(part for dotted in re.findall(r"\bengine(?:\.\w+)+", node.value) for part in dotted.split("."))
+            if node.value.isidentifier():
+                strings.add(node.value)
+    return imported, imported | strings
 
 
 class _Sources:
@@ -86,6 +114,7 @@ class _Sources:
 
     def __init__(self, root):
         self.root = root = Path(root)
+        self._web = None
         self.text = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8", errors="replace")
                      for path in [*root.glob("tests/*.py"), *root.glob("engine/**/*.py")]
                      if "node_modules" not in path.parts}
@@ -98,21 +127,45 @@ class _Sources:
             for p in reach:
                 reach[p] = reach[p].union(*(reach[h] for h in reach[p]))
         self.words = {p: words[p].union(*(words[h] for h in reach.get(p, ()))) for p in self.text}
+        self.reach = reach
         self.full_text = {p: "\n".join([self.text[p], *(self.text[h] for h in reach[p])]) for p in self.tests}
 
     def tests_naming(self, stems):
         return {t for t in self.tests if self.words[t] & set(stems)}
 
+    def tests_using(self, stems, among):
+        """Parsing is slow, so only the tests that hold one of the words are parsed."""
+        return {t for t in self.tests_naming(stems) & among
+                if any(_uses(self.text[p])[0] & set(stems) for p in {t, *self.reach[t]})}
+
     def tests_matching(self, pattern):
         return {t for t in self.tests if re.search(pattern, self.full_text[t])}
 
     def callers(self, path):
-        return {p for p in self.text if p.startswith("engine/") and p != path and _stem(path) in self.words[p]}
+        stem = _stem(path)
+        return {p for p in self.text if p.startswith("engine/") and p != path and stem in self.words[p]
+                and stem in _uses(self.text[p])[1]}
 
     def web_names(self, name):
-        return any(name in path.read_text(encoding="utf-8", errors="replace")
-                   for folder in ("scripts", "src") for path in (self.root / "engine/web" / folder).rglob("*")
-                   if path.suffix in (".mjs", ".js", ".ts", ".astro"))
+        if self._web is None:
+            self._web = "\n".join(path.read_text(encoding="utf-8", errors="replace")
+                                  for folder in ("scripts", "src") for path in (self.root / "engine/web" / folder).rglob("*")
+                                  if path.suffix in (".mjs", ".js", ".ts", ".astro"))
+        return name in self._web
+
+
+def _python_scripts(root):
+    """The website scripts that start Python. Only a recording knows which engine code they reach."""
+    return {path.relative_to(root).as_posix(): digest(path) for path in sorted(root.glob("engine/web/scripts/**/*.mjs"))
+            if "python3" in path.read_text(encoding="utf-8", errors="replace")}
+
+
+def references(root):
+    """Who used whom at the time of the recording, so that later uses stand out."""
+    root = Path(root)
+    sources = _Sources(root)
+    return {"callers": {p: sorted(sources.callers(p)) for p in sorted(sources.text) if p.startswith("engine/")},
+            "web_scripts": _python_scripts(root)}
 
 
 def select(root, changed, recording):
@@ -135,6 +188,7 @@ def select(root, changed, recording):
     recorded, runs = recording["recorded"], recording["runs"]
     drifted = {p for p in sources.text if recorded.get(p) not in (None, digest(root / p))}
     unrecorded = {t for t in sources.tests if t not in recorded}
+    new_scripts = _python_scripts(root) != recording["web_scripts"]
 
     def add(path, tests, why, web=False):
         choice.tests |= tests
@@ -172,12 +226,16 @@ def select(root, changed, recording):
                 full(path, f"more than {BROAD} test files run it")
             else:
                 callers = sources.callers(path)
+                late_uses = sorted(c for c in callers - set(recording["callers"].get(path, ())) if runs.get(c, "all") == "all")
+                if late_uses:
+                    full(path, f"used since the recording by {', '.join(late_uses)}. Record the map again to narrow it")
+                    continue
                 stems = {_stem(p) for p in {path, *callers} - {"engine/__main__.py"}}
                 moved = {t for caller in callers & drifted if runs.get(caller, "all") != "all" for t in runs[caller]}
-                late = sources.tests_naming(stems) & (drifted | set(recording.get("partial", ())))
+                late = sources.tests_using(stems, drifted | set(recording.get("partial", ())))
                 tests = (set(runs[path]) | sources.tests_naming([_stem(path)]) | moved | late | unrecorded) & sources.tests
                 add(path, tests, "ran it when recorded, name it, or may since the recording",
-                    bool(({path} | callers & drifted) & set(recording["web"])) or sources.web_names(path.removeprefix("engine/")))
+                    new_scripts or bool(({path} | callers & drifted) & set(recording["web"])) or sources.web_names(path.removeprefix("engine/")))
         else:
             full(path, "no rule or recording covers it")
     return choice
@@ -286,7 +344,7 @@ def build_map(root, data):
     logs = {f"tests/{folder.name}.py": folder / "log" for folder in data.iterdir()}
     partial = [t for t in tests if t in logs and recorded_outcome(0, logs[t].read_text(encoding="utf-8")) == "partial"]
     return {"partial": partial, "recorded": {name: digest(root / name) for name in [*tests, *sorted(engine)]}, "runs": runs,
-            "web": sorted(name for name, users in ran.items() if "web" in users)}
+            "web": sorted(name for name, users in ran.items() if "web" in users), **references(root)}
 
 
 def record(root, workers):

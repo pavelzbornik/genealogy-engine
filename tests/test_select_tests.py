@@ -95,7 +95,8 @@ def tree(tmp_path):
         (tmp_path / name).write_text(text, encoding="utf-8")
     recorded = {name: select_tests.digest(tmp_path / name) for name in files if name.endswith(".py")}
     runs = {"engine/leaf.py": ["tests/test_leaf.py"], "engine/caller.py": ["tests/test_other.py"], "engine/hub.py": "all"}
-    return tmp_path, {"recorded": recorded, "runs": runs, "web": ["engine/hub.py", "engine/caller.py"]}
+    return tmp_path, {"recorded": recorded, "runs": runs, "web": ["engine/hub.py", "engine/caller.py"],
+                      **select_tests.references(tmp_path)}
 
 
 def pick(tree, *paths):
@@ -195,6 +196,48 @@ def test_code_changed_since_the_recording_brings_its_own_tests(tree):
     assert pick(tree, "engine/leaf.py").tests == {"tests/test_leaf.py", "tests/test_other.py"}
 
 
+def test_a_word_that_happens_to_be_a_module_name_is_not_a_use(tree):
+    """`caller` in a sentence or a dictionary key must not drag a partly recorded test in."""
+    (tree[0] / "tests/test_shared.py").write_text("ROW = {'caller': 1}  # the caller\n", encoding="utf-8")
+    assert "tests/test_shared.py" not in pick(tree, "engine/leaf.py").tests
+    (tree[0] / "engine/hub.py").write_text("# a leaf of the tree\n", encoding="utf-8")
+    assert not pick(tree, "engine/leaf.py").full
+
+
+@pytest.mark.parametrize("text", [
+    "import engine.leaf\n", "from engine import leaf\n", "from .leaf import leaf\n", "from engine.leaf import *\n",
+    "importlib.import_module('leaf')\n", "run('python', '-m', 'engine.leaf')\n", "SCRIPT = 'adapters/leaf.py'\n",
+])
+def test_every_way_to_load_a_module_is_a_use(tree, text):
+    (tree[0] / "engine/late.py").write_text(text, encoding="utf-8")
+    assert pick(tree, "engine/leaf.py").full
+
+
+def test_a_new_use_in_a_widely_run_file_selects_everything(tree):
+    """Any of the hub's tests may reach leaf.py now, and the recording cannot say which."""
+    (tree[0] / "engine/hub.py").write_text("from .leaf import leaf\n", encoding="utf-8")
+    choice = pick(tree, "engine/leaf.py")
+    assert choice.full and "engine/hub.py" in choice.reasons["engine/leaf.py"]
+
+
+def test_a_new_engine_file_that_uses_a_module_selects_everything_for_it(tree):
+    (tree[0] / "engine/late.py").write_text("from .leaf import leaf\n", encoding="utf-8")
+    assert pick(tree, "engine/leaf.py").full
+
+
+def test_a_widely_run_file_that_already_used_it_does_not_widen(tree):
+    (tree[0] / "engine/hub.py").write_text("from .leaf import leaf\n", encoding="utf-8")
+    tree[1].update(select_tests.references(tree[0]))
+    (tree[0] / "engine/hub.py").write_text("from .leaf import leaf\nX = 1\n", encoding="utf-8")
+    assert not pick(tree, "engine/leaf.py").full
+
+
+@pytest.mark.parametrize("name", ["newSuite.mjs", "page.test.mjs"])
+def test_a_website_script_that_starts_python_since_the_recording_brings_the_website(tree, name):
+    (tree[0] / "engine/web/scripts" / name).write_text("execFileSync('python3', ['cli.py']);\n", encoding="utf-8")
+    assert pick(tree, "engine/leaf.py").web
+
+
 def test_a_test_changed_since_the_recording_counts_when_it_names_a_caller(tree):
     (tree[0] / "tests/test_shared.py").write_text("from engine import caller\n", encoding="utf-8")
     assert "tests/test_shared.py" in pick(tree, "engine/leaf.py").tests
@@ -270,7 +313,7 @@ def test_the_groups_find_their_subjects():
 def test_explain_prints_reasons_and_runs_nothing(repo, monkeypatch, capsys):
     (repo / "surprise.txt").write_text("x\n", encoding="utf-8")
     (repo / "tests").mkdir()
-    (repo / select_tests.MAP).write_text('{"recorded": {}, "runs": {}, "web": []}', encoding="utf-8")
+    (repo / select_tests.MAP).write_text('{"recorded": {}, "runs": {}, "web": [], "callers": {}, "web_scripts": {}}', encoding="utf-8")
     monkeypatch.setattr(select_tests, "run", lambda *args, **kw: pytest.fail("explain must not run tests"))
     assert select_tests.main(["changed", "--base", "main", "--explain"], root=repo) == 0
     out = capsys.readouterr().out

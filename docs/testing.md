@@ -45,9 +45,12 @@ points at a database. `just test-web` passes the variable on. Use the
 
 ### Limits
 
-The map ages. If code on `main` starts calling a module through a file that
-already selects the full gate, a later change to that module can miss a test
-until the map is recorded again. Values read from another module are followed
+The map ages, and the selection gets broader until it is recorded again. When
+a file that selects the full gate starts to use a module, a change to that
+module selects the full gate too. When a website script that starts Python is
+new or changed, engine changes also select the website. The reasons say so.
+A changed file that already used the module, or a changed test that reaches
+it only through the command line, can still be missed. Values read from another module are followed
 one step only, and so are the callers a partial test names. The full gate
 catches these, as far as its own optional libraries are installed. Record the map again after a large
 refactor with `just record-test-map`. It takes 20 to 30 minutes with two

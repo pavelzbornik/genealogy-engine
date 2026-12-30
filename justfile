@@ -28,4 +28,4 @@ test-full *args:
 
 # Record again which tests run each engine file (20 to 30 minutes)
 record-test-map *args:
-    @uv run --no-project --with pytest --with coverage tests/select_tests.py record {{ args }}
+    @uv run --no-project --with pytest,coverage,weasyprint,pymupdf,pillow,duckdb,pyarrow tests/select_tests.py record {{ args }}

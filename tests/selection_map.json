@@ -2908,5 +2908,947 @@
   "engine/web/scripts/fixtures/living_family.py",
   "engine/web/scripts/fixtures/pedigree.py",
   "engine/web/scripts/fixtures/visitor_research.py"
- ]
+ ],
+ "callers": {
+  "engine/adapters/common/access.py": [
+   "engine/__main__.py",
+   "engine/adapters/common/brake.py",
+   "engine/adapters/cz/theresian_cadastre.py",
+   "engine/adapters/fr/arko.py",
+   "engine/adapters/fr/fsfilm.py",
+   "engine/adapters/fr/mairies.py",
+   "engine/adapters/fr/mdh.py",
+   "engine/adapters/it/san.py",
+   "engine/cli/access.py",
+   "engine/cli/archives.py",
+   "engine/cli/records.py",
+   "engine/core/desk.py",
+   "engine/core/desk_research.py",
+   "engine/core/history.py"
+  ],
+  "engine/adapters/common/command_guard.py": [
+   "engine/adapters/common/hlidac_prikazu.py"
+  ],
+  "engine/adapters/common/consent.py": [
+   "engine/adapters/cz/arolsen.py",
+   "engine/adapters/cz/holocaust.py"
+  ],
+  "engine/adapters/common/downloads.py": [
+   "engine/__main__.py",
+   "engine/adapters/cz/parishes.py",
+   "engine/cli/access.py",
+   "engine/cli/archives.py"
+  ],
+  "engine/adapters/common/europe_index.py": [
+   "engine/adapters/common/europe_cli.py"
+  ],
+  "engine/adapters/common/europe_tree.py": [
+   "engine/adapters/common/europe_cli.py"
+  ],
+  "engine/adapters/common/json_lock.py": [
+   "engine/adapters/common/signin.py",
+   "engine/adapters/common/zamek.py",
+   "engine/adapters/cz/parishes.py"
+  ],
+  "engine/adapters/common/network_guard.py": [
+   "engine/adapters/common/command_guard.py",
+   "engine/adapters/common/hlidac_site.py"
+  ],
+  "engine/adapters/common/open_data_validator.py": [
+   "engine/__main__.py",
+   "engine/core/open_data.py"
+  ],
+  "engine/adapters/common/page_reader.py": [
+   "engine/adapters/fr/arko.py",
+   "engine/adapters/fr/ligeo.py",
+   "engine/cli/access.py"
+  ],
+  "engine/adapters/common/page_reader_runner.py": [
+   "engine/adapters/common/page_reader.py",
+   "engine/adapters/common/workspace_browser.py"
+  ],
+  "engine/adapters/common/workspace_browser.py": [
+   "engine/adapters/fr/arko.py",
+   "engine/cli/access.py"
+  ],
+  "engine/adapters/common/workspace_browser_runner.py": [
+   "engine/adapters/common/workspace_browser.py"
+  ],
+  "engine/adapters/cz/ahmp_links.py": [
+   "engine/adapters/cz/ahmp_scan.py"
+  ],
+  "engine/adapters/cz/anno.py": [
+   "engine/adapters/cz/anno_snap.py",
+   "engine/adapters/cz/smoke_test.py"
+  ],
+  "engine/adapters/cz/aron_img.py": [
+   "engine/adapters/cz/aron_search.py"
+  ],
+  "engine/adapters/cz/aron_search.py": [
+   "engine/adapters/cz/aron_img.py",
+   "engine/adapters/cz/smoke_test.py"
+  ],
+  "engine/adapters/cz/brno_encyklopedie.py": [
+   "engine/adapters/cz/smoke_test.py"
+  ],
+  "engine/adapters/cz/cintoriny.py": [
+   "engine/adapters/cz/smoke_test.py"
+  ],
+  "engine/adapters/cz/cuzk_maps.py": [
+   "engine/adapters/cz/cuzk_mapy.py"
+  ],
+  "engine/adapters/cz/death_sources.py": [
+   "engine/adapters/common/europe.py",
+   "engine/adapters/common/sources.py",
+   "engine/adapters/cz/smoke_test.py"
+  ],
+  "engine/adapters/cz/folio.py": [
+   "engine/adapters/common/europe.py",
+   "engine/adapters/fr/routes.py"
+  ],
+  "engine/adapters/cz/geocoder.py": [
+   "engine/__main__.py",
+   "engine/adapters/fr/__init__.py",
+   "engine/core/geocoder.py",
+   "engine/core/spatial.py"
+  ],
+  "engine/adapters/cz/holocaust.py": [
+   "engine/adapters/cz/smoke_test.py"
+  ],
+  "engine/adapters/cz/kotik.py": [
+   "engine/__main__.py",
+   "engine/adapters/cz/kotik_index.py",
+   "engine/adapters/cz/kotik_passage.py",
+   "engine/core/surnames.py"
+  ],
+  "engine/adapters/cz/kotik_index.py": [
+   "engine/adapters/cz/kotik.py"
+  ],
+  "engine/adapters/cz/kotik_passage.py": [
+   "engine/adapters/cz/kotik.py"
+  ],
+  "engine/adapters/cz/kramerius.py": [
+   "engine/adapters/common/sources.py",
+   "engine/adapters/cz/kramerius7.py",
+   "engine/adapters/cz/smoke_test.py",
+   "engine/adapters/cz/theresian_cadastre.py",
+   "engine/core/book_model.py"
+  ],
+  "engine/adapters/cz/kramerius7.py": [],
+  "engine/adapters/cz/matricula_img.py": [],
+  "engine/adapters/cz/mauthausen.py": [
+   "engine/adapters/cz/smoke_test.py"
+  ],
+  "engine/adapters/cz/mvcr_names.py": [
+   "engine/__main__.py",
+   "engine/core/batch.py"
+  ],
+  "engine/adapters/cz/open_data.py": [
+   "engine/__main__.py",
+   "engine/core/open_data.py"
+  ],
+  "engine/adapters/cz/police_registrations.py": [
+   "engine/adapters/cz/policie_prihlasky.py"
+  ],
+  "engine/adapters/cz/portafontium.py": [
+   "engine/adapters/common/sources.py",
+   "engine/adapters/cz/smoke_test.py"
+  ],
+  "engine/adapters/cz/ruian.py": [
+   "engine/core/place_index.py",
+   "engine/migrate_v1.py"
+  ],
+  "engine/adapters/cz/smoke_test.py": [],
+  "engine/adapters/cz/theresian_cadastre.py": [
+   "engine/adapters/common/sources.py"
+  ],
+  "engine/adapters/cz/zayt.py": [],
+  "engine/adapters/fr/__init__.py": [],
+  "engine/adapters/fr/arko.py": [
+   "engine/cli/archives.py"
+  ],
+  "engine/adapters/fr/cgd.py": [
+   "engine/adapters/common/sources.py",
+   "engine/cli/archives.py"
+  ],
+  "engine/adapters/fr/cog.py": [
+   "engine/adapters/fr/open_data.py",
+   "engine/core/open_data.py",
+   "engine/core/place_index.py"
+  ],
+  "engine/adapters/fr/francearchives.py": [
+   "engine/adapters/fr/__init__.py",
+   "engine/adapters/fr/routes.py"
+  ],
+  "engine/adapters/fr/fsfilm.py": [
+   "engine/cli/archives.py"
+  ],
+  "engine/adapters/fr/geneabank_catalog.py": [
+   "engine/adapters/fr/__init__.py",
+   "engine/adapters/fr/cgd.py",
+   "engine/adapters/fr/research_cli.py"
+  ],
+  "engine/adapters/fr/geneanet_diff.py": [
+   "engine/adapters/fr/__init__.py"
+  ],
+  "engine/adapters/fr/geocoder.py": [
+   "engine/__main__.py",
+   "engine/adapters/cz/geocoder.py",
+   "engine/adapters/fr/__init__.py",
+   "engine/core/geocoder.py",
+   "engine/core/spatial.py"
+  ],
+  "engine/adapters/fr/iiif.py": [
+   "engine/adapters/fr/__init__.py",
+   "engine/cli/archives.py"
+  ],
+  "engine/adapters/fr/insee.py": [
+   "engine/adapters/common/europe_index.py",
+   "engine/adapters/fr/geocoder.py",
+   "engine/adapters/fr/open_data.py",
+   "engine/adapters/fr/research_cli.py"
+  ],
+  "engine/adapters/fr/insee_noms.py": [
+   "engine/__main__.py",
+   "engine/adapters/fr/open_data.py",
+   "engine/core/batch.py",
+   "engine/core/book_coverage.py"
+  ],
+  "engine/adapters/fr/leonore.py": [
+   "engine/adapters/fr/open_data.py"
+  ],
+  "engine/adapters/fr/ligeo.py": [
+   "engine/adapters/fr/__init__.py",
+   "engine/cli/archives.py"
+  ],
+  "engine/adapters/fr/mairies.py": [
+   "engine/adapters/fr/__init__.py"
+  ],
+  "engine/adapters/fr/open_data.py": [
+   "engine/__main__.py",
+   "engine/core/open_data.py"
+  ],
+  "engine/adapters/it/__init__.py": [],
+  "engine/adapters/it/inventory.py": [
+   "engine/adapters/common/europe.py",
+   "engine/adapters/fr/mdh.py",
+   "engine/adapters/it/__init__.py",
+   "engine/adapters/it/rubrica.py",
+   "engine/cli/archives.py",
+   "engine/core/gedcom_fidelity.py",
+   "engine/core/publication.py"
+  ],
+  "engine/adapters/it/names.py": [
+   "engine/__main__.py",
+   "engine/adapters/fr/francearchives.py",
+   "engine/adapters/it/__init__.py",
+   "engine/core/batch.py",
+   "engine/core/branches.py",
+   "engine/core/canopy_chart.py",
+   "engine/core/desk.py",
+   "engine/core/open_data.py",
+   "engine/core/publication_posters.py",
+   "engine/core/surnames.py"
+  ],
+  "engine/adapters/it/rubrica.py": [
+   "engine/adapters/common/europe_tree.py",
+   "engine/cli/archives.py"
+  ],
+  "engine/adapters/it/san.py": [
+   "engine/adapters/it/__init__.py",
+   "engine/core/extraction_coverage.py"
+  ],
+  "engine/adapters/it/surnames.py": [
+   "engine/__main__.py",
+   "engine/adapters/fr/mdh.py",
+   "engine/core/audit.py",
+   "engine/core/batch.py",
+   "engine/core/db.py",
+   "engine/core/storage.py",
+   "engine/core/write_checks.py",
+   "engine/database/projection.py"
+  ],
+  "engine/cli/common.py": [
+   "engine/__main__.py",
+   "engine/adapters/common/hlidac_prikazu.py",
+   "engine/adapters/common/hlidac_site.py",
+   "engine/adapters/common/slusne.py",
+   "engine/adapters/common/vyrez.py",
+   "engine/adapters/common/zamek.py",
+   "engine/adapters/cz/__init__.py",
+   "engine/adapters/cz/ahmp_scan.py",
+   "engine/adapters/cz/anno.py",
+   "engine/adapters/cz/anno_snap.py",
+   "engine/adapters/cz/arolsen.py",
+   "engine/adapters/cz/aron_img.py",
+   "engine/adapters/cz/aron_search.py",
+   "engine/adapters/cz/brno_encyklopedie.py",
+   "engine/adapters/cz/cintoriny.py",
+   "engine/adapters/cz/cuzk_mapy.py",
+   "engine/adapters/cz/death_sources.py",
+   "engine/adapters/cz/ebadatelna.py",
+   "engine/adapters/cz/fary.py",
+   "engine/adapters/cz/holocaust.py",
+   "engine/adapters/cz/kramerius.py",
+   "engine/adapters/cz/kramerius7.py",
+   "engine/adapters/cz/matricula_img.py",
+   "engine/adapters/cz/mauthausen.py",
+   "engine/adapters/cz/parishes.py",
+   "engine/adapters/cz/police_registrations.py",
+   "engine/adapters/cz/policie_prihlasky.py",
+   "engine/adapters/cz/portafontium.py",
+   "engine/adapters/cz/ruian.py",
+   "engine/adapters/cz/smoke_test.py",
+   "engine/adapters/cz/soal_zoomify.py",
+   "engine/adapters/cz/zayt.py",
+   "engine/adapters/fr/arko.py",
+   "engine/adapters/fr/cgd.py",
+   "engine/adapters/fr/fsfilm.py",
+   "engine/adapters/fr/geneabank_catalog.py",
+   "engine/adapters/fr/iiif.py",
+   "engine/adapters/fr/ligeo.py",
+   "engine/adapters/fr/mdh.py",
+   "engine/adapters/it/inventory.py",
+   "engine/adapters/it/san.py",
+   "engine/cli/access.py",
+   "engine/cli/archives.py",
+   "engine/cli/desk.py",
+   "engine/cli/publishing.py",
+   "engine/cli/records.py",
+   "engine/cli/research.py",
+   "engine/core/batch.py",
+   "engine/core/coverage_archives.py",
+   "engine/core/desk.py",
+   "engine/core/geocoder.py",
+   "engine/core/open_data.py",
+   "engine/core/scaffold.py",
+   "engine/core/skills_sync.py"
+  ],
+  "engine/core/ancestor_fan.py": [
+   "engine/core/charts.py"
+  ],
+  "engine/core/ancestry.py": [
+   "engine/core/organic_chart.py",
+   "engine/core/pedigree_layout.py",
+   "engine/core/wing_charts.py",
+   "engine/core/wing_layout.py"
+  ],
+  "engine/core/backfill.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/backfill_ages.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/book_branches.py": [
+   "engine/core/book_model.py",
+   "engine/core/export_book.py"
+  ],
+  "engine/core/book_coverage.py": [
+   "engine/core/book_model.py",
+   "engine/core/export_book.py"
+  ],
+  "engine/core/book_descendants.py": [
+   "engine/core/book_trees.py"
+  ],
+  "engine/core/book_geography.py": [
+   "engine/core/book_model.py",
+   "engine/core/export_book.py"
+  ],
+  "engine/core/book_library.py": [
+   "engine/core/deploy.py",
+   "engine/web/scripts/publish-books.py"
+  ],
+  "engine/core/book_metadata.py": [
+   "engine/cli/publishing.py",
+   "engine/core/book_model.py",
+   "engine/core/edits.py"
+  ],
+  "engine/core/book_model.py": [
+   "engine/core/ancestor_fan.py",
+   "engine/core/ancestry.py",
+   "engine/core/book_descendants.py",
+   "engine/core/book_library.py",
+   "engine/core/book_reader.py",
+   "engine/core/book_register.py",
+   "engine/core/book_trees.py",
+   "engine/core/branch_chart.py",
+   "engine/core/chart_plate.py",
+   "engine/core/couple_chart.py",
+   "engine/core/descendants.py",
+   "engine/core/export_book.py",
+   "engine/core/hourglass.py",
+   "engine/core/lifelines.py",
+   "engine/core/pedigree_layout.py",
+   "engine/core/publication.py",
+   "engine/core/publication_package.py"
+  ],
+  "engine/core/book_pdf.py": [
+   "engine/core/book_layout.py",
+   "engine/core/export_book.py"
+  ],
+  "engine/core/book_proof.py": [
+   "engine/core/export_book.py"
+  ],
+  "engine/core/book_reader.py": [
+   "engine/core/export_book.py"
+  ],
+  "engine/core/book_reading.py": [
+   "engine/core/book_model.py",
+   "engine/core/book_proof.py",
+   "engine/core/export_book.py"
+  ],
+  "engine/core/book_register.py": [
+   "engine/core/book_reading.py",
+   "engine/core/book_trees.py",
+   "engine/core/export_book.py"
+  ],
+  "engine/core/book_themes.py": [
+   "engine/core/branch_chart.py",
+   "engine/core/canopy_chart.py",
+   "engine/core/couple_layout.py",
+   "engine/core/couple_render.py",
+   "engine/core/export_book.py",
+   "engine/core/organic_chart.py"
+  ],
+  "engine/core/book_trees.py": [
+   "engine/core/book_descendants.py",
+   "engine/core/export_book.py"
+  ],
+  "engine/core/branch_chart.py": [
+   "engine/core/book_branches.py",
+   "engine/core/book_library.py",
+   "engine/core/charts.py",
+   "engine/core/couple_chart.py",
+   "engine/core/organic_chart.py",
+   "engine/core/publication_posters.py"
+  ],
+  "engine/core/branch_layout.py": [
+   "engine/core/book_branches.py",
+   "engine/core/branch_chart.py",
+   "engine/core/branch_names.py",
+   "engine/core/branches.py",
+   "engine/core/canopy_layout.py",
+   "engine/core/organic_chart.py",
+   "engine/core/organic_layout.py"
+  ],
+  "engine/core/branch_names.py": [
+   "engine/core/book_branches.py",
+   "engine/core/branch_chart.py",
+   "engine/core/branches.py",
+   "engine/core/organic_chart.py"
+  ],
+  "engine/core/branch_tones.py": [
+   "engine/core/canopy_chart.py",
+   "engine/core/organic_chart.py"
+  ],
+  "engine/core/canopy_chart.py": [
+   "engine/core/charts.py"
+  ],
+  "engine/core/canopy_layout.py": [
+   "engine/core/canopy_chart.py"
+  ],
+  "engine/core/cases.py": [
+   "engine/cli/research.py",
+   "engine/core/batch.py",
+   "engine/core/desk.py",
+   "engine/core/desk_research.py",
+   "engine/core/gedcom_review.py"
+  ],
+  "engine/core/chart_metrics.py": [
+   "engine/core/chart_text.py"
+  ],
+  "engine/core/chart_plate.py": [
+   "engine/core/ancestor_fan.py",
+   "engine/core/branch_chart.py",
+   "engine/core/canopy_chart.py",
+   "engine/core/charts.py",
+   "engine/core/couple_render.py",
+   "engine/core/descendant_fan.py",
+   "engine/core/descendant_layout.py",
+   "engine/core/hourglass.py",
+   "engine/core/lifelines.py",
+   "engine/core/organic_chart.py",
+   "engine/core/pedigree_layout.py",
+   "engine/core/time_charts.py",
+   "engine/core/wing_charts.py",
+   "engine/core/wing_layout.py"
+  ],
+  "engine/core/chart_text.py": [
+   "engine/core/ancestor_fan.py",
+   "engine/core/book_branches.py",
+   "engine/core/branch_chart.py",
+   "engine/core/branch_names.py",
+   "engine/core/canopy_chart.py",
+   "engine/core/chart_metrics.py",
+   "engine/core/chart_plate.py",
+   "engine/core/couple_layout.py",
+   "engine/core/descendant_fan.py",
+   "engine/core/descendant_layout.py",
+   "engine/core/hourglass.py",
+   "engine/core/lifelines.py",
+   "engine/core/organic_chart.py",
+   "engine/core/pedigree_layout.py",
+   "engine/core/radial.py",
+   "engine/core/wing_layout.py"
+  ],
+  "engine/core/charts.py": [
+   "engine/core/branch_chart.py",
+   "engine/core/charts_cli.py",
+   "engine/core/organic_chart.py",
+   "engine/core/publication.py",
+   "engine/core/wing_charts.py"
+  ],
+  "engine/core/connection_clauses.py": [
+   "engine/core/connection_compare.py",
+   "engine/core/connection_gaps.py"
+  ],
+  "engine/core/connection_compare.py": [
+   "engine/core/connections.py"
+  ],
+  "engine/core/connection_gaps.py": [
+   "engine/core/connections.py"
+  ],
+  "engine/core/connection_graph.py": [
+   "engine/core/connections.py"
+  ],
+  "engine/core/connection_index.py": [
+   "engine/core/backlog.py",
+   "engine/core/connection_clauses.py",
+   "engine/core/connection_graph.py",
+   "engine/core/connection_leads.py",
+   "engine/core/connections.py",
+   "engine/core/connections_cli.py"
+  ],
+  "engine/core/connection_leads.py": [
+   "engine/core/connection_gaps.py",
+   "engine/core/connection_graph.py",
+   "engine/core/connections.py",
+   "engine/core/connections_cli.py"
+  ],
+  "engine/core/couple_chart.py": [
+   "engine/core/ancestor_fan.py",
+   "engine/core/ancestry.py",
+   "engine/core/branch_chart.py",
+   "engine/core/canopy_chart.py",
+   "engine/core/chart_plate.py",
+   "engine/core/charts.py",
+   "engine/core/charts_cli.py",
+   "engine/core/couple_layout.py",
+   "engine/core/descendant_fan.py",
+   "engine/core/descendant_layout.py",
+   "engine/core/descendants.py",
+   "engine/core/hourglass.py",
+   "engine/core/lifelines.py",
+   "engine/core/organic_chart.py",
+   "engine/core/pedigree_layout.py",
+   "engine/core/publication.py",
+   "engine/core/wing_layout.py",
+   "engine/core/year_text.py"
+  ],
+  "engine/core/couple_layout.py": [
+   "engine/core/ancestor_fan.py",
+   "engine/core/book_branches.py",
+   "engine/core/branch_chart.py",
+   "engine/core/branch_names.py",
+   "engine/core/canopy_chart.py",
+   "engine/core/canopy_layout.py",
+   "engine/core/chart_plate.py",
+   "engine/core/couple_chart.py",
+   "engine/core/couple_render.py",
+   "engine/core/descendant_fan.py",
+   "engine/core/descendant_layout.py",
+   "engine/core/hourglass.py",
+   "engine/core/lifelines.py",
+   "engine/core/organic_chart.py",
+   "engine/core/organic_layout.py",
+   "engine/core/pedigree_layout.py",
+   "engine/core/radial.py",
+   "engine/core/wing_layout.py"
+  ],
+  "engine/core/couple_render.py": [
+   "engine/core/book_branches.py",
+   "engine/core/branch_chart.py",
+   "engine/core/canopy_chart.py",
+   "engine/core/charts.py",
+   "engine/core/couple_chart.py",
+   "engine/core/organic_chart.py",
+   "engine/core/time_charts.py",
+   "engine/core/wing_charts.py"
+  ],
+  "engine/core/coverage_archives.py": [
+   "engine/cli/reports.py"
+  ],
+  "engine/core/coverage_eval.py": [
+   "engine/cli/records.py"
+  ],
+  "engine/core/deploy.py": [
+   "engine/__main__.py",
+   "engine/cli/publishing.py"
+  ],
+  "engine/core/descendant_fan.py": [
+   "engine/core/ancestor_fan.py",
+   "engine/core/charts.py"
+  ],
+  "engine/core/descendant_layout.py": [
+   "engine/core/ancestor_fan.py",
+   "engine/core/book_trees.py",
+   "engine/core/canopy_chart.py",
+   "engine/core/charts.py",
+   "engine/core/descendant_fan.py",
+   "engine/core/hourglass.py",
+   "engine/core/lifelines.py",
+   "engine/core/organic_chart.py",
+   "engine/core/pedigree_layout.py",
+   "engine/core/wing_layout.py"
+  ],
+  "engine/core/descendants.py": [
+   "engine/core/ancestry.py",
+   "engine/core/book_reader.py",
+   "engine/core/canopy_chart.py",
+   "engine/core/charts.py",
+   "engine/core/charts_cli.py",
+   "engine/core/descendant_fan.py",
+   "engine/core/descendant_layout.py",
+   "engine/core/hourglass.py",
+   "engine/core/lifelines.py",
+   "engine/core/organic_chart.py",
+   "engine/core/publication.py",
+   "engine/core/time_charts.py",
+   "engine/core/wing_layout.py"
+  ],
+  "engine/core/desk.py": [
+   "engine/__main__.py",
+   "engine/cli/desk.py",
+   "engine/core/desk_server.py",
+   "engine/core/reports.py"
+  ],
+  "engine/core/desk_analytics.py": [
+   "engine/core/desk.py"
+  ],
+  "engine/core/desk_fs.py": [
+   "engine/core/desk.py"
+  ],
+  "engine/core/desk_queue.py": [
+   "engine/core/desk.py",
+   "engine/core/reports.py",
+   "engine/web/scripts/fixtures/visitor_research.py"
+  ],
+  "engine/core/desk_research.py": [
+   "engine/core/desk.py",
+   "engine/core/desk_fs.py"
+  ],
+  "engine/core/desk_server.py": [
+   "engine/core/desk.py"
+  ],
+  "engine/core/docs_lint.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/duplicates.py": [
+   "engine/cli/access.py",
+   "engine/core/audit.py",
+   "engine/core/desk_analytics.py"
+  ],
+  "engine/core/election_party.py": [
+   "engine/core/export_gedcom.py",
+   "engine/database/indexing.py"
+  ],
+  "engine/core/event_copies.py": [
+   "engine/__main__.py",
+   "engine/core/hooks.py"
+  ],
+  "engine/core/event_restrictions.py": [
+   "engine/core/publication_privacy.py",
+   "engine/core/restricted.py"
+  ],
+  "engine/core/export_book.py": [
+   "engine/cli/publishing.py",
+   "engine/core/book_library.py",
+   "engine/core/couple_render.py",
+   "engine/core/publication.py"
+  ],
+  "engine/core/export_gedcom.py": [
+   "engine/__main__.py",
+   "engine/cli/publishing.py",
+   "engine/core/import_gedcom.py",
+   "engine/core/publication_selection.py"
+  ],
+  "engine/core/fs_bridge.py": [
+   "engine/cli/access.py",
+   "engine/core/backlog.py",
+   "engine/core/desk_fs.py"
+  ],
+  "engine/core/gedcom_fidelity.py": [
+   "engine/core/gedcom_package.py",
+   "engine/core/import_gedcom.py",
+   "engine/core/publication.py",
+   "engine/core/publication_posters.py"
+  ],
+  "engine/core/gedcom_package.py": [
+   "engine/core/export_book.py",
+   "engine/core/gedcom_fidelity.py",
+   "engine/core/import_gedcom.py",
+   "engine/core/publication.py",
+   "engine/core/publication_package.py",
+   "engine/core/publication_selection.py"
+  ],
+  "engine/core/gedcom_review.py": [
+   "engine/cli/publishing.py",
+   "engine/core/export_gedcom.py",
+   "engine/core/publication_selection.py"
+  ],
+  "engine/core/geocoder.py": [
+   "engine/__main__.py",
+   "engine/adapters/cz/geocoder.py",
+   "engine/adapters/fr/__init__.py",
+   "engine/core/spatial.py"
+  ],
+  "engine/core/hooks.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/hourglass.py": [
+   "engine/core/charts.py",
+   "engine/core/charts_cli.py",
+   "engine/core/time_charts.py"
+  ],
+  "engine/core/ideas.py": [
+   "engine/__main__.py",
+   "engine/cli/reports.py",
+   "engine/core/audit.py"
+  ],
+  "engine/core/import_gedcom.py": [
+   "engine/__main__.py",
+   "engine/core/gedcom_fidelity.py",
+   "engine/core/publication.py",
+   "engine/core/publication_posters.py",
+   "engine/core/publication_selection.py"
+  ],
+  "engine/core/interpreter.py": [
+   "engine/__main__.py",
+   "engine/core/hooks.py",
+   "engine/core/merge_driver.py"
+  ],
+  "engine/core/invites.py": [
+   "engine/__main__.py",
+   "engine/cli/publishing.py",
+   "engine/core/batch.py",
+   "engine/core/deploy.py"
+  ],
+  "engine/core/lifelines.py": [
+   "engine/core/charts.py",
+   "engine/core/charts_cli.py",
+   "engine/core/time_charts.py"
+  ],
+  "engine/core/mailto.py": [
+   "engine/__main__.py",
+   "engine/cli/research.py",
+   "engine/core/research.py"
+  ],
+  "engine/core/merge.py": [
+   "engine/__main__.py",
+   "engine/core/batch.py",
+   "engine/core/merge_compact.py",
+   "engine/core/merge_records.py",
+   "engine/core/merge_undo.py",
+   "engine/core/organizations.py",
+   "engine/core/place_merge.py",
+   "engine/database/logs.py"
+  ],
+  "engine/core/merge_compact.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/merge_records.py": [
+   "engine/core/merge.py",
+   "engine/core/merge_compact.py",
+   "engine/core/merge_undo.py",
+   "engine/core/place_merge.py"
+  ],
+  "engine/core/merge_undo.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/migrate.py": [
+   "engine/__main__.py",
+   "engine/cli/publishing.py"
+  ],
+  "engine/core/open_data.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/org_link.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/organic_chart.py": [
+   "engine/core/canopy_chart.py",
+   "engine/core/charts.py"
+  ],
+  "engine/core/organic_layout.py": [
+   "engine/core/canopy_chart.py",
+   "engine/core/canopy_layout.py",
+   "engine/core/organic_chart.py"
+  ],
+  "engine/core/page_text.py": [
+   "engine/__main__.py",
+   "engine/core/gedcom_review.py",
+   "engine/core/writer.py"
+  ],
+  "engine/core/pdf_facts.py": [
+   "engine/core/publication.py",
+   "engine/core/publication_posters.py"
+  ],
+  "engine/core/pedigree_layout.py": [
+   "engine/core/wing_charts.py"
+  ],
+  "engine/core/place_index.py": [
+   "engine/__main__.py",
+   "engine/adapters/cz/ruian.py",
+   "engine/adapters/fr/cog.py",
+   "engine/core/geocoder.py",
+   "engine/core/open_data.py"
+  ],
+  "engine/core/place_merge.py": [
+   "engine/__main__.py",
+   "engine/core/batch.py",
+   "engine/core/edits.py",
+   "engine/core/merge_compact.py",
+   "engine/core/merge_undo.py",
+   "engine/core/organizations.py"
+  ],
+  "engine/core/publication.py": [
+   "engine/cli/publishing.py",
+   "engine/core/book_metadata.py",
+   "engine/core/book_model.py",
+   "engine/core/gedcom_fidelity.py",
+   "engine/core/gedcom_package.py",
+   "engine/core/publication_approval.py",
+   "engine/core/publication_posters.py",
+   "engine/core/publication_selection.py",
+   "engine/core/publication_server.py"
+  ],
+  "engine/core/publication_approval.py": [
+   "engine/cli/publishing.py",
+   "engine/core/publication_package.py",
+   "engine/core/publication_posters.py",
+   "engine/core/publication_server.py"
+  ],
+  "engine/core/publication_input.py": [
+   "engine/core/publication.py",
+   "engine/core/publication_selection.py"
+  ],
+  "engine/core/publication_mcp.py": [
+   "engine/cli/publishing.py"
+  ],
+  "engine/core/publication_package.py": [
+   "engine/cli/publishing.py",
+   "engine/core/publication.py"
+  ],
+  "engine/core/publication_posters.py": [],
+  "engine/core/publication_select.py": [
+   "engine/core/publication.py",
+   "engine/core/publication_posters.py"
+  ],
+  "engine/core/publication_selection.py": [
+   "engine/core/publication_mcp.py"
+  ],
+  "engine/core/publication_server.py": [
+   "engine/cli/publishing.py",
+   "engine/core/publication_mcp.py",
+   "engine/core/publication_selection.py"
+  ],
+  "engine/core/publication_upload.py": [
+   "engine/core/publication_mcp.py",
+   "engine/core/publication_selection.py"
+  ],
+  "engine/core/radial.py": [
+   "engine/core/ancestor_fan.py",
+   "engine/core/descendant_fan.py"
+  ],
+  "engine/core/ref_data.py": [
+   "engine/adapters/cz/aron_img.py",
+   "engine/adapters/cz/ebadatelna.py",
+   "engine/adapters/cz/parishes.py",
+   "engine/adapters/cz/portafontium.py",
+   "engine/adapters/cz/theresian_cadastre.py"
+  ],
+  "engine/core/reports.py": [
+   "engine/__main__.py",
+   "engine/cli/reports.py",
+   "engine/core/backlog.py",
+   "engine/core/desk_analytics.py",
+   "engine/core/desk_research.py"
+  ],
+  "engine/core/side_links.py": [
+   "engine/migrate_v1.py"
+  ],
+  "engine/core/side_records.py": [
+   "engine/core/coverage.py"
+  ],
+  "engine/core/spatial.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/stale_copies.py": [
+   "engine/core/audit.py",
+   "engine/core/edits.py",
+   "engine/core/writer.py"
+  ],
+  "engine/core/story_markdown.py": [
+   "engine/core/book_metadata.py",
+   "engine/core/book_model.py",
+   "engine/core/publication_input.py"
+  ],
+  "engine/core/surnames.py": [
+   "engine/__main__.py",
+   "engine/adapters/fr/mdh.py",
+   "engine/core/audit.py",
+   "engine/core/batch.py",
+   "engine/core/db.py",
+   "engine/core/storage.py",
+   "engine/core/write_checks.py",
+   "engine/database/projection.py"
+  ],
+  "engine/core/time_charts.py": [
+   "engine/core/charts.py"
+  ],
+  "engine/core/web_check.py": [
+   "engine/__main__.py"
+  ],
+  "engine/core/wing_charts.py": [
+   "engine/core/charts.py"
+  ],
+  "engine/core/wing_layout.py": [
+   "engine/core/organic_chart.py",
+   "engine/core/pedigree_layout.py",
+   "engine/core/wing_charts.py"
+  ],
+  "engine/core/year_spans.py": [
+   "engine/core/spatial.py"
+  ],
+  "engine/extract.py": [
+   "engine/cli/publishing.py"
+  ],
+  "engine/migrate_v1.py": [],
+  "engine/upstream.py": [
+   "engine/__main__.py"
+  ],
+  "engine/web/scripts/build-surname-geo.py": [],
+  "engine/web/scripts/fixtures/living_family.py": [
+   "engine/core/ancestry_query.py",
+   "engine/core/reports.py"
+  ],
+  "engine/web/scripts/fixtures/pedigree.py": [
+   "engine/core/book_reader.py",
+   "engine/core/charts.py",
+   "engine/core/charts_cli.py",
+   "engine/core/wing_charts.py"
+  ],
+  "engine/web/scripts/fixtures/visitor_research.py": []
+ },
+ "web_scripts": {
+  "engine/web/scripts/databaseBoundaries.test.mjs": "2cc281e2cff8",
+  "engine/web/scripts/databaseRebuild.test.mjs": "1794ccb9ac6e",
+  "engine/web/scripts/db.test.mjs": "68715f2516e8",
+  "engine/web/scripts/desk.mjs": "2201ece17d1e",
+  "engine/web/scripts/fixtureSchema.mjs": "133d75a8950c",
+  "engine/web/scripts/livingPrivacy.mjs": "9834b041247b",
+  "engine/web/scripts/pedigreeSteps.test.mjs": "5d3b0806f25c",
+  "engine/web/scripts/privacySite.mjs": "9554d5f1a61d",
+  "engine/web/scripts/redirects.test.mjs": "163aa8781c1b"
+ }
 }
