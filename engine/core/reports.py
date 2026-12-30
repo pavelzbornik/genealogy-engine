@@ -12,6 +12,7 @@ from urllib.parse import quote
 from .ancestry_query import (DirectLine as _DirectLine, _END_GROUPS, chart_steps, line_end_reasons,
                              line_ends_for_items, line_ends_report)
 from .calendars import fold_ascii
+from .unnamed import outcomes
 from .query_values import _json, _log_date_key, _rows
 
 
@@ -55,6 +56,7 @@ def person_summary(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
     """Concise person lookup exposing identifiers, vital years, notes, and parsed external_ids."""
     people = find_persons(con, query)
     out: List[Dict[str, Any]] = []
+    resolved = outcomes(con)
     for p in people:
         pid = p['id']
         legacy_ids = [
@@ -79,6 +81,8 @@ def person_summary(con: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
             'notes': p.get('notes') or '',
             'profile_url': p.get('profile_url'),
             'recorded_forms': recorded_forms(con, pid),
+            'name_status': _json(p.get('extra_json'), {}).get('name_status'),
+            'birth_outcome': resolved.get(pid),
         })
     return out
 

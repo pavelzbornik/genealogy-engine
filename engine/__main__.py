@@ -406,6 +406,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_person_sn.add_argument("--surname", default=None, help="New primary surname")
     p_person_sn.add_argument("--full-name", dest="full_name", default=None, help="Explicit display full_name (default: derived from given + surname)")
     p_person_sn.add_argument("--maiden-surname", dest="maiden_surname", default=None, help="Maiden/birth surname (empty string clears)")
+    p_person_sn.add_argument("--name-status", choices=("unknown", "never_named", "clear"),
+                             help="Mark a missing given name or clear the mark when correcting it")
+    p_person_sn.add_argument("--record", dest="record_id", help="Linked record explicitly saying no given name was bestowed")
     keep_grp = p_person_sn.add_mutually_exclusive_group()
     keep_grp.add_argument("--keep-variant", dest="keep_variant", action="store_true", default=None,
                           help="Always preserve the previous primary name in name_variants")
@@ -1247,6 +1250,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     keep_variant=args.keep_variant,
                     slug=args.slug,
                     refresh_slug=args.refresh_slug,
+                    name_status=args.name_status,
+                    record_id=args.record_id,
                     db_path=db_path,
                 )
             elif args.person_cmd == "note":

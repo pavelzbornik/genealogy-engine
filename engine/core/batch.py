@@ -56,7 +56,7 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "mark edit": (("kind", "id", "mark_id"), marks.ANY_FIELD + ("after",)),
     "mark remove": (("kind", "id", "mark_id"), ("reason",)),
     "person name-variant": (("person_id", "name"), ("record_id", "remove")),
-    "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug")),
+    "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug", "name_status", "record_id")),
     "person note": (("person_id", "text"), ("append",)),
     "person side-note": (("person_id", "old", "new", "reason"), ("card",)),
     "person sex": (("person_id", "sex"), ()),
