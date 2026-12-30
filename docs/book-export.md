@@ -300,7 +300,9 @@ The publisher lays a volume out in parts that start on a new page. The result is
 
 For basemaps the publisher requests the map bounds from ArcGIS. It draws names and pins locally. It keeps the maps that the current set uses in `books/maps`.
 
-The publisher switches the catalog only after all volumes finish and the guard passes against the current database. A failed build leaves the previous catalog in place. Readers can use it only while its own guard passes.
+If a sync is pending or failed, the publisher refuses to reuse or build books, even with `--force`. It checks the live database before reuse and the snapshot before rendering. [Finish or repair the sync](database-rebuild.md) before trying again.
+
+After all volumes finish, the publisher takes SQLite's writer lock while it checks the live sync status and privacy guard and switches the catalog. It needs write access to the database for the lock but changes no data. If the database stays busy, wait for the other writer to finish and retry. A failed build leaves the previous catalog in place. Readers can use it only after sync succeeds and while its own guard passes.
 
 After a sync a download can be out of date. SSR checks the catalog guard against the current database on each request. Any of these changes makes all book links return 404 immediately.
 

@@ -37,6 +37,7 @@ from .export_book import export_book
 from .organizations import SENSITIVE_ORG_CATEGORIES, sensitive_organization_policy
 from .publication_privacy import SharedEditionBlocked, is_restricted, is_withheld, restricted_events
 from .restricted import restricted_evidence
+from .scratch_snapshot import snapshot_db
 from .year_text import RoughYear
 
 REGISTER_VERSION = 9
@@ -606,6 +607,11 @@ def _read_catalog(output):
     return data if isinstance(data, dict) else {}
 
 
+def _require_synced(db):
+    if db.execute("PRAGMA user_version").fetchone()[0] < 0:
+        raise RuntimeError("Book publication paused because sync is pending or failed. Run sync successfully and retry.")
+
+
 def _is_current(db, root, old):
     # The revision does not cover the scans, so a set that the guard hides is built again too.
     return (old.get("register_version") == REGISTER_VERSION and revision(db) == old.get("revision")
@@ -625,10 +631,6 @@ def links(data):
 def _switch(root, db_path, stage, data):
     """Put a finished set online: files first, the catalog last. `stage` is a folder inside `books`."""
     output = db_path.parent / "books"
-    with closing(connect_db(str(db_path), read_only=True)) as db:
-        problem = guard_problem(db, root, data["guard"])
-    if problem:
-        raise RuntimeError(f"The new books are already private or out of date: {problem}. Run publication again.")
     old = _read_catalog(output)
     previous = dict(old["previous"]) if isinstance(old.get("previous"), dict) else {}
     if _generation(old.get("id")) and isinstance(old.get("volumes"), list):
@@ -636,8 +638,18 @@ def _switch(root, db_path, stage, data):
     data["previous"] = dict(list(previous.items())[-KEEP_LINKS:])
     pending = stage / "catalog.json"
     pending.write_text(json.dumps(data), encoding="utf-8", newline="\n")
-    (stage / data["id"]).rename(output / data["id"])
-    pending.replace(output / "catalog.json")
+    # A WAL reader alone cannot stop sync committing between the guard and the catalog switch.
+    # Reserve the writer slot without creating a database or changing its journal mode.
+    with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=rw", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        _require_synced(db)  # Report a pending rebuild even while it holds the writer lock.
+        db.execute("BEGIN IMMEDIATE")
+        _require_synced(db)
+        problem = guard_problem(db, root, data["guard"])
+        if problem:
+            raise RuntimeError(f"The new books are already private or out of date: {problem}. Run publication again.")
+        (stage / data["id"]).rename(output / data["id"])
+        pending.replace(output / "catalog.json")
     if _generation(old.get("id")):
         shutil.rmtree(output / old["id"], ignore_errors=True)
 
@@ -651,12 +663,17 @@ def publish(root, db_path, jobs=2, force=False):
         stage = Path(temp)
         snapshot = stage / "snapshot.sqlite"
         with closing(connect_db(str(db_path), read_only=True)) as db:
-            if not force and _is_current(db, root, old):
+            with _one_state(db):
+                _require_synced(db)
+                current = not force and _is_current(db, root, old)
+            if current:
+                _require_synced(db)  # Sync may have marked the live database while we checked the guard.
                 return False
-            with closing(sqlite3.connect(snapshot)) as copy:
-                db.backup(copy)
-                version = revision(copy)
-                cfg = json.loads(copy.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()[0])
+        snapshot_db(str(db_path), str(snapshot))
+        with closing(sqlite3.connect(snapshot)) as copy:
+            _require_synced(copy)
+            version = revision(copy)
+            cfg = json.loads(copy.execute("SELECT value FROM _meta WHERE key='project_json'").fetchone()[0])
         editions = ["general"]
         if (cfg.get("living_policy") or {}).get("show_on_web") is True:
             editions.append("personal")
