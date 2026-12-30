@@ -29,6 +29,7 @@ def command(cwd, *args, env=None, setup=None):
     # Keep child logs, test names, paths and inherited workspace settings out of the report.
     clean = {k: v for k, v in os.environ.items() if not k.startswith(
         ("GENEALOGY_", "GIT_", "PYTHON", "PYTEST_", "NODE_", "NPM_CONFIG_", "npm_config_", "VIRTUAL_ENV"))}
+    clean.pop("UV_PYTHON", None)
     clean.update(UV_PYTHON_DOWNLOADS="never", PLAYWRIGHT_SKIP_BROWSER_GC="1", ASTRO_TELEMETRY_DISABLED="1",
                  npm_config_audit="false", npm_config_fund="false", NO_COLOR="1")
     clean.update(env or {})
@@ -270,6 +271,8 @@ def main(source=ROOT):
         report.row.update(status="failed" if isinstance(exc, Failure) else "incomplete", reason=exc.args[0])
         if len(exc.args) == 2:
             report.row["exit_code"] = exc.args[1]
+    except KeyboardInterrupt:
+        report.row.update(status="incomplete", reason="interrupted")
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         report.row.update(status="incomplete", reason="invalid or unavailable evidence")
     finally:
@@ -308,8 +311,10 @@ def python_checks(root, tmp, report, engine):
     report.start("full-gate")
     results = tmp / "gate.xml"
     pytest = ("uvx", "--from", "pytest", "--with", "pytest-xdist", "pytest")
-    command(root, *pytest, "--version", setup="uvx, pytest or pytest-xdist")
-    command(root, *pytest, "-q", "-n", "4", "--junitxml", results, "--basetemp", tmp / "gate")
+    env = {"UV_PYTHON": sys.executable, "UV_ISOLATED": "1"}
+    report.row["python"] = sys.version.split()[0]
+    command(root, *pytest, "--version", env=env, setup="uvx, pytest or pytest-xdist")
+    command(root, *pytest, "-q", "-n", "4", "--junitxml", results, "--basetemp", tmp / "gate", env=env)
     gate = outcomes(results)
     report.passed(**gate.counts())
     for name, modules in GROUPS.items():
@@ -413,4 +418,7 @@ def matrix(root, tmp, report, engine, locked):
 
 
 if __name__ == "__main__":
+    if os.name == "posix":
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
     sys.exit(main())

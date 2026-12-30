@@ -24,7 +24,8 @@ The example assumes you installed the minimum Node there. Package and
 Chromium installs need network access or warm caches. The tests use
 fictional workspaces and local services. The verifier makes a temporary
 local clone at the recorded commit. It removes its clone, virtual
-environment, fixtures and test output on exit. Package and browser
+environment, fixtures and test output on normal exit, Ctrl-C, SIGTERM
+or SIGHUP. A forced kill can leave temporary files. Package and browser
 caches can persist. Playwright browser garbage collection stays off.
 
 ## Read the result
@@ -49,7 +50,8 @@ repeat the whole run on the intended commit.
 ## What the verifier runs
 
 * The [version guide](versioning.md), source and CLI must agree. The
-  [four-worker gate](../AGENTS.md#gate) supplies JUnit results for the
+  [four-worker gate](../AGENTS.md#gate) uses the Python interpreter that
+  launched the verifier and records its version. It supplies JUnit results for the
   version and packaging tests, [CLI contracts](cli-contracts.md#checking-a-change)
   and [migration tests](workspace-upgrades.md#repeat-the-checks).
 * The [reader checks](reader-compatibility.md#running-the-checks) run

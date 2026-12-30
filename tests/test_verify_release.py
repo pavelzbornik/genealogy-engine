@@ -52,7 +52,7 @@ def test_stale_version(checkout, cli, docs):
 
 
 def test_command_isolates_workspace_and_test_options(tmp_path, monkeypatch):
-    for key in ("GENEALOGY_ENGINE_DB", "PYTEST_ADDOPTS", "PYTHONOPTIMIZE", "NODE_OPTIONS"):
+    for key in ("GENEALOGY_ENGINE_DB", "PYTEST_ADDOPTS", "PYTHONOPTIMIZE", "NODE_OPTIONS", "UV_PYTHON"):
         monkeypatch.setenv(key, "private-value")
     code = "import os; print('private-value' in os.environ.values())"
     assert release.command(tmp_path, sys.executable, "-c", code) == "False"
@@ -96,6 +96,24 @@ def test_child_scratch_stays_in_the_run_on_failure(tmp_path, monkeypatch):
     assert release.main() == 2
     assert not created[0].exists()
     assert sentinel.is_file() and os.environ["TMPDIR"] == str(tmp_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups")
+@pytest.mark.parametrize("event", ["TERM", "HUP"])
+def test_termination_reaps_the_active_command_and_removes_scratch(tmp_path, event):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    git = tmp_path / "git"
+    git.write_text(f'#!/bin/sh\necho $$ > "$0.pid"\nsleep 0.1\nkill -s {event} "$PPID"\nexec sleep 2\n',
+                   encoding="utf-8")
+    git.chmod(0o700)
+    env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ["PATH"], TMPDIR=str(scratch))
+    result = subprocess.run([sys.executable, "-I", "-S", release.__file__], env=env,
+                            text=True, capture_output=True, timeout=10)
+    assert result.returncode == 2 and json.loads(result.stdout)["status"] == "incomplete"
+    assert not list(scratch.iterdir())
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "git.pid").read_text()), 0)
 
 
 def test_wheel_builds_need_both_installs_and_matching_versions():
@@ -272,6 +290,7 @@ def test_matrix_offline(checkout, monkeypatch, capsys, tmp_path, problem, stop):
             path = Path(args[args.index("--junitxml") + 1])
             if "4" in args:
                 assert args[:8] == ("uvx", "--from", "pytest", "--with", "pytest-xdist", "pytest", "-q", "-n")
+                assert env["UV_PYTHON"] == sys.executable
                 passed = [("tests." + m, "test_ok") for group in release.GROUPS.values() for m in group]
                 skipped = [pdf, ("", "tests.test_book_layout")]
                 if problem == "skip migration":
@@ -333,6 +352,7 @@ def test_matrix_offline(checkout, monkeypatch, capsys, tmp_path, problem, stop):
     else:
         assert report["status"] == "passed" and report["schema_version"] == 1
         assert report["checks"]["full-gate"]["skipped"] == 2
+        assert report["checks"]["full-gate"]["python"] == sys.version.split()[0]
         assert report["checks"]["gate-skips"]["covered"] == 2
         assert [row[0] for row in runs] == ["ci", "test", "run"] * 2
         assert runs.count(("run", "test:privacy")) == 2
