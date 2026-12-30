@@ -64,7 +64,7 @@ sets another folder. A machine that still has the older ~/.cache/rodokmen_slusne
 works), and a stop recorded in either folder stops every process.
 """
 import functools, http.client, io, ipaddress, json, math, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 def _old_kwargs(**renamed):
@@ -1113,7 +1113,25 @@ def check_response(host, status, image, body=None, url_path=None):
 
 # --- brake for http.client: covers urllib, requests and your own scripts without changes ------------------------
 def _host(conn):
-    return getattr(conn, "_tunnel_host", None) or conn.host
+    return getattr(conn, "_tunnel_host", None) or getattr(conn, "_slusne_host", None) or conn.host
+
+
+def _proxy_target(url):
+    """Match urllib's direct host decoding once, without decoding the path or changing the request target."""
+    try:
+        target = urlsplit(url)
+        host = target.hostname
+        if host and "%" not in target.netloc:
+            return target, host
+        # Only accept escapes in a DNS name. Reject delimiters, invalid escapes and further encoding.
+        if host and "%" in host and target.username is None and (target.port is None or target.port > 0):
+            decoded = unquote(host)
+            if re.fullmatch(rf"{_LABEL}(?:\.{_LABEL})*\.?", decoded, re.ASCII):
+                return target, decoded.lower()
+    except ValueError:   # malformed authority or port
+        pass
+    print("brake: cannot determine the archive host for this HTTP request", file=sys.stderr)
+    raise Stopped(EXIT_CODE)
 
 
 try:   # shared image cache (tools/cache.py); without it the brake still works, just without the savings
@@ -1184,22 +1202,38 @@ def _install_http_brake():
     putheader, endheaders, send = C.putheader, C.endheaders, C.send
     DIRECT_CLASSES = (C, getattr(http.client, "HTTPSConnection", C))   # response from disk only for urllib (not urllib3 and the like)
 
-    def putrequest(self, method, url, *a, **k):
-        self._slusne_obr = is_image(url, _host(self))
-        self._slusne_cesta = url
+    def putrequest(self, method, url, skip_host=False, *a, **k):
+        # http.client has no forward-proxy flag. The engine's direct callers use origin-form paths.
+        # An absolute HTTP target names the destination, even if a caller connects to a different host.
+        self._slusne_host = None
+        host_header = None
+        path = url
+        if url[:7].lower() == "http://" and not getattr(self, "_tunnel_host", None):
+            target, self._slusne_host = _proxy_target(url)
+            path = (target.path or "/") + ("?" + target.query if target.query else "")
+            # http.client can mistake a percent escape for an IPv6 zone when generating Host.
+            if "%" in target.netloc and not skip_host and self._http_vsn == 11:
+                host_header = target.netloc
+                skip_host = True
+        host = _host(self)
+        self._slusne_obr = is_image(path, host)
+        self._slusne_cesta = path
         self._slusne_disk = self._slusne_ulozit = None
-        check_banned(_host(self), url)
-        if _image_cache and method == "GET" and self._slusne_obr and _site_group(_host(self))[0]:
+        check_banned(host, path)
+        if _image_cache and method == "GET" and self._slusne_obr and _site_group(host)[0]:
             full = _full_url(self, url)
             cached = _image_cache.find_url(full) if type(self) in DIRECT_CLASSES else None
             if cached:   # from the cache: nothing goes to the archive, no brake wait either
                 self._slusne_disk = cached
                 return None
             self._slusne_ulozit = full
-        wait_turn(_host(self), self._slusne_obr)
+        wait_turn(host, self._slusne_obr)
         # A workspace allowance can expire or be revoked while waiting for the slot.
-        check_banned(_host(self), url)
-        return put(self, method, url, *a, **k)
+        check_banned(host, path)
+        result = put(self, method, url, skip_host, *a, **k)
+        if host_header:
+            self.putheader("Host", host_header)
+        return result
 
     def putheader_(self, *a, **k):
         return None if getattr(self, "_slusne_disk", None) else putheader(self, *a, **k)
