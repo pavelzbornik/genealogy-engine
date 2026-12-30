@@ -1159,8 +1159,8 @@ def _match_existing_person(
       4. Candidate list: birth/death year + municipality + name
       5. Third bucket ``maybe``: undated same name in the same municipality (never imported into batch)
 
-    Birth matches require compatible death evidence. Exact dates must agree, and
-    known death years may differ by at most one year.
+    Birth and death matches check the other event's dates. Exact dates must
+    agree, and the year check allows a difference of at most one year.
 
     Returns ``(existing_person_id, match_basis, bucket)`` where ``bucket`` is ``'matched'`` or ``'maybe'``,
     or ``None`` if genuinely new.
@@ -1187,14 +1187,24 @@ def _match_existing_person(
     def _death_conflict(ex: Dict[str, Any]) -> bool:
         return bool(d_date and len(d_date) == 10 and ex["death_dates"] and d_date not in ex["death_dates"])
 
-    def _death_year_conflict(years: Set[int]) -> bool:
-        return bool(d_year is not None and years and not any(abs(d_year - y) <= 1 for y in years))
+    def _year_conflict(year: Optional[int], years: Set[int], date: Optional[str] = None) -> bool:
+        # A date can veto a match without supplying a new year match at priority 4.
+        if year is None and date and len(date) == 10:
+            parsed = parse_iso_date(date)
+            if parsed and parsed[2] is not None:
+                year = parsed[0]
+        return bool(year is not None and years and not any(abs(year - y) <= 1 for y in years))
 
     def _death_conflicts_with_birth_match(ex: Dict[str, Any]) -> bool:
         dates = ex.get("firm_death_dates", ex["death_dates"])
         if d_date and len(d_date) == 10 and dates:
             return d_date not in dates
-        return _death_year_conflict(ex.get("firm_death_years", ex["death_years"]))
+        return _year_conflict(d_year, ex.get("firm_death_years", ex["death_years"]), d_date)
+
+    def _birth_allows_death_match(ex: Dict[str, Any]) -> bool:
+        # Birth years include bounds and baptisms. A distant year can leave
+        # too little support for an automatic match even if both records fit.
+        return not _birth_conflict(ex) and not _year_conflict(b_year, ex["birth_years"], b_date)
 
     # Priority 1: Official number + name
     if cand_official:
@@ -1210,7 +1220,7 @@ def _match_existing_person(
                 continue
             if b_year is not None and ex["birth_years"] and not any(abs(b_year - y) <= tol_yr for y in ex["birth_years"]):
                 continue
-            if b_date is None and _death_year_conflict(ex["death_years"]):
+            if b_date is None and _year_conflict(d_year, ex["death_years"]):
                 continue
             if cand_sources & ex.get("source_keys", set()):
                 return ex["id"], "existing_source_id", "matched"
@@ -1221,12 +1231,11 @@ def _match_existing_person(
             if b_date in ex["birth_dates"] and not _death_conflicts_with_birth_match(ex):
                 return ex["id"], "exact_birth_date_and_name", "matched"
 
-    # Priority 3b: Exact death date + name (when birth dates do not conflict)
+    # Priority 3b: Exact death date + name
     if d_date and len(d_date) == 10:
         for ex in name_matches:
-            if not _birth_conflict(ex) and d_date in ex["death_dates"]:
-                if b_year is None or not ex["birth_years"] or any(abs(b_year - y) <= 1 for y in ex["birth_years"]):
-                    return ex["id"], "exact_death_date_and_name", "matched"
+            if d_date in ex["death_dates"] and _birth_allows_death_match(ex):
+                return ex["id"], "exact_death_date_and_name", "matched"
 
     # Priority 4: Birth/death year + municipality + name
     def _place_compatible(ex: Dict[str, Any]) -> bool:
@@ -1250,7 +1259,7 @@ def _match_existing_person(
 
     if d_year is not None:
         for ex in name_matches:
-            if _birth_conflict(ex) or _death_conflict(ex):
+            if not _birth_allows_death_match(ex) or _death_conflict(ex):
                 continue
             if d_year in ex["death_years"] and _place_compatible(ex):
                 return ex["id"], "death_year_municipality_and_name", "matched"
