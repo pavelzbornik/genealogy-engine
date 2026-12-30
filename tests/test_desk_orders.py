@@ -79,3 +79,19 @@ def test_undo_rechecks_references(tmp_path):
     assert store.read()["labels"] == {}
     save(store, "undo")
     assert store.read()["labels"] == {"thread": ["p"]}
+
+
+def test_missing_thread_can_only_be_detached(tmp_path):
+    store = Orders(DeskQueue(tmp_path).path)
+    key = save(store, brief="Copies", thread="thread")
+    other = save(store, brief="Second search")
+    save(store, "archive", id=key)
+    for fields in (dict(thread="thread", id=other), dict(thread="unknown")):
+        with pytest.raises(ValueError):
+            store.change(3, "link", fields, set(), set(), set())
+    store.change(3, "link", dict(thread="thread"), set(), set(), set())
+    assert not store.read()["links"]
+    with pytest.raises(QueueConflict):
+        store.change(4, "undo", {}, set(), set(), set())
+    save(store, "remove", id=key)
+    assert key not in store.read()["orders"]

@@ -120,7 +120,8 @@ class Orders:
             raise ValueError("Unknown order")
         thread = _text(data, "thread", 1000)
         if thread or action in ("labels", "link"):
-            if thread not in threads:
+            detaching = action == "link" and not key and thread in state["links"]
+            if thread not in threads and not detaching:
                 raise ValueError("Unknown thread")
             if action == "labels":
                 return (dict(thread=thread, people=_ids(data.get("people"), people)),
