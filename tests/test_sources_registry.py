@@ -96,6 +96,7 @@ FROZEN_BANNED_PATTERNS = {
     "archives.loire.fr": r"(?!)",
     "ndk.cz": r"(?!)",
     "digitalniknihovna.cz": r"(?!)",
+    "matriky.online": r"(?!)",
     "archives04.fr": r"(?!)",
     "archives.var.fr": r"(?!)",
     "libramemoria.com": r"(?!)",
@@ -335,6 +336,18 @@ def test_ndk_is_manual_only():
     assert "account" in src.ban_message
     # the Czech Digital Library is another service: kramerius7.py reads it through its public API
     assert sources.source_for("https://api.ceskadigitalniknihovna.cz/search") is None
+
+
+def test_matriky_online_is_browser_only_with_the_users_yes():
+    from engine.adapters.common import brake, sources
+
+    url = "https://matriky.online/rejstrik?q=Lhota"
+    src = sources.source_for(url)
+    assert src is not None and src.name == "matriky-online"
+    assert sources.access_policy(src)[0] == "browser_needs_yes"
+    assert "robots.txt" in src.ban_message
+    with pytest.raises(brake.Stopped):
+        brake.check_banned("matriky.online", url)
 
 
 def test_noela_is_closed_to_scripts_by_robots_txt():
