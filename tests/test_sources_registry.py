@@ -62,6 +62,7 @@ FROZEN_LIMITS = {
     "public-juling.de": (10.0, 10.0),
     "passagierlisten.de": (10.0, 10.0),
     "basia.famula.pl": (10.0, 10.0),
+    "matriky.online": (10.0, 10.0),
     "grandeguerre.icrc.org": (10.0, 10.0),
 }
 
@@ -96,6 +97,7 @@ FROZEN_BANNED_PATTERNS = {
     "archives.loire.fr": r"(?!)",
     "ndk.cz": r"(?!)",
     "digitalniknihovna.cz": r"(?!)",
+    "matriky.online": r"(?!)",
     "archives04.fr": r"(?!)",
     "archives.var.fr": r"(?!)",
     "libramemoria.com": r"(?!)",
@@ -335,6 +337,21 @@ def test_ndk_is_manual_only():
     assert "account" in src.ban_message
     # the Czech Digital Library is another service: kramerius7.py reads it through its public API
     assert sources.source_for("https://api.ceskadigitalniknihovna.cz/search") is None
+
+
+def test_matriky_online_needs_the_users_yes_for_each_tool(tmp_path):
+    from engine.adapters.common import brake, page_reader, sources
+
+    url = "https://matriky.online/rejstrik?q=Lhota"
+    src = sources.source_for(url)
+    assert src is not None and src.name == "matriky-online"
+    assert sources.access_policy(src) == ("consent_per_tool", "each tool needs the user's yes")
+    assert "robots.txt" in src.ban_message
+    with pytest.raises(brake.Stopped):
+        brake.check_banned("matriky.online", url)
+    (tmp_path / "project.json").write_text('{"optional_tools": ["camoufox"], "layer_consent": "ask"}', encoding="utf-8")
+    rungs = page_reader._ladder(str(tmp_path), "matriky.online", str(tmp_path))
+    assert {r["layer"] for r in rungs if r["applies"] and not r["needs_consent"]} == {"user"}
 
 
 def test_noela_is_closed_to_scripts_by_robots_txt():

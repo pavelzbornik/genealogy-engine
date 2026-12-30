@@ -309,6 +309,21 @@ _SOURCE_LIST: Tuple[Source, ...] = (
              "works); covers all of ndk.cz and digitalniknihovna.cz, every library on it included.",
     ),
     Source(
+        name="matriky-online",
+        hosts=("matriky.online",),
+        consent_per_tool=True,
+        request_gap=10,
+        image_gap=10,
+        script_paths=_NO_SCRIPTS,
+        ban_message=(
+            "matriky.online's robots.txt disallows AI agents by name (ClaudeBot, anthropic-ai, ChatGPT-User and others). "
+            "Explain this and ask the user before using each tool: `engine page layers matriky.online` (archives-cz, "
+            "indexes.md)."
+        ),
+        note="matriky.online (finding aid for registers in nine Czech archives): the user decides separately for each tool "
+             "(robots.txt names AI agents).",
+    ),
+    Source(
         name="archivinazionali",
         hosts=("archivinazionali.cultura.gov.it",),
         request_gap=3.0,
