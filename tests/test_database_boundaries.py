@@ -24,3 +24,19 @@ def test_schema_uses_the_callers_transaction():
         con.rollback()
         assert con.execute("SELECT * FROM legacy").fetchall() == []
         assert schema.read_manifest(con) is None
+
+
+def test_derived_rows_roll_back_with_the_caller(tmp_path):
+    from engine.database import derived
+    from test_engine_bridges import _seed_family
+
+    assert db._recompute_derived is derived.recompute_derived
+    _, path = _seed_family(tmp_path)
+    with closing(db.connect_db(path)) as con:
+        con.execute("BEGIN")
+        con.execute("DELETE FROM person_computed")
+        con.execute("SAVEPOINT before_computation")
+        derived.recompute_derived(con, db.load_ontology(["cz"]))
+        assert con.execute("SELECT count(*) FROM person_computed").fetchone()[0] == 4
+        con.execute("ROLLBACK TO before_computation")
+        assert con.execute("SELECT count(*) FROM person_computed").fetchone()[0] == 0
