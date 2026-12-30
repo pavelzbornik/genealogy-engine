@@ -199,12 +199,10 @@ def _ensure_builtin_providers() -> None:
     if _BUILTINS_LOADED:
         return
     _BUILTINS_LOADED = True
-    from ..adapters.cz.ruian import CzRuianProvider
-    from ..adapters.fr.cog import FrCogProvider
-    if "CZ" not in _PROVIDERS:
-        register_place_index_provider(CzRuianProvider())
-    if "FR" not in _PROVIDERS:
-        register_place_index_provider(FrCogProvider())
+    from ..adapters.common.countries import country_adapters
+    for adapter in country_adapters("place_index"):
+        if adapter.code.upper() not in _PROVIDERS:
+            register_place_index_provider(adapter.place_index())
 
 
 def get_place_index_provider(country: Optional[str]) -> Optional[PlaceIndexProvider]:

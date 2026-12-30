@@ -9,8 +9,9 @@ import html
 import json
 import re
 import urllib.parse
-import urllib.request
 from typing import Any, Callable, Dict, List, Optional
+
+from ..common.polite_fetch import polite_get
 
 BASE = "https://archivinazionali.cultura.gov.it/it/"
 SEARCH_URL = (BASE + "risultati-di-ricerca?p_p_id=it_inera_multiple_search_MultipleSearchPortlet&p_p_lifecycle=2"
@@ -92,17 +93,12 @@ def access_kind(detail: Optional[Dict[str, str]], digital: bool = False) -> str:
 
 
 def _fetch_json(url: str) -> Dict[str, Any]:
-    from ..common import brake  # noqa: F401 – import patches http.client with the shared brake
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "X-Requested-With": "XMLHttpRequest"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    headers = {"User-Agent": USER_AGENT, "X-Requested-With": "XMLHttpRequest"}
+    return json.loads(polite_get(url, headers=headers, timeout=30))
 
 
 def _fetch_text(url: str) -> str:
-    from ..common import brake  # noqa: F401
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode("utf-8", errors="replace")
+    return polite_get(url, headers={"User-Agent": USER_AGENT}, timeout=30).decode("utf-8", errors="replace")
 
 
 def holdings(

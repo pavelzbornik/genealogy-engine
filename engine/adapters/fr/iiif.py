@@ -5,12 +5,12 @@ import json
 import os
 import tempfile
 import time
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..common import cache
+from ..common.polite_fetch import polite_get
 
 DEFAULT_USER_AGENT = "genealogy-engine/1.0 (+https://github.com/pavelzbornik/genealogy-engine)"
 
@@ -182,9 +182,8 @@ def build_image_url(
 
 def fetch_manifest(url: str, *, timeout: int = 30, user_agent: str = DEFAULT_USER_AGENT) -> IiifManifest:
     """Fetch and parse a remote IIIF manifest JSON."""
-    req = urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+    headers = {"User-Agent": user_agent, "Accept": "application/json"}
+    payload = json.loads(polite_get(url, headers=headers, timeout=timeout).decode("utf-8"))
     return parse_manifest(payload, manifest_url=url)
 
 
@@ -220,9 +219,7 @@ def download_canvases(
         else:
             if i > 0 and delay_sec > 0:
                 time.sleep(delay_sec)
-            req = urllib.request.Request(img_url, headers={"User-Agent": user_agent})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = resp.read()
+            data = polite_get(img_url, headers={"User-Agent": user_agent}, timeout=timeout)
             if not cache.is_complete(data):
                 raise InvalidCanvasError(f"Expected a complete image for canvas {cv.index}.")
             tmp = tempfile.NamedTemporaryFile(dir=out_path, suffix=".tmp", delete=False)

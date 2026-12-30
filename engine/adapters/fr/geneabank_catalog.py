@@ -18,7 +18,6 @@ import sqlite3
 import tempfile
 import urllib.error
 import urllib.parse
-import urllib.request
 import urllib.robotparser
 from contextlib import closing
 from html.parser import HTMLParser
@@ -28,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from ...core.calendars import fold_ascii
 from ...core.layout import folder
 from ...core.storage import workspace_lock
+from ..common.polite_fetch import polite_get
 
 HOST = "www.geneabank.org"
 CATALOG_URL = f"https://{HOST}/cgi-bin/listdatabase.pl?listbyregion=1"
@@ -255,12 +255,9 @@ def _robots_policy(robots_text: str, url: str) -> None:
 
 
 def _fetch_bytes(url: str) -> bytes:
-    from ..common import brake  # noqa: F401 - patches http.client with the shared brake
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     timeout = 30 if url == ROBOTS_URL else 120
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read()
+        return polite_get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
     except urllib.error.HTTPError as exc:
         if url == ROBOTS_URL and exc.code == 404:
             return b""
