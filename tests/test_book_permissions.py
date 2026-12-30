@@ -89,6 +89,24 @@ def test_a_place_map_becomes_restricted_evidence(family):
         check_download(family, build_guard(con, family, []), True)
 
 
+def test_a_damaged_mark_hides_the_person_from_site_and_saved_books(family):
+    with closing(connect_db(default_db_path(str(family)))) as con:
+        guard = build_guard(con, family, [])
+        con.execute("""UPDATE persons SET extra_json='["restricted_events"]' WHERE id='I2'""")
+        con.commit()
+        fresh = build_guard(con, family, [])
+    check_download(family, fresh, True)
+    script = """
+        import {withDb} from './engine/web/src/lib/db.ts';
+        console.log(JSON.stringify(withDb(db => db.prepare(
+          "SELECT id FROM persons WHERE id IN ('I1','I2')").all(), process.argv[1])));
+    """
+    result = subprocess.check_output(["node", "--input-type=module", "-e", script, default_db_path(str(family))],
+                                     cwd=ROOT, timeout=30)
+    assert json.loads(result) == [{"id": "I1"}]
+    check_download(family, guard, False)
+
+
 @pytest.mark.parametrize("change", [
     "DELETE FROM research_items WHERE id='millcase'",
     "UPDATE research_items SET public_title='Another question' WHERE id='millcase'",

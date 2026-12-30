@@ -195,6 +195,7 @@ def test_shared_research_list_after_withdrawal(family, tmp_path, profile, full):
 def test_restricted_birth_evidence_stays_private(family, tmp_path):
     from engine.core.book_model import build_book_model
     from engine.core.export_book import export_book
+    from engine.core.publication_privacy import record_problems
 
     with database(family) as con:
         assert con.execute("SELECT title FROM records WHERE id = 'sealedbirth'").fetchone()[0] == "Sealedcertificate"
@@ -203,6 +204,8 @@ def test_restricted_birth_evidence_stays_private(family, tmp_path):
             "records": {"sealedbirth": {"publication": "both"}}})
         assert "https://example.invalid/sealedbirth" in model.withheld_urls
         assert "sealedbirth" not in model.source_no_by_record
+        problems = record_problems('<a href="https://example.invalid/sealedbirth">Link</a>', (), (), model.guarded_records)
+        assert problems == ["sealedbirth: link to a withheld record"]
         path = tmp_path / "evidence.html"
         export_book(con, family, str(path), rendition="shared")
         assert_shared(path.read_text(encoding="utf-8"), "book evidence")

@@ -64,7 +64,9 @@ function wellFormed(guard: any): guard is Guard {
 
 function restrictedKinds(extra: unknown): string[] {
   if (!String(extra).includes('restricted_events')) return [];
-  const kinds = JSON.parse(String(extra)).restricted_events ?? [];
+  const data = JSON.parse(String(extra));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Unreadable event restriction');
+  const kinds = data.restricted_events ?? [];
   if (!strings(kinds) || kinds.some((kind: string) => !kind.trim())) throw new Error('Unreadable event restriction');
   return kinds;
 }

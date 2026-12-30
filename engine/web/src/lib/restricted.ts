@@ -105,7 +105,9 @@ const EVENTS_OF: Record<string, string[]> = { birth: ['birth', 'baptism'], bapti
 /** `restricted_events` of a person, or null when the field can't be read. */
 export function restrictedKinds(extra: unknown): string[] | null {
   try {
-    const kinds = JSON.parse(String(extra)).restricted_events ?? [];
+    const data = JSON.parse(String(extra));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    const kinds = data.restricted_events ?? [];
     if (!Array.isArray(kinds) || !kinds.every((k) => typeof k === 'string' && k.trim())) return null;
     return [...new Set(kinds.flatMap((k) => Object.hasOwn(EVENTS_OF, k) ? EVENTS_OF[k] : [k]))];
   } catch {

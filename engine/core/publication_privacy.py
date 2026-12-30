@@ -244,7 +244,7 @@ _STORY_TEXT = re.compile(r'<(p|div|h4) class="(?:story-lead|prose-p|pull-quote|s
 
 def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[str],
                     records: Iterable[Mapping[str, Any]], names: Iterable[str] = ()) -> List[str]:
-    """Traces of records about, or mentioning, living people in a shared book; an empty list means none.
+    """Traces of withheld records in a shared book. An empty list means none.
 
     `records` are mappings with `id`, `left_out`, `url`, `summary`, `title` (summary and title empty when a printable
     record has the same) and `dates`, the forms the exact date is printed in. `images` are the source files of the
@@ -274,19 +274,19 @@ def record_problems(markup: str, images: Iterable[str], printed_ids: Collection[
         rid = str(record["id"])
         summary, title = norm(record.get("summary")), norm(record.get("title"))
         if rid in scans:
-            problems.append(f"{rid}: scan of a record that involves a living person")
+            problems.append(f"{rid}: scan of a withheld record")
         if record.get("url") and record["url"] in links:
-            problems.append(f"{rid}: link to a page that names a living person")
+            problems.append(f"{rid}: link to a withheld record")
         # A short summary can be part of any sentence, so it counts when it stands alone.
         if printed(summary) if len(summary) >= 40 else (summary.count(" ") > 1 and summary in nodes and summary not in published):
-            problems.append(f"{rid}: summary of a record that involves a living person")
+            problems.append(f"{rid}: summary of a withheld record")
         if record.get("left_out"):
             dates = [norm(d) for d in record.get("dates") or () if d]
             if rid in printed_ids:
-                problems.append(f"{rid}: record about a living person is listed")
+                problems.append(f"{rid}: withheld record is listed")
             elif title and printed(title) and any(
                     d in text[max(0, m.start() - 200):m.end() + 200] for m in re.finditer(re.escape(title), text) for d in dates):
-                problems.append(f"{rid}: title and date of a record about a living person")
+                problems.append(f"{rid}: title and date of a withheld record")
     return problems
 
 
