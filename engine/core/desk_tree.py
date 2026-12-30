@@ -13,6 +13,7 @@ def _places(con):
     for key, name, parent, country, lat, lon, extra in rows:
         meta = json.loads(extra)
         area = next((v for v in (meta.get("area"), meta.get("region"), meta.get("district"),
+                                meta.get("departement"), meta.get("department"),
                                 names.get(parent), country) if isinstance(v, str) and v.strip()), "?")
         label = name if duplicates[name] == 1 else f"{name} · {area} · {key}"
         if not (isinstance(lat, (float, int)) and isinstance(lon, (float, int))
@@ -64,11 +65,25 @@ class Tree:
             self.names[pid] = name or pid
             self.search[pid] = fold(" ".join(str(v) for v in (
                 pid, name, surname, maiden, json.loads(variants), birth, death, *forms) if v))
+        self.jurisdictions = defaultdict(list)
+        self.parishes = {}
+        for place, name, start, end, seat in con.execute("""
+                SELECT place_id,name,from_year,to_year,seat_place_id FROM place_jurisdictions
+                WHERE kind='parish' ORDER BY place_id,name,from_year"""):
+            town = "p:" + place
+            if town not in self.places:
+                continue
+            area = self.places[town]["area"]
+            key = "j:" + json.dumps([seat or place, name, area], separators=(",", ":"))
+            seat_label = self.places.get("p:" + (seat or place), self.places[town])["label"]
+            self.parishes[key] = dict(area=area, label=f"{name} · {seat_label}")
+            self.jurisdictions[town].append((key, start, end))
         self._locations(con)
         self._families(con)
         self.options = dict(surname=self.spellings, branch={k: g["label"] for k, g in self.branches.items()},
                             area={p["area"]: p["area"] for p in self.places.values() if p["area"]},
                             place={k: p["label"] for k, p in self.places.items()})
+        self.options["place"].update({k: p["label"] for k, p in self.parishes.items()})
         self.sorted_keys = {field: sorted(opts, key=lambda k: (fold(opts[k]), k))
                             for field, opts in self.options.items()}
 
@@ -99,7 +114,10 @@ class Tree:
             key = "p:" + place
             self.places.setdefault(key, dict(label=place, area="?", lat=None, lon=None))
             self.locations[pid][key].add(_connection(kind, role))
-            self.events[pid].append(dict(id=eid, role=role, kind=kind, year=year, place=key,
+            parishes = {j for j, start, end in self.jurisdictions.get(key, ())
+                        if (start is None or year is not None and year >= start)
+                        and (end is None or year is not None and year <= end)}
+            self.events[pid].append(dict(id=eid, parishes=parishes, role=role, kind=kind, year=year, place=key,
                                          address=address, records=proofs[eid]))
         for pid in self.names:
             if not self.locations[pid]:
@@ -170,12 +188,28 @@ class Tree:
             if tokens and not all(s in self.search[pid] for s in tokens):
                 continue
             # Intersect at the event location before projecting to people.
+            if place in self.parishes:
+                hits = {event["place"] for event in self.events[pid]
+                        if self._event_matches(event, filters) and
+                        (role != "witness" or self.locations[pid][event["place"]] == {"witness"})}
+                if hits:
+                    result[pid] = hits
+                continue
             hits = {key for key, roles in self.locations[pid].items()
                     if (not place or key == place) and (not area or self.places[key]["area"] == area)
                     and (not role or (roles == {"witness"} if role == "witness" else role in roles))}
             if hits:
                 result[pid] = hits
         return result
+
+    def _event_matches(self, event, filters):
+        area, place, role = (filters.get(k) for k in ("area", "place", "role"))
+        return ((not area or self.places[event["place"]]["area"] == area)
+                and (not place or place == event["place"] or place in event["parishes"])
+                and (not role or _connection(event["kind"], event["role"]) == role))
+
+    def _area(self, key):
+        return (self.places.get(key) or self.parishes.get(key) or {}).get("area")
 
     def _person(self, pid):
         birth, death, _ = self.facts[pid]
@@ -202,7 +236,7 @@ class Tree:
         query = fold(search)
         keys = self.sorted_keys[field]
         if field == "place" and area:
-            keys = [k for k in keys if self.places[k]["area"] == area]
+            keys = [k for k in keys if self._area(k) == area]
         if query:
             keys = [k for k in keys if query in fold(options[k])]
         return dict(rows=[dict(key=k, label=options[k]) for k in keys[offset:offset + limit]], total=len(keys))
@@ -250,7 +284,7 @@ class Tree:
             kind, moved = "groups", True
         out = dict(size=len(matches), population=len(self.names), households=len(self._homes(matches)),
                    unplaced=len(places.get("?", ())), mode=kind, moved_tree=moved, filters=f,
-                   selected_area=self.places.get(f.get("place"), {}).get("area"),
+                   selected_area=self._area(f.get("place")),
                    active={k: opts[f[k]] for k, opts in options.items() if f.get(k)},
                    options={k: self.choices(k, f.get("area"), "", 0) for k in options})
         def page(rows, render, limit=8):
@@ -330,7 +364,7 @@ class Tree:
                     key = min(self.homes[center], key=lambda k: (-len(self.families[k][1]), k))
                 if key in homes and homes.index(key) + 1 < len(homes):
                     out["next_home"] = self._home(homes[homes.index(key) + 1], ids, bucket[1])
-                out.update(self._graph(center, key, value, matches, offset, history_offset))
+                out.update(self._graph(center, key, value, matches, offset, history_offset, f))
         else:
             raise ValueError("Unknown tree view")
         return out
@@ -352,7 +386,7 @@ class Tree:
                 if len(seen) == 4:
                     return
 
-    def _graph(self, center, key, value, matches, offset, history_offset):
+    def _graph(self, center, key, value, matches, offset, history_offset, filters):
         adults, kids, _ = self.families[key]
         start = offset if offset < len(kids) else 0
         levels = {p: 0 for p in adults[:4]}
@@ -383,8 +417,9 @@ class Tree:
 
         rows = [dict(self._person(p), role=role, records=self.citations.get(rid, [])[:4], outside=p not in matches)
                 for p, role, rid in relatives[history_offset:history_offset + 8]]
-        events = [dict(e, records=e["records"][:4], place=self.places[e["place"]]["label"])
-                  for e in sorted(self.events.get(value, []), key=lambda e: e["place"] not in matches.get(value, ()))[:8]]
+        events = [dict(id=e["id"], kind=e["kind"], year=e["year"], role=e["role"], address=e["address"],
+                       records=e["records"][:4], place=self.places[e["place"]]["label"])
+                  for e in sorted(self.events.get(value, []), key=lambda e: not self._event_matches(e, filters))[:8]]
         return dict(earlier=step(True), later=step(False), uncited=value in self.uncited,
                     graph=dict(home=key, center=center, nodes=nodes, links=links,
                                siblings=len(kids), offset=start, missing_parent=len(adults) == 1),

@@ -154,3 +154,23 @@ def test_wide_household(con):
     g = tree.report(dict(home=home), "graph", "a")["graph"]
     assert len(g["nodes"]) <= 24 and g["siblings"] == 40
     assert g["nodes"] != tree.report(dict(home=home), "graph", "a", offset=8)["graph"]["nodes"]
+
+
+def test_parish_filters_use_event_dates_and_roles(con):
+    con.executescript("""
+        UPDATE places SET extra_json='{"departement":"North District"}' WHERE id='m';
+        INSERT INTO place_jurisdictions(place_id,kind,name,from_year,to_year,seat_place_id,source_file)
+        VALUES ('m','parish','Old Parish',1800,1850,'m',''), ('m','parish','New Parish',1851,NULL,'x','');
+    """)
+    tree = build(con)
+    assert tree.places["p:m"]["area"] == "North District"
+    old = tree.choices("place", "North District", "Old Parish", 0)["rows"][0]["key"]
+    new = tree.choices("place", "North District", "New Parish", 0)["rows"][0]["key"]
+    assert tree.select({"place": old, "role": "birth"}) == {"a": {"p:m"}, "d": {"p:m"}}
+    assert tree.select({"place": new, "role": "birth"}) == {}
+    assert tree.select({"place": new, "role": "residence"}) == {"a": {"p:m"}}
+    assert not tree.select({"place": old, "role": "residence"})
+    assert not tree.select({"place": old, "area": "Coast"})
+    assert tree.report({"place": old})["size"] == 4
+    assert tree.report({"place": new}, "graph", "a")["events"][0]["year"] == 1880
+    assert tree.report({})["size"] == 6
