@@ -347,7 +347,8 @@ class Tree:
             page(names, lambda k: dict(key=k, label=self.spellings[k],
                                       cells=[counts(groups.get((k, place), set())) for place in columns]))
         elif kind == "people":
-            page(sorted(matches, key=lambda k: (self.names[k], self._age(k))),
+            query = f.get("search", "").strip()
+            page(sorted(matches, key=lambda k: (k != query, self.names[k], self._age(k))),
                  lambda k: dict(self._person(k), place=self.places[min(matches[k])]["label"]))
         elif kind in ("homes", "graph"):
             homes = []
@@ -423,9 +424,12 @@ class Tree:
 
         rows = [dict(self._person(p), role=role, records=self.citations.get(rid, [])[:4], outside=p not in matches)
                 for p, role, rid in relatives[history_offset:history_offset + 8]]
+        def event_rank(event):
+            return not self._event_matches(event, filters), event["place"] != filters.get("gp")
+
         events = [dict(id=e["id"], kind=e["kind"], year=e["year"], role=e["role"], address=e["address"],
                        records=e["records"][:4], place=self.places[e["place"]]["label"])
-                  for e in sorted(self.events.get(value, []), key=lambda e: not self._event_matches(e, filters))[:8]]
+                  for e in sorted(self.events.get(value, []), key=event_rank)[:8]]
         return dict(earlier=step(True), later=step(False), uncited=value in self.uncited,
                     graph=dict(home=key, center=center, nodes=nodes, links=links,
                                siblings=len(kids), offset=start, missing_parent=len(adults) == 1),

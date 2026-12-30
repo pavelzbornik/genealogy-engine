@@ -57,6 +57,8 @@ def test_selection(con):
     assert set(tree.select(dict(surname="vale", branch="side"))) == {"b", "d"}
     assert set(tree.select(dict(search="Adaline 1840"))) == {"a"}
     assert set(tree.select(dict(search="Reed 1810"))) == {"e"}
+    # A short ID can match many names. Put the exact match on the first page.
+    assert tree.report({"search": "d"}, "people")["page"]["rows"][0]["id"] == "d"
     assert set(tree.select(dict(surname="?", place="?", branch="unmatched"))) == {"u"}
 
 
@@ -119,6 +121,9 @@ def test_graph(con):
     assert report["later"]["id"] == "c"
     assert build(con).report({}, "graph", "c")["earlier"]["id"] in {"a", "b"}
     assert any(e["address"] == "Old Mill" for e in report["events"])
+    # The detail pane should explain why a person appears in this town.
+    east = build(con).report(dict(gs="vale", gp="p:x"), "graph", "a")
+    assert east["events"][0]["place"] == "Eastbank"
 
 
 def test_paging_and_cycles(con):
