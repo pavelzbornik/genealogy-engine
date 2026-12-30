@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { EVENT_PUBLIC_SQL } from './visibility.ts';
 import { personYears, yearText } from '../yearText.ts';
 
 // Only read the projection from the filtered connection. The source JSON can contain private claims.
@@ -21,6 +22,16 @@ function factsFor(db: DatabaseSync, id: string): Facts {
     cache.set(db, facts);
   }
   return facts.get(id) ?? {};
+}
+
+/** A private-only death age must not reappear as account text below a withheld detail.
+ * Keep the existing rules for ordinary accounts and non-principal roles. */
+export function statedAge(db: DatabaseSync, event: string, person: string, role: unknown, age: unknown) {
+  if (!age) return null;
+  if (role === 'principal' && db.prepare(`SELECT 1 FROM events e JOIN persons p ON p.id=?
+      WHERE e.id=? AND e.kind='death' AND (instr(p.extra_json, '"name_status"') OR instr(e.extra_json, '"birth_outcome"'))
+        AND NOT ${EVENT_PUBLIC_SQL}`).get(person, event)) return null;
+  return String(age);
 }
 
 const words = {

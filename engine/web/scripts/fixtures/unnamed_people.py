@@ -17,9 +17,9 @@ def make(root, locale):
     links = {}
     unknown = {"kind": "unknown"}
 
-    def person(pid, given="", surname="Reed", **fields):
+    def person(pid, given="", surname="Reed", living_override=False, **fields):
         p = dict(id=pid, given_name=given, surname=surname, full_name=f"{given} {surname}".strip(),
-                 slug=pid, living_override=False, **fields)
+                 slug=pid, living_override=living_override, **fields)
         if not given:
             p.setdefault("name_status", unknown)
         store.upsert_sharded_dict(store.person_shard_path(pid), {pid: p})
@@ -69,6 +69,8 @@ def make(root, locale):
     person("private", name_status=dict(kind="never_named", record_id="rec_privatedeath"))
     event("private", "death", 1877, "live_birth", "three hours", private=True)
     person("hidden", privacy="restricted")
+    person("recent", living_override=None)
+    event("recent", "birth", 2024, "live_birth")
     store.upsert_sharded_dict(store.relationship_shard_path("parent_child"), links)
     sync_db(root, force=True)
     return default_db_path(root)

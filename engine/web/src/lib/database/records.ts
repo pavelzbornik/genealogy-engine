@@ -1,4 +1,4 @@
-import { displayName } from './readerNames.ts';
+import { displayName, statedAge } from './readerNames.ts';
 import { YEAR_COLUMNS, personYears } from '../yearText.ts';
 import { getDictionary } from '../../i18n/index.ts';
 import { isRestrictedId, restrictedMediaIds } from '../restricted.ts';
@@ -197,7 +197,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
           full_name: displayName(db, cfg.locale, ep, ep.person_id),
           role: String(ep.role || ''),
           occupation: ep.occupation ? String(ep.occupation) : null,
-          age_text: !rec.private && ep.age_text ? String(ep.age_text) : null,
+          age_text: statedAge(db, eid, epPid, ep.role, ep.age_text),
           profile_url: personUrl({ id: epPid, slug: ep.slug ? String(ep.slug) : null, is_direct_ancestor: ep.is_direct_ancestor }, cfg),
         });
         evPartMap.set(eid, list);

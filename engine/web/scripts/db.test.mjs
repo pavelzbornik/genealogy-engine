@@ -1119,7 +1119,6 @@ test('a profile shows one event per day and kind, with every source that records
       INSERT INTO records (id, title, source_file) VALUES
         ('succ', 'Table des successions', 'x'), ('birth', 'Naissance', 'x'),
         ('dc', 'Décès', 'x'), ('souv', 'Souvenirs', 'x'), ('r1', 'Recensement A', 'x'), ('r2', 'Recensement B', 'x');
-      UPDATE records SET private=0 WHERE id='succ';
       INSERT INTO events (id, kind, status, date_iso, year, precision, place_id, address_id, detail, source_file) VALUES
         ('d1', 'death', 'accepted', '1931-03-14', 1931, 'exact', 'valbourg', 'tilleuls', 'Tonnelier, 51 ans.', 'x'),
         ('d2', 'death', 'accepted', '1931-03-14', 1931, 'exact', 'valbourg', NULL, '', 'x'),

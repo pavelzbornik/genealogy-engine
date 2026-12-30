@@ -1,4 +1,4 @@
-import { displayName, distinguishLinks, familyLabel } from './readerNames.ts';
+import { displayName, distinguishLinks, familyLabel, statedAge } from './readerNames.ts';
 import { YEAR_COLUMNS, personYears } from '../yearText.ts';
 import { getRoutes } from '../../i18n/index.ts';
 import { isRestrictedId } from '../restricted.ts';
@@ -255,7 +255,6 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     }
 
     const evIds = evRows.map((r) => String(r.id));
-    const privateAges = new Set<string>();
     const evEvidenceMap = new Map<string, Array<{ record_id: string | null; confidence: string; title: string | null }>>();
     const evElectionPartyMap = new Map<string, NonNullable<ReturnType<typeof extractElectionParty>>>();
     const showPersonElectionParty = !personIsLiving || !hiddenSensCats.has('party');
@@ -263,16 +262,14 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     if (evIds.length > 0) {
       const placeholders = evIds.map(() => '?').join(',');
       const srcRows = db.prepare(`
-        SELECT ee.event_id, ee.record_id, ee.confidence, r.title, r.private,
+        SELECT ee.event_id, ee.record_id, ee.confidence, r.title,
                ${hasRecExtraCol ? 'r.extra_json' : "'{}'"} AS rec_extra_json
         FROM event_evidence ee
         LEFT JOIN records r ON r.id = ee.record_id
         WHERE ee.event_id IN (${placeholders})
       `).all(...evIds) as Array<Record<string, any>>;
       for (const s of srcRows) {
-        const hidden = s.record_id && isRecordHiddenBySensitiveOrg(db, String(s.record_id), cfg);
-        if (hidden || s.private) privateAges.add(String(s.event_id));
-        if (hidden) continue;
+        if (s.record_id && isRecordHiddenBySensitiveOrg(db, String(s.record_id), cfg)) continue;
         const ep = extractElectionParty(parseJson<Record<string, any>>(s.rec_extra_json, {}));
         const eid = String(s.event_id);
         if (ep && !evElectionPartyMap.has(eid)) {
@@ -364,7 +361,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       organization_to_year: showOrg && e.org_to_year != null ? Number(e.org_to_year) : null,
       // The event's own trade belongs to its principal, not to a linked father or witness
       occupation: e.role_occupation || (isOwnRole(e.role) ? e.occupation : null) || null,
-      age_text: e.role_age && !privateAges.has(eid) ? String(e.role_age) : null,
+      age_text: statedAge(db, eid, pid, e.role, e.role_age),
       detail: evDetail,
       conflict_note: String(e.conflict_note || ''),
       evidence: evEvidenceMap.get(String(e.id)) ?? [],
