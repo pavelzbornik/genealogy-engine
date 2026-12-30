@@ -199,8 +199,7 @@ STOPPABLE = [
 
 
 PROXY = ("proxy.invalid", 3128)
-# An http:// request through a proxy is missing: the brake sees only the proxy's host there.
-ROUTES = [("http", False), ("https", False), ("https", True)]
+ROUTES = [("http", False), ("http", True), ("https", False), ("https", True)]
 
 
 class Contacted(Exception):
