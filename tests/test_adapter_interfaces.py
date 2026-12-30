@@ -254,6 +254,29 @@ def test_an_allowed_site_is_contacted_over_the_same_route(route):
     assert contacted.value.args[0] == (PROXY if proxied else direct)
 
 
+BYPASSES = [("NO_PROXY", "*"), ("no_proxy", "*"), ("NO_PROXY", "archive.invalid"), ("no_proxy", "archive.invalid"),
+            ("NO_PROXY", ".invalid"), ("no_proxy", ".invalid"), ("platform", None)]
+
+
+@pytest.fixture
+def bypass(monkeypatch, request):
+    """A shell or system setting that tells urllib to skip the proxy."""
+    name, value = request.param
+    for variable in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+    if name == "platform":   # Windows and macOS read the system settings instead
+        monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host, proxies=None: True)
+    else:
+        monkeypatch.setenv(name, value)
+    assert urllib.request.proxy_bypass("archive.invalid")
+
+
+@pytest.mark.parametrize("route", ROUTES, indirect=True)
+@pytest.mark.parametrize("bypass", BYPASSES, indirect=True, ids=lambda b: "-".join(filter(None, b)))
+def test_a_proxy_bypass_setting_does_not_change_the_route(bypass, route):   # bypass first, as in a real shell
+    test_an_allowed_site_is_contacted_over_the_same_route(route)
+
+
 def test_polite_get_loads_the_brake_and_raises_http_errors_once(tmp_path):
     """In a fresh process, so nothing else has installed the brake."""
     code = """
