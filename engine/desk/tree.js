@@ -228,6 +228,7 @@ export function explorer(ui) {
   function ancestor(row, root) {
     if (!row) return "";
     if (row.reason) return hint(t(row.reason));
+    if (!row.path.length) return "<strong>" + esc(root) + "</strong>" + hint(t("familyRootAnchor"));
     const steps = row.path.map(
       (step) =>
         `<li class="${step.cited ? "" : "uncitedStep"}"><small>${t(step.cited ? "treeCited" : "treeUncited")}</small>${esc(step.name)} · ${t(step.role)}</li>`,
@@ -305,10 +306,11 @@ export function explorer(ui) {
        ${row.path.length ? `<small>${t("familyCitations")} · ${n(row.path.filter((x) => x.cited).length)} / ${n(row.path.length)}</small>` : ""}
        <details class="mobilePath"><summary>${t("familyPath")}</summary>${path}</details>
        ${row.count ? choose(row, t("familyAll")) : ""}${choices || hint(t("empty"))}
+       ${data.child_total > data.branch_limit ? `<small>${n(data.child_offset + 1)}–${n(Math.min(data.child_total, data.child_offset + data.branch_limit))} / ${n(data.child_total)}</small>` : ""}
        ${data.child_offset ? move(-data.branch_limit, "prevBranches") : ""}
        ${data.child_total > data.child_offset + data.branch_limit ? move(data.branch_limit, "nextBranches") : ""}</div>`;
     }
-    const headings = `<div class="familyRow familyHeading"><span>${t("familyList")}</span><span>${t("rootPerson")}</span><span>${t("branches")}</span><span>${t("people")}</span></div>`;
+    const headings = `<div class="familyRow familyHeading"><span>${t("familyList")}</span><span>${t("familyRelation")}</span><span>${t("branches")}</span><span>${t("people")}</span></div>`;
     const rows = data.rows
       .map((row) => {
         if (tier === "az") return choose(row, esc(row.label), "surname");
@@ -556,7 +558,11 @@ function familyGraph(ui, pagination, openPerson) {
       }),
     t("treeChildren"),
   );
-  const papers = (records) => records.map(esc).join(", ");
+  const papers = (records) =>
+    records
+      .map((id) => esc(p.sources.find((s) => s.id === id)?.title))
+      .filter(Boolean)
+      .join(", ");
   const record = (row) =>
     `<p><b>${esc(row.title || row.id || row.record_id)}</b><br>${[row.id || row.record_id, row.volume_id, row.scan, row.confidence].filter(Boolean).map(esc).join(" · ")}<br>${esc(row.summary)}</p>`;
   const leads = r.leads
@@ -575,7 +581,7 @@ function familyGraph(ui, pagination, openPerson) {
     .map((v) =>
       btn(
         "treeRelative",
-        `${t(v.role)} · ${esc(v.name)} ›<small>${v.records.length ? t("treeCited") + " · " + papers(v.records) : t("treeUncited")}${v.outside ? " · " + t("treeOutside") : ""}</small>`,
+        `${t(v.role)} · ${esc(v.name)} ›<small>${v.records.length ? [t("treeCited"), papers(v.records)].filter(Boolean).join(" · ") : t("treeUncited")}${v.outside ? " · " + t("treeOutside") : ""}</small>`,
         () => select(v.id),
       ),
     )
@@ -619,10 +625,15 @@ function familyGraph(ui, pagination, openPerson) {
   const gaps = p.missing.map((k) =>
     t(k === "parents" ? "treeParentField" : k === "source" ? "treeSourceField" : k),
   );
-  if (r.uncited) gaps.push(t("treeUncited"));
+  if (r.uncited) {
+    const missing = r.relatives.rows
+      .filter((v) => !v.records.length)
+      .map((v) => t(v.role) + " · " + esc(v.name));
+    gaps.push([t("treeUncited"), ...missing].join(" · "));
+  }
   const detail = `<aside class="treeDetail" aria-label="${t("treeSelected")}"><h2>${esc(p.display_name)}</h2>
-  <div>${p.birth_year ?? "?"} – ${p.death_year ?? "?"} · ${esc(p.id)}</div>
-  ${ui.ev.icons(p.id)}${ui.ev.legend()}
+  <div>${p.birth_year ?? "?"} – ${p.death_year ?? "?"}</div>
+  ${ui.ev.icons(p.id)}${ui.ev.legend()}<div class="eventPane"></div>
   ${r.events.length ? hint([r.events[0].place, r.events[0].address].filter(Boolean).map(esc).join(" · ") + " · " + eventLabel(r.events[0].role)) : ""}
   ${r.outside ? hint(t("treeOutside")) : ""}
   ${relatives ? `<h3>${t("treeRelative")}</h3>${relatives}${relativePage}` : ""}

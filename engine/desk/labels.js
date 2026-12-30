@@ -75,6 +75,9 @@ recordNoMark|No matching annotation.|Chybí odpovídající označení.|Aucune a
 recordReset|Reset zoom|Obnovit velikost|Réinitialiser le zoom
 recordPassages|Marked passages|Označená místa|Passages annotés
 recordUnavailable|This record is unavailable. Try again or choose another record.|Záznam není dostupný. Zkuste to znovu nebo vyberte jiný.|Acte indisponible. Réessayez ou choisissez un autre acte.
+familyRootAnchor|This family starts at the root person. No intervening links.|Tato rodina začíná u výchozí osoby. Žádné mezilehlé vazby.|Cette famille commence à la personne de départ. Aucun lien intermédiaire.
+familyRelation|Relationship to root|Vztah k výchozí osobě|Lien avec la personne de départ
+recordRelationship|Relationship cited|Doložený vztah|Lien de parenté documenté
 treeEarlier|Earlier generation|Předchozí generace|Génération précédente
 treeLater|Later generation|Další generace|Génération suivante
 treeNextHome|Next household|Další rodina|Foyer suivant

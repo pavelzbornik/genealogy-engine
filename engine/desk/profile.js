@@ -137,7 +137,7 @@ export function profileSections({
           ),
         ]
           .map(t)
-          .join(", ") || t("researchTab");
+          .join(", ") || t("search");
     const event =
       `<b>${title}</b><span>${esc(p.full_name)}</span>` +
       coverage.map((c) => `<span>${joinText([c.collection, c.years])}</span>`).join("");
@@ -250,7 +250,7 @@ export function profileSections({
         : [];
       return {
         kind: f.kind,
-        text: match ? value : "",
+        text: region.length === 1 ? region[0].text : match ? value : "",
         mark: region.length === 1 ? region[0] : null,
         label: ev.title(f.kind) + " · " + joinText([localDate(f.date) || f.year, f.place, f.detail]),
       };
@@ -277,7 +277,7 @@ export function profileSections({
  <select aria-label="${t("recordPick")}">${options}</select>
  ${button("fullRecord", t("recordFull"))}</div>
  <article class="recordSlide" tabindex="-1">
- <h2>${sourceTitle(r)}</h2>${hint(metadata)}${r.roles.map((v) => t(roles[v] || v)).join(" · ")}${r.relationships.length ? hint(t("treeCited") + " · " + r.relationships.map(t).join(", ")) : ""}
+ <h2>${sourceTitle(r)}</h2>${hint(metadata)}${r.roles.length ? t("role") + " · " + r.roles.map((v) => t(roles[v] || v)).join(" · ") : ""}${r.relationships.length ? hint(t("recordRelationship") + " · " + r.relationships.map(t).join(", ")) : ""}
  <div class="readingGrid"><div class="passages">
  ${choices
    .map(

@@ -925,12 +925,14 @@ function person() {
   return (
     '<div class="cap">' +
     meta +
+    '<div class="action profileActions">' +
     jump("tree", t("treeShow"), { scope: {}, kind: "graph", value: p.id }, "secondary", "treeProfile") +
     family +
-    "</div>" +
+    "</div></div>" +
     (p.variants.length ? hint(t("profileNames") + " · " + joinText(p.variants)) : "") +
     path +
     ev.icons(p.id) +
+    ev.legend() +
     origin +
     (current.question && d ? hint(esc(d.title) + " · " + esc(d.next_step)) : "") +
     profileView.tabs(
@@ -2298,7 +2300,7 @@ function queue() {
 }
 let ev, profileView;
 function draw() {
-  ev = eventControls({ t, esc, btn, n, report, request, go, lang, localDate });
+  ev = eventControls({ t, esc, btn, n, report, request, go, current, localDate });
   actions = [];
   draftEditor = null;
   const op = current.op;
@@ -2419,7 +2421,7 @@ function draw() {
         ? ""
         : scopeBar()) +
     page();
-  ev.mount(view);
+  const evidenceReady = ev.mount(view);
   if (op === "person") profileView.mount();
   if (tree) tree.mount();
   if (op === "home" && !Object.keys(scope()).length)
@@ -2431,6 +2433,7 @@ function draw() {
       );
   if (["quality", "ontology", "fs"].includes(op)) view.querySelector(".pair")?.classList.add("resultsFirst");
   showFields();
+  return evidenceReady;
 }
 function reset() {
   draftEditor = null;
@@ -2517,6 +2520,7 @@ async function navigate(next, mode = "push", result = null) {
     pickerOffset,
     childOffset,
     familyPage,
+    openEvent,
     tab,
     record,
     recordKind,
@@ -2546,7 +2550,7 @@ async function navigate(next, mode = "push", result = null) {
   report = data;
   const locale = data.locale?.slice(0, 2);
   lang ??= Object.hasOwn(languages, locale) ? locale : "en";
-  draw();
+  await draw();
   $("#login").hidden = true;
   $("#app").hidden = false;
   if (data.moved) {

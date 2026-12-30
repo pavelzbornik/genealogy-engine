@@ -28,7 +28,7 @@ export function eventLabel(t, k) {
 function mark(state) {
   return `<i aria-hidden="true" class="eventMark ev-${state}">${states[state][1]}</i>`;
 }
-export function eventControls({ t, esc, btn, n, report, request, go, lang, localDate }) {
+export function eventControls({ t, esc, btn, n, report, request, go, current, localDate }) {
   const status = (s) => t(states[s][0]);
   const title = (k) => eventLabel(t, k);
   function legend() {
@@ -100,6 +100,7 @@ export function eventControls({ t, esc, btn, n, report, request, go, lang, local
   function brief(data, k) {
     return `<strong>${esc(data.name)} · ${title(k)}</strong><div>${mark(data.states[k])} ${status(data.states[k])}</div>`;
   }
+  let dismiss;
   function mount(view) {
     const tip = document.createElement("div");
     tip.className = "eventTip";
@@ -145,39 +146,76 @@ export function eventControls({ t, esc, btn, n, report, request, go, lang, local
     };
     view.onfocusout = hide;
     view.onkeydown = (e) => {
-      if (e.key === "Escape") hide();
+      if (e.key === "Escape") {
+        hide();
+        dismiss?.();
+      }
     };
     view.onpointerdown = hide;
     view.onclick = hide;
+    if (current.openEvent && view.querySelector(".eventPane")) {
+      const { pid, k, offset } = current.openEvent;
+      return inspect(pid, k, offset, true);
+    }
   }
-  async function inspect(pid, k, offset = 0) {
-    const data = await load(pid, k, offset);
+  async function inspect(pid, k, offset = 0, restore = false) {
+    const pane = document.querySelector(".treeDetail .eventPane");
+    const trigger = [...document.querySelectorAll(".eventIcon")].filter(
+      (b) => b.dataset.person === pid && b.dataset.kind === k,
+    );
+    const origin = trigger.find((b) => b === document.activeElement) || trigger[0];
+    const data = await load(pid, k, offset).catch(() => null);
+    if (pane && !pane.isConnected) return;
     const old = document.querySelector("dialog.eventInfo");
     if (old) old.close();
-    const box = document.createElement("dialog");
+    const box = document.createElement(pane ? "div" : "dialog");
+    if (pane) {
+      current.openEvent = { pid, k, offset };
+      document.querySelectorAll(".eventIcon[aria-pressed]").forEach((b) => b.removeAttribute("aria-pressed"));
+      trigger.forEach((b) => b.setAttribute("aria-pressed", true));
+      box.tabIndex = -1;
+      box.setAttribute("role", "region");
+      dismiss = () => {
+        delete current.openEvent;
+        pane.replaceChildren();
+        dismiss = null;
+        trigger.forEach((b) => b.removeAttribute("aria-pressed"));
+        origin?.focus({ preventScroll: true });
+      };
+    }
+    const close = () => (pane ? dismiss() : box.close());
     box.className = "eventInfo";
     box.setAttribute("aria-label", title(k));
     const open = (tab, record) => {
-      box.close();
-      return go("person", { value: pid, tab, record });
+      if (!pane) box.close();
+      return go("person", { value: pid, tab, record, recordKind: k });
     };
-    box.innerHTML =
-      `<div class="cap"><h2>${brief(data, k)}</h2>${btn("dismissEvent", t("eventClose"), () => box.close())}</div>` +
-      data.events.rows
-        .map(
-          (e) =>
-            `<div class="eventFact">${mark(e.state)} ${fact(e)}<div>${e.records.map((r) => btn("eventSource", recordLabel(r), () => open("records", r.id))).join(" ")}</div></div>`,
-        )
-        .join("") +
-      (offset ? btn("earlierEvent", t("previous"), () => inspect(pid, k, offset - 12)) : "") +
-      (offset + 12 < data.events.total
-        ? btn("laterEvent", t("next"), () => inspect(pid, k, offset + 12))
-        : "") +
-      (data.questions.rows.length
-        ? `<h3>${t("eventQuestions")}</h3>` +
-          data.questions.rows.map((q) => `<p>${esc(q.title)}<br>${esc(q.next_step)}</p>`).join("")
-        : "") +
-      btn("eventProfile", t("treeProfile"), () => open("life"), "secondary");
+    box.innerHTML = !data
+      ? t("eventError") +
+        " " +
+        btn("retryEvent", t("eventRetry"), () => inspect(pid, k, offset)) +
+        btn("dismissEvent", t("eventClose"), close)
+      : `<div class="cap"><h2>${brief(data, k)}</h2>${btn("dismissEvent", t("eventClose"), close)}</div>` +
+        data.events.rows
+          .map(
+            (e) =>
+              `<div class="eventFact">${mark(e.state)} ${fact(e)}<div>${e.records.map((r) => btn("eventSource", recordLabel(r), () => open("records", r.id))).join(" ")}</div></div>`,
+          )
+          .join("") +
+        (offset ? btn("earlierEvent", t("previous"), () => inspect(pid, k, offset - 12)) : "") +
+        (offset + 12 < data.events.total
+          ? btn("laterEvent", t("next"), () => inspect(pid, k, offset + 12))
+          : "") +
+        (data.questions.rows.length
+          ? `<h3>${t("eventQuestions")}</h3>` +
+            data.questions.rows.map((q) => `<p>${esc(q.title)}<br>${esc(q.next_step)}</p>`).join("")
+          : "") +
+        btn("eventProfile", t("treeProfile"), () => open("life"), "secondary");
+    if (pane) {
+      pane.replaceChildren(box);
+      if (!restore) box.focus({ preventScroll: innerWidth > 850 });
+      return;
+    }
     document.querySelector("#view").append(box);
     box.onclose = () => box.remove();
     box.showModal();
