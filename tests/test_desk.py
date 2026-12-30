@@ -537,3 +537,14 @@ def test_private_family_tree(family):
     assert detail["person"]["full_name"] == "Ada Vale"
     assert not detail["person"]["family_url"]
     assert app({"op": "home"})["queued"] == 0
+
+
+def test_person_evidence_across_desk(family):
+    app = Desk(family, default_db_path(family))
+    person = app({"op": "person", "value": "p1"})
+    assert person["states"]["p1"]["birth"] == "absent"
+    assert person["timeline"] == []
+    for query in ({"op": "tree", "kind": "graph", "value": "p1"}, {"op": "people"},
+                  {"op": "quality"}, {"op": "branchTasks"}):
+        assert app(query)["states"]["p1"] == person["states"]["p1"]
+    assert app({"op": "branches"})["coverage"]["birth"]["absent"] == 1

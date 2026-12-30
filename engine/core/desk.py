@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from ..adapters.common import access, sources
 from .db import connect_db, sync_db
 from . import research as tracker
+from .desk_evidence import Evidence
 from .desk_fs import FamilySearch
 from .desk_inbox import Inbox
 from .desk_orders import Orders
@@ -233,7 +234,9 @@ class Desk:
                 fs = FamilySearch(con, self.root)
                 branches = analytics.groups({}, "branch")
                 paths = Paths(con, project.get("root_person_id"), branches)
+                evidence = Evidence(con)
                 tree = Tree(con, analytics.tree_facts(), branches, project, load_surnames(self.root))
+        self.evidence = evidence
         self.tree = tree
         self.paths = paths
         self.project = project
@@ -372,6 +375,14 @@ class Desk:
         out = dict(project=self.project.get("name") or self.project.get("id"), locale=self.project.get("locale"),
                    as_of=self.as_of, stale=self.stale, revision=state["revision"], queued=len(tasks),
                    tasks=tasks[:3], can_undo=state["can_undo"])
+        if op == "event":
+            if value not in self.evidence.states:
+                raise ValueError("Unknown person")
+            kind = filters.get("event")
+            events = [e for e in self.evidence.timeline(value) if e["kind"] == kind]
+            return dict(name=self.tree.names[value], states=self.evidence.states[value],
+                        events=_page(events, offset),
+                        questions=self.research.page({value}, "questions", {"status": "open"}, 0, 4))
         if op == "tree":
             kind = args.get("kind") or "groups"
             if kind == "picker":
@@ -387,6 +398,15 @@ class Desk:
                                                         "missing", "sources", "family_url")}
                 out["person"]["display_name"] = self.tree.names[value]
                 out["questions"] = self.research.page({value}, "questions", {"status": "open"}, 0, 4)
+            if out["mode"] == "graph":
+                out["states"] = self.evidence.summary(p["id"] for p in out["graph"]["nodes"])
+                out["states"].update(self.evidence.summary([value]))
+            elif out["mode"] == "people":
+                out["states"] = self.evidence.summary(p["id"] for p in out["page"]["rows"])
+            elif out["mode"] == "branches":
+                selected = self.tree.select(out["filters"]).keys()
+                for row in out["page"]["rows"]:
+                    row["coverage"] = self.evidence.coverage(self.tree.branches[row["key"]]["ids"] & selected)
             return out
         if op in ("home", "branches", "letters", "orders", "branchTasks", "person", "questions", "question", "pick"):
             private = self.orders.read()
@@ -403,6 +423,8 @@ class Desk:
             out["size"] = len(ids) if ids is not None else out["population"]
         if op in ("home", "branches", "quality", "ontology"):
             out["summary"] = self.analytics.summary(ids)
+        if op == "branches":
+            out["coverage"] = self.evidence.coverage(ids if ids is not None else self.evidence.states)
         if op in ("home", "branches", "questions"):
             out["questions"] = _counts(self.research, ids)
         if op in ("home", "branches"):
@@ -426,6 +448,9 @@ class Desk:
             out["fs"] = self.fs.summary(ids)
         thread_start = history_offset if filters.get("history") == "threads" else 0
         if op == "person":
+            start = history_offset if filters.get("section") == "timeline" else 0
+            timeline = self.evidence.timeline(value)
+            out.update(timeline=timeline[start:start + PAGE], timeline_total=len(timeline))
             out["person"] = self.analytics.profile(value, filters.get("section"), history_offset, PAGE)
             out["sync"] = next(iter(self.fs.page({value}, "eligible", 0, 1)["rows"]), None)
             out["page"] = self.research.page({value}, "questions", {}, offset, PAGE)
@@ -521,5 +546,17 @@ class Desk:
             detail["letters"] = [dict({k: v for k, v in r.items() if k != "events"}, **self.research.mail_info(r))
                                  for r in detail["letters"]]
             out["detail"] = detail
+        evidence_ids = set(ids_to_show)
+        if op == "person":
+            evidence_ids.add(value)
+        if op in ("people", "quality", "ontology"):
+            for row in rows:
+                evidence_ids.add(row.get("id"))
+                for key in ("person", "child", "parent"):
+                    evidence_ids.add((row.get(key) or {}).get("id"))
+        if op in ("queue", "branchTasks"):
+            tasks = rows if op == "queue" else [task for group in rows for task in group["rows"]]
+            evidence_ids.update(task["closest"]["id"] for task in tasks if task.get("closest"))
+        out["states"] = self.evidence.summary(evidence_ids)
         out["names"] = self.analytics.names(ids_to_show)
         return out
