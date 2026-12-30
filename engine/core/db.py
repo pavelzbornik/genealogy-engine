@@ -221,7 +221,9 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
             changed.append((rel, abs_p, kind, mtime, size, sha1))
 
         if deleted or changed or full_rebuild:
-            graph_kinds = {"project", "persons", "relationships", "events", "records", "places", "addresses", "organizations", "documents", "record_links"}
+            # Volume privacy decides which records can support reader facts and override presumed living status.
+            graph_kinds = {"project", "persons", "relationships", "events", "records", "volumes", "places",
+                           "addresses", "organizations", "documents", "record_links"}
             changed_kinds = {existing[rel][0] for rel in deleted} | {row[2] for row in changed}
             needs_derived = full_rebuild or bool(graph_kinds & changed_kinds)
             persons_changed = full_rebuild or "persons" in changed_kinds
@@ -254,8 +256,7 @@ def sync_db(root: str, db_path: Optional[str] = None, force: bool = False, refre
                 _refresh_log_persons(con, changed_logs, old_names)
             _hide_restricted_logs(con)
             _store_line(con, root)
-            # Volume kind, title and portal affect register checks even if privacy stays the same.
-            if (needs_derived or "volumes" in changed_kinds) and not _SKIP_FINDINGS.get():
+            if needs_derived and not _SKIP_FINDINGS.get():
                 # Rebuilding person_computed clears the inferred search windows, and a full
                 # rebuild also clears the findings, so run the reasoner to restore both. It runs
                 # in this transaction, so if it fails the manifest rolls back and the next sync retries.
