@@ -113,6 +113,8 @@ def test_graph(con):
     assert report["leads"][0]["person"]["id"] == "d"
     assert report["leads"][0]["records"] == ["book", "register"]
     assert report["leads"][0]["outside"]
+    assert report["later"]["id"] == "c"
+    assert build(con).report({}, "graph", "c")["earlier"]["id"] in {"a", "b"}
     assert any(e["address"] == "Old Mill" for e in report["events"])
 
 
@@ -127,7 +129,12 @@ def test_paging_and_cycles(con):
         con.execute("INSERT INTO events(id,place_id,kind,source_file) VALUES (?,?,'birth','')", (str(i), str(i)))
         con.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,'a','principal','')", (str(i),))
     tree = build(con)
-    assert len(tree.report({}, "places")["markers"]) <= 64
+    markers = tree.report({}, "places")["markers"]
+    assert len(markers) <= 64
+    marker = next(m for m in markers if m["towns"] > 80)
+    cluster = tree.report({"cluster": marker["place"]}, "places")
+    assert cluster["page"]["total"] == marker["towns"]
+    assert all(v["mapped"] for v in cluster["page"]["rows"])
     assert len(tree.report({}, "index")["columns"]) <= 6
     assert tree.report({}, "index", history_offset=6)["columns"] != tree.report({}, "index")["columns"]
     g = tree.report({}, "graph", "c")["graph"]

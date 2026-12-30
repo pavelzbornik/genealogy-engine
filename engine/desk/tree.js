@@ -128,10 +128,7 @@ export function explorer(ui) {
         return btn(
           "treeMarker",
           `${n(m.count)}<span>${title}</span>`,
-          () =>
-            m.towns === 1
-              ? filter("place", m.place)
-              : visit("places", base, { offset: m.offset, marker: m.place }),
+          () => (m.towns === 1 ? filter("place", m.place) : visit("places", { ...base, cluster: m.place })),
           "treeMarker",
           `style="left:${10 + 80 * m.x}%;top:${14 + 72 * m.y}%" title="${title}"`,
         );
@@ -154,12 +151,12 @@ export function explorer(ui) {
             "treePlace",
             `<span>${label("place", v.label)} ${v.mapped || v.key === "?" ? "" : `<small>${t("treeUnmapped")}</small>`}</span><b>${n(v.count)} ›</b>`,
             () => filter("place", v.key),
-            "treeLine treePlace" + (v.key === c.marker ? " returned" : ""),
+            "treeLine treePlace",
           )
         );
       })
       .join("");
-    return `<div class="treeGeo"><div class="treeMap" role="group" aria-label="${t("treeMap")}">${dots || hint(t("treeNoMap"))}</div><div>${list}</div></div>${hint(t("treeGeo"))}`;
+    return `<div class="treeGeo"><div class="treeMap" role="group" aria-label="${t("treeMap")}">${dots || hint(t("treeNoMap"))}</div><div>${r.cluster ? btn("allPlaces", t("treeAllPlaces"), () => visit("places")) : ""}${list}</div></div>${hint(t("treeGeo"))}`;
   }
   function index() {
     const max = Math.max(1, ...page.rows.flatMap((row) => row.cells.map((cell) => cell.count)));
@@ -208,16 +205,31 @@ export function explorer(ui) {
     )
     .join("");
   const bar = `<div class="treeTop"><div class="tabs">${nav}</div><form id="treeSearch"><input type="search" value="${esc(f.search)}" placeholder="${t("treeSearch")}" aria-label="${t("treeSearch")}"><button class="secondary">${t("search")}</button></form></div>
- <div class="treeFields">${Object.keys(fields).map(selector).join("")}</div>
+ ${
+   mode === "graph"
+     ? btn(
+         "toggleTreeFilters",
+         t("moreFilters"),
+         () => {
+           const el = $(".treeFields");
+           const open = el.classList.toggle("showFields");
+           $('[data-action="toggleTreeFilters"]').setAttribute("aria-expanded", open);
+         },
+         "treeToggle link",
+         'aria-expanded="false"',
+       )
+     : ""
+ }<div class="treeFields">${Object.keys(fields).map(selector).join("")}</div>
  <div id="treeChoices"></div>
  ${chips ? `<div class="action">${chips}${clear()}</div>` : ""}
  <div class="treeStats treeCount" aria-live="polite" data-count="${r.size}"><b>${n(r.size)} / ${n(r.population)} ${t("people")}</b>${counts(r.households, "treeHouseholds")}${r.unplaced ? btn("treeUnplaced", n(r.unplaced) + " " + t("treeUnplaced") + " →", () => visit("people", { ...base, place: "?" })) : ""}</div>`;
   const crumb = r.group_label
     ? `<div class="action">${btn("upGroups", t("treeGroups"), () => visit("groups"))} › ${btn("upHomes", label("surname", r.group_label[0]) + " · " + label("place", r.group_label[1]), () => openGroup(f.gs, f.gp))}</div>`
     : "";
-  const views = { groups, homes, branches, places, index, people };
+  const diagram = mode === "graph" && familyGraph(ui, pagination, openPerson);
+  const views = { groups, homes, branches, places, index, people, graph: () => diagram.html };
   const content = page?.total === 0 ? `<p class="treeEmpty">${t("empty")} · ${clear()}</p>` : views[mode]();
-  const html = `<div class="tree">${bar}${r.moved_tree ? `<p role="status">${t("treeMoved")}</p>` : ""}<div class="treeResults" tabindex="-1">${crumb}${content}${page ? pagination(page.offset, page.total, mode === "places" ? 12 : 8, (offset) => navigate({ ...c, offset })) : ""}</div>${hint(t("treeHelp"))}</div>`;
+  const html = `<div class="tree ${mode === "graph" ? "treeGraph" : ""}">${bar}${r.moved_tree ? `<p role="status">${t("treeMoved")}</p>` : ""}<div class="treeResults" tabindex="-1">${crumb}${content}${page ? pagination(page.offset, page.total, mode === "places" ? 12 : 8, (offset) => navigate({ ...c, offset })) : ""}</div>${hint(t("treeHelp"))}</div>`;
   async function picker(field, search = "", offset = 0) {
     const data = await request("/api", {
       op: "tree",
@@ -245,6 +257,7 @@ export function explorer(ui) {
     box.querySelector("input").focus();
   }
   function mount() {
+    if (diagram) diagram.mount();
     for (const k of Object.keys(fields))
       $("#tree-" + k).onchange = (e) => {
         const v = e.target.value;
@@ -255,6 +268,255 @@ export function explorer(ui) {
       e.preventDefault();
       e.stopPropagation();
       run(() => visit("people", { ...base, search: e.target.querySelector("input").value.trim() }));
+    };
+  }
+  return { html, mount };
+}
+function layout(graph) {
+  const rows = new Map();
+  for (const node of graph.nodes) {
+    if (!rows.has(node.level)) rows.set(node.level, []);
+    rows.get(node.level).push(node);
+  }
+  const width = Math.max(2, ...Array.from(rows.values(), (row) => row.length)) * 207 + 50;
+  const levels = Array.from(rows.keys()).sort((a, b) => a - b);
+  const positions = new Map();
+  levels.forEach((level, i) => {
+    const row = rows.get(level);
+    row.forEach((person, j) =>
+      positions.set(person.id, {
+        ...person,
+        x: width / 2 + (j - (row.length - 1) / 2) * Math.min(214, width / row.length),
+        y: 66 + i * 147,
+      }),
+    );
+  });
+  return { positions, width, height: 132 + (levels.length - 1) * 147 };
+}
+
+function familyGraph(ui, pagination, openPerson) {
+  const { current: c, report: r, t, n, btn, jump, esc, hint, navigate } = ui;
+  const { graph: g, person: p } = r;
+  const { positions, width, height } = layout(g);
+  const { home, center } = g;
+  const select = (id) =>
+    positions.has(id)
+      ? navigate({
+          ...c,
+          filters: { ...c.filters, home, center },
+          value: id,
+          history_offset: 0,
+          viewport: { ...c.viewport },
+        })
+      : openPerson(id);
+  const step = (target, name, title) =>
+    target ? btn(name, t(title), () => openPerson(target.id, target.home), "secondary") : "";
+  const next = r.next_home
+    ? btn(
+        "nextHome",
+        t("treeNextHome") + " →",
+        () => openPerson(r.next_home.focus, r.next_home.key),
+        "secondary",
+      )
+    : "";
+  const path = (edge) => {
+    const a = positions.get(edge.a),
+      b = positions.get(edge.b);
+    const midpoint = (a.y + b.y) / 2;
+    const anchor = b.x + Math.sign(a.x - b.x) * 26;
+    let d = `M${a.x},${a.y} V${midpoint} H${anchor} V${b.y}`;
+    if (a.y === b.y)
+      d = Math.abs(a.x - b.x) <= 235 ? `M${a.x},${a.y} H${b.x}` : `M${a.x},${a.y} v-52 H${b.x} v52`;
+    return `<path d="${d}" class="${edge.cited ? "documented" : "uncited"}"/>`;
+  };
+  const nodes = Array.from(positions.values());
+  const node = (v) =>
+    btn(
+      "treeNode",
+      `<b>${esc(v.name)}</b><span>${years(v)}</span>${v.gap ? `<small>${t("treeGap")}</small>` : ""}`,
+      () => select(v.id),
+      "treeNode",
+      `aria-pressed="${v.id === p.id}" style="top:${v.y}px;left:${v.x}px" title="${esc(v.name)} · ${esc(v.id)}"`,
+    );
+  const text = nodes
+    .map((v) => btn("treeJump", esc(v.name) + " · " + years(v), () => select(v.id)))
+    .join(" · ");
+  const links = g.links
+    .map(
+      (edge) =>
+        `<div>${esc(positions.get(edge.a).name)} ${edge.couple ? "↔" : "→"} ${esc(positions.get(edge.b).name)} · ${t(edge.cited ? "treeCited" : "treeUncited")}</div>`,
+    )
+    .join("");
+  const control = (name, title, sign, handler) =>
+    btn(name, sign, handler, "", `aria-label="${t(title)}" title="${t(title)}"`);
+  const controls =
+    control("zoomIn", "treeIn", "+", () => zoom(1.25)) +
+    control("zoomOut", "treeOut", "−", () => zoom(0.8)) +
+    control("panLeft", "treeLeft", "←", () => pan(-74, 0)) +
+    control("panRight", "treeRight", "→", () => pan(74, 0)) +
+    control("panUp", "treeUp", "↑", () => pan(0, -74)) +
+    control("panDown", "treeDown", "↓", () => pan(0, 74));
+  const siblingPager = pagination(
+    g.offset,
+    g.siblings,
+    8,
+    (offset) =>
+      navigate({
+        ...c,
+        filters: { ...c.filters, home, center },
+        offset,
+        value: center,
+        history_offset: 0,
+        viewport: null,
+      }),
+    t("treeChildren"),
+  );
+  const papers = (records) => records.map(esc).join(", ");
+  const leads = r.leads
+    .map(
+      (lead) =>
+        `<div class="treeLead"><b>${t("possible")} · ${t(lead.role)} · ${esc(lead.guest)}</b>${hint(t("treeLead"))}<div>${papers(lead.records)}</div>${btn("treeLead", esc(lead.person.name) + " →" + (lead.outside ? " · " + t("treeOutside") : ""), () => openPerson(lead.person.id))}</div>`,
+    )
+    .join("");
+  const site = `<div class="treeChart"><div class="treeSurface" role="group" aria-label="${t("tree")}">
+  <div class="treeCanvas" style="width:${width}px;height:${height}px"><svg aria-hidden="true" width="${width}" height="${height}">${g.links.map(path).join("")}</svg>${nodes.map(node).join("")}</div>
+  <div class="treeTools">${controls}</div></div>
+  <div class="action treeLegend"><span>${t("treeCited")}</span><span>${t("treeUncited")}</span>${btn("fitTree", t("treeFit"), fit)}</div>
+  <div class="action">${step(r.earlier, "earlierTree", "treeEarlier")}${step(r.later, "laterTree", "treeLater")}</div>${siblingPager}${g.missing_parent ? hint(t("treeParent")) : ""}
+  <details><summary>${t("treeText")} · ${n(nodes.length)}</summary>${text}<h3>${t("treeConnections")}</h3>${links}</details></div>`;
+  const relatives = r.relatives.rows
+    .map((v) =>
+      btn(
+        "treeRelative",
+        `${t(v.role)} · ${esc(v.name)} ›<small>${v.records.length ? papers(v.records) : t("treeUncited")}${v.outside ? " · " + t("treeOutside") : ""}</small>`,
+        () => select(v.id),
+      ),
+    )
+    .join("");
+  const relativePage = pagination(c.history_offset || 0, r.relatives.total, 8, (history_offset) =>
+    navigate({ ...c, history_offset }),
+  );
+  const questions = r.questions.rows
+    .map(
+      (q) =>
+        `<div class="treeQuestion">${jump("question", esc(q.title), { value: q.id }, "link", "treeOpenQuestion")}<small>${t(q.status)}${q.next_step ? " · " + esc(q.next_step) : ""}</small></div>`,
+    )
+    .join("");
+  const records = p.sources
+    .map(
+      (row) =>
+        `<p><b>${esc(row.title || row.record_id)}</b><br>${esc(row.record_id)} · ${esc(row.confidence)}<br>${esc(row.summary)}</p>`,
+    )
+    .join("");
+  const eventLabel = (k) =>
+    t(
+      {
+        principal: "treePrincipal",
+        bride: "treeBride",
+        groom: "treeGroom",
+        witness: "treeAsWitness",
+        godparent: "treeAsGodparent",
+        spouse: "couple",
+        residence: "treeResidence",
+        birth: "treeBirth",
+        baptism: "treeBaptism",
+        marriage: "treeMarriage",
+        death: "treeDeath",
+        burial: "treeBurial",
+      }[k] || k,
+    );
+  const events = r.events
+    .map(
+      (e) =>
+        `<p>${esc(e.year ?? "?")} · ${esc(e.place)} ${esc(e.address)}<br>${eventLabel(e.kind)} · ${eventLabel(e.role)}<br>${papers(e.records)}</p>`,
+    )
+    .join("");
+  const gaps = p.missing.map((k) =>
+    t(k === "parents" ? "treeParentField" : k === "source" ? "treeSourceField" : k),
+  );
+  if (r.uncited) gaps.push(t("treeUncited"));
+  const detail = `<aside class="treeDetail" aria-label="${t("treeSelected")}"><h2>${esc(p.full_name || p.id)}</h2>
+  <div>${p.birth_year ?? "?"} – ${p.death_year ?? "?"} · ${esc(p.id)}</div>
+  ${r.events.length ? hint([r.events[0].place, r.events[0].address].filter(Boolean).map(esc).join(" · ") + " · " + eventLabel(r.events[0].role)) : ""}
+  ${r.outside ? hint(t("treeOutside")) : ""}
+  ${relatives ? `<h3>${t("treeRelative")}</h3>${relatives}${relativePage}` : ""}
+  <h3>${t("treeEvidence")}</h3>${gaps.length ? `<p class="treeGap">${t("treeMissing")} · ${gaps.join(", ")}</p>` : ""}
+  ${records || events ? `<details class="treeEvidence"><summary>${t("treeViewRecords")}</summary>${records}${events ? "<h3>" + t("treeEvents") + "</h3>" + events : ""}</details>` : ""}
+  ${questions ? `<h3>${t("openQuestions")} · ${n(r.questions.total)}</h3>${questions}` : ""}
+  ${jump("person", t("treeProfile") + " →", { value: p.id }, "primary", "treePerson")}</aside>`;
+  const html = `<div class="treeHeading">${next}</div><div class="treeSplit">${site}${detail}${leads ? "<div class=treeLeads>" + leads + "</div>" : ""}</div>`;
+  let surface, canvas;
+  function paint() {
+    const v = c.viewport;
+    canvas.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.z})`;
+  }
+  function fit() {
+    const z = Math.min(1.08, (surface.clientWidth - 12) / width, (surface.clientHeight - 54) / height);
+    c.viewport = {
+      z,
+      x: (surface.clientWidth - width * z) / 2,
+      y: 23 + (surface.clientHeight - height * z) / 2,
+    };
+    paint();
+  }
+  function pan(x, y) {
+    c.viewport.x += x;
+    c.viewport.y += y;
+    paint();
+  }
+  function zoom(multiplier) {
+    const v = c.viewport;
+    const z = Math.max(0.08, Math.min(3, v.z * multiplier));
+    const x = surface.clientWidth / 2,
+      y = surface.clientHeight / 2;
+    c.viewport = { x: x + ((v.x - x) * z) / v.z, y: y + ((v.y - y) * z) / v.z, z };
+    paint();
+  }
+  function mount() {
+    surface = $(".treeSurface");
+    canvas = $(".treeCanvas");
+    if (c.viewport?.z) paint();
+    else {
+      fit();
+      const selected = positions.get(p.id);
+      if (c.viewport.z < 0.78 && selected) {
+        const z = Math.min(0.9, (surface.clientWidth - 10) / 390);
+        const row = selected.y > height / 2 ? 0.72 : 0.34;
+        c.viewport = {
+          z,
+          x: surface.clientWidth / 2 - selected.x * z,
+          y: surface.clientHeight * row - selected.y * z,
+        };
+        paint();
+      }
+    }
+    let drag;
+    surface.onpointerdown = (e) => {
+      if (e.target.closest("button") || !e.isPrimary) return;
+      drag = { x: e.clientX, y: e.clientY };
+      surface.setPointerCapture(e.pointerId);
+    };
+    surface.onpointermove = (e) => {
+      if (!drag || !surface.hasPointerCapture(e.pointerId)) return;
+      pan(e.clientX - drag.x, e.clientY - drag.y);
+      drag = { x: e.clientX, y: e.clientY };
+    };
+    surface.onlostpointercapture = () => {
+      drag = null;
+    };
+    surface.onwheel = (e) => {
+      if (e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12);
+    };
+    canvas.onfocusin = (e) => {
+      const node = e.target.getBoundingClientRect(),
+        box = surface.getBoundingClientRect();
+      if (node.left < box.left || node.right > box.right || node.top < box.top || node.bottom > box.bottom)
+        pan(
+          box.left + box.width / 2 - node.left - node.width / 2,
+          box.top + box.height / 2 - node.top - node.height / 2,
+        );
     };
   }
   return { html, mount };

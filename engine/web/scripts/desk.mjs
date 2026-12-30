@@ -109,6 +109,7 @@ test("private workspace, from a local assessment to a persisted handoff", async 
     quay: { id: "quay", name: "Miller's Quay", region: "Coast", lat: 51, lon: 11 },
   });
   events.b82.place_id = "quay";
+  for (const id of ["b1", "b82"]) events[id].participants.push({ person_id: "p91", role: "witness" });
   write("data/events/unlinked/b.json", events);
   write("data/records/book.json", records);
   write("work/fs_sync/snapshot-one.json", { sources: snapshots });
@@ -262,6 +263,9 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   const expanded = await post("/api", { op: "branchTasks", value: "q41", filters: { search: "q41" } });
   assert.equal(expanded.paths[0].distance, 5);
   const tree = (kind, fields = {}) => post("/api", { op: "tree", kind, ...fields });
+  const graph = await tree("graph", { value: "p1" });
+  assert.ok(graph.graph.nodes.length <= 24);
+  assert.equal(graph.leads[0].person.id, "p82");
   const all = await tree("groups");
   assert.equal(all.population, 10000);
   assert.ok(all.page.rows.length <= 8 && all.page.total >= 8);
@@ -323,6 +327,48 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   await page.locator(".treeEmpty").waitFor();
   await act("clearTree");
   assert.equal(await page.locator(".treeRemove").count(), 0);
+  const findAda = async () => {
+    await act("tree");
+    await page.fill("#treeSearch input", "Ada Vale 1900");
+    await page.locator("#treeSearch input").press("Enter");
+    await page.locator("[data-action=treeHit]").first().press("Enter");
+    await page.locator(".treeNode[aria-pressed=true]").waitFor();
+  };
+  await findAda();
+  assert.ok(
+    await page.locator(".treeCanvas svg").evaluate((el) => el.clientWidth > 200 && el.clientHeight > 120),
+  );
+  await page.locator(".treeCanvas .documented").first().waitFor({ state: "attached" });
+  await page.locator(".treeCanvas .uncited").first().waitFor({ state: "attached" });
+  assert.ok(
+    await page.locator(".treeTools").evaluate((el) => {
+      const a = el.getBoundingClientRect();
+      return [...document.querySelectorAll(".treeNode")].every((node) => {
+        const b = node.getBoundingClientRect();
+        return a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
+      });
+    }),
+  );
+  if (process.env.DESK_GRAPH) await page.screenshot({ path: process.env.DESK_GRAPH, fullPage: true });
+  await act("zoomIn");
+  await act("panRight");
+  await page.locator(".treeEvidence summary").first().click();
+  const transform = await page.locator(".treeCanvas").getAttribute("style");
+  await act("treeLead");
+  assert.match(await page.locator(".treeDetail").innerText(), /Profile 82 Vale/);
+  await page.goBack();
+  await page.locator(".treeEvidence[open]").first().waitFor();
+  assert.equal(await page.locator(".treeCanvas").getAttribute("style"), transform);
+  assert.equal(await page.locator("#treeSearch input").inputValue(), "Ada Vale 1900");
+  await act("fitTree");
+  await act("earlierTree");
+  assert.match(await page.locator(".treeDetail h2").innerText(), /Profile [23] Vale/);
+  await act("laterTree");
+  assert.match(await page.locator(".treeDetail h2").innerText(), /Ada Vale/);
+  await act("treePerson");
+  await page.locator(".fact").first().waitFor();
+  await act("treeProfile");
+  await page.locator(".treeDetail").waitFor();
   await act("letters");
   assert.doesNotMatch(await page.locator(".reader").innerText(), /odeslano/);
   assert.equal(await page.locator(".reader .mailStatus.warning").count(), 1);
@@ -610,6 +656,26 @@ test("private workspace, from a local assessment to a persisted handoff", async 
   }
   for (const lang of ["en", "cs", "fr"]) {
     await page.selectOption("#lang", lang);
+    await findAda();
+    const fullyVisible = await page.locator(".treeSurface").evaluate((surface) => {
+      const bounds = surface.getBoundingClientRect();
+      return [...surface.querySelectorAll(".treeNode")].filter((el) => {
+        const node = el.getBoundingClientRect();
+        return (
+          node.left >= bounds.left &&
+          node.right <= bounds.right &&
+          node.top >= bounds.top + 46 &&
+          node.bottom <= bounds.bottom
+        );
+      }).length;
+    });
+    assert.ok(fullyVisible >= 3, "Show Ada and both parents on phones");
+    await act("treeRelative");
+    await act("treePerson");
+    await page.locator(".fact").first().waitFor();
+    await page.goBack();
+    await page.locator(".treeDetail").waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "tree " + lang);
     await act("letters");
     await act("show-overdue");
     await page.locator(".readRow").first().press("Enter");

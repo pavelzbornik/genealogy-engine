@@ -2,6 +2,41 @@
 export const languages = { en: "English", cs: "Čeština", fr: "Français" };
 const labels = new Map(
   `
+treeEarlier|Earlier generation|Předchozí generace|Génération précédente
+treeLater|Later generation|Další generace|Génération suivante
+treeNextHome|Next household|Další rodina|Foyer suivant
+treeFit|Fit tree|Přizpůsobit strom|Ajuster l’arbre
+treeIn|Zoom in|Přiblížit|Agrandir
+treeOut|Zoom out|Oddálit|Réduire
+treeLeft|Pan left|Posunout doleva|Déplacer à gauche
+treeRight|Pan right|Posunout doprava|Déplacer à droite
+treeUp|Pan up|Posunout nahoru|Déplacer vers le haut
+treeDown|Pan down|Posunout dolů|Déplacer vers le bas
+treeSelected|Selected person|Vybraná osoba|Personne sélectionnée
+treeCited|Cited link|Doložená vazba|Lien documenté
+treeUncited|Missing citation|Chybějící doklad|Source manquante
+treeOutside|Outside this selection|Mimo tento výběr|Hors de cette sélection
+treeChildren|Children|Děti|Enfants
+treeParent|Only one parent is recorded for this household.|U této rodiny je zaznamenán jen jeden rodič.|Un seul parent est enregistré pour ce foyer.
+treeRelative|Relatives|Příbuzní|Proches
+treeEvidence|Evidence|Doklady|Sources
+treeLead|These appearances are a lead. They do not establish kinship.|Společný výskyt je vodítko. Nedokládá příbuzenství.|Ces mentions donnent une piste. Elles ne prouvent pas la parenté.
+treeProfile|Open private profile|Otevřít soukromý profil|Ouvrir la fiche privée
+treeConnections|Family links in this view|Rodinné vazby v zobrazení|Liens familiaux affichés
+treeEvents|Places and roles|Místa a role|Lieux et rôles
+treeViewRecords|View records|Zobrazit záznamy|Voir les actes
+treePrincipal|Principal|Hlavní osoba|Personne concernée
+treeBride|Bride|Nevěsta|Épouse
+treeGroom|Groom|Ženich|Époux
+treeAsWitness|Witness|Svědek|Témoin
+treeAsGodparent|Godparent|Kmotr|Parrain ou marraine
+treeDeath|Death|Úmrtí|Décès
+treeBurial|Burial|Pohřeb|Sépulture
+treeMissing|Missing details|Chybějící údaje|Informations manquantes
+treeGap|Evidence gap|Chybí doklad|Lacune
+treeParentField|Parent information|Údaje o rodičích|Informations sur les parents
+treeSourceField|Sources|Doklady|Sources
+treeText|People in this view|Osoby v tomto zobrazení|Personnes dans cette vue
 tree|Family tree|Rodokmen|Arbre familial
 treeGroups|Family groups|Rodinné skupiny|Groupes familiaux
 treePlaces|Places|Místa|Lieux

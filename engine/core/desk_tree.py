@@ -47,6 +47,7 @@ def _spellings(project, data):
 class Tree:
     def __init__(self, con, facts, groups, project, surnames):
         self.facts = facts
+        self.uncited = set()
         self.gaps = {pid for pid, (_, _, missing) in facts.items() if missing}
         self.branches = {g["key"]: g for g in groups}
         self.places = _places(con)
@@ -74,8 +75,8 @@ class Tree:
     def _locations(self, con):
         self.events = defaultdict(list)
         self.locations = defaultdict(lambda: defaultdict(set))
-        self.guests = defaultdict(list)
-        self.subjects = defaultdict(list)
+        guests_by_event = defaultdict(list)
+        subjects = defaultdict(list)
         proofs = defaultdict(list)
         for event, rid in con.execute("""
                 SELECT event_id,r.id FROM event_evidence x JOIN records r ON r.id=x.record_id ORDER BY r.id"""):
@@ -90,9 +91,9 @@ class Tree:
                 continue
             if proofs[eid]:
                 if role in ("witness", "godparent"):
-                    self.guests[eid].append((pid, role))
+                    guests_by_event[eid].append((pid, role))
                 elif role in ("principal", "spouse", "bride", "groom"):
-                    self.subjects[eid].append(pid)
+                    subjects[eid].append(pid)
             if not place:
                 continue
             key = "p:" + place
@@ -106,8 +107,8 @@ class Tree:
             self.search[pid] += " " + fold(" ".join(self.places[k]["label"] for k in self.locations[pid]))
         self.appearances = defaultdict(list)
         self.visitors = defaultdict(list)
-        for eid, guests in self.guests.items():
-            for pid in self.subjects.get(eid, []):
+        for eid, guests in guests_by_event.items():
+            for pid in subjects.get(eid, []):
                 for guest, role in guests:
                     if guest != pid:
                         self.appearances[guest, role].append((pid, eid))
@@ -134,6 +135,7 @@ class Tree:
                 parents[b].add(a)
             if not self.citations.get(rid):
                 self.gaps.update((a, b))
+                self.uncited.update((a, b))
             self.edges[a].append((b, "couple" if kind == "couple" else "child", rid))
             self.edges[b].append((a, "couple" if kind == "couple" else role, rid))
         self.homes = defaultdict(set)
@@ -220,7 +222,7 @@ class Tree:
         for points in grid.values():
             keys, xs, ys = zip(*points)
             markers.append(dict(x=sum(xs) / len(keys), y=sum(ys) / len(keys), towns=len(keys),
-                                place=keys[0], count=len(set().union(*(places[k] for k in keys)))))
+                                place=keys[0], members=keys, count=len(set().union(*(places[k] for k in keys)))))
         return markers
 
     def report(self, filters, kind="groups", value="", offset=0, history_offset=0):
@@ -286,14 +288,18 @@ class Tree:
             for key in towns:
                 areas[self.places[key]["area"]].update(places[key])
             ordered = sorted(towns, key=lambda k: (self.places[k]["area"], self.places[k]["label"], k))
+            for marker in out["markers"]:
+                marker["label"] = self.places[marker["place"]]["label"]
+                members = marker.pop("members")
+                if f.get("cluster") == marker["place"]:
+                    ordered = sorted(members, key=lambda k: (self.places[k]["area"], self.places[k]["label"], k))
+                    out["cluster"] = True
+
             def town(k):
                 info = self.places[k]
                 return dict(key=k, label=info["label"], area=info["area"], mapped=info["lat"] is not None,
                             count=len(places[k]), area_count=len(areas[info["area"]]))
             page(ordered, town, 12)
-            for marker in out["markers"]:
-                marker["label"] = self.places[marker["place"]]["label"]
-                marker["offset"] = ordered.index(marker["place"]) // 12 * 12
         elif kind == "index":
             start = history_offset if history_offset < len(towns) else 0
             columns = towns[start:start + 6]
@@ -366,11 +372,21 @@ class Tree:
                  if other in levels and (role == "child" or (role == "couple" and p < other))]
         nodes = [dict(self._person(p), level=level, outside=p not in matches) for p, level in levels.items()]
         relatives = self.edges[value]
+        def step(up):
+            for pid, role, _ in relatives:
+                if role == "couple" or (role == "child") == up:
+                    continue
+                # Move the window towards the adjoining household, if recorded.
+                home = next((h for h in sorted(self.homes[pid])
+                             if (pid in self.families[h][1]) == up), key if key in self.homes[pid] else "")
+                return dict(id=pid, home=home)
+
         rows = [dict(self._person(p), role=role, records=self.citations.get(rid, [])[:4], outside=p not in matches)
                 for p, role, rid in relatives[history_offset:history_offset + 8]]
         events = [dict(e, records=e["records"][:4], place=self.places[e["place"]]["label"])
-                  for e in self.events.get(value, [])[:8]]
-        return dict(graph=dict(home=key, center=center, nodes=nodes, links=links,
+                  for e in sorted(self.events.get(value, []), key=lambda e: e["place"] not in matches.get(value, ()))[:8]]
+        return dict(earlier=step(True), later=step(False), uncited=value in self.uncited,
+                    graph=dict(home=key, center=center, nodes=nodes, links=links,
                                siblings=len(kids), offset=start, missing_parent=len(adults) == 1),
                     events=events, leads=list(self._leads(value, matches)), outside=value not in matches,
                     relatives=dict(rows=rows, total=len(relatives)))
