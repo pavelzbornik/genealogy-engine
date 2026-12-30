@@ -171,12 +171,18 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     from .restricted import event_marks, restricted_ids
     restricted = restricted_ids(con)
     living_label, protected_label = _masked_labels(proj.get("locale"))
-    recent_burials = {r[0] for r in con.execute("""
+    # A supported stillbirth can have a year without a death or burial. Apply the same
+    # thirty-year protection, including when a subtree shares a source with this person.
+    recent_events = {r[0] for r in con.execute("""
         SELECT ep.person_id FROM events e JOIN event_participants ep ON ep.event_id = e.id
-        WHERE e.kind = 'burial' AND e.status <> 'superseded' AND ep.role = 'principal' AND e.year > ?
+        JOIN person_computed pc ON pc.person_id = ep.person_id
+        WHERE ep.role = 'principal' AND coalesce(e.year_end, e.year) > ? AND (
+            (e.kind = 'burial' AND e.status <> 'superseded') OR
+            (e.status = 'accepted' AND json_extract(pc.reader_facts_json, '$.birth_outcome') = 'stillborn'
+             AND json_extract(e.extra_json, '$.birth_outcome.kind') = 'stillborn'))
     """, (today_year - 30,))} if privacy == 'private' else set()
     protected = {p['id']: ('living' if p.get('is_living') else 'recent' if
-                 p['id'] in recent_burials or (p.get('death_year') and today_year - p['death_year'] < 30)
+                 p['id'] in recent_events or (p.get('death_year') and today_year - p['death_year'] < 30)
                  else '') for p in persons}
 
     def hidden(pid):
@@ -191,7 +197,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             r[0] for r in con.execute("SELECT person_id FROM person_computed WHERE is_living = 1")
         }
         if privacy == 'private':
-            all_hidden_pids |= recent_burials
+            all_hidden_pids |= recent_events
             all_hidden_pids |= {
                 r[0] for r in con.execute(
                     "SELECT person_id FROM person_computed WHERE death_year IS NOT NULL AND death_year > ?",

@@ -91,6 +91,11 @@ def _shown_name(person):
 
 def _merge_name_status(person, other):
     """Resolve missing names before the general field merge sees either surname as a full name."""
+    from .unnamed import name_error
+
+    for p in (person, other):
+        if 'name_status' in p and name_error(p):
+            raise ValueError("Correct invalid name_status before merging")
     left, right = person.get('name_status'), other.get('name_status')
     if not (left or right):
         return

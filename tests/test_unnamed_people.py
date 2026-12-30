@@ -183,16 +183,7 @@ def facts(root, pid):
 
 
 def test_outcomes(tmp_path):
-    root = _workspace(tmp_path)
-    data = bundle()
-    data["new_persons"] = data["new_persons"][:1]
-    data["events"] = data["events"][:1]
-    data["relationships"] = []
-    data["record"]["date"] = "2024-01-02"
-    for ev in data["events"]:
-        ev["participants"] = ev["participants"][:1]
-        ev["date"] = data["record"]["date"]
-    apply_record_bundle(root, data)
+    root = recent_births(tmp_path, 1)
     assert facts(root, "a") == (0, None, {"name_status": "never_named", "birth_outcome": "stillborn"})
     sync_db(root, force=True)
     assert facts(root, "a")[0] == 0
@@ -257,6 +248,9 @@ def test_stated_age_and_private_source(family):
     data["events"] = [dict(data["events"][1], id="d_b", kind="death",
                            participants=[{"person_id": "b", "role": "principal", "age_text": "two hours"}])]
     apply_record_bundle(family, data)
+    from engine.core.edits import add_event_evidence
+    add_event_evidence(family, "b", "d_b", {"record_id": "rec_b", "confidence": "doc"})
+    update_record(family, "rec_b", {"private": True})
     assert facts(family, "b")[2]["death_age"] == [2, "hour"]
     update_record(family, "rec_twins", {"private": True})
     assert facts(family, "b")[2] == {"name_status": "unknown"}
@@ -340,3 +334,59 @@ def test_explicit_correction_does_not_save_a_description(family):
     set_person_name(family, "b", name_status="clear")
     assert "name_status" not in _person(family, "b")
     assert _person(family, "b")["full_name"] == "Reed"
+
+
+def recent_births(tmp_path, count):
+    root = _workspace(tmp_path)
+    data = bundle()
+    data["new_persons"] = data["new_persons"][:count]
+    data["events"] = data["events"][:count]
+    data["relationships"] = []
+    data["record"]["date"] = "2015-01-02"
+    for ev in data["events"]:
+        ev["participants"] = ev["participants"][:1]
+        ev["date"] = data["record"]["date"]
+        ev["birth_outcome"] = STILL
+    apply_record_bundle(root, data)
+    return root
+
+
+def test_private_gedcom_masks_recent_stillbirth(tmp_path):
+    from engine.core.export_gedcom import export_gedcom
+    root = recent_births(tmp_path, 1)
+    assert facts(root, "a")[:2] == (0, None)
+    with connect_db(default_db_path(root)) as con:
+        def individual(year):
+            ged = export_gedcom(con, root_person_id="a", privacy="private", today_year=year)
+            return ged.split(" INDI\n")[1].split("\n0 ")[0]
+        masked = individual(2044)
+        assert "1 NAME Protected person" in masked and "1 BIRT" not in masked
+        assert "1 BIRT" in individual(2045) and "1 DEAT" not in individual(2045)
+
+
+def test_same_source_for_two_recent_stillbirths(tmp_path):
+    from engine.core.edits import set_person_living
+    root = recent_births(tmp_path, 2)
+    assert [facts(root, pid)[0] for pid in ("a", "b")] == [0, 0]
+    set_person_living(root, "b", True)
+    assert [facts(root, pid)[0] for pid in ("a", "b")] == [1, 1]
+
+
+def test_merge_keeps_evidence_for_same_outcome(family):
+    from engine.core.edits import merge_events
+    data = bundle()
+    data.pop("new_persons")
+    data.pop("relationships")
+    data["record"]["id"] = "rec_copy"
+    data["events"] = [dict(data["events"][0], id="copy", birth_outcome=dict(STILL, record_id="rec_copy"))]
+    apply_record_bundle(family, data)
+    merge_events(family, "birth_a", "copy", reason="Same event")
+    merged = show_event(family, "birth_a")
+    assert merged["birth_outcome"] == STILL
+    assert {e["record_id"] for e in merged["evidence"]} == {"rec_twins", "rec_copy"}
+
+
+def test_malformed_status_blocks_merge():
+    from engine.core.merge import _merge_name_status
+    with pytest.raises(ValueError, match="name_status"):
+        _merge_name_status({"name_status": "bad"}, {"name_status": UNKNOWN})

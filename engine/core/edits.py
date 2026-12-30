@@ -1765,6 +1765,9 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
             drop = keep_events[drop_id]
         for field in _MERGE_MUST_AGREE:
             a, b = keep.get(field), drop.get(field)
+            if field == "birth_outcome" and a and b:
+                # The kept claim names one source. The evidence union below retains both.
+                a, b = a.get("kind"), b.get("kind")
             if field == "date":
                 a, b = _date_meaning(a), _date_meaning(b)
             if a and b and a != b:

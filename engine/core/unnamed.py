@@ -161,11 +161,10 @@ def project_reader_facts(con, ont):
     for rid, pid in con.execute("""SELECT pr.record_id,pr.person_id FROM person_records pr
             JOIN person_computed pc ON pc.person_id=pr.person_id WHERE pc.is_living=1"""):
         living.setdefault(rid, set()).add(pid)
-    units = ont.age_units()
+    # Resolve twins together. A record can establish both stillbirths, but never overrides
+    # a living mark, a restriction, contradictory evidence or a third living participant.
+    eligible = {}
     for pid in marked.keys() | claims.keys():
-        def visible(rid):
-            return rid not in records and not (living.get(rid, set()) - {pid})
-
         row = con.execute("""SELECT p.extra_json,p.privacy,p.living_override,pc.is_living
             FROM persons p JOIN person_computed pc ON p.id=pc.person_id WHERE p.id=?""", (pid,)).fetchone()
         if not row or row[1] not in ("", "default"):
@@ -174,6 +173,17 @@ def project_reader_facts(con, ont):
         if hidden is None:
             continue
         restricted = bool(hidden.intersection(VITAL))
+        eligible[pid] = (restricted, row[2], row[3])
+        if pid not in conflicts and not restricted and row[2] is None:
+            for outcome, eid, rid in claims.get(pid, ()):
+                if outcome == "stillborn" and eid not in events and rid in living:
+                    living[rid].discard(pid)
+
+    def visible(rid):
+        return rid not in records and not living.get(rid)
+
+    units = ont.age_units()
+    for pid, (restricted, override, is_living) in eligible.items():
         facts = {}
         if pid in marked:
             given, surname, full, raw = marked[pid]
@@ -188,7 +198,7 @@ def project_reader_facts(con, ont):
                     facts["birth_outcome"] = outcome
                     break
         still = facts.get("birth_outcome") == "stillborn"
-        if row[3] and not (still and row[2] is None):
+        if is_living and not (still and override is None):
             continue
         if facts and not restricted:
             kinds = {r[0] for r in con.execute("""SELECT e.kind FROM events e JOIN event_participants ep
@@ -203,7 +213,7 @@ def project_reader_facts(con, ont):
                     AND e.status='accepted' AND e.kind='death' AND ep.age_text IS NOT NULL""", (pid,)):
                 proofs = [r[0] for r in con.execute("""SELECT r.id FROM event_evidence ee
                           LEFT JOIN records r ON r.id=ee.record_id WHERE ee.event_id=?""", (eid,))]
-                if eid not in events and proofs and all(r and visible(r) for r in proofs):
+                if eid not in events and any(r and visible(r) for r in proofs):
                     ages.add(_short_age(text, units))
             if len(ages) == 1 and None not in ages:
                 facts["death_age"] = ages.pop()
