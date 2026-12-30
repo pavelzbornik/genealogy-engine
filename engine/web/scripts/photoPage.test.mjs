@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { schema } from './fixtureSchema.mjs';
 import { getPersonProfile, getPhotoPage, listStaticSlugs } from '../src/lib/db.ts';
 import { draw, storedFaces } from '../src/lib/photoPage.ts';
 
@@ -35,7 +36,6 @@ test('what a drawing cannot show well is left to sentences', () => {
   assert.equal(draw([{ parents: [1], children: [2, 3, 4, 5, 6, 7] }], []), null, 'too wide');
 });
 
-const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
 const FACES = [at(0.1, { id: 'm1', person_id: 'fred', uncertain: true }), at(0.2, { id: 'm2', person_id: 'ada' }), at(0.3, { id: 'm3', person_id: 'doro', note: 'With the doll' }), at(0.4, { id: 'm4', person_id: 'john' }), at(0.6, { id: 'm6', person_id: 'thom' }),
   at(0.7, { id: 'm7', name: 'Miss Orris, teacher', deceased: true }), at(0.75, { id: 'm8', name: 'Percy Secret', note: 'Secret neighbour' }), at(0.8, { id: 'm9', unknown: true, note: 'In the doorway' })];
 

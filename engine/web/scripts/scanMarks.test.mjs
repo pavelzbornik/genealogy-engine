@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { schema } from './fixtureSchema.mjs';
 import { getRecordPage, withDb } from '../src/lib/db.ts';
 import { marksCover, scanMarks } from '../src/lib/scanMarks.ts';
 
@@ -31,8 +32,6 @@ test('a passage nobody could read, or an uncertain word, keeps the transcription
   for (const text of ['Thomas […] Hollis', 'Thomas [...] Hollis', 'Thomas … Hollis', 'Thomas Hollis (?)']) assert.equal(marksCover(plain, text), false, text);
   assert.equal(marksCover(read(mark('m1', 'Thomas [...]'), mark('m2', 'Hollis', { uncertain: true })), 'Thomas […] Hollis (?)'), true);
 });
-
-const schema = fs.readFileSync(new URL('../../core/db.py', import.meta.url), 'utf8').split('SCHEMA_SQL = """')[1].split('"""')[0].replace(/ (TEXT|INTEGER|REAL) NOT NULL(?! DEFAULT)/g, (m, type) => `${m} DEFAULT ${type === 'TEXT' ? "'x'" : '0'}`);
 
 function record(t, { show = false, sql = '' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ge-marks-'));
