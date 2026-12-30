@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .ancestry_visibility import hidden_events as _hidden_events, unnamed_visible as _unnamed_visible
-from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
+from .book_model import LOCALE_STRINGS, _load_project_config, _reader_name, strings_for
 from .publication_privacy import is_restricted, is_withheld, restricted_events
 from .year_text import life_years, written_year
 
@@ -274,7 +274,7 @@ class _Tree:
         if pid not in self._rows:
             cur = self.con.execute("""
                 SELECT p.id, p.full_name, p.given_name, p.surname, p.sex, p.privacy, p.extra_json,
-                       pc.is_living, pc.derived_status, pc.primary_kekule, pc.birth_year, pc.death_year,
+                       pc.reader_facts_json, pc.is_living, pc.derived_status, pc.primary_kekule, pc.birth_year, pc.death_year,
                        pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end,
                        pc.est_birth_min, bp.name AS birth_place, dp.name AS death_place
                 FROM persons p JOIN person_computed pc ON pc.person_id = p.id
@@ -565,7 +565,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
             card.evidence = "withheld"
             return card
         card.person_id = row["id"]
-        card.name = _print_name(row["full_name"]) or t["unknown_name"]
+        card.name = _reader_name(row, loc)
         card.years = _years(row, t)
         no_birth, no_death = _hidden_events(row)
         card.place = str((None if no_birth else row["birth_place"]) or (None if no_death else row["death_place"])
@@ -618,7 +618,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
                     count(prow)
                 # Only a public spouse, and no count that could include a withheld child.
                 if prow is not None and not is_withheld(prow):
-                    entries.append((_print_name(prow["full_name"]) or t["unknown_name"],
+                    entries.append((_reader_name(prow, loc),
                                     _union(con, pid, partner, loc)[0], 0))
                 continue
             if prow is None:
@@ -628,7 +628,7 @@ def build_couple_chart(con: sqlite3.Connection, partner_a: str, partner_b: Optio
             living_spouses |= {prow["id"]} & tree.living
             hidden = is_withheld(prow) or is_withheld(rows[side])
             label = (t["living_person"] if prow["is_living"] else t.get("restricted_person", "")) \
-                if is_withheld(prow) else (_print_name(prow["full_name"]) or t["unknown_name"])
+                if is_withheld(prow) else (_reader_name(prow, loc))
             # A marriage date belongs to both spouses, so it is left out when either is withheld.
             entries.append((label, None if hidden else _union(con, pid, partner, loc)[0], n))
         other_unions[side] = sorted(entries, key=lambda e: (e[1] or 9999, e[0]))

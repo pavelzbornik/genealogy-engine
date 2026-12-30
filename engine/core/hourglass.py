@@ -20,7 +20,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
+from .book_model import LOCALE_STRINGS, _load_project_config, _reader_name, strings_for
 from .chart_plate import PLATE_FORMATS, WIDTH_FACTORS, Fit, Plate, PlateFormat, Row, detail_pt, em
 from .chart_text import line_height_mm
 from .couple_chart import (AUDIENCES, Card, ChartDoesNotFit, _EVIDENCE, _hidden_events, _Tree, _unnamed_visible,
@@ -151,7 +151,7 @@ def build_hourglass(con: sqlite3.Connection, person: str, up: Optional[int] = No
             return card
         no_birth, _ = _hidden_events(row)
         card.person_id = row["id"]
-        card.name = _print_name(row["full_name"]) or t["unknown_name"]
+        card.name = _reader_name(row, loc)
         card.years = _years(row, t)
         card.evidence = _EVIDENCE.get(row["derived_status"] or "", "unverified")
         return card

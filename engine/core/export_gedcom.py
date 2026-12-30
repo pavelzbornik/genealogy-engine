@@ -646,11 +646,13 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         original_name = ' '.join(x for x in (given, surname) if x)
         given = re.sub(r'\s*\([^)]*\)', '', given).strip()
         surname = re.sub(r'\s*\([^)]*\)', '', surname).strip()
-        name = f"{given} /{surname}/".replace("  ", " ")
+        name = f"{given} /{surname}/".strip() if given or surname else (
+            "" if original_name else (p.get("full_name") or "").strip())
         if hidden(pid):
             name = protected_label if restricted and pid in restricted.persons else (
                 living_label if protected[pid] == 'living' else protected_label)
-        lines.extend(_ged_lines(1, 'NAME', name))
+        if name:
+            lines.extend(_ged_lines(1, 'NAME', name))
         if not hidden(pid) and p.get("sex") in ("M", "F"):
             lines.append(f"1 SEX {p['sex']}")
         if p.get("familysearch_id") and not hidden(pid):

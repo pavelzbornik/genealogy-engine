@@ -188,3 +188,22 @@ def project_reader_facts(con, ont):
             con.execute("""UPDATE person_computed SET reader_facts_json=?,
                         is_living=CASE WHEN ? THEN 0 ELSE is_living END WHERE person_id=?""",
                         (json.dumps(facts), still, pid))
+
+
+_LABELS = {
+    "cs": ("Jméno neznámé", "Křestní jméno neznámé", "Bez uděleného jména", "Mrtvě narozené dítě", "Živě narozené dítě"),
+    "fr": ("Nom inconnu", "Prénom inconnu", "Aucun prénom donné", "Enfant mort-né", "Enfant né vivant"),
+    "en": ("Name unknown", "Given name unknown", "Never named", "Stillborn", "Born alive"),
+}
+
+
+def reader_label(name, raw, locale):
+    """Plain text for print and compact charts, after the reader's privacy checks."""
+    facts = json.loads(raw or "{}")
+    missing, partial, never, still, live = _LABELS.get((locale or "cs").lower().split("-")[0], _LABELS["en"])
+    status = facts.get("name_status")
+    description = never if status == "never_named" else partial if status == "unknown" else ""
+    label = (name + (f" ({description})" if description else "")) if name else (
+        never if status == "never_named" else missing)
+    outcome = {"stillborn": still, "live_birth": live}.get(facts.get("birth_outcome"))
+    return f"{label} · {outcome}" if outcome else label

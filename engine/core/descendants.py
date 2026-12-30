@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
-from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
+from .book_model import LOCALE_STRINGS, _load_project_config, _reader_name, strings_for
 from .couple_chart import _MARRYING_ROLES, AUDIENCES, _Tree, _choose_partner, _hidden_events, _years, chart_strings
 from .publication_privacy import is_restricted, is_withheld, restricted_events
 from .year_text import written_year
@@ -203,7 +203,7 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
         no_birth, no_death = _hidden_events(row)
         birth = None if no_birth else (row["birth_year"] or row["est_birth_min"])
         return DCard(kind=kind, gen=gen, branch=branch, person_id=row["id"],
-                     name=_print_name(row["full_name"]) or t["unknown_name"], years=_years(row, t),
+                     name=_reader_name(row, loc), years=_years(row, t),
                      place=str((None if no_birth else row["birth_place"]) or (None if no_death else row["death_place"])
                                or ""),
                      surname=str(row["surname"] or ""), given=str(row["given_name"] or ""),
@@ -283,7 +283,7 @@ def build_descendants(con: sqlite3.Connection, person: str, partner: Optional[st
                     continue
                 kid_cards.append((kid, card_for(krow, "descendant", gen + 1, card.branch)))
             kid_cards.sort(key=lambda kc: _sort_key(kc[1]))
-            pcard_name = (_print_name(prow["full_name"]) if prow and not is_withheld(prow) else "") or ""
+            pcard_name = (_reader_name(prow, loc) if prow and not is_withheld(prow) else "") or ""
             prepared.append((other, prow, year, kid_cards, pcard_name))
         prepared.sort(key=lambda u: (u[2] is None, u[2] or 0,
                                      min((_sort_key(c) for _, c in u[3]), default=(2, 0, "")), u[4]))

@@ -88,11 +88,15 @@ class Free:
 
 def given_names(p: Person) -> str:
     """The person's name without the family name, or the whole name when the record has nothing else."""
+    if p.description:
+        return p.description
     given = p.given.strip() or " ".join(w for w in p.name.split() if w not in (p.surname, p.maiden))
     return given or p.name.strip() or "?"
 
 
 def first_name(p: Person) -> str:
+    if p.description:
+        return p.description
     given = given_names(p)
     # A description such as "(daughter)" or "stillborn son" stays whole.
     return given.split()[0] if given[0].isalpha() and given[0].isupper() else given

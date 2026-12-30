@@ -47,6 +47,7 @@ class Person:
     hidden_events: FrozenSet[str] = frozenset()
     given: str = ""
     death: Optional[int] = None
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -503,12 +504,16 @@ def load_inputs(con: sqlite3.Connection) -> Inputs:
     places = dict(con.execute("SELECT id, name FROM places").fetchall())
     people: Dict[str, Person] = {}
     by_kekule: Dict[int, str] = {}
-    for pid, slug, name, surname, maiden, sex, privacy, extra, year, place, living, kekules, given, death, *rough in con.execute(
+    from .unnamed import reader_label
+
+    for pid, slug, name, surname, maiden, sex, privacy, extra, year, place, living, kekules, given, death, facts, *rough in con.execute(
             "SELECT p.id, p.slug, p.full_name, p.surname, p.maiden_surname, p.sex, p.privacy, p.extra_json, "
-            "pc.birth_year, pc.birth_place_id, pc.is_living, pc.all_kekules_json, p.given_name, pc.death_year, "
+            "pc.birth_year, pc.birth_place_id, pc.is_living, pc.all_kekules_json, p.given_name, pc.death_year, pc.reader_facts_json, "
             "pc.birth_precision, pc.birth_year_end, pc.death_precision, pc.death_year_end "
             "FROM persons p LEFT JOIN person_computed pc ON pc.person_id = p.id ORDER BY p.id"):
+        description = reader_label(name, facts, project.get("locale")) if not name or facts and facts != "{}" else ""
         people[pid] = Person(
+            description=description,
             id=pid, name=name or "", surname=surname or "", maiden=maiden or "", sex=sex or "U",
             year=written_year(year, rough[0], rough[1], project.get("locale")),
             slug=slug or pid, place=places.get(place) or "", living=bool(living),

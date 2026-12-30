@@ -28,7 +28,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
+from .book_model import LOCALE_STRINGS, _load_project_config, _reader_name, strings_for
 from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, em
 from .chart_text import line_height_mm
 from .couple_chart import (AUDIENCES, ChartDoesNotFit, _hidden_events, _Tree, _years, chart_strings, generations_label,
@@ -175,7 +175,7 @@ def build_ancestor_fan(con: Any, person: str, generations: int = 5, locale: Opti
             count(r)
             return FanSlot(pos, gen, "withheld", number(pos),
                            name=t["living_person"] if r["is_living"] else t.get("restricted_person", ""))
-        return FanSlot(pos, gen, "person", number(pos), name=_print_name(r["full_name"]) or t["unknown_name"],
+        return FanSlot(pos, gen, "person", number(pos), name=_reader_name(r, loc),
                        years=_years(r, t), surname=str(r["surname"] or ""), person_id=r["id"])
 
     root = person_slot(row, 1, 0)

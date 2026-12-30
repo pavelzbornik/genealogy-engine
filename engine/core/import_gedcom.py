@@ -589,6 +589,8 @@ def _import_tree(
             "external_ids": {},
             "notes": "\n\n".join(plan.notes(ind["notes"])).strip(),
         }
+        if not ind["given_name"] and not ind["surname"]:
+            person_obj["name_status"] = {"kind": "unknown"}
         if ind["dead_flag"]:
             person_obj["living_override"] = False
         norm_name = _normalized_person_name(ind)

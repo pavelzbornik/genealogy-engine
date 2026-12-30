@@ -18,7 +18,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from .book_model import LOCALE_STRINGS, _load_project_config, _print_name, strings_for
+from .book_model import LOCALE_STRINGS, _load_project_config, _reader_name, strings_for
 from .chart_plate import PLATE_FORMATS, Fit, Plate, PlateFormat, detail_pt, em
 from .chart_text import line_height_mm
 from .couple_chart import AUDIENCES, ChartDoesNotFit, _hidden_events, _Tree, chart_strings
@@ -190,7 +190,7 @@ def build_lifelines(con: sqlite3.Connection, person: str, partner: Optional[str]
             return LifeRow(name=t["living_person"] if row["is_living"] else t.get("restricted_person", ""),
                            color=color, bold=bold, withheld=True)
         birth, death = printable_years(row)
-        return LifeRow(name=_print_name(row["full_name"]) or t["unknown_name"], color=color, bold=bold,
+        return LifeRow(name=_reader_name(row, loc), color=color, bold=bold,
                        person_id=row["id"], birth=birth, death=death, **{
                            field: year_text(year, row.get(f"{kind}_precision"), row.get(f"{kind}_year_end"), loc)
                            for field, kind, year in (("born", "birth", birth), ("died", "death", death))})

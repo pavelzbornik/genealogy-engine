@@ -339,6 +339,12 @@ def _print_name(value):
                     for word in text.split())
 
 
+def _reader_name(row, locale):
+    from .unnamed import reader_label
+
+    return reader_label(_print_name(row["full_name"]), row.get("reader_facts_json"), locale)
+
+
 def _accent_count(name):
     return sum(bool(unicodedata.combining(ch)) for ch in unicodedata.normalize("NFD", name))
 
@@ -1037,7 +1043,7 @@ def build_book_model(
     for r in con.execute("""
         SELECT p.id, p.slug, p.given_name, p.surname, p.maiden_surname, p.full_name, p.sex, p.living_override, p.privacy,
                p.extra_json,
-               pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
+               pc.reader_facts_json, pc.in_main_component, pc.is_direct_ancestor, pc.primary_kekule, pc.all_kekules_json,
                coalesce(pc.is_living, 1) AS is_living, pc.derived_status,
                bp.country AS birth_country, bp.admin_code AS birth_admin,
                pc.birth_place_id, pc.death_place_id, pc.birth_year, pc.birth_date, bp.name AS birth_place,
@@ -1070,7 +1076,8 @@ def build_book_model(
             if d["full_name"]:
                 deceased_names.add(str(d["full_name"]).strip())
         if not d["withheld"]:
-            d["full_name"] = _print_name(d["full_name"]) or t["unknown_name"]
+            d["recorded_name"] = _print_name(d["full_name"])
+            d["full_name"] = _reader_name(d, locale)
         k_primary = d["primary_kekule"]
         if k_primary is not None:
             all_ks = [int(k_primary)]
@@ -2507,7 +2514,7 @@ def build_book_model(
                 continue
             seen_idx_pids.add(pid)
             p = persons[pid]
-            label = _index_name(p) if p["full_name"] != t["unknown_name"] else ""
+            label = _index_name(dict(p, full_name=p["recorded_name"]))
             if label:
                 yr = f" ({year_text(p['birth_year'], p['birth_precision'], p['birth_year_end'], locale)})" if p["birth_year"] else ""
                 p_index_raw.append((_fold(label).lstrip("([? "), label + yr, entry.anchor_id))
@@ -2645,8 +2652,8 @@ def build_book_model(
         left_out_ancestors=left_out_ancestors,
         withheld_people=[{"id": p["id"], "full_name": str(p["full_name"] or "")}
                          for p in persons.values() if p["withheld"]],
-        published_names={str(p["full_name"]) for pid, p in persons.items()
-                         if p["full_name"] and not p["withheld"]
+        published_names={p["recorded_name"] for pid, p in persons.items()
+                         if not p["withheld"] and p["recorded_name"]
                          and (pid in scoped_person_ids or family_page and pid in family_page.people)},
         restricted_event_count=sum(len(persons[pid]["restricted_kinds"]) for pid in scoped_person_ids if pid in persons),
     )
