@@ -1,0 +1,527 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Family navigation</title>
+<style>
+:root{color-scheme:light;--green:#216052;--ink:#332d24;--line:#dedbd2;--paper:#fbf9f4;--dim:#625e54;--rust:#974622;--gold:#a56115;--selected:#e3efe9}
+*{box-sizing:border-box}body{margin:0;color:var(--foreground,#302d27);font:14px/1.45 var(--font-sans,system-ui,sans-serif)}
+button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button{background:none;border:0;text-align:left}button:hover{background:#e3efe9;color:#16483a}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #a56115;outline-offset:1px}
+nav,.controls,.switch,.heading,.tools,.sides,.crumbs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+nav{border-bottom:1px solid var(--border,#dedbd2);gap:10px}nav button{padding:9px 5px;border-bottom:3px solid transparent;font-weight:650}nav button[aria-pressed=true]{border-color:#b56d17}nav button:hover{border-color:var(--gold)}.controls{justify-content:space-between;margin:9px 0 12px}.switch{gap:0}.controls button,.switch button{border:1px solid var(--border,#c5bcaf);padding:6px 10px;border-radius:5px;font-size:13px}.switch button[aria-pressed=true]{background:var(--green);color:white;border-color:var(--green)}.switch button+button{margin-left:3px}.controls label{display:flex;gap:4px;align-items:center;font-size:12px}
+#caption{margin:12px 0 6px;font-size:14px;min-height:40px}#stage{overflow-x:auto;border-radius:var(--radius,7px);scrollbar-color:#adab9d transparent}main{background:white;color:var(--ink);font:14px/1.38 system-ui,sans-serif;font-variant-numeric:tabular-nums;padding:16px;border:1px solid var(--line);border-radius:8px;container-type:inline-size}
+main[hidden]{display:none}main.pc{width:1280px}main.phone{width:min(390px,100%)}.heading{justify-content:space-between}h1,h2,p{margin:0}h1,h2{font:normal 25px/1.2 Georgia,serif}h2{font-size:21px}small,.dim{font-size:12px;color:var(--dim)}.heading b{color:var(--green)}.tools{margin:13px 0;gap:10px;align-items:flex-end}
+input[type=search],select,.more{border:1px solid #c5bcaf;background:white;border-radius:5px;padding:8px 10px;width:100%;height:39px;min-width:0}input[type=search]::placeholder{color:#69665d}.query{position:relative;min-width:135px;flex:1}.query input{padding-left:34px}.query svg{position:absolute;left:11px;top:11px;pointer-events:none;color:var(--green)}
+main button{color:var(--green);font-weight:600}.more{width:auto}.tools label{flex:1;min-width:130px;font-size:12px;font-weight:600}.tools select{font-size:14px;font-weight:400;margin-top:3px}.tools select:disabled{background:var(--paper);color:#827c71;cursor:default}
+.tier{display:flex;justify-content:space-between;align-items:center;width:100%;border-block:1px solid var(--line);padding:10px;background:var(--paper);gap:8px;font-size:14px;text-align:left;color:var(--ink)}.tier+.tier{border-top:0}.tier span{display:flex;align-items:center;gap:9px}.tier.active{background:var(--selected);color:var(--green)}.tier small{font-weight:400}.list{width:100%}.r{display:grid;grid-template-columns: minmax(110px,1.15fr) 1.75fr .55fr .7fr 18px;gap:8px;align-items:center;width:100%;padding:10px;border-bottom:1px solid #eeeae2;min-height:43px;font-weight:400;color:var(--ink)}
+.r b{color:var(--green)}.r .num{text-align:right}.r .arrow,.tier svg{color:var(--green)}.r.sel{background:#f2f7f5}.r.head{min-height:30px;font-weight:600;font-size:12px;color:var(--dim);padding-block:6px}.r.head:hover{background:none}.r.sel .arrow{transform:rotate(90deg)}
+.arrow{width:16px;height:16px;flex-shrink:0}.sub{padding:12px 14px 14px 25px;border-bottom:1px solid var(--line);background:#fafbf9}.sub .r{grid-template-columns:1fr 1fr 62px 18px;font-size:13px;padding-block:8px}.sub .r span:nth-child(2){font-size:12px;color:var(--dim)}.sub .r:last-child{border-bottom:0}
+.path{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:13px;color:var(--green);margin:7px 0}.path i{width:18px;border-top:2px solid var(--green)}.path i.miss{border-top:2px dashed var(--rust)}.rust{color:var(--rust)}.path strong{color:var(--ink)}.note{padding:9px 0 14px}.advice{background:var(--paper);padding:14px;border:1px solid var(--line);border-radius:6px;align-self:start}.advice p{margin:8px 0;line-height:1.55}.advice small{display:block;margin:10px 0 0}.crumbs{margin-bottom:10px;gap:4px}.crumbs button{padding:4px 3px}.strip{padding:9px 0;display:flex;gap:5px;flex-wrap:wrap}.strip button{padding:6px 10px;border:1px solid var(--line);border-radius:4px}.strip button.on{background:var(--green);color:white}.no{padding:22px 4px;color:var(--dim)}.no button{margin-left:8px}.chosen{padding:15px 0 4px}.chosen .r{grid-template-columns:1.4fr 1fr .75fr 18px}.chosen .r.sel{background:transparent}.detail{padding:12px;background:var(--paper)}.detail p{margin:6px 0}.branchTitle{font-weight:650;font-size:15px}main.moved .result,main.moved .detail{animation:appear .24s ease-out}body.reduce *{animation:none!important;transition:none!important}@keyframes appear{from{opacity:.5;transform:translateY(-3px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+footer{padding:11px 0;font-size:12px;color:var(--foreground,#484338)}footer a{color:inherit;text-underline-offset:2px}footer p{margin:4px 0}
+@container (min-width:900px){.wide{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(280px,1fr);gap:25px}.query{max-width:440px}.r{padding:11px 15px}.layoutTitle{display:flex;align-items:center;justify-content:space-between;gap:24px}.layoutTitle .tools{flex:1;justify-content:flex-end}.layoutTitle .heading{gap:25px}}
+@container (max-width:899px){.advice{display:none}}
+@container (max-width:500px){.r{grid-template-columns:1fr auto 16px;gap:3px 9px;padding:9px 4px}.r .arrow{grid-area:1/3/3/4}.r :nth-child(2){grid-area:2/1/3/2;color:var(--dim);font-size:12px}.r .num:nth-child(3){grid-area:2/2/3/3;color:var(--dim);font-size:12px}.r .num:nth-child(3):after{content:attr(data-unit)}.r .num:nth-child(4){grid-area:1/2/2/3}.r .num:nth-child(4):after{content:" osob"}.head{display:none}.sub{padding:11px 4px 11px 12px}.sub .r,.chosen .r{grid-template-columns:1fr auto 17px}.sub .r .num:nth-child(3),.chosen .r .num:nth-child(3){grid-area:1/2/3/3;font-size:14px}.sub .r .num:nth-child(3):after,.chosen .r .num:nth-child(3):after{content:""}.tier{padding:9px 5px}.tier small{font-size:11px}.tools{gap:6px}.tools .query{flex-basis:100%}.heading{align-items:flex-start;gap:4px}.heading h1{font-size:23px}.heading small{font-size:11px}.sub .path{font-size:12px}.sub .path i{width:10px}.tools label{min-width:100px}.tier span{gap:5px}}
+@media(max-width:550px){nav{gap:3px;justify-content:space-between}nav button{font-size:12px;padding:8px 2px}.controls{gap:6px}.controls button,.switch button{padding:5px 7px}.controls label{font-size:11px}main{padding:12px}.controls{justify-content:start}}
+
+#outer{display:flex;align-items:stretch;border-bottom:1px solid var(--border,#dedbd2);gap:10px;margin-bottom:10px;flex-wrap:wrap}
+#outer button{font-weight:650;font-size:14px;padding:8px 3px;border-bottom:3px solid transparent}#outer button[aria-pressed=true]{border-color:#b56d17}#outer button:focus-visible{outline-offset:-2px}
+#familynav[hidden],#ev[hidden],#familyfoot[hidden],#stage[hidden]{display:none}
+#ev{font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums;background:white;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:15px;container-type:inline-size}
+#ev button{color:var(--green)}#ev h3{margin:0;font:600 15px/1.4 system-ui}#ev .heading{margin-bottom:12px}
+#ev .back{padding:5px;font-weight:600}#ev .eyeline{font-size:13px;color:var(--dim);margin-top:5px}
+#ev .pane{display:grid;grid-template-columns:1fr;gap:14px;align-items:start}
+#ev .gr{position:relative;background:radial-gradient(#dedbd2 .8px,transparent 1px) 0 0/19px 19px,#fbfaf7;border:1px solid var(--line);padding:19px 12px;border-radius:6px;isolation:isolate}
+#ev .pair{display:flex;justify-content:space-around;gap:12px}
+#ev .pcard{background:white;border:1px solid #c8c0b1;border-radius:5px;padding:9px 5px 8px;display:grid;align-content:start;width:46%;min-width:0;max-width:290px;position:relative}
+#ev .pcard.chosenPerson{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold);background:#fffaf0}
+#ev .personname{text-align:center;width:100%;font-weight:700;color:var(--ink);padding:0 2px 6px;font-size:15px;line-height:1.35}
+#ev .personname span{display:block;color:var(--dim);font-size:12px;margin-top:3px;font-weight:400}
+#ev .wire{display:block;width:100%;height:62px;overflow:visible;margin:0 auto}
+#ev .wire path{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;stroke:var(--green)}
+#ev .wire .missing{stroke-dasharray:5 4;stroke:var(--rust)}
+#ev .icons{display:flex;gap:4px;justify-content:center;flex-wrap:wrap;align-content:start}
+#ev .ok{--state:#13604d;--tint:#e5f3ed}
+#ev .partial{--state:#895000;--tint:#fff0ce}
+#ev .absent{--state:#a42d26;--tint:#fce8e7}
+#ev .na{--state:#59616a;--tint:#eef0f2}
+#ev .event{width:33px;height:34px;background:var(--tint);color:var(--state);position:relative;display:grid;place-items:center;border-radius:5px;border:1px solid transparent;padding:0}
+#ev .event>svg:first-child{width:19px;height:19px;margin:-3px 3px 0 0}#ev svg{stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#ev .symbol{border-radius:50%;display:inline-grid;place-items:center;background:var(--state);color:white;width:14px;height:14px;flex-shrink:0}
+#ev .symbol svg{stroke-width:2.1;width:11px;height:11px}
+#ev .event .symbol{position:absolute;bottom:-1px;right:-1px;width:13px;height:13px;border:1px solid white}
+#ev .event:is(:hover,:focus-visible,[aria-pressed=true]){border-color:currentColor;box-shadow:0 0 0 1px currentColor}
+#ev .legend{display:flex;flex-wrap:wrap;gap:6px 17px;color:var(--dim);font-size:12px;margin:9px 0}
+#ev .legend>span{display:inline-flex;align-items:center;gap:5px}
+#ev .legend i{border-top:2px solid var(--green);display:inline-block;width:25px}#ev .legend i.dash{border-top:2px dashed var(--rust)}
+#ev .evidence{border-top:1px solid var(--line);padding-top:12px}
+#ev .evidence .icons{justify-content:start;padding:9px 0 12px}
+#ev .evidence .icons .event{width:37px;height:37px}
+#ev .eventbox{background:var(--paper);border:1px solid var(--line);border-radius:5px;padding:13px;margin:0 0 10px 0}
+#ev .statusname{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--state);font-size:13px;margin:4px 0 7px}
+#ev .eventbox p{font-size:13px;margin-top:5px}#ev .eventbox p:last-child{margin-bottom:0}
+#ev details{border-top:1px solid var(--line);margin-top:8px;padding-top:7px;line-height:1.5}
+#ev details summary{color:var(--green);cursor:pointer;font-weight:600}
+#ev .profileLink{font-weight:650;font-size:13px;padding:7px 10px;border:1px solid var(--green);border-radius:5px}
+#ev .viewnav{display:flex;gap:7px;flex-wrap:wrap;margin:3px 0 12px}
+#ev .viewnav button{font-size:13px;font-weight:600;border:1px solid var(--line);border-radius:5px;padding:7px 9px}#ev .viewnav [aria-pressed=true]{background:var(--selected);border-color:var(--green)}
+#ev .linerow{display:flex;gap:5px;flex-wrap:wrap;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:11px 0}
+#ev .linerow.on{background:#f4f9f6}
+#ev .linerow .pick{font-weight:600;max-width:100%;padding:5px;text-align:left}#ev .linerow .pick small{font-weight:400;display:block;margin-top:4px}
+#ev .covrow{display:grid;grid-template-columns:90px 1fr 100px;align-items:center;gap:12px;margin:12px 0}
+#ev .covrow .bar{display:flex;border-radius:3px;overflow:hidden;height:11px}
+#ev .bar span{background:var(--state);border-right:1px solid white}
+#ev .covrow .numbers{font-size:13px;text-align:right}
+#ev .cov{margin:15px 0}#ev .covrow button{text-align:left;font-weight:600;padding:5px 0}
+#ev #tooltip{position:fixed;z-index:20;max-width:285px;padding:10px 12px 11px;background:#302d27;color:white;font-size:12px;border-radius:6px;pointer-events:none;line-height:1.5}
+#ev #tooltip strong{display:block;color:#ffefc6;margin-bottom:4px}
+#ev .events{display:grid;gap:6px;margin-top:15px}
+#ev .events button{border-top:1px solid var(--line);padding:7px 0;display:grid;grid-template-columns:105px 1fr;gap:6px;text-align:left}
+#ev .events span{color:var(--ink)}
+#ev .events b{color:var(--state);display:flex;gap:6px;align-items:center}
+@container(min-width:950px){#ev .pane:not(.otherPane){grid-template-columns:1.8fr 1fr}#ev .pane .evidence{border-top:none;padding-top:0}#ev .pair{gap:20px}}
+@container(max-width:540px){#ev .gr{padding:12px 5px}#ev .pair{gap:6px}#ev .pcard{width:49%;padding-inline:3px}#ev .personname{font-size:13px}#ev .event{width:29px;height:31px}#ev .wire{height:42px}#ev .icons{gap:5px}#ev .covrow{grid-template-columns:70px 1fr 78px;gap:6px;font-size:12px}#ev .legend{gap:6px 10px}#ev .events button{grid-template-columns:92px 1fr}}
+@media(max-width:520px){#ev{padding:10px}#outer{gap:4px}#outer button{font-size:12px}#ev .event .symbol{width:12px;height:12px}}
+
+.steps{margin:14px 0 20px}.steps>div{margin-left:5px;border-left:2px solid var(--green);padding:3px 0 0 15px}.steps .uncited{border-left:2px dashed var(--rust)}.steps .uncited small{color:var(--rust)}.steps>div small{margin:6px 0 3px}.steps b{font-weight:550}.steps>div b:before{content:'';display:inline-block;width:8px;height:8px;margin:0 12px 1px -20px;background:var(--green);border-radius:50%}
+#ev [hidden]{display:none!important}#ev .profileNav button[aria-pressed=true]{border-bottom:3px solid var(--gold);color:var(--ink)}#ev .profileNav{margin-bottom:0}#ev #history,#ev #warnings,#ev #records{border-top:none}#ev .event .symbol{width:14px;height:14px}#ev .event .symbol svg{margin:0;width:10px;height:10px;stroke-width:2.5}#ev .sheet{max-width:none}#ev .scanGrid>*{min-width:0}#ev .selectedTimeline{background:var(--paper)}#ev .moreLabel{font-weight:600;color:var(--green);text-decoration:underline;text-underline-offset:3px}
+#ev .coverageCounts{display:block;color:var(--dim);font-size:12px}
+#ev .covrow button:hover{text-decoration:underline}
+#ev .eventbox{scroll-margin:10px}
+#ev .profileNav{gap:5px 12px}
+@container(max-width:500px){#ev .profileNav{display:grid;grid-template-columns:1fr 1fr}#ev .profileNav button{padding:9px 5px}}
+
+#ev .textlink{border:0;padding:4px 0;color:var(--green);font-weight:600;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+#ev .columns{display:grid;grid-template-columns:1.55fr 1fr;gap:18px;margin:12px 0}#ev #relatives p{margin:6px 0}
+#ev .profileNav,#ev .slidebar,#ev .scanTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#ev .profileNav{border-block:1px solid var(--line);margin:14px 0}#ev .profileNav button{padding:9px 5px;font-weight:600;font-size:13px}
+#ev .profileNav button:first-child{padding-left:0}#ev .slidebar{margin:10px 0 15px}#ev .slidebar select{width:auto;margin-left:auto}
+#ev .slidebar button,#ev .scanTools button{border:1px solid #c5bcaf;padding:7px 10px;border-radius:4px;font-size:13px;font-weight:600}
+#ev button:disabled{opacity:.54;cursor:default}
+#ev #records,#ev #history,#ev #warnings{border-top:1px solid var(--line);padding:17px 0 10px;scroll-margin-top:8px}
+#ev #history>h3,#ev #warnings h3{font:normal 21px Georgia,serif;margin:0 0 9px}
+#ev .events{margin-top:7px;gap:0}#ev .events button{font-size:13px}#ev .eventbox{padding:11px 12px}
+#ev .slide h3{font-size:17px}#ev .slide{scroll-margin:8px;touch-action:pan-y}#ev .slide:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+#ev .scanTools{justify-content:space-between;margin:9px 0 6px}#ev .scanTools button{padding:4px 8px;margin-left:4px}
+#ev .scroller{overflow:auto;max-height:380px;touch-action:auto}#ev .sheet{display:block;stroke:none;fill:none}
+#ev .facts{display:grid;gap:3px;grid-template-columns:1fr 1fr}
+#ev .facts button{border:1px solid var(--line);font-size:13px;padding:8px 10px;border-radius:4px;color:var(--ink)}#ev .facts button b{display:block;color:var(--green)}#ev .facts button[aria-pressed=true]{background:#fff4ce;border-color:#bb8635}
+#ev h4{font-size:14px;margin:12px 0 6px}#ev blockquote{margin:5px 0 8px;border-block:1px solid var(--line);padding:10px 0 12px;line-height:1.6;font:17px/1.5 Georgia,serif}#ev mark{background:#ffdf80;color:#38280a}
+#ev .warn{background:#fff6e3;border:1px solid #e8cc92;border-radius:5px;padding:10px 13px}#ev .warn>b{color:#754705}
+#ev .warn p,#ev #history p,#ev #warnings p{margin:4px 0}
+#ev #history details{margin-top:8px;padding:10px 0 3px}#ev #history summary span{display:block;color:var(--dim);font-size:13px;font-weight:400;margin:2px 0 7px 16px}
+#ev #history details p{font-size:13px;margin:6px 0}
+#ev .compare{display:grid;grid-template-columns:1fr 1fr;gap:14px;background:var(--paper);padding:12px;border-block:1px solid var(--line)}
+#ev .original{padding:10px;background:var(--paper)}#ev code{display:block;font-size:12px;overflow-wrap:anywhere}
+#ev .missingImg{font-size:14px;padding:22px 15px;background:var(--paper);color:var(--dim);margin-top:10px}
+#ev .technical summary{color:var(--dim);font-size:12px}
+#ev .full{background:white;color:var(--ink);border:1px solid var(--line);border-radius:8px;max-width:min(900px,96%);padding:17px}#ev dialog::backdrop{background:#211c1480}
+#ev .full .heading{gap:10px}#ev .full .heading button{border:1px solid var(--line);border-radius:4px;padding:6px}
+@container(max-width:560px){#ev .columns,#ev .compare,#ev .facts{grid-template-columns:1fr}#ev .slidebar select{margin:0;width:100%}#ev .profileNav{gap:3px}#ev .profileNav button{font-size:12px;padding:7px 3px}#ev .slidebar button{padding:8px 12px}#ev .profileNav{justify-content:space-between}#ev .facts button b{display:inline;margin-right:5px}}
+@container(min-width:950px){#ev .scanGrid{display:grid;grid-template-columns:1.4fr 1fr;gap:16px;align-items:start}#ev .facts{grid-template-columns:1fr}}
+#ev p{max-width:79ch}#ev .covrow .bar span:not(.ok){opacity:.82}
+#ev #moreSections{margin-top:14px}
+#ev .branchJump{margin:8px 0 12px}
+#ev #history .original{padding:10px 14px}
+#ev #history .technical{padding-top:12px}#ev .historyTarget{outline:2px solid var(--gold);outline-offset:3px}
+#ev #records .scanTools button{min-width:30px}
+#ev .foldTop{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center}
+#ev .sourceList{margin-top:15px}
+
+#ev>.icons,#ev .evidence .icons{justify-content:flex-start;margin:11px 0}
+#ev .profileNav{margin-bottom:0}
+#ev #history,#ev #warnings,#ev #records{border-top:none}
+#ev .slidebar{justify-content:flex-start}
+#ev .slidebar select{margin-left:8px}
+#ev .viewnav button[aria-pressed=true]{color:var(--ink)}
+#ev .events button{align-items:baseline}
+#ev .eventbox{max-width:760px}
+#ev .profileNav button{border-bottom:3px solid transparent}
+#ev .profileNav button[aria-pressed=true]{border-bottom-color:var(--gold)}
+.pathDetail{color:var(--ink);font-size:12px;margin:6px 0}.pathDetail summary{color:var(--green);cursor:pointer;font-weight:600}.pathDetail p{margin:6px 0}
+main [data-go=graph]{border:1px solid var(--green);border-radius:5px;padding:8px 12px}
+@container(min-width:900px){.pathDetail{display:none}}
+@container(max-width:560px){#ev .profileNav{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}#ev .profileNav button{text-align:center;padding:9px 5px}#ev .slidebar select{margin-left:0}#ev .slidebar{justify-content:space-between}}
+#ev .covrow .bar{outline:1px solid #eeece7}
+#ev .covrow .bar span{min-width:1px}
+#ev .profileNav button:not([aria-pressed=true]):hover{background-color:#f2f7f5}
+#ev .profileNav button[aria-pressed=true]{background:#faf9f4}
+
+#history .findings{border-collapse:collapse;table-layout:fixed;width:100%;font-size:13px;font-variant-numeric:tabular-nums;line-height:1.45}
+#history .findings caption{text-align:left;font:21px/1.35 Georgia,serif;margin:0 0 11px}
+#history .findings :is(td,th){vertical-align:top;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#history .findings th{font-weight:650}
+#history .findings thead th{padding-block:6px;color:var(--dim);font-size:12px;border-top:1px solid var(--line)}
+#history .group th{background:var(--selected);color:var(--green);padding-block:7px}
+#history .group span{padding-left:12px;font-size:12px;font-weight:450}
+#history .group.mentions th{background:#faf1de;color:#704310}
+#history .finding span{display:block;color:var(--dim);font-weight:400;margin:2px 0}
+#history .finding th span{color:var(--ink)}
+#history .finding .unclear{color:#8e5016}
+#history .finding:hover td,#history .finding:hover th{background:#fbfaf7}
+#history .finding:focus{outline:2px solid var(--gold);outline-offset:-2px}
+#history .findings .logged{color:var(--dim);font-size:12px;white-space:nowrap;text-align:right}
+#history .logcol{width:102px}
+#history .dates{display:flex;flex-wrap:wrap;gap:7px 14px;color:var(--dim);font-size:12px;margin:6px 0}
+#history .dates>div{flex:0 0 auto}
+#history .dates>div+div{padding-left:13px;border-left:1px solid var(--line)}
+#history .dates b{display:block;color:var(--ink);font-weight:550;font-size:13px}
+#history .dates em{font-style:normal;font-weight:700}
+#history .dates div+div em{background:#ffe5ac;padding:1px 2px;color:#6b3906}
+#ev #history .findings .original{padding:3px 0 0;background:none;margin:0;border:none}
+#ev #history .findings .original summary{font-weight:550;text-decoration:underline;text-underline-offset:3px}
+#ev #history .findings .original p{font-size:13px;padding:8px 10px;background:var(--paper);border-left:2px solid var(--green)}
+#ev #history .technical{border:0;margin:0}
+#ev #history .findings button{font-weight:550}
+@container(max-width:850px){
+#history .findings :is(td,th){padding:8px}
+#history .logcol{width:0}
+#history thead .logged{display:none}
+#history .finding{position:relative}
+#history .finding .logged{display:block;position:absolute;left:8px;bottom:8px;text-align:left;padding:0;border:none;font-size:11px;background:none}
+#history .finding .logged:before{content:'Zapsáno '}
+#history .finding th{padding-bottom:32px}
+#history .dates{gap:4px 9px}
+#history .dates>div+div{padding-left:9px}
+}
+@container(max-width:610px){
+#history .findings,#history .findings caption,#history .findings tbody,#history .findings tr,#history .findings td,#history .findings th{display:block;width:100%}
+#history .findings colgroup{display:none}
+#history .findings thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#history .findings .finding{border-bottom:1px solid var(--line);padding:11px 6px}
+#history .findings .finding :is(th,td){padding:0;border:none}
+#history .findings .finding th{font-size:14px;padding-bottom:5px}
+#history .finding th span{display:inline;font-size:13px}
+#history .finding th span:before{content:' · '}
+#history .findings .finding td:nth-child(2){color:var(--dim);font-size:12px;padding-bottom:6px}
+#history .findings td:nth-child(2) span{display:inline}
+#history .findings td:nth-child(2) span:before{content:' · '}
+#history .findings .finding td button{display:block}
+#history .findings .finding .logged{position:static;font-size:11px;margin-top:5px}
+#history .findings .finding td>strong{font-size:14px}
+#history .dates{gap:8px 20px}
+#history .dates>div+div{padding-left:19px}
+#history .group span{display:inline-block;padding-left:7px}
+#history .findings .group th{padding:8px 6px}
+}
+
+#ev #history .findings button.textlink{line-height:1.45}
+#ev #history .findings button:focus-visible,#ev #history .findings summary:focus-visible{outline-offset:1px}
+#history .finding#possible .dates b{white-space:nowrap}
+#history .findings td .dates{margin:5px 0}
+#history .finding th:focus-visible{outline-offset:-2px}
+</style>
+<div id="outer"><button data-go="families">Families</button><button data-go="graph">Tree &amp; evidence</button><button data-go="profile">Profile</button><button data-go="more">Other views</button></div><div id="stage"><main class="fit" lang="cs"></main></div>
+<footer id="familyfoot">Fictional data. Open Černí → Hlavní linie to explore the example household.</footer><article id="ev" lang="cs" hidden></article><footer id="evfoot" hidden>Fictional family and records. Select an event to inspect its evidence.</footer>
+<script>
+const families=[
+["Bartošovi","otec","dědeček","pradědeček",3,["Brod","Litovel"]],
+["Černí","matka","babička","prababička",2,["Louka","Hájek"]],
+["Dvořákovi","otec","babička","pradědeček",1,["Stráň","Bystrá"]],
+["Horákovi","matka","dědeček","pradědeček",3,["Údolí","Lípa"]],
+["Koutní","matka","dědeček","prababička",0,["Žleby","Horka"]],
+["Malí","otec","dědeček","prababička",2,["Doly","Žďár"]],
+["Novotní","matka","babička","pradědeček",1,["Háj","Dolany"]],
+["Veselí","otec","babička","prababička",3,["Podlesí","Branka"]]
+].map(([name,par,grand,anchor,cited,towns],i)=>{
+ const nums=[[68,257,163,32],[44,198,120,21],[70,215,132,27],[97,348,159,50],[34,112,62,18],[45,128,83,9],[65,220,138,26],[28,94,58,8]][i];
+ const branches=[["Hlavní linie",nums[0]], [towns[0]+" · mlýn",nums[1]], [towns[1]+" · náves",nums[2]], ["Nepřipojené rodiny",nums[3]]];
+ if(i%3===0)branches.push(["Menší větve",52]);
+ if(i%3===2)branches.splice(2,1);
+ if(i===3)branches.push(["Na vrchu",16]);
+ const rank=n=>n==='Hlavní linie'?0:n==='Menší větve'?2:n==='Nepřipojené rodiny'?3:1;
+ branches.sort(([a],[b])=>rank(a)-rank(b)||a.localeCompare(b,'cs'));
+ return {name,par,grand,anchor,cited,towns,total:branches.reduce((a,b)=>a+b[1],0),branches}
+});
+const other=[["Adámkovi",90],["Bendovi",56],["Bílí",84],["Čápovi",24],["Doležalovi",88],["Hájkovi",114],["Kučerovi",203],["Liškovi",23],["Markovi",34],["Polákovi",132],["Růžičkovi",112],["Slavíkovi",25],["Vaňkovi",112],["Zelení",36]];
+const unknown=[["Neznámé příjmení",648],["Nejisté příjmení",126]];
+const chevron=(down=false)=>'<svg class="arrow" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="'+(down?'M5 8l5 5 5-5':'M8 5l5 5-5 5')+'"/></svg>';
+const val=n=>n.toLocaleString("cs-CZ"),norm=x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+const $=q=>document.querySelector(q),$$=q=>[...document.querySelectorAll(q)];
+let mode='A',width='fit',timer;
+const initial=()=>({q:'',tier:'main',family:-1,branch:-1,extra:-1,place:false,letter:'',home:-1});
+const views=$$('main').map(el=>({el,s:{...initial(),family:1}}));
+const hasCitation=(f,j)=>f===families[1]?j!==1:j<f.cited;
+const aliases=['Bartoš Bartošová','Černý Černá','Dvořák Dvořáková','Horák Horáková','Koutný Koutná','Malý Malá','Novotný Novotná','Veselý Veselá'];
+function rootPath(f){
+ return '<div class="path"><strong>Výchozí osoba</strong>'+[f.par,f.grand,f.anchor].map((k,j)=>'<i class="'+(hasCitation(f,j)?'':'miss')+'"></i>'+k).join('')+'</div><small class="'+(f.cited===3?'':'rust')+'">Doložené vazby k předkovi · '+f.cited+' ze 3</small>'+(f===families[1]?'<details class="pathDetail"><summary>Ukázat osoby a chybějící citaci</summary><p>Výchozí osoba → Anna Černá → Marie Černá → Barbora Černá</p><p>V rodokmenu je Marie uvedena jako Annina matka. K této vazbě chybí citace.</p></details>':'');
+}
+const act=(key,v,txt,cls='',attr='')=>'<button type="button" class="'+cls+'" data-k="'+key+'" data-v="'+v+'" '+attr+'>'+txt+'</button>';
+function draw(view){
+ const {el,s}=view,f=families[s.family],q=norm(s.q.trim()),branch=s.branch===-2&&f?["Celá rodina",f.total]:f?.branches[s.branch],otherRows=s.tier==='unknown'?unknown:other,extra=otherRows[s.extra];
+ const match=v=>norm(v).includes(q);
+ const total=branch?.[1]??(mode==='A'?null:f?.total)??extra?.[1]??12640;
+ const search='<div class="query"><svg width="17" height="17" fill="none" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M12.5 12.5L18 18"/></svg><input type="search" aria-label="Najít rodinu, větev nebo příjmení" placeholder="Rodina, větev nebo příjmení"></div>';
+ const familySel='';
+ let bar='<div class="layoutTitle"><div class="heading"><h1>Rodokmen</h1><small><b>'+val(total)+'</b> / 12 640 osob</small></div><div class="tools">'+familySel+search+'</div></div>';
+ const tier=(key,title,meta)=>act('tier',key,'<span>'+chevron(s.tier===key)+title+'</span><small>'+meta+'</small>','tier '+(s.tier===key?'active':''),'aria-expanded="'+(s.tier===key)+'"');
+ const empty='<div class="no">Žádná shoda. '+act('reset',0,'Zobrazit vše')+'</div>';
+ const crumbs=()=>'<div class="crumbs">'+act('reset',0,mode==='C'?'← Všechny rodiny':'Všechny rodiny')+(f?chevron()+(branch?act('family',s.family,f.name):'<b>'+f.name+'</b>'):'')+(branch?chevron()+'<b>'+branch[0]+'</b>':'')+'</div>';
+ function branches(a,i){
+  return '<div class="sub result">'+rootPath(a)+'<div style="margin-top:8px">'+act('choose',i+"-all",'<b>Celá rodina</b><span>Všechny větve</span><span class="num">'+val(a.total)+'</span>'+chevron(),'r')+a.branches.map(([name,count],j)=>act("choose",i+"-"+j,'<b>'+name+'</b><span>'+(j===0?'Předci a rodina':name==='Nepřipojené rodiny'?'Vztah neprokázán':'Vedlejší větev')+'</span><span class="num">'+val(count)+'</span>'+chevron(),'r')).join('')+'</div></div>'
+ }
+ const heading='<div class="r head"><span>Rodina</span><span>Vztah k výchozí osobě</span><span class="num">Větve</span><span class="num">Osoby</span><span></span></div>';
+ const familyRows=families.map((a,i)=>{
+   let subMatch=a.branches.filter(([n])=>q&&match(n));if(q&&!match(a.name)&&!match(aliases[i])&&!subMatch.length)return '';
+   return act('family',i,'<b>'+a.name+'</b><span>'+(a.par==='otec'?'Otcova':'Matčina')+' strana · '+a.anchor+'</span><span class="num" data-unit="'+(a.branches.length<5?' větve':' větví')+'">'+a.branches.length+'</span><span class="num">'+val(a.total)+'</span>'+chevron(),'r '+(f===a?'sel':''),mode==='A'?'aria-expanded="'+(a===f)+'"':'')+((mode==='A'&&f===a)||subMatch.length?branches(a,i):'');
+ }).join('');
+ const rows=(set,key)=>set.map(([name,n],i)=>match(name)&&(!s.letter||name.startsWith(s.letter))?act(key,i,'<b>'+name+'</b><span>'+ (key==="unknown"?'K ověření':'Další příjmení')+'</span><span class="num">'+val(n)+' osob</span>'+chevron(),'r'):'').join('');
+ const az='<div class="strip">'+['','A','B','Č','D','H','K','L','M','P','R','S','V','Z'].map(l=>act('letter',l,l||'Vše',s.letter===l?'on':'')).join('')+'</div>';
+ const mainTitle=tier("main","Hlavní rodiny","8 rodin"),azTitle=tier("az","Další příjmení A–Z","Ukázka 14 jmen"),otherTitle=tier("unknown","Ostatní skupiny","Neznámá a nejistá jména");
+ function detail(){
+   const name=branch?.[0]||extra?.[0],linked=branch&&branch[0]!=='Nepřipojené rodiny';
+   const places=f?branch?.[0]?.startsWith(f.towns[1])?[...f.towns].reverse():f.towns:['Brod','Horka'];
+   const n=Math.floor(total*.61);
+   return '<div class="chosen result">'+crumbs()+'<h2>'+name+'</h2>'+(linked?rootPath(f):'<p class="note">Příjmení ani obec samy o sobě nepotvrzují příbuzenství.</p>')+
+   (s.family===1&&s.branch===0?'<p style="margin:12px 0"><button type="button" data-go="graph">Otevřít rodokmen · Anna Černá</button></p>':'')+'<p style="margin:15px 0 6px">Podle obce</p>'+places.map((p,j)=>act("home",j,'<b>'+p+'</b><span>'+Math.min(j?total-n:n,[12,8][j])+' domácností</span><span class="num">'+val(j?total-n:n)+' osob</span>'+chevron(),'r')).join('')+
+   (s.home>=0?'<div class="detail">Ukázka domácnosti · '+places[s.home]+'<p><b>'+(s.family===1&&s.branch===0&&s.home===0?'Anna Černá · 1912':(s.tier==='unknown'?'Příjmení k ověření':'Domácnost')+' · č. '+[17,8][s.home])+'</b></p>'+(linked?'Zkontrolovat zápis o narození.':'Spojení s výchozí rodinou se nepodařilo doložit.')+'</div>':'')+'</div>'
+ }
+ let body='';
+ if(branch||extra)body=detail();
+ else if(f&&mode!=='A')body=crumbs()+'<h2>'+f.name+'</h2>'+branches(f,s.family);
+ else if(q)body=(familyRows?heading+familyRows:'')+'<div class="chosen">'+(rows(other,"az")+rows(unknown,"unknown")||(!familyRows?empty:''))+'</div>';
+ else body=mainTitle+(s.tier==='main'?heading+familyRows:'')+azTitle+(s.tier==='az'?az+'<div class="chosen">'+(rows(other,'az')||empty)+'</div>':'')+otherTitle+(s.tier==='unknown'?'<div class="chosen">'+rows(unknown,'unknown')+'</div>':'');
+ const aside=f?'<h2>'+f.name+' · cesta k předkovi</h2><div class="steps"><strong>Výchozí osoba</strong>'+[f.par,f.grand,f.anchor].map((r,j)=>'<div class="'+(hasCitation(f,j)?'proved':'uncited')+'"><small>'+(hasCitation(f,j)?'Vazba doložena':'Chybí citace vztahu')+'</small><b>'+(f===families[1]?['Anna Černá','Marie Černá','Barbora Černá'][j]+' · ':'')+r+'</b></div>').join('')+'</div><small>Cesta vede k předkovi hlavní rodiny. U nepřipojených domácností vztah teprve hledáme.</small>':'<h2>Vazba na výchozí osobu</h2><p>Osm hlavních rodin vychází z osmi pradědečků a prababiček.</p><p>Vyberte rodinu pro zobrazení cesty k předkovi a dostupných větví.</p><small>Stejné příjmení neprokazuje příbuzenství. Člověk se může objevit ve více větvích.</small>';
+ el.innerHTML=bar+'<div class="wide"><div class="list">'+body+'</div><aside class="advice">'+aside+'</aside></div>';
+ const inp=el.querySelector('input');inp.value=s.q;
+}
+function reset(v){v.s=initial();draw(v)}
+function command(v,key,value){
+ v.el.classList.add("moved");
+ const s=v.s,i=Number(value);
+ if(key==='reset')v.s=initial();
+ if(key==='tier')v.s={...initial(),tier:s.tier===value?'':value};
+ if(key==='letter')s.letter=value;
+ if(key==='family')v.s={...initial(),family:s.family===i&&mode==='A'&&s.branch===-1?-1:i};
+ if(key==='branch'){s.branch=i;s.home=-1}
+ if(key==='choose'){const [family,branch]=value.split('-').map(a=>a==='all'?-2:Number(a));v.s={...initial(),family,branch}}
+ if(key==='az'||key==='unknown')v.s={...initial(),tier:key,extra:i};
+ if(key==='home')s.home=s.home===i?-1:i;
+ draw(v)
+}
+for(const v of views){
+ v.el.addEventListener('input',e=>{if(e.target.type==='search'){clearTimeout(timer);v.s={...initial(),q:e.target.value};draw(v);const input=v.el.querySelector('input');input.focus();input.setSelectionRange(input.value.length,input.value.length)}});
+ const click=e=>{clearTimeout(timer);const b=e.target.closest('[data-k]');if(!b||(b.tagName==='SELECT')!==(e.type==='change'))return;
+ const k=b.dataset.k,value=b.tagName==='SELECT'?b.value:b.dataset.v;command(v,k,value);
+ const target=[...v.el.querySelectorAll('[data-k]')].find(t=>t.dataset.k===k&&(t.tagName==='SELECT'||t.dataset.v===value))||v.el.querySelector('button');
+ target?.focus({preventScroll:true})};
+ v.el.addEventListener('click',click);v.el.addEventListener('change',click);
+ v.el.addEventListener('keydown',e=>{if(e.key==='Escape'){reset(v);v.el.querySelector('input').focus()}});
+}
+views.forEach(v=>{v.el.hidden=!v.el.classList.contains('fit');draw(v)});
+const svg=(d)=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+d+'</svg>';
+const line=d=>'<path d="'+d+'"/>';
+const eventTypes={
+ birth:['Narození',svg('<circle cx="12" cy="12" r="9"/>'+line('M9 10h.2M15 10h.2M9 15q3 3 6 0M11 3q5 3 1 4'))],
+ death:['Úmrtí',svg(line('M5 21V10a7 7 0 0 1 14 0v11M3 21h18M12 7v9M9 10h6'))],
+ baptism:['Křest',svg(line('M12 2Q5 11 5 14a7 7 0 0 0 14 0q0-3-7-12M9 14q0 3 3 3'))],
+ marriage:['Sňatek',svg('<circle cx="8" cy="13" r="6.3"/><circle cx="16" cy="13" r="6.3"/>'+line('M13 4l3-2 3 2-3 3z'))],
+ burial:['Pohřeb',svg(line('M2 19q10-4 20 0M12 16V9M12 15q-6 0-7-5 5 0 7 5M12 14q6 0 7-5-5 0-7 5')+'<circle cx="12" cy="6" r="3"/>')],
+ census:['Sčítání lidu',svg('<rect x="3" y="3" width="18" height="18" rx="2"/>'+line('M3 8h18M9 8v13M3 14h18'))],
+ residence:['Bydliště',svg(line('M2 11L12 3l10 8M5 9v12h14V9M10 21v-7h4v7'))],
+ work:['Povolání',svg('<rect x="2" y="7" width="20" height="14" rx="2"/>'+line('M8 7V3h8v4M2 13h20M12 12v3'))]
+};
+const stat={
+ok:['Doloženo','M3 8l3 3 7-7'],partial:['Údaj bez původního zápisu','M8 3v6M8 12v.2'],absent:['Údaj i doklad chybí','M4 4l8 8M12 4l-8 8'],na:['Neurčeno nebo se netýká','M4 8h8']};
+function mark(k){return '<span class="symbol '+k+'"><svg viewBox="0 0 16 16" aria-hidden="true">'+line(stat[k][1])+'</svg></span>'}
+const people=[
+ {name:'Antonín Černý',years:'1884–1943',role:'Otec',path:'Výchozí osoba › matka › otec',events:{
+ birth:['ok','5. září 1884 · Louka','Matrika narozených, Louka N 4, snímek 61.'],
+ death:['ok','9. února 1943 · Hájek','Matrika zemřelých, Hájek Z 7, snímek 18.'],
+ marriage:['partial','Rok 1909 podle sčítání.','Sčítací arch z roku 1921 uvádí délku manželství. Oddací zápis chybí.','Ve které farnosti se Antonín a Marie vzali?'],
+ census:['ok','1921 · Louka č. 17','Sčítací arch 17, snímek 4. Hlava domácnosti.'],
+ work:['ok','Mlynář · Louka','Sčítací arch z roku 1921, řádek 1.']}},
+ {name:'Marie Černá',years:'1889–?',role:'Matka',path:'Výchozí osoba › matka › matka',events:{
+ birth:['partial','Rok 1889 podle sčítání.','Sčítací arch 17 uvádí rok narození. Chybí rodné příjmení a zápis o narození.','Jaké bylo Mariino rodné příjmení?'],
+ death:['absent','Datum ani místo úmrtí neznáme.','Poslední známé bydliště je v Louce. Úmrtní zápis chybí.','Zemřela Marie v Louce nebo v Hájku?'],
+ marriage:['partial','Kolem roku 1909','Odhad podle sčítání z roku 1921. Chybí původní zápis.'],
+ census:['ok','1921 · Louka č. 17','Sčítací arch 17, snímek 4. Zapsána jako manželka.']}},
+ {name:'Anna Černá',years:'1912–1986',role:'Matka výchozí osoby',path:'Výchozí osoba › matka',events:{
+ birth:['partial','14. května 1912 · Louka','Datum uvádí oddací zápis. Původní zápis o narození zatím chybí.','Kde je zapsáno Annino narození?',0],
+ death:['ok','7. března 1986 · Hájek','Úmrtní list č. 18, rodinná sbírka.','',1],
+ baptism:['na','Nevíme, zda byla Anna pokřtěna.','Bez dalšího vodítka křest do chybějících dokladů nepočítáme.'],
+ marriage:['ok','28. října 1936 · Hájek','Matrika oddaných O 5, snímek 42. Jiný rok v rejstříku čeká na ověření.','Patří zmínka z roku 1938 stejné dvojici?',0],
+ burial:['partial','Březen 1986 · Hájek','Rodinná vzpomínka. Zápis ve hřbitovní knize chybí.'],
+ census:['ok','1921 · Louka č. 17','Sčítací arch 17, snímek 4. Anna je zapsána jako dcera.','',2],
+ residence:['ok','1936 · Hájek č. 8','Bydliště je v oddacím zápisu u nevěsty.','',0]}},
+ {name:'Jan Černý',years:'1929 · žije',role:'Bratr',path:'Výchozí osoba › matka › bratr',events:{
+ birth:['ok','8. dubna 1929 · Louka','Rodný list č. 11, rodinná sbírka.'],
+ death:['na','Žijící osoba.','Doklad o úmrtí se neočekává.'],
+ baptism:['ok','12. dubna 1929 · Louka','Křestní list, rodinná sbírka, list 7.'],
+ residence:['partial','Hájek · kolem roku 1960','Rodinná vzpomínka. Pobytový záznam chybí.']}}];
+let page='families',panel='search',tab='life',person=2,event='birth',slide=0,highlight=0,zoom=1,back=[],full=false;
+const legend=()=>'<div class="legend">'+Object.entries(stat).map(([k,[v]])=>'<span>'+mark(k)+v+'</span>').join('')+'</div>';
+function controls(i){
+ return '<div class="icons" role="group" aria-label="Události osoby '+people[i].name+'">'+Object.entries(people[i].events).map(([k,[status,info,source,q]])=>'<button class="event '+status+'" data-person="'+i+'" data-event="'+k+'" aria-pressed="'+(person===i&&event===k)+'" aria-label="'+people[i].name+' · '+eventTypes[k][0]+' · '+stat[status][0]+'. '+info+' '+source+' '+(q||'')+'">'+eventTypes[k][1]+mark(status)+'</button>').join('')+'</div>'
+}
+function personButton(i,cls='personname'){
+ const p=people[i];return '<button class="'+cls+'" data-select="'+i+'">'+p.name+'<span>'+p.years+'</span></button>'
+}
+function card(i){return '<div class="pcard '+(person===i?'chosenPerson':'')+'" data-node="'+i+'">'+personButton(i)+controls(i)+'</div>'}
+function eventInfo(i,k){
+ const [status,info,source,q,record]=people[i].events[k];
+ return '<div class="eventbox"><h3>'+eventTypes[k][0]+'</h3><div class="statusname '+status+'">'+mark(status)+stat[status][0]+'</div><p><b>'+info+'</b></p><p>'+source+'</p>'+(q?'<p><b>Otevřená otázka</b> · '+q+'</p>':'')+(record!=null?'<button class="textlink" data-source="'+record+'">Otevřít '+['oddací zápis','úmrtní list','sčítací arch'][record]+'</button>':'')+'</div>'
+}
+function evidence(){
+ const p=people[person];
+ return '<div class="heading"><h2>'+p.name+'</h2><b>'+p.years+'</b></div><div class="dim">'+p.path+'</div>'+controls(person)+eventInfo(person,event)+'<button class="profileLink" data-open="'+person+'">Otevřít soukromý profil</button>'
+}
+function graph(){
+ return '<div class="heading"><h2>Černí · Hlavní linie</h2><button class="back" data-go="families">Rodiny a větve</button></div><p class="dim">Louka č. 17 · Vyberte osobu nebo značku události.</p>'+legend()+'<div class="pane"><div><div class="gr"><div class="pair">'+card(0)+card(1)+'</div><svg class="wire" viewBox="0 0 640 64" preserveAspectRatio="none" aria-hidden="true"><path d="M149 0 V23 H469 V64 M149 23 V64"/><path class="missing" d="M493 0 V41 H172 V64 M493 41 V64"/></svg><div class="pair">'+card(2)+card(3)+'</div></div><div class="legend"><span><i></i>Doložená vazba</span><span><i class="dash"></i>Vazba bez citace</span></div><details><summary>Na čem stojí rodinné vazby?</summary><p>Antonín je u obou dětí uveden jako otec v rodinných dokladech. U Marie zatím chybí citace pro obě vazby. Ani úplné doklady o jejím vlastním životě by samy o sobě mateřství neprokázaly.</p></details></div><section class="evidence" aria-live="polite">'+evidence()+'</section></div>'
+}
+const records=[
+ {name:'Sňatek Anny Černé a Josefa Malého',short:'Sňatek · 1936',ref:'28. října 1936 · Hájek · Okresní archiv v Brodě · Oddaní O 5 · snímek 42',roles:'Anna jako nevěsta a dcera Antonína · Josef jako ženich',facts:[
+ ['Narození Anny','14. května 1912 v Louce','narozena 14. května 1912 v Louce',1],
+ ['Otec','Antonín Černý, patrně mlynář','dcera Antonína Černého, [mlynáře?]',2],
+ ['Sňatek','28. října 1936 s Josefem Malým','Dne 28. října 1936 oddáni Josef Malý a Anna Černá',0],
+ ['Bydliště nevěsty','Hájek č. 8','bytem v Hájku č. 8',3]],
+ text:['Dne 28. října 1936 oddáni Josef Malý a Anna Černá',', ','narozena 14. května 1912 v Louce',', ','dcera Antonína Černého, [mlynáře?]',', ','bytem v Hájku č. 8','.'],image:true},
+ {name:'Úmrtní list Anny Malé, rozené Černé',short:'Úmrtí · 1986',ref:'7. března 1986 · Hájek · Rodinná sbírka · Úmrtní list č. 18',roles:'Anna jako zemřelá a manželka Josefa',facts:[['Úmrtí','7. března 1986 v Hájku','zemřela dne 7. března 1986 v Hájku'],['Manžel','Josef Malý','manželka Josefa Malého']],text:['Anna Malá, rozená Černá, ','manželka Josefa Malého',', ','zemřela dne 7. března 1986 v Hájku','.']},
+ {name:'Domácnost Antonína Černého',short:'Sčítání · 1921',ref:'15. února 1921 · Louka č. 17 · Okresní archiv v Brodě · Sčítací arch 17 · snímek 4',roles:'Anna jako dcera · Antonín jako hlava domácnosti · Marie jako manželka',facts:[['Domácnost','Anna žila s rodiči v Louce č. 17.','',null]],image:true}
+];
+function scan(r){
+ if(!r.image)return '<p class="missingImg">Snímek není k dispozici. Dochoval se přepis.</p>';
+ const census=slide===2;
+ const lines=census?['Černý Antonín    1884     mlynář','Černá Marie       1889     manželka','Černá Anna        1912     dcera']:['Dne 28. října 1936 oddáni Josef Malý a Anna Černá,','narozena 14. května 1912 v Louce,','dcera Antonína Černého, mlynáře,','bytem v Hájku č. 8.'];
+ const y=r.facts[highlight][3];
+ const head=census?'Sčítání lidu   ·   obec Louka':'Kniha oddaných   ·   farnost Hájek';
+ return '<div class="scanTools"><small>Fiktivní ukázka listiny</small><span><button aria-label="Zmenšit" data-zoom="-1" '+(zoom===1?'disabled':'')+'>−</button><button data-zoom="0" aria-label="Původní velikost">'+Math.round(zoom*100)+' %</button><button aria-label="Zvětšit" data-zoom="1" '+(zoom>=3?'disabled':'')+'>+</button></span></div><div class="scroller"><svg class="sheet" style="width:'+zoom*100+'%" viewBox="0 0 720 254" role="img" aria-label="'+head+' · ilustrační výřez"><rect width="720" height="254" fill="#f3e8cd"/><path d="M0 49H720M0 51H720M68 0V254M71 0V254M0 101H720M0 145H720M0 189H720M0 233H720" stroke="#887454" stroke-width="1" opacity=".65"/><g fill="#4a3926" stroke="none" font-family="Georgia,serif"><text x="15" y="33" font-size="21">'+(census?'17':'42')+'</text><text x="380" y="32" font-size="22" text-anchor="middle" letter-spacing="2">'+head+'</text><text x="18" y="90" font-size="19">'+(census?'1921':'1936')+'</text>'+(y==null?'':'<rect x="85" y="'+(62+y*44)+'" width="'+[583,407,402,231][y]+'" height="37" fill="#f4d14f" fill-opacity=".52" stroke="#975c0a" stroke-width="2"/>')+lines.map((l,i)=>'<text x="94" y="'+(89+i*44)+'" font-size="25" font-style="italic" xml:space="preserve">'+l+'</text>').join('')+'</g></svg></div>'
+}
+function slides(){
+ const r=records[slide],fact=r.facts[highlight];
+ return '<div class="slidebar"><button data-dir="-1" '+(slide===0?'disabled':'')+'>Předchozí</button><b>'+(slide+1)+' / 3</b><button data-dir="1" '+(slide===2?'disabled':'')+'>Další</button><select aria-label="Vybrat záznam" id="recordIndex">'+records.map((a,i)=>'<option value="'+i+'" '+(i===slide?'selected':'')+'>'+a.short+'</option>').join('')+'</select></div><div class="slide" style="touch-action:'+(zoom===1?'pan-y':'auto')+'" tabindex="0" aria-label="Záznam '+(slide+1)+' ze 3"><h3>'+r.name+'</h3><p class="eyeline">'+r.ref+'</p><p class="dim">'+r.roles+'</p><div class="scanGrid"><div>'+scan(r)+'</div><div><h4>Co jsme zjistili</h4><div class="facts">'+r.facts.map(([title,v],i)=>'<button data-highlight="'+i+'" aria-pressed="'+(highlight===i)+'"><b>'+title+'</b> '+v+'</button>').join('')+'</div></div></div><h4>Přepis</h4>'+(r.text?'<blockquote>'+r.text.map(word=>word===fact[2]?'<mark>'+word+'</mark>':word).join('')+'</blockquote>':'<p class="dim">Přepis zatím chybí. Shrnutí vychází z výpisu domácnosti. Na snímku nejsou vyznačené úseky.</p>')+(slide===0?'<p class="dim">Čtení slova v hranatých závorkách je nejisté.</p>':'')+'<button class="textlink" data-full="yes">Otevřít celý pramen</button></div>'
+}
+function historyView(){
+ return '<section id="warnings"><h3>Co je potřeba ověřit</h3><div class="warn"><b>U hledání v Louce chybí rozsah kontroly</b><p>Nevíme, které roky a stránky už někdo prošel. Před dalším hledáním zkontrolujte původní poznámku, ať práci neopakujete.</p><button class="textlink" data-log="louka">Prohlédnout hledání v Louce</button></div><h4>Otevřená otázka</h4><b>Kde je zapsáno Annino narození?</b><p>Další krok · Porovnat číslo domu v oddacím zápisu se sčítáním a ověřit tehdejší farnost pro Louku.</p><button class="textlink" data-source="0" data-fact="3">Porovnat s oddacím zápisem</button></section>'+
+ "<section id=\"history\">\n<table class=\"findings\">\n<caption>Průběh výzkumu</caption>\n<colgroup><col style=\"width:22%\"><col style=\"width:31%\"><col><col class=\"logcol\"></colgroup>\n<thead><tr><th scope=\"col\">Událost a místo</th><th scope=\"col\">Pramen a rozsah</th><th scope=\"col\">Výsledek a další krok</th><th scope=\"col\" class=\"logged\">Zapsáno</th></tr></thead>\n<tbody><tr class=\"group\"><th colspan=\"4\" scope=\"rowgroup\">Přímo k Anně Černé <span>2 hledání</span></th></tr>\n<tr class=\"finding\" id=\"hajek\">\n<th scope=\"row\">Narození <span>Hájek · 1911–1913</span></th>\n<td>Matrika narozených N 8<span>Okresní archiv v Brodě</span><span>Str. 84–117 · snímky 45–62 včetně rejstříku</span></td>\n<td><strong>Zápis nenalezen</strong><span>Výsledek platí jen pro prohlédnuté stránky.</span></td>\n<td class=\"logged\">6. 2. 2026</td></tr>\n<tr class=\"finding\" id=\"louka\">\n<th scope=\"row\">Narození <span>Louka</span></th>\n<td>Rozsah není doložen<span>Chybí kniha, roky i stránky.</span></td>\n<td><strong class=\"unclear\">Výsledek neuveden</strong><span>Ověřit, pod kterou farnost Louka patřila.</span><details class=\"original\"><summary>Původní poznámka</summary><p>Louka, narození Anny Černé. Podívat se na změny farnosti. V kterém svazku pokračovat?</p></details></td>\n<td class=\"logged\">9. 2. 2026</td></tr></tbody>\n<tbody><tr class=\"group mentions\"><th colspan=\"4\" scope=\"rowgroup\">Možné zmínky <span>Totožnost nepotvrzena</span></th></tr>\n<tr class=\"finding\" id=\"possible\">\n<th scope=\"row\">Sňatek <span>Hájek</span><span>Anna Černá a Josef Malý</span></th>\n<td>Rejstřík oddaných O 6<span>1937–1942 · snímek 9</span><button class=\"textlink\" data-source=\"0\" data-fact=\"2\">Rodokmen · Oddaní O 5, snímek 42</button></td>\n<td><strong>Záznam v rejstříku nalezen</strong>\n<div class=\"dates\"><div>Rodokmen<b>28. 10. <em>1936</em></b></div><div>Rejstřík<b>28. 10. <em>1938</em></b></div></div>\n<span>Porovnat rodiče a číslo domu. U sňatku z roku 1936 je dům č. 8, v rejstříku chybí.</span></td>\n<td class=\"logged\">11. 2. 2026</td></tr>\n<tr class=\"finding\" id=\"note\">\n<th scope=\"row\">Domácnost <span>Louka · č. 17</span></th>\n<td>Poznámka k více osobám<span>Soupis domácnosti</span></td>\n<td><strong>Rok narození dcery chybí</strong><span>Může jít o jinou Annu. Výsledek neuveden.</span><details class=\"original\"><summary>Celá poznámka</summary><p>U domu č. 17 v Louce je v soupisu uveden mlynář Antonín Černý a manželka Marie. U dcery Anny chybí rok narození. Není jasné, zda je totožná s nevěstou z Hájku. Na další straně je jiná Anna jako svědkyně u rodiny Horákových. U Josefa Malého se v rejstříku uvádí číslo 8, stejný dům obývala i rodina jeho bratra Václava. Až budou dostupné přílohy k oddací knize, prověřit domovskou příslušnost obou žen a porovnat zápisy o narození dětí.</p></details></td>\n<td class=\"logged\">15. 2. 2026</td></tr></tbody>\n</table>"+
+ '<details class="technical"><summary>Technické podrobnosti</summary><code>search_log · demo-71cfa984bd<br>match = confirmed · outcome = not_found<br>coverage[0].volume_id = demo_hajek_n8<br>coverage[0].checked = true<br>demo-21be · match = possible · outcome = found</code></details></section>'
+}
+function profile(){
+ const p=people[person],anna=person===2;
+ const rows=anna?['birth','census','marriage','residence','death','burial']:Object.keys(p.events);
+ const links=person===2?[[0,"Otec","Uveden v oddacím zápisu."],[1,"Matka","Chybí citace vztahu. Ověřit v rodné matrice."],[3,"Bratr","Společný otec."]]:[[2,person===3?"Sestra":"Dcera",person===1?"Chybí citace vztahu k matce.":"Rodina z Louky."]];
+ return '<div class="heading"><button class="back" data-back="1">Zpět'+(back.length?' · '+({graph:'Rodokmen',more:'Přehled',profile:'Profil'})[back.at(-1).page]:' · Rodokmen')+'</button><button class="back" data-go="graph">Zobrazit v rodokmenu</button></div><h1>'+p.name+'</h1><p class="eyeline">'+p.years+(anna?' · po sňatku Malá · Louka a Hájek':' · Louka')+'</p><div class="path">'+p.path+'</div>'+controls(person)+legend()+
+ '<div class="profileNav"><button data-jump="life">Život a rodina</button>'+(anna?'<button data-jump="records">Záznamy · 3</button><button data-jump="warnings">Otázky a kontroly</button><button data-jump="history">Výzkum</button>':'')+'</div>'+
+ '<div class="columns"><section id="life"><h3>Životní události</h3><div class="events">'+rows.map(k=>'<button data-timeline="'+k+'" class="'+statClass(p,k)+'"><b>'+mark(p.events[k][0])+eventTypes[k][0]+'</b><span>'+p.events[k][1]+'</span></button>').join('')+'</div></section><section id="relatives"><h3>Příbuzní</h3>'+links.map(([i,who,note])=>'<p><button class="textlink" data-open="'+i+'">'+people[i].name+'</button> · '+who+'<br><small>'+note+'</small></p>').join('')+'</section></div>'+
+ '<div id="profileEvent">'+eventInfo(person,event)+'</div>'+
+ (anna?'<section id="records"><h2>Záznamy</h2><div id="carousel">'+slides()+'</div></section>'+historyView():'<section><h3>Doklady a další pátrání</h3>'+Object.entries(p.events).map(([k,ev])=>'<p><b>'+eventTypes[k][0]+'</b> · '+ev[2]+(ev[3]?'<br>'+ev[3]:'')+'</p>').join('')+'</section>')
+}
+function statClass(p,k){return p.events[k][0]}
+const sections={search:'Vyhledávání',tasks:'Úkoly',quality:'Kontroly',coverage:'Pokrytí větve'};
+function across(){
+ const focusOrder=panel==='quality'?[2,1]:panel==='tasks'?[2,0]:[2,0,1,3];
+ const topics=['Najít oddací zápis Antonína a Marie','Ověřit místo a datum úmrtí Marie','Doplnit rozsah hledání v Louce',''];
+ const rows=focusOrder.map(i=>'<div class="linerow '+(person===i?'on':'')+'"><button class="pick" data-open="'+i+'">'+(panel==='search'?people[i].name:topics[i])+'<small>'+(panel==='search'?people[i].role:people[i].name)+' · '+people[i].years+'</small></button>'+controls(i)+'</div>').join('');
+ const counts=[['Narození',34,8,2,0],['Úmrtí',24,10,3,7],['Sňatek',19,7,0,18],['Křest',15,3,0,26]];
+ const totals=counts.map(([what,a,b,c,d],j)=>'<div class="covrow"><button data-cov="'+j+'" aria-label="'+what+' · '+a+' doloženo, '+b+' bez původního zápisu, '+c+' chybí, '+d+' neurčeno">'+what+'</button><div class="bar" aria-hidden="true">'+[a,b,c,d].map((n,k)=>'<span class="'+Object.keys(stat)[k]+'" style="width:'+100*n/44+'%;'+(!n?'display:none':'')+'"></span>').join('')+'</div><div class="numbers">'+a+' z '+(a+b+c)+'</div></div>').join('');
+ return '<div class="viewnav">'+Object.entries(sections).map(([k,label])=>'<button aria-pressed="'+(panel===k)+'" data-section="'+k+'">'+label+'</button>').join('')+'</div><h2>'+({search:'Výsledky pro příjmení Černý',tasks:'Úkoly · Černí',quality:'Kontroly k prověření',coverage:'Černí · Hlavní linie · 44 osob'})[panel]+'</h2>'+legend()+(panel==='coverage'?'<div class="cov">'+totals+'</div><p>Podíl osob s dokladem z těch, u nichž událost očekáváme. Šedá část se do jmenovatele nepočítá.</p><p id="statText" role="status" class="detail">Úmrtí · 24 s dokladem, 10 se známým údajem bez původního zápisu, 3 bez údaje i dokladu. U 7 osob úmrtí neočekáváme nebo to nevíme.</p>':'<p class="dim">Jméno nebo zjištění otevře profil. Značka zobrazí důkaz k události.</p>'+rows+'<section class="evidence">'+evidence()+'</section>')
+}
+function currentState(){
+ return {page,panel,tab,person,event,slide,highlight,zoom,y:window.scrollY,focus:document.activeElement?.outerHTML,open:[...document.querySelectorAll('#ev details')].map(e=>e.open)}
+}
+function goto(next,keep=false){
+ clearTimeout(timer);
+ if(!keep)back=[];
+ if(next==='profile'&&!keep){tab='life';person=2;event='birth';slide=0;highlight=0;zoom=1}
+ if(next==='graph'&&!keep){person=2;event='birth'}
+ if(next==='more'&&!keep){person=2;event='birth';panel='search'}
+ page=next;renderPage();window.scrollTo(0,0)
+}
+function renderPage(){
+ const family=page==='families';
+ $$('#outer button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.go===page)));
+ for(const x of ['#stage','#familyfoot'])$(x).hidden=!family;
+ $('#ev').hidden=family;
+ $('#ev').innerHTML=family?'':(page==='graph'?graph():page==='profile'?profile():across())+'<div id="tooltip" role="tooltip" hidden></div><dialog class="full"></dialog>';
+ $('#evfoot').hidden=family;
+ if(page==='profile')profileTab(tab);
+}
+function goBack(){
+ const prev=back.pop();
+ if(!prev){goto('graph',true);return}
+ ;({page,panel,tab,person,event,slide,highlight,zoom}=prev);renderPage();
+ $$('#ev details').forEach((e,i)=>e.open=prev.open[i]||false);
+ $$('#ev button').find(b=>b.outerHTML===prev.focus)?.focus({preventScroll:true});window.scrollTo(0,prev.y)
+}
+function openProfile(i,source){
+ if(page!=='profile'||person!==i)back.push(currentState());
+ tab='life';const old=person;person=i;event=i===old?event:'birth';
+ slide=source??0;highlight=slide===0&&event==='marriage'?2:slide===0&&event==='residence'?3:0;zoom=1;
+ goto('profile',true);if(source!=null)jump('records')
+}
+function profileTab(id){
+ tab=id;
+ $$('#ev .profileNav button').forEach(t=>t.setAttribute('aria-pressed',String(t.dataset.jump===id)));
+ for(const node of $$('#ev .columns,#profileEvent,#records,#warnings,#history'))node.hidden=(['records','warnings','history'].includes(node.id)?node.id:'life')!==id;
+ $$('#ev [data-timeline]').forEach(t=>t.classList.toggle('selectedTimeline',t.dataset.timeline===event));
+}
+function jump(id){
+ if(page==='profile')profileTab(['louka','possible','hajek'].includes(id)?'history':id==='profileEvent'?'life':id);
+ const target=document.getElementById(id);if(!target)return;
+ if(target.tagName==='DETAILS')target.open=true;
+ target.setAttribute('tabindex','-1');target.focus({preventScroll:true});target.scrollIntoView({block:'start'});
+}
+function selectEvent(i,k,button){
+ person=i;event=k;
+ $$('#ev .pcard').forEach(card=>card.classList.toggle('chosenPerson',Number(card.dataset.node)===i));
+ $$('#ev .event').forEach(el=>el.setAttribute('aria-pressed',el.dataset.person==i&&el.dataset.event===k));
+ $$('#ev .linerow').forEach(r=>r.classList.toggle('on',r.querySelector('.pick').dataset.open==i));
+ const box=$('#profileEvent')||$('#ev .evidence');if(box)box.innerHTML=page==='profile'?eventInfo(i,k):evidence();
+ if(page==='profile')profileTab('life');
+ if(page==='profile'&&button?.dataset.timeline)jump('profileEvent');
+ else if(button&&button.closest('.evidence'))box.querySelector('[data-event="'+k+'"]')?.focus({preventScroll:true})
+}
+function tip(b){
+ if(!b||!b.dataset.event||!$('#tooltip'))return;
+ const k=b.dataset.event,i=Number(b.dataset.person),[status,info,source,q]=people[i].events[k],t=$('#tooltip');
+ t.innerHTML='<strong>'+people[i].name+' · '+eventTypes[k][0]+'</strong>'+stat[status][0]+'<br>'+info+' '+source+(q?'<br>'+q:'');
+ t.hidden=false;const r=b.getBoundingClientRect();
+ t.style.left=Math.max(4,Math.min(innerWidth-t.offsetWidth-5,r.left-80))+'px';
+ t.style.top=(r.top>t.offsetHeight+12?r.top-t.offsetHeight-7:r.bottom+7)+'px';
+}
+function dismiss(){if($('#tooltip'))$('#tooltip').hidden=true}
+function updateSlides(id,nextHighlight=0){
+ if(id<0||id>=records.length)return;
+ if(id!==slide)zoom=1;slide=id;highlight=nextHighlight;
+ const el=$('#carousel');if(!el)return;
+ el.innerHTML=slides();
+}
+function moveSlide(d){updateSlides(slide+d);$('.slide')?.focus({preventScroll:true})}
+let touch;
+document.addEventListener('touchstart',e=>{touch=e.target.closest('.slide')&&zoom===1?[e.touches[0].clientX,e.touches[0].clientY]:null},{passive:true});
+document.addEventListener('touchend',e=>{if(!touch)return;const x=e.changedTouches[0].clientX-touch[0],y=e.changedTouches[0].clientY-touch[1];touch=null;if(Math.abs(x)>60&&Math.abs(x)>Math.abs(y)*1.4)moveSlide(x<0?1:-1)},{passive:true});
+document.addEventListener('change',e=>{if(e.target.id==='recordIndex'){updateSlides(+e.target.value);$('#recordIndex').focus({preventScroll:true})}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')dismiss();if(e.target.closest('#carousel')&&e.target.tagName!=='SELECT'&&['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();moveSlide(e.key==='ArrowRight'?1:-1)}});
+document.addEventListener('mouseover',e=>{if(e.target.closest('.event'))tip(e.target.closest('.event'))});
+document.addEventListener('mouseout',e=>{if(e.target.closest('.event')&&!e.target.closest('.event').contains(e.relatedTarget))dismiss()});
+document.addEventListener('focusin',e=>{if(e.target.dataset.event)tip(e.target);else dismiss()});
+window.addEventListener('scroll',dismiss,true);
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');
+ if(!b){dismiss();return}
+ const d=b.dataset;
+ dismiss();
+ if(d.go){if(d.go==='graph'&&page==='profile'){goto('graph',true);back=[]}else goto(d.go);return}
+ if(d.back){goBack();return}
+ if(d.open){const finding=page==='more'&&panel==='quality'&&+d.open===2;openProfile(+d.open);if(finding)jump('warnings');return}
+ if(d.select){selectEvent(+d.select,'birth',b);return}
+ if(d.event){selectEvent(+d.person,d.event,b);const other=b.isConnected?b:$('#ev .evidence [data-event="'+event+'"]');tip(other);return}
+ if(d.timeline){selectEvent(person,d.timeline,b);return}
+ if(d.source){if(page==='profile'){updateSlides(+d.source,d.fact!=null?+d.fact:+d.source===0&&event==='marriage'?2:+d.source===0&&event==='residence'?3:0);jump('records')}else openProfile(2,+d.source);return}
+ if(d.jump){profileTab(d.jump);return}
+ if(d.log){jump(d.log);return}
+ if(d.dir){moveSlide(+d.dir);return}
+ if(d.highlight){updateSlides(slide,+d.highlight);document.querySelector('[data-highlight="'+highlight+'"]').focus({preventScroll:true});return}
+ if(d.zoom){
+   zoom=+d.zoom===0?1:Math.max(1,Math.min(3,zoom+Number(d.zoom)*.5));
+   const target=b.closest('.full')||$('#carousel');if(target.tagName==='DIALOG')sourceView();else updateSlides(slide,highlight);
+   const area=target.querySelector('.scroller');if(area){area.scrollTop=area.scrollHeight*.25;target.querySelector('[data-zoom="0"]')?.focus({preventScroll:true})}
+   return
+ }
+ if(d.full){sourceView();$('#ev dialog').showModal();return}
+ if(d.close){$('#ev dialog').close();return}
+ if(d.section){panel=d.section;person=2;event='birth';renderPage();return}
+ if(d.cov){$('#statText').textContent=['Narození · 34 s dokladem, 8 se známým údajem bez zápisu, 2 bez údaje i dokladu.','Úmrtí · 24 s dokladem, 10 se známým údajem bez zápisu, 3 bez údaje i dokladu. U 7 osob úmrtí neočekáváme nebo to nevíme.','Sňatek · 19 s dokladem, 7 se známým údajem bez zápisu. U 18 osob není známo, zda uzavřely sňatek.','Křest · 15 s dokladem, 3 se známým údajem bez zápisu. U 26 osob není známo, zda byly pokřtěny.'][Number(d.cov)]}
+});
+function sourceView(){
+ const r=records[slide];
+ $('#ev dialog').innerHTML='<div class="heading"><h2>'+r.name+'</h2><button data-close="1">Zavřít</button></div><p>'+r.ref+'</p><p>'+r.roles+'</p>'+scan(r)+'<h4>Přepis</h4><p>'+(r.text?r.text.join(''):'Přepis zatím chybí.')+'</p><h4>Zdroj a souvislosti</h4><p>'+['Svazek O 5, oddaní 1930–1936 · strana 76, zápis 12. Oba snoubenci a rodiče nevěsty patří k jednomu zápisu.','Úmrtní list vydaný v Hájku. Z kopie máme pouze přepis.','Arch domu č. 17. Souhrn vznikl z výpisu osob v domácnosti.'][slide]+'</p>';
+}
+renderPage();</script></html>
