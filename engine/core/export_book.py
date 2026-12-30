@@ -6,6 +6,7 @@ HTML/CSS Paged Media book with zero SVG <text> elements.
 """
 from __future__ import annotations
 
+import base64
 import contextvars
 import hashlib
 import html as html_mod
@@ -15,7 +16,9 @@ import os
 import re
 import shutil
 import sqlite3
+import struct
 import subprocess
+import tempfile
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from .publication_privacy import PRIVACY_API_VERSION, SharedEditionBlocked, clearance_problems, record_problems
@@ -61,6 +64,80 @@ def _file_uri(path: str) -> str:
 _USED_IMAGES: contextvars.ContextVar[Optional[Set[str]]] = contextvars.ContextVar("book_images", default=None)
 
 
+def _orientation_segment(tiff: bytes) -> bytes:
+    """Rebuild EXIF with just the orientation. Never copy a camera directory or its thumbnail."""
+    if tiff[:4] not in (b"II*\0", b"MM\0*"):
+        return b""
+    order = "<" if tiff[:2] == b"II" else ">"
+    try:
+        offset, = struct.unpack_from(order + "I", tiff, 4)
+        count, = struct.unpack_from(order + "H", tiff, offset)
+        for i in range(count):
+            tag, kind, n, value = struct.unpack_from(order + "HHIH", tiff, offset + 2 + i * 12)
+            if (tag, kind, n) == (0x112, 3, 1) and 2 <= value <= 8:
+                entry = struct.pack("<HHIHH", tag, kind, n, value, 0)
+                return b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0" + entry + bytes(4)
+    except struct.error:
+        pass  # A broken directory carries no usable orientation.
+    return b""
+
+
+def _book_jpeg(data: bytes) -> bytes:
+    """Keep the original scans and the display hints that a full metadata strip would lose."""
+    # Between scans, even a progressive JPEG can carry more comments or APP segments.
+    # Skip stuffed FF bytes, fill bytes and restart markers in the compressed data.
+    marker = re.compile(rb"\xff([^\x00\xff\xd0-\xd7])")
+    out = bytearray(data[:2])
+    start = 2
+    while match := marker.search(data, start):
+        out.extend(data[start:match.start()])
+        code = match[1][0]
+        start = match.end()
+        if code == 0xD9:
+            return bytes(out) + b"\xff\xd9"
+        if code in (0x01, 0xD8):
+            out.extend(match[0])
+            continue
+        length = int.from_bytes(data[start:start + 2], "big")
+        end = start + length
+        if length < 2 or end > len(data):
+            raise ValueError("Invalid JPEG segment length")
+        payload = data[start + 2:end]
+        if code == 0xE1 and payload.startswith(b"Exif\0\0"):
+            out.extend(_orientation_segment(payload[6:]))
+        elif code == 0xEE and payload.startswith(b"Adobe") and len(payload) == 12:
+            # WeasyPrint needs APP14 to interpret inverted CMYK samples.
+            out.extend(data[match.start():end])
+        elif code == 0xE0 and payload.startswith(b"JFIF\0") and len(payload) >= 14:
+            out.extend(b"\xff\xe0\x00\x10" + payload[:12] + b"\0\0")
+        elif not (0xE0 <= code <= 0xEF or code == 0xFE):
+            out.extend(data[match.start():end])
+        start = end
+    raise ValueError("Missing JPEG end marker")
+
+
+def _original_size_uri(src_path: str, thumb_dir: Optional[str]) -> str:
+    # WeasyPrint can embed the entire JPEG verbatim. Other formats are decoded to pixels.
+    with open(src_path, "rb") as source:
+        if source.read(2) != b"\xff\xd8":
+            return _file_uri(src_path)
+        original = b"\xff\xd8" + source.read()
+    clean = _book_jpeg(original)
+    if clean == original:
+        return _file_uri(src_path)
+    if not thumb_dir:
+        return "data:image/jpeg;base64," + base64.b64encode(clean).decode("ascii")
+    os.makedirs(thumb_dir, exist_ok=True)
+    dst = os.path.join(thumb_dir, hashlib.sha256(clean).hexdigest() + ".jpg")
+    if not os.path.isfile(dst):
+        with tempfile.TemporaryDirectory(dir=thumb_dir) as work:
+            new = os.path.join(work, "image.jpg")
+            with open(new, "wb") as target:
+                target.write(clean)
+            os.replace(new, dst)
+    return _file_uri(dst)
+
+
 def _prepare_image_uri(src_path: Optional[str], thumb_dir: Optional[str], max_dim: str = "1100x760>", quality: int = 78) -> str:
     if not src_path or not os.path.isfile(src_path):
         return ""
@@ -68,23 +145,26 @@ def _prepare_image_uri(src_path: Optional[str], thumb_dir: Optional[str], max_di
     if used is not None:
         used.add(os.path.abspath(src_path))
     if not thumb_dir or not shutil.which("magick"):
-        return _file_uri(src_path)
+        return _original_size_uri(src_path, thumb_dir)
     os.makedirs(thumb_dir, exist_ok=True)
-    digest = hashlib.sha1(f"{src_path}:{max_dim}:{quality}".encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha1(f"oriented:{src_path}:{max_dim}:{quality}".encode("utf-8")).hexdigest()[:12]
     dst = os.path.join(thumb_dir, f"{digest}.jpg")
     if not os.path.isfile(dst):
         # Other processes may be making the same picture: it appears only when it is complete.
         new = f"{dst}.{os.getpid()}.jpg"
-        res = subprocess.run(
-            ["magick", src_path, "-strip", "-resize", max_dim, "-quality", str(quality), new],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        if res.returncode != 0 or not os.path.isfile(new):
+        try:
+            res = subprocess.run(
+                ["magick", src_path, "-auto-orient", "-strip", "-resize", max_dim, "-quality", str(quality), new],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        except OSError:
+            res = None
+        if res is None or res.returncode != 0 or not os.path.isfile(new):
             if os.path.isfile(new):
                 os.unlink(new)
-            return _file_uri(src_path)
+            return _original_size_uri(src_path, thumb_dir)
         os.replace(new, dst)
     return _file_uri(dst)
 
@@ -549,7 +629,8 @@ def _render_story_photos(photos: Sequence[Dict[str, Any]], thumb_dir: Optional[s
             px = int(round(size["width_mm"] / 25.4 * PHOTO_TARGET_PPI))
             uri = _prepare_image_uri(photo.get("path"), thumb_dir, max_dim=f"{px}x{px * 4}>", quality=90)
             style = f' style="width:{size["width_mm"]}mm"'
-            img_style = f' style="width:{size["width_mm"]}mm;height:{size["height_mm"]}mm"'
+            # The stored dimensions can precede a quarter turn from the camera orientation.
+            img_style = f' style="width:{size["width_mm"]}mm;height:{size["height_mm"]}mm;object-fit:contain"'
         else:
             uri = _prepare_image_uri(photo.get("path"), thumb_dir, max_dim="1600x1600>", quality=88)
             style = img_style = ""
