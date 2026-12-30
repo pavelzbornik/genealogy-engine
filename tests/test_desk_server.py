@@ -104,3 +104,12 @@ def test_other_session_survives_logout_and_empty_results(tmp_path):
         request("/logout", {}, first)
         assert request("/api", {}, second) == (200, b"[]")
         assert request("/desk.js")[0] == 404
+
+
+def test_record_requires_session(tmp_path):
+    with client(tmp_path, lambda body: {"image": "fictional"}) as (request, password):
+        payload = {"op": "record", "value": "a"}
+        assert request("/api", payload)[0] == 401
+        token = json.loads(request("/session", {"key": password})[1])["token"]
+        assert request("/api", payload, token)[0] == 200
+        assert request("/sources/reg.jpg")[0] == 404

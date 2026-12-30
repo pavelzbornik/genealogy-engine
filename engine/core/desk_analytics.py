@@ -252,7 +252,8 @@ class Analytics:
         self._all = set(self._people)
         self._related = _relatives(con, self._people)
         self._titles = {r["id"]: dict(r) for r in con.execute("""
-            SELECT r.id, COALESCE(p.title, r.title) AS title, r.volume_id, r.scan,
+            SELECT r.id, COALESCE(p.title, r.title) AS title, r.volume_id, r.scan, r.kind, coalesce(p.year,r.year) AS year,
+                   coalesce(p.date_iso,r.date_iso) AS date,
                    substr(COALESCE(p.summary, r.summary),1,500) AS summary
             FROM records r LEFT JOIN private_record_texts p ON p.record_id=r.id""")}
         self._search = {pid: " ".join((pid, person["full_name"] or "", person["birth_place"] or "",

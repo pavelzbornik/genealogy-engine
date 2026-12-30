@@ -43,7 +43,7 @@ def server(app, key, port=0, assets=Path(__file__).resolve().parents[1] / "desk"
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                             "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+                             "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             self.end_headers()
             self.wfile.write(body)
 

@@ -1,5 +1,11 @@
 """Event evidence for a private desk snapshot. Relationship citations have their own index."""
+import base64
 from collections import Counter, defaultdict
+import json
+from pathlib import Path
+
+from .layout import media_heads
+from .marks import readable_marks
 
 KINDS = ("birth", "death", "baptism", "marriage", "burial", "census", "residence", "occupation")
 _STATES = ("na", "ok", "partial", "absent")
@@ -74,3 +80,60 @@ class Evidence:
 
     def summary(self, ids):
         return {p: self.states[p] for p in ids if p in self.states}
+
+
+def _image(root, rid):
+    if not rid or "/" in rid or "\\" in rid or "\x00" in rid:
+        return None
+    for kind in ("crops", "sources"):
+        for folder in media_heads(kind):
+            path = Path(root, folder, rid + ".jpg")
+            try:
+                if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+                    continue
+                with path.open("rb") as stream:
+                    data = stream.read(24 * 1024 * 1024 + 1)
+                if data.startswith(b"\xff\xd8\xff") and len(data) <= 24 * 1024 * 1024:
+                    return base64.b64encode(data).decode("ascii")
+            except OSError:
+                continue
+    return None
+
+
+def source(con, root, pid, rid, offset):
+    """Select one linked record. Read media only after resolving the person's record ID."""
+    entries = {}
+    for key, role, via, title, kind, year, scan in con.execute("""
+        SELECT r.id,pr.role,pr.via,coalesce(nullif(p.title,''),r.title),r.kind,coalesce(p.year,r.year),r.scan
+        FROM person_records pr JOIN records r ON pr.record_id=r.id
+        LEFT JOIN private_record_texts p ON p.record_id=r.id WHERE pr.person_id=?
+        ORDER BY coalesce(p.year,r.year) IS NULL,coalesce(p.year,r.year),r.id,pr.role,pr.via""", (pid,)):
+        item = entries.setdefault(key, dict(id=key, title=title, kind=kind, year=year, scan=scan, roles=[]))
+        if (role or via) not in item["roles"]:
+            item["roles"].append(role or via)
+    if rid and rid not in entries:
+        raise ValueError("Record is not linked")
+    if not entries:
+        return dict(total=0, record=None, rows=[])
+    if rid:
+        offset = list(entries).index(rid)
+    if offset >= len(entries):
+        raise ValueError("Unknown record")
+    items = list(entries.values())
+    record = dict(items[offset])
+    key = record["id"]
+    row = con.execute("""
+        SELECT coalesce(nullif(p.orig_text,''),r.orig_text) orig_text,
+               coalesce(nullif(p.translation_text,''),r.translation_text) translation_text,
+               coalesce(nullif(p.summary,''),r.summary) summary,
+               coalesce(nullif(p.date_text,''),p.date_iso,nullif(r.date_text,''),r.date_iso) date,
+               r.volume_id,v.title volume,v.archive,r.reading_note,r.reading_confidence,
+               coalesce(m.marks_json,r.marks_json) marks
+        FROM records r LEFT JOIN volumes v ON r.volume_id=v.id
+        LEFT JOIN private_record_texts p ON p.record_id=r.id
+        LEFT JOIN private_record_marks m ON m.record_id=r.id WHERE r.id=?""", (key,)).fetchone()
+    record.update(row)
+    record["marks"] = readable_marks(json.loads(record["marks"]))
+    record["image"] = _image(root, key)
+    start = offset // 40 * 40
+    return dict(total=len(items), offset=offset, record=record, rows=items[start:start + 40], start=start)

@@ -46,3 +46,43 @@ def test_event_roles_and_coverage(con):
     assert evidence.coverage({"b"})["death"]["na"] == 1
     con.execute("UPDATE event_evidence SET record_id='birth' WHERE event_id='b'")
     assert Evidence(con).states["a"]["birth"] == "ok"
+
+
+def test_distinct_sources_and_local_scan(con, tmp_path):
+    from engine.core.desk_evidence import source
+    con.execute("INSERT INTO private_record_texts(record_id,orig_text,source_file) VALUES ('reg','Ada Vale','')")
+    con.execute("""INSERT INTO private_record_marks(record_id,marks_json,source_file)
+                   VALUES ('reg','[{"id":"a","text":"Ada","box":[0,0,1,1]}]','')""")
+    folder = tmp_path / "crops"
+    folder.mkdir()
+    (folder / "reg.jpg").write_bytes(b"\xff\xd8\xffmock")
+    data = source(con, tmp_path, "a", "reg", 0)
+    assert data["total"] == 2 and data["record"]["orig_text"] == "Ada Vale"
+    assert data["record"]["roles"] == ["bride", "principal"]
+    assert data["record"]["marks"][0]["text"] == "Ada"
+    assert data["record"]["image"]
+    assert not source(con, tmp_path, "a", "other", 0)["record"]["image"]
+    with pytest.raises(ValueError):
+        source(con, tmp_path, "b", "reg", 0)
+    (folder / "reg.jpg").unlink()
+    (folder / "reg.jpg").symlink_to(tmp_path / "another.jpg")
+    (tmp_path / "another.jpg").write_bytes(b"\xff\xd8\xffother")
+    assert not source(con, tmp_path, "a", "reg", 0)["record"]["image"]
+
+
+def test_history_groups_and_focus(con):
+    from engine.core.desk_research import _logs, history_page
+    con.executescript("""
+        INSERT INTO search_log(id,log_date,outcome,source_file) VALUES
+          ('unclear','2005','not_found',''),('maybe','1980','found',''),('other','1990','found','');
+        INSERT INTO search_log_persons VALUES
+          ('unclear','a','searched','id',''),('maybe','a','mentioned','name',''),
+          ('maybe','b','searched','id',''),('other','b','searched','id','');
+    """)
+    logs = _logs(con)
+    page = history_page(logs, "a", {}, 0, 1)
+    assert page["total"] == 2 and page["rows"][0]["id"] == "unclear"
+    assert not page["rows"][0]["negative"] and page["warning"] == "unclear"
+    focused = history_page(logs, "a", {}, 0, 1, "maybe")
+    assert focused["offset"] == 1 and focused["rows"][0]["match"] == "possible"
+    assert focused["rows"][0]["outcome"] == "found"

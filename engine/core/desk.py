@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from ..adapters.common import access, sources
 from .db import connect_db, sync_db
 from . import research as tracker
-from .desk_evidence import Evidence
+from .desk_evidence import Evidence, source as linked_source
 from .desk_fs import FamilySearch
 from .desk_inbox import Inbox
 from .desk_orders import Orders
@@ -23,7 +23,7 @@ from .desk_paths import Paths
 from .desk_tree import Tree
 from .surnames import load_surnames
 from .desk_queue import DeskQueue, QueueConflict
-from .desk_research import Research, _classify
+from .desk_research import Research, _classify, history_page
 from .storage import CanonicalStore, read_json, workspace_lock
 
 
@@ -375,6 +375,17 @@ class Desk:
         out = dict(project=self.project.get("name") or self.project.get("id"), locale=self.project.get("locale"),
                    as_of=self.as_of, stale=self.stale, revision=state["revision"], queued=len(tasks),
                    tasks=tasks[:3], can_undo=state["can_undo"])
+        if op == "record":
+            with closing(connect_db(self.db, read_only=True)) as con:
+                con.execute("BEGIN")
+                result = linked_source(con, self.root, value, filters.get("record"), offset)
+            if result["record"]:
+                rid = result["record"]["id"]
+                result["record"]["facts"] = [dict(kind=e["kind"], year=e["year"], place=e["place"],
+                                                       date=e["date_iso"] or e["orig_date"], detail=e["detail"])
+                                              for e in self.evidence.timeline(value)
+                                              if any(r["id"] == rid for r in e["records"])]
+            return result
         if op == "event":
             if value not in self.evidence.states:
                 raise ValueError("Unknown person")
@@ -451,6 +462,14 @@ class Desk:
             start = history_offset if filters.get("section") == "timeline" else 0
             timeline = self.evidence.timeline(value)
             out.update(timeline=timeline[start:start + PAGE], timeline_total=len(timeline))
+            out["connection"] = self.paths.connection(value)
+            out["relation"] = self.paths.info(value)
+            history = history_page(self.research.logs, value, self.research.volumes,
+                                   history_offset if filters.get("section") == "searches" else 0,
+                                   PAGE, filters.get("log"))
+            for entry in history["rows"]:
+                entry["references"] = [self.analytics.record_summary(rid) for rid in entry["record_ids"]]
+            out["searches"] = history
             out["person"] = self.analytics.profile(value, filters.get("section"), history_offset, PAGE)
             out["sync"] = next(iter(self.fs.page({value}, "eligible", 0, 1)["rows"]), None)
             out["page"] = self.research.page({value}, "questions", {}, offset, PAGE)
