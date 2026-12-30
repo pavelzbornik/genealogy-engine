@@ -5,6 +5,14 @@ import gc
 import pytest
 
 
+def pytest_configure(config):
+    """Let xdist hand out at most 32 tests at a time. The slow chart modules follow each other, and in one large block
+    they kept a single worker busy long after the others were done. A size given by the user stays."""
+    option = config.option
+    if getattr(option, "dist", None) == "load" and getattr(option, "maxschedchunk", 0) is None:
+        option.maxschedchunk = 32
+
+
 def pytest_collection_finish(session):
     """Leave the collected suite out of garbage collection in the workers of the gate. It stays until the worker ends,
     and `book_library` looks through all of it after every book. What tests make afterwards is collected as usual."""
