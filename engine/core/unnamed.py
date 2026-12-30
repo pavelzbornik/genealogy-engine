@@ -95,15 +95,13 @@ def later_life(con, pid, ont=None):
             SELECT e.kind,ep.role,e.date_iso,e.precision,ep.age_text
             FROM event_participants ep JOIN events e ON e.id=ep.event_id
             WHERE ep.person_id=? AND e.status='accepted'""", (pid,)):
-        event = ont.event_kinds.get(kind, {})
-        # A principal can be the deceased. Other roles, such as a census resident,
-        # require a living participant independently of the event's subject.
-        if role != "principal" and ont.participant_roles.get(role, {}).get("must_be_alive"):
-            return True
-        if event.get("sets_life_bound") == "alive" and (role == "principal" or role in event.get("required_roles", ())):
-            return True
-        if role != "principal":
+        if role == "mentioned":
             continue
+        # A deceased spouse or parent still lived past birth. Only the child's
+        # own vital and post-death events can support a stillbirth.
+        post_death = ont.event_kinds.get(kind, {}).get("sets_life_bound") == "post_death"
+        if role != "principal" or (kind not in VITAL and not post_death):
+            return True
         if kind in ("death", "burial") and age and _positive_age(age):
             return True
         if iso and precision == "exact" and len(iso) == 10:

@@ -199,15 +199,20 @@ def test_outcomes(tmp_path):
 @pytest.mark.parametrize("kind,role", [
     ("census", "resident"), ("residence", "principal"), ("membership", "principal"),
     ("migration", "principal"), ("legitimation", "principal"), ("property", "principal"),
+    ("census", "child"), ("census", "spouse"), ("residence", "child"), ("residence", "spouse"),
+    ("other", "principal"),
 ])
 def test_later_life_keeps_recent_child_private(tmp_path, kind, role):
     from engine.core.audit import run_audit
     root = recent_births(tmp_path, 1)
+    participants = [{"person_id": "a", "role": role, "age_text": "10 years"}]
+    if role in ("child", "spouse"):
+        participants.append({"person_id": "I1", "role": "resident" if kind == "census" else "principal"})
     apply_record_bundle(root, {
         "record": {"id": "rec_later", "volume_id": "vol_x", "kind": "other", "date": "2025-01-02",
                    "title": "Household", "summary": "Child aged ten", "transcription": {"orig": "Reed, 10"}},
         "events": [{"id": "later", "kind": kind, "date": "2025-01-02", "place_id": "pl_x",
-                    "participants": [{"person_id": "a", "role": role, "age_text": "10 years"}]}],
+                    "participants": participants}],
     })
     assert facts(root, "a") == (1, None, {})
     assert summary(root, "a")["birth_outcome"] is None
@@ -220,7 +225,8 @@ def test_later_life_keeps_recent_child_private(tmp_path, kind, role):
 
 @pytest.mark.parametrize("kind,role,conflict", [
     ("census", "mentioned", False), ("succession", "principal", False),
-    ("succession", "heir", True), ("divorce", "spouse", True), ("burial", "spouse", False),
+    ("succession", "heir", True), ("divorce", "spouse", True), ("burial", "spouse", True),
+    ("birth", "father", True), ("burial", "mentioned", False),
 ])
 def test_life_evidence_depends_on_event_and_role(family, kind, role, conflict):
     from engine.core.unnamed import later_life

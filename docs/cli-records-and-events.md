@@ -267,6 +267,8 @@ Record a birth outcome independently of the name. A birth, baptism, death or bur
 
 A stillbirth supported by accepted, consistent evidence establishes that the child died. It adds no death event or date. A living override still wins. Same-day dates alone establish neither outcome. Conflicting outcomes or evidence of later life go to the audit. Readers see only facts supported by visible evidence.
 
+Use `mentioned` when another person's record only refers to the child. Any other role on someone else's accepted event, including a child or spouse in a census, conflicts with a stillbirth. The child's own birth, baptism, death, burial and post-death events can be consistent with stillbirth. A positive age at death or burial, a later exact death date or participation as the principal of another kind of event triggers review. Until the conflict is resolved, the stillbirth cannot lift living-person privacy protections.
+
 ```bash
 genealogy-engine person set-name p_father --given Thomas --surname Reed
 genealogy-engine person set-name p_daughter --given "" --surname Reed --name-status unknown
