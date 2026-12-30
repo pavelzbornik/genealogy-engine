@@ -248,9 +248,23 @@ def test_the_map_is_readable_and_narrows_most_engine_files(recording):
     assert sum(tests != "all" for tests in runs) > len(runs) / 2
 
 
+@pytest.mark.parametrize("name", ["schema", "search", "a_new_part"])
+def test_a_part_of_the_database_counts_as_the_database(recording, name):
+    """Callers import engine.core.db, so a part's own recording would look narrower than its use."""
+    choice = select_tests.select(ROOT, {f"engine/database/{name}.py"}, recording)
+    assert choice.full and choice.web and "database" in choice.reasons[f"engine/database/{name}.py"]
+
+
+@pytest.mark.parametrize("path", ["src/lib/database/connection.ts", "src/lib/db.ts", "scripts/fixtureSchema.mjs"])
+def test_website_queries_bring_the_python_tests_that_load_them(recording, path):
+    choice = select_tests.select(ROOT, {"engine/web/" + path}, recording)
+    assert choice.web and {"tests/test_restricted_search.py", "tests/test_open_data.py"} <= choice.tests
+
+
 def test_the_groups_find_their_subjects():
     assert {"tests/test_organic_layout.py", "tests/test_charts_cli.py"} <= set(select_tests.group_tests(ROOT, "charts"))
-    assert {"tests/test_export_book.py", "tests/test_publication.py"} <= set(select_tests.group_tests(ROOT, "publishing"))
+    assert {"tests/test_export_book.py", "tests/test_publication.py", "tests/test_book_plates.py",
+            "tests/test_privacy_contracts.py"} <= set(select_tests.group_tests(ROOT, "publishing"))
 
 
 def test_explain_prints_reasons_and_runs_nothing(repo, monkeypatch, capsys):

@@ -32,6 +32,7 @@ source names it, or when a caller they ran changed since.
 These changes select the full gate and the website suites:
 
 * an engine file that more than 60 test files run, such as `core/db.py`
+* anything in `engine/database/`, which callers reach through `core/db.py`
 * a new or removed engine file, or one no test ran
 * skills, ontology, Desk assets, `pyproject.toml`, `cli.py` and `conftest.py`
 * any path without a rule, a missing map, or a base Git cannot find

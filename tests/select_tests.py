@@ -31,7 +31,7 @@ GROUPS = {
     "charts": ("test_*chart*.py", "test_branch*.py", "test_canopy_*.py", "test_couple_*.py", "test_organic_*.py",
                "test_lifelines_hourglass.py"),
     "publishing": ("test_publication*.py", "test_book_*.py", "test_export_book.py", "test_gedcom_clearance.py",
-                   "test_gedcom_images.py", "test_gedcom_package.py", "test_gedcom_privacy.py"),
+                   "test_gedcom_images.py", "test_gedcom_package.py", "test_gedcom_privacy.py", "test_privacy_contracts.py"),
 }
 BROAD = 60   # a file that more test files than this ran selects the gate
 
@@ -146,6 +146,8 @@ def select(root, changed, recording):
             add(path, set(DOC_TESTS), "documents")
         elif path in OWN:
             add(path, {"tests/test_select_tests.py"} & sources.tests, "the focused checks themselves")
+        elif path.startswith("engine/database/"):
+            full(path, "part of the database behind engine/core/db.py")
         elif path.startswith("engine/web/"):
             if runs.get(path) == "all":
                 full(path, f"more than {BROAD} test files run it")
