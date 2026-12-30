@@ -236,6 +236,118 @@ def test_life_evidence_depends_on_event_and_role(family, kind, role, conflict):
         assert later_life(con, "a") is conflict
 
 
+def _dated_child(tmp_path, birth, death, *, kind="death", status="accepted"):
+    root = _workspace(tmp_path)
+    for event, date, record in (("birth", birth, "rec_twins"), (kind, death, "rec_later")):
+        child = {"person_id": "a", "role": "principal"}
+        entry = {"id": event, "kind": event, "date": date, "place_id": "pl_x", "participants": [child]}
+        data = {
+            "record": {"id": record, "volume_id": "vol_x", "kind": event, "date": date,
+                       "title": event, "summary": "Stillborn child" if event == "birth" else "Child Reed"},
+            "events": [entry],
+        }
+        if event == "birth":
+            data["new_persons"] = [{"id": "a", "surname": "Reed", "name_status": NEVER, "sex": "M"}]
+            entry["birth_outcome"] = STILL
+        else:
+            entry["status"] = status
+        apply_record_bundle(root, data)
+    return root
+
+
+@pytest.mark.parametrize("birth,death,conflict", [
+    ("1873", "1880", True),
+    ("May 1873", "August 1873", True),
+    ({"year": 1873, "month": 5, "precision": "month"}, {"iso": "1873-08", "precision": "month"}, True),
+    ("1873-05", "1873-06-01", True),
+    ("1873-05-31", "1873-06", True),
+    ("1873-05-04", "1873-05-05", True),
+    ("1873-1875", "1876-1880", True),
+    ("before 1873", "after 1874", True),
+    ("1873", "1873-12-31", False),
+    ("1873-05", "1873-05-31", False),
+    ("1876-02", "1876-02-29", False),
+    ("1873-05-04", "1873-05-04", False),
+    ("1873-1876", "1875-1880", False),
+    ("1873-1875", "1875-1880", False),
+    ("before 1873", "after 1873", False),
+    ("after 1873", "1880", False),
+    ("1873", "before 1880", False),
+    ("about 1873", "1880", False),
+    ("1873", {"iso": "1880-01-01", "precision": "unknown"}, False),
+    ({"iso": "1873-01-01", "precision": "year"}, "1873-08", False),
+    ({"iso": "1873-05-00", "precision": "exact"}, "1873-05-31", False),
+    ({"year": 1873, "precision": "range"}, "1880", False),
+])
+def test_stillbirth_and_death_dates(tmp_path, birth, death, conflict):
+    from engine.core.audit import run_audit
+    root = _dated_child(tmp_path, birth, death)
+    with connect_db(default_db_path(root)) as con:
+        hits = run_audit(con, root, sections=["content"])["findings"]
+        flagged = any(f["code"] == "birth_outcome_conflict" and "a" in f["entity_ids"] for f in hits)
+    living, _, reader = facts(root, "a")
+    expected = {"name_status": "never_named"}
+    if not conflict:
+        expected["birth_outcome"] = "stillborn"
+    assert flagged is conflict
+    assert summary(root, "a")["birth_outcome"] == expected.get("birth_outcome")
+    assert living == 0  # The accepted death independently establishes this.
+    assert reader == expected
+
+
+@pytest.mark.parametrize("kind,status", [("burial", "accepted"), ("death", "disputed"), ("death", "superseded")])
+def test_later_burial_or_unaccepted_death_keeps_stillbirth(tmp_path, kind, status):
+    root = _dated_child(tmp_path, "1873", "1880", kind=kind, status=status)
+    assert facts(root, "a")[2]["birth_outcome"] == "stillborn"
+
+
+def test_conflicting_dates_preserve_living_override(tmp_path):
+    from engine.core.edits import set_person_living
+    root = _dated_child(tmp_path, "2015", "2016")
+    set_person_living(root, "a", True)
+    assert facts(root, "a") == (1, "2016", {})
+    assert summary(root, "a")["birth_outcome"] is None
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_upgrade_stale_stillbirth(tmp_path, monkeypatch, interrupt):
+    from contextlib import closing
+    from engine.core import reasoner, unnamed
+    from engine.database import schema
+
+    # 1.3.43 ignored dates without exact days and left a clean manifest.
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "SCHEMA_VERSION", "1.3.43")
+        patch.setattr(unnamed, "_life_date_bound", lambda *args: None)
+        root = _dated_child(tmp_path, "1873", "1880")
+
+    def projection():
+        with closing(connect_db(default_db_path(root), read_only=True)) as con:
+            generation = con.execute("PRAGMA user_version").fetchone()[0]
+            version = con.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()[0]
+            raw = con.execute("SELECT reader_facts_json FROM person_computed WHERE person_id='a'").fetchone()[0]
+            return generation, version, json.loads(raw)
+
+    before, version, stale = projection()
+    assert before > 0 and version == "1.3.43" and stale["birth_outcome"] == "stillborn"
+    if interrupt:
+        def fail(con, **kwargs):
+            assert projection() == (~before, version, stale)
+            raise RuntimeError("interrupted rebuild")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(reasoner, "run_reasoner", fail)
+            with pytest.raises(RuntimeError, match="interrupted rebuild"):
+                sync_db(root)
+        assert projection() == (~before, version, stale)
+
+    assert sync_db(root)["full_rebuild"]
+    repaired = projection()
+    assert repaired == (before + 1, schema.SCHEMA_VERSION, {"name_status": "never_named"})
+    assert not sync_db(root)["full_rebuild"]
+    assert projection() == repaired
+
+
 def test_conflicting_outcomes(family):
     from engine.core.audit import run_audit
     data = bundle()
