@@ -305,7 +305,8 @@ assert len(calls) == 1
 def test_capabilities_are_listed_per_country():
     from engine.adapters.common.countries import country_adapter, country_adapters
     assert {a.code: sorted(a.capabilities) for a in country_adapters()} == {
-        "cz": ["place_index", "surname_statistics"], "fr": ["place_index", "surname_statistics"], "it": []}
+        "cz": ["open_data", "place_index", "surname_statistics"],
+        "fr": ["open_data", "place_index", "surname_statistics"], "it": []}
     assert country_adapter(" CZ ") is country_adapter("cz")
     assert country_adapter("fr").supports("place_index") and not country_adapter("it").supports("place_index")
     assert [a.code for a in country_adapters("surname_statistics")] == ["cz", "fr"]
