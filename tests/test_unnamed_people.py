@@ -308,3 +308,35 @@ def test_relocation_retains_outcome(family):
     data["events"][0].pop("birth_outcome")
     apply_record_bundle(family, data, relocate_events=True)
     assert show_event(family, "birth_a")["birth_outcome"] == STILL
+
+
+def test_twins_after_rebuild_and_same_day_without_outcome(family):
+    from engine.core.audit import check_duplicates
+    data = bundle()
+    data.pop("new_persons")
+    data.pop("relationships")
+    death = dict(data["events"][1], id="d_b", kind="death", birth_outcome=None)
+    data["events"] = [dict(data["events"][1], birth_outcome=None), death]
+    apply_record_bundle(family, data)
+    expected = [facts(family, pid) for pid in ("a", "b", "pa")]
+    assert expected[0][2]["birth_outcome"] == "stillborn"
+    assert expected[1][1] == "1870-05-04"
+    assert "birth_outcome" not in expected[1][2]
+    assert expected[2][1:] == (None, {"name_status": "unknown"})
+    sync_db(family, force=True)
+    assert [facts(family, pid) for pid in ("a", "b", "pa")] == expected
+    with connect_db(default_db_path(family)) as con:
+        assert not any(hit.code == "candidate_duplicate" for hit in check_duplicates(con))
+        assert not con.execute("SELECT id FROM events WHERE kind='death' AND id!='d_b'").fetchall()
+
+
+def test_explicit_correction_does_not_save_a_description(family):
+    set_person_name(family, "b", given_name="Child")
+    result = set_person_name(family, "b", given_name="", name_status="never_named",
+                             record_id="rec_twins", keep_variant=True)
+    assert result["previous"]["given_name"] == "Child"
+    assert not _person(family, "b").get("name_variants")
+    assert _person(family, "b")["name_status"] == NEVER
+    set_person_name(family, "b", name_status="clear")
+    assert "name_status" not in _person(family, "b")
+    assert _person(family, "b")["full_name"] == "Reed"
