@@ -38,6 +38,9 @@ for (const [locale, missing, partial, never, still, age, burial] of [
   assert.equal(profile('private').person.statusLabel, partial);
   assert.equal(profile('private').person.lifeDetail, '');
   assert.doesNotMatch(JSON.stringify(profile('private').events), /three hours/);
+  assert.doesNotMatch(JSON.stringify(profile('named').events), /four hours/);
+  assert.equal(profile('mixed').person.lifeDetail, age);
+  assert.match(JSON.stringify(profile('mixed').events), /two hours/);
   assert.equal(profile('hidden'), null);
   assert.equal(profile('recent'), null);
   const graph = buildFullFamilyGraph(db);

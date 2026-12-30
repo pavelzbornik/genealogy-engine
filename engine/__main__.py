@@ -520,7 +520,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_person_rm_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     for group, command in ((person_sub, "merge-events"), (event_sub, "merge")):
         p_person_merge_ev = group.add_parser(
-            command, help="Fold an event recorded twice into one (citations and participants of both)")
+            command, help="Fold an event recorded twice into one (citations and participants of both)",
+            description="Keep both sets of citations. If birth outcomes agree, the first event's source "
+                        "stays on the claim. A private source can hide the outcome from readers.")
         p_person_merge_ev.add_argument("keep_event_id", help="The event that stays")
         p_person_merge_ev.add_argument("drop_event_id", help="The event folded in and deleted")
         p_person_merge_ev.add_argument("--reason", help="Why the two events are one; required")

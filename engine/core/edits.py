@@ -1763,6 +1763,10 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
         if keep_path == drop_path:
             drop_events = keep_events
             drop = keep_events[drop_id]
+        for event in (keep, drop):
+            problem = outcome_error(event)
+            if problem:
+                raise ValueError(problem)
         for field in _MERGE_MUST_AGREE:
             a, b = keep.get(field), drop.get(field)
             if field == "birth_outcome" and a and b:

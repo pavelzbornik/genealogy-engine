@@ -336,7 +336,7 @@ def test_explicit_correction_does_not_save_a_description(family):
     assert _person(family, "b")["full_name"] == "Reed"
 
 
-def recent_births(tmp_path, count):
+def recent_births(tmp_path, count, separate=False):
     root = _workspace(tmp_path)
     data = bundle()
     data["new_persons"] = data["new_persons"][:count]
@@ -347,13 +347,18 @@ def recent_births(tmp_path, count):
         ev["participants"] = ev["participants"][:1]
         ev["date"] = data["record"]["date"]
         ev["birth_outcome"] = STILL
+    if separate:
+        birth = data["events"][0]
+        data["events"].append(dict(id="burial_a", kind="burial", place_id="pl_x", participants=birth["participants"],
+                                   birth_outcome=birth.pop("birth_outcome")))
     apply_record_bundle(root, data)
     return root
 
 
-def test_private_gedcom_masks_recent_stillbirth(tmp_path):
+@pytest.mark.parametrize("separate", [False, True])
+def test_private_gedcom_masks_recent_stillbirth(tmp_path, separate):
     from engine.core.export_gedcom import export_gedcom
-    root = recent_births(tmp_path, 1)
+    root = recent_births(tmp_path, 1, separate)
     assert facts(root, "a")[:2] == (0, None)
     with connect_db(default_db_path(root)) as con:
         def individual(year):
@@ -384,6 +389,18 @@ def test_merge_keeps_evidence_for_same_outcome(family):
     merged = show_event(family, "birth_a")
     assert merged["birth_outcome"] == STILL
     assert {e["record_id"] for e in merged["evidence"]} == {"rec_twins", "rec_copy"}
+
+
+def test_malformed_outcome_blocks_merge(family):
+    from engine.core.edits import _find_event, merge_events
+    from engine.core.storage import CanonicalStore
+    store = CanonicalStore(family)
+    path, _, event = _find_event(store, "birth_a")
+    store.upsert_sharded_dict(path, {"birth_a": dict(event, birth_outcome="stillborn")})
+    before = snapshot(family)
+    with pytest.raises(ValueError, match="birth_outcome"):
+        merge_events(family, "birth_a", "birth_b", reason="Review")
+    assert snapshot(family) == before
 
 
 def test_malformed_status_blocks_merge():

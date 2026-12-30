@@ -171,15 +171,15 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     from .restricted import event_marks, restricted_ids
     restricted = restricted_ids(con)
     living_label, protected_label = _masked_labels(proj.get("locale"))
-    # A supported stillbirth can have a year without a death or burial. Apply the same
-    # thirty-year protection, including when a subtree shares a source with this person.
+    # The stillbirth and its date may come from different events. Check all people
+    # so the same mask covers references to people outside the exported subtree.
     recent_events = {r[0] for r in con.execute("""
         SELECT ep.person_id FROM events e JOIN event_participants ep ON ep.event_id = e.id
         JOIN person_computed pc ON pc.person_id = ep.person_id
         WHERE ep.role = 'principal' AND coalesce(e.year_end, e.year) > ? AND (
             (e.kind = 'burial' AND e.status <> 'superseded') OR
-            (e.status = 'accepted' AND json_extract(pc.reader_facts_json, '$.birth_outcome') = 'stillborn'
-             AND json_extract(e.extra_json, '$.birth_outcome.kind') = 'stillborn'))
+            (e.status = 'accepted' AND e.kind IN ('birth','baptism','death','burial')
+             AND json_extract(pc.reader_facts_json, '$.birth_outcome') = 'stillborn'))
     """, (today_year - 30,))} if privacy == 'private' else set()
     protected = {p['id']: ('living' if p.get('is_living') else 'recent' if
                  p['id'] in recent_events or (p.get('death_year') and today_year - p['death_year'] < 30)

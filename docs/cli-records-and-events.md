@@ -190,7 +190,9 @@ When two records describe one event, such as two newspaper reports of one weddin
 
 The kept event gains the other's citations, its participants, and any field it lacks, and a participant on both events keeps the first value of each field. The second event is deleted, and exceptions that named it name the kept event. The command refuses events that differ in kind, date (a qualified date such as `BEF 1900` differs from `AFT 1900`; an empty date takes the other's), place, address, or status, a second holder of a single role (merge the people first), and a participant whose age differs (fix it with `person set-age` first). Other differing values, such as a spelling in `recorded`, keep the first event's value and come back as warnings.
 
-It runs the reasoner check and writes an `event_merge` row to the research log that holds the deleted event as it was. The row is written before any event file changes; if a later write fails, both events are put back, and the row stays in the log with a copy of the deleted event, even when putting it back fails. `--dry-run` runs the reasoner check too.
+The command refuses conflicting birth outcomes. When outcomes agree, both citations survive and the kept event's record supports the claim. If that record is private, readers may lose the label. Use `event update` to cite the public record if it supports the same conclusion.
+
+The command runs the reasoner check and writes an `event_merge` row to the research log that holds the deleted event as it was. The row is written before any event file changes; if a later write fails, both events are put back, and the row stays in the log with a copy of the deleted event, even when putting it back fails. `--dry-run` runs the reasoner check too.
 
 ### Undoing a merge or rename
 

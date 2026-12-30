@@ -29,7 +29,7 @@ def make(root, locale):
             links[pid + role] = dict(kind="parent_child", status="accepted", from_person_id=parent,
                                      to_person_id=pid, role=role, evidence=[{"confidence": "doc"}])
 
-    def event(pid, kind, year, outcome="", age="", private=False):
+    def event(pid, kind, year, outcome="", age="", private=False, second_source=None):
         rid = "rec_" + pid + kind
         date = dict(iso=f"{year}-05-12", year=year, month=5, day=12, precision="exact")
         rec = dict(id=rid, kind=kind, volume_id="vol_x", title=f"{kind.title()} register, {year}",
@@ -40,6 +40,8 @@ def make(root, locale):
             participant["age_text"] = age
         ev = dict(id=pid + kind, date=date, kind=kind, participants=[participant], status="accepted",
                   evidence=[{"record_id": rid, "confidence": "doc"}])
+        if second_source:
+            ev["evidence"].append({"record_id": second_source, "confidence": "doc"})
         if outcome:
             ev["birth_outcome"] = dict(kind=outcome, record_id=rid)
         store.upsert_sharded_dict(store.event_shard_path(ev, {rid: "vol_x"}), {ev["id"]: ev})
@@ -68,6 +70,11 @@ def make(root, locale):
         parents(pid, "thomas", "ellen")
     person("private", name_status=dict(kind="never_named", record_id="rec_privatedeath"))
     event("private", "death", 1877, "live_birth", "three hours", private=True)
+    person("named", "Alice")
+    event("named", "birth", 1880, "live_birth")
+    event("named", "death", 1880, age="four hours", private=True)
+    person("mixed")
+    event("mixed", "death", 1880, age="two hours", second_source="rec_nameddeath")
     person("hidden", privacy="restricted")
     person("recent", living_override=None)
     event("recent", "birth", 2024, "live_birth")
