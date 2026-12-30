@@ -557,6 +557,32 @@ def test_graph_titles_include_citations_beyond_the_source_preview(family):
     assert graph["citation_titles"] == {k: r["title"] for k, r in records.items()}
 
 
+def test_profile_uses_displayed_connection_while_tasks_use_cited_path(family):
+    store = CanonicalStore(family)
+    for pid in ("p2", "p3"):
+        store.upsert_sharded_dict(store.person_shard_path(pid), {pid: dict(id=pid, full_name=pid)})
+    data = Path(family) / "data"
+    write_json_atomic(data / "records" / "book.json", {"r": dict(id="r", title="Entry")})
+    cited = [dict(record_id="r", confidence="doc")]
+    write_json_atomic(data / "relationships" / "r.json", {
+        "father": dict(from_person_id="p2", to_person_id="p1", role="father"),
+        "mother": dict(from_person_id="p3", to_person_id="p1", role="mother", evidence=cited),
+        "grandfather": dict(from_person_id="p2", to_person_id="p3", role="father", evidence=cited)})
+    write_json_atomic(Path(store.research_dir()) / "items.json", {
+        "q": dict(id="q", person_ids=["p2"], title="Birth?", source_ids=["local"])})
+    app = Desk(family, default_db_path(family))
+    decision(app, status="priority", priority="low")
+    person = app(dict(op="person", value="p2"))
+    assert [(s["role"], s["cited"]) for s in person["connection"]] == [("father", False)]
+    assert person["relation"]["relation"] == "father"
+    assert person["relation"]["distance"] == 1
+    tasks = app(dict(op="branchTasks", value="q"))
+    assert tasks["detail"]["priority"] == "low"
+    task = tasks["paths"][0]
+    assert task["relation"] == "grandfather" and task["distance"] == 2
+    assert [s["id"] for s in task["steps"]] == ["p1", "p3", "p2"]
+
+
 def test_person_evidence_across_desk(family):
     app = Desk(family, default_db_path(family))
     person = app({"op": "person", "value": "p1"})

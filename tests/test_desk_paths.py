@@ -33,8 +33,12 @@ def test_cited_paths_and_overlap():
     assert steps[-1]["records"][0]["confidence"] == "doc"
     assert paths.info("w")["relation"] == "marriage"
     assert paths.info("x")["relation"] == "uncited"
+    assert paths.info("x", connection=paths.connection("x"))["relation"] == "father"
     assert paths.info("j")["distance"] is None
+    assert paths.info("j", connection=[])["relation"] == "noPath"
+    assert paths.info("m", connection=[])["relation"] == "rootPerson"
     assert Paths(con, None, []).info("a")["relation"] == "noRoot"
+    assert Paths(con, None, []).info("a", connection=[])["relation"] == "noRoot"
     rows = [dict(id="a", person_ids=["l", "m", "j"], priority="high"),
             dict(id="b", person_ids=[], priority=""), dict(id="c", person_ids=["x"], priority="")]
     result = paths.grouped(rows, None, {}, 0, 12)
