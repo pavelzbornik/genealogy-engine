@@ -81,3 +81,69 @@ def test_families(con):
     assert len(tree.homes["u"]) == 1
     assert "c" in tree.gaps
     assert "d" not in tree.gaps
+
+
+def test_views(con):
+    tree = build(con)
+    f = dict(branch="mill", area="River Valley", surname="vale")
+    for kind in ("groups", "places", "branches", "index", "people"):
+        report = tree.report(f, kind)
+        assert report["size"] == 2 and report["population"] == 6
+        assert report["page"]["rows"]
+    assert tree.report(f)["page"]["rows"][0]["count"] == 2
+    assert tree.report(f, "index")["page"]["rows"][0]["cells"][0]["count"] == 2
+    assert tree.report({}, "places")["unplaced"] == 1
+    assert tree.report(dict(gs="vale", gp="p:m"), "homes")["page"]["total"] == 3
+    assert tree.report({"area": "lost"})["moved_tree"]
+    assert tree.report({}, "graph", "gone")["mode"] == "groups"
+    assert tree.report(dict(search="absent"))["size"] == 0
+
+
+def test_graph(con):
+    con.executescript("""
+        INSERT INTO records(id,source_file) VALUES ('book',''),('register','');
+        INSERT INTO relationship_evidence(relationship_id,record_id,source_file) VALUES ('r2','book','');
+        INSERT INTO event_evidence(event_id,record_id,source_file) VALUES ('ev','book',''),('ev5','register','');
+    """)
+    report = build(con).report(dict(branch="mill"), "graph", "a")
+    graph = report["graph"]
+    assert "d" not in {p["id"] for p in graph["nodes"]}
+    assert {e["id"]: e["cited"] for e in graph["links"]}["r2"]
+    assert not next(e for e in graph["links"] if e["id"] == "r3")["cited"]
+    assert report["leads"][0]["person"]["id"] == "d"
+    assert report["leads"][0]["records"] == ["book", "register"]
+    assert report["leads"][0]["outside"]
+    assert any(e["address"] == "Old Mill" for e in report["events"])
+
+
+def test_paging_and_cycles(con):
+    con.executescript("""
+        INSERT INTO relationships(id,kind,from_person_id,to_person_id,role,source_file) VALUES
+          ('loop','parent_child','c','a','father',''),('repeat','parent_child','e','a','mother',''),
+          ('other','parent_child','e','b','mother','');
+    """)
+    for i in range(90):
+        con.execute("INSERT INTO places(id,name,lat,lon,source_file) VALUES (?,?,50,10,'')", (str(i), str(i)))
+        con.execute("INSERT INTO events(id,place_id,kind,source_file) VALUES (?,?,'birth','')", (str(i), str(i)))
+        con.execute("INSERT INTO event_participants(event_id,person_id,role,source_file) VALUES (?,'a','principal','')", (str(i),))
+    tree = build(con)
+    assert len(tree.report({}, "places")["markers"]) <= 64
+    assert len(tree.report({}, "index")["columns"]) <= 6
+    assert tree.report({}, "index", history_offset=6)["columns"] != tree.report({}, "index")["columns"]
+    g = tree.report({}, "graph", "c")["graph"]
+    ids = [p["id"] for p in g["nodes"]]
+    assert len(ids) == len(set(ids)) and "e" in ids
+    assert len([e for e in g["links"] if e["a"] == "e"]) >= 2
+
+
+def test_wide_household(con):
+    for i in range(40):
+        con.execute("INSERT INTO persons(id,surname,source_file) VALUES (?,?, '')", (str(i), str(i)))
+        con.execute("INSERT INTO relationships(id,kind,from_person_id,to_person_id,role,source_file) "
+                    "VALUES (?,'parent_child','a',?,'mother','')", (str(i), str(i)))
+    tree = Tree(con, {pid: (None, None, False) for pid, in con.execute("SELECT id FROM persons")}, [], {}, {})
+    assert tree.report({}, "index")["page"]["total"] > 40
+    home = next(iter(tree.homes["1"]))
+    g = tree.report(dict(home=home), "graph", "a")["graph"]
+    assert len(g["nodes"]) <= 24 and g["siblings"] == 40
+    assert g["nodes"] != tree.report(dict(home=home), "graph", "a", offset=8)["graph"]["nodes"]

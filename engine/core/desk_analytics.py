@@ -294,6 +294,10 @@ class Analytics:
             self._reports["weak_links"] = _Rows(weak)
             self._reports["line_ends"] = _Rows(_line_ends(con))
 
+    def tree_facts(self):
+        return {pid: (p["birth_year"], p["death_year"], any(pid not in ids for ids in self._filled.values()))
+                for pid, p in self._people.items()}
+
     def branches(self, ids):
         return sorted({name for pid in ids for name in self._people.get(pid, {}).get("branches", [])})
 

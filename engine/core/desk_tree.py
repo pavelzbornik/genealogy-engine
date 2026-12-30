@@ -65,6 +65,11 @@ class Tree:
                 pid, name, surname, maiden, json.loads(variants), birth, death, *forms) if v))
         self._locations(con)
         self._families(con)
+        self.options = dict(surname=self.spellings, branch={k: g["label"] for k, g in self.branches.items()},
+                            area={p["area"]: p["area"] for p in self.places.values() if p["area"]},
+                            place={k: p["label"] for k, p in self.places.items()})
+        self.sorted_keys = {field: sorted(opts, key=lambda k: (fold(opts[k]), k))
+                            for field, opts in self.options.items()}
 
     def _locations(self, con):
         self.events = defaultdict(list)
@@ -169,3 +174,202 @@ class Tree:
             if hits:
                 result[pid] = hits
         return result
+
+    def _person(self, pid):
+        birth, death, _ = self.facts[pid]
+        return dict(id=pid, name=self.names[pid], birth=birth, death=death, gap=pid in self.gaps)
+
+    def _homes(self, ids):
+        return {key for pid in ids for key in self.homes[pid]}
+
+    def _home(self, key, matches, place):
+        adults, kids, year = self.families[key]
+        members = (*adults, *kids)
+        focus = next(p for p in members if p in matches)
+        address = next((e["address"] for p in members if p in matches for e in self.events.get(p, ())
+                        if e["place"] == place and e["address"] and e["kind"] == "residence"
+                        and e["role"] == "principal"), None)
+        return dict(key=key, adults=len(adults), children=len(kids), year=year if year != 9999 else None,
+                    title=" & ".join(self.names[p] for p in (adults or kids)[:3]), address=address,
+                    focus=focus, count=sum(pid in matches for pid in members), total=len(members))
+
+    def choices(self, field, area, search, offset, limit=40):
+        if field not in self.options:
+            raise ValueError("Unknown filter")
+        options = self.options[field]
+        query = fold(search)
+        keys = self.sorted_keys[field]
+        if field == "place" and area:
+            keys = [k for k in keys if self.places[k]["area"] == area]
+        if query:
+            keys = [k for k in keys if query in fold(options[k])]
+        return dict(rows=[dict(key=k, label=options[k]) for k in keys[offset:offset + limit]], total=len(keys))
+
+    def _markers(self, places):
+        mapped = [k for k in places if self.places[k]["lat"] is not None]
+        if not mapped:
+            return []
+        def positions(axis):
+            values = [self.places[k][axis] for k in mapped]
+            lo, hi = min(values), max(values)
+            return [(v - lo) / (hi - lo) if hi > lo else .5 for v in values]
+        grid = defaultdict(list)
+        for key, x, y in zip(mapped, positions("lon"), positions("lat")):
+            grid[int(x * 9.99), int((1 - y) * 5.99)].append((key, x, 1 - y))
+        markers = []
+        for points in grid.values():
+            keys, xs, ys = zip(*points)
+            markers.append(dict(x=sum(xs) / len(keys), y=sum(ys) / len(keys), towns=len(keys),
+                                place=keys[0], count=len(set().union(*(places[k] for k in keys)))))
+        return markers
+
+    def report(self, filters, kind="groups", value="", offset=0, history_offset=0):
+        f = dict(filters)
+        moved = False
+        for field in ("area", "branch", "surname", "place"):
+            if f.get(field) and f[field] not in self.options[field]:
+                del f[field]
+                moved = True
+        options = self.options
+        matches = self.select(f)
+        groups, places, surnames = defaultdict(set), defaultdict(set), Counter()
+        for pid, keys in matches.items():
+            name = self.surname[pid]
+            surnames[name] += 1
+            for key in keys:
+                groups[name, key].add(pid)
+                places[key].add(pid)
+        names = sorted(surnames, key=lambda k: (-surnames[k], k))
+        towns = sorted(places, key=lambda k: (-len(places[k]), k))
+        bucket = (f.get("gs"), f.get("gp"))
+        if kind == "graph" and value not in self.names:
+            kind, moved = ("homes" if bucket in groups else "groups"), True
+        if kind == "homes" and bucket not in groups:
+            kind, moved = "groups", True
+        out = dict(size=len(matches), population=len(self.names), households=len(self._homes(matches)),
+                   unplaced=len(places.get("?", ())), mode=kind, moved_tree=moved, filters=f,
+                   active={k: opts[f[k]] for k, opts in options.items() if f.get(k)},
+                   options={k: self.choices(k, f.get("area"), "", 0) for k in options})
+        def page(rows, render, limit=8):
+            start = offset if offset < len(rows) else 0
+            if start != offset:
+                out["moved_tree"] = True
+            out["page"] = dict(total=len(rows), offset=start, rows=[render(k) for k in rows[start:start + limit]])
+
+        def counts(ids):
+            return dict(count=len(ids), households=len(self._homes(ids)), gaps=len(ids & self.gaps))
+
+        def group(pair):
+            name, town = pair
+            ids = groups[pair]
+            homes = self._ordered_homes(ids)
+            preview = [self._home(key, ids, town) for key in homes[:4]]
+            return dict(surname=name, label=self.spellings[name], place=town, town=self.places[town]["label"],
+                        preview=preview, **counts(ids))
+
+        if kind == "groups":
+            rank = {key: i for i, key in enumerate(names)}
+            page(sorted(groups, key=lambda pair: (rank[pair[0]], -len(groups[pair]), pair[1])), group)
+        elif kind == "branches":
+            rows = []
+            for key, g in self.branches.items():
+                ids = g["ids"] & matches.keys()
+                if ids:
+                    rows.append(dict(key=key, label=g["label"], parent=g.get("parent"), kind=g.get("kind"),
+                                     surnames=len({self.surname[p] for p in ids}),
+                                     places=len({k for p in ids for k in matches[p] if k != "?"}), **counts(ids)))
+            page(rows, lambda r: r)
+        elif kind == "places":
+            out["markers"] = self._markers(places)
+            areas = defaultdict(set)
+            for key in towns:
+                areas[self.places[key]["area"]].update(places[key])
+            ordered = sorted(towns, key=lambda k: (self.places[k]["area"], self.places[k]["label"], k))
+            def town(k):
+                info = self.places[k]
+                return dict(key=k, label=info["label"], area=info["area"], mapped=info["lat"] is not None,
+                            count=len(places[k]), area_count=len(areas[info["area"]]))
+            page(ordered, town, 12)
+            for marker in out["markers"]:
+                marker["label"] = self.places[marker["place"]]["label"]
+                marker["offset"] = ordered.index(marker["place"]) // 12 * 12
+        elif kind == "index":
+            start = history_offset if history_offset < len(towns) else 0
+            columns = towns[start:start + 6]
+            out.update(columns=[dict(key=k, label=self.places[k]["label"]) for k in columns],
+                       column_count=len(towns), column_start=start)
+            page(names, lambda k: dict(key=k, label=self.spellings[k],
+                                      cells=[counts(groups.get((k, place), set())) for place in columns]))
+        elif kind == "people":
+            page(sorted(matches, key=lambda k: (self.names[k], self._age(k))),
+                 lambda k: dict(self._person(k), place=self.places[min(matches[k])]["label"]))
+        elif kind in ("homes", "graph"):
+            homes = []
+            if bucket in groups:
+                ids = groups[bucket]
+                homes = self._ordered_homes(ids)
+                out["group_label"] = [self.spellings[bucket[0]], self.places[bucket[1]]["label"]]
+            if kind == "homes":
+                page(homes, lambda key: self._home(key, ids, bucket[1]))
+            else:
+                center = f.get("center") or value
+                if center not in self.names:
+                    center = value
+                    out["moved_tree"] = True
+                key = f.get("home")
+                if key not in self.homes[center]:
+                    if key:
+                        out["moved_tree"] = True
+                    key = min(self.homes[center], key=lambda k: (-len(self.families[k][1]), k))
+                if key in homes and homes.index(key) + 1 < len(homes):
+                    out["next_home"] = self._home(homes[homes.index(key) + 1], ids, bucket[1])
+                out.update(self._graph(center, key, value, matches, offset, history_offset))
+        else:
+            raise ValueError("Unknown tree view")
+        return out
+
+    def _ordered_homes(self, ids):
+        return sorted(self._homes(ids), key=lambda k: (self.families[k][2], k))
+
+    def _leads(self, pid, matches):
+        seen = set()
+        for guest, role, eid in self.visitors.get(pid, ()):
+            for other, event in self.appearances[guest, role]:
+                if (event == eid or other == pid or other in seen or self.homes[other] & self.homes[pid]):
+                    continue
+                pair = next(([a, b] for a in self.proofs[eid] for b in self.proofs[event] if a != b), None)
+                if pair:
+                    seen.add(other)
+                    yield dict(person=self._person(other), guest=self.names[guest], role=role,
+                               records=pair, outside=other not in matches)
+                if len(seen) == 4:
+                    return
+
+    def _graph(self, center, key, value, matches, offset, history_offset):
+        adults, kids, _ = self.families[key]
+        start = offset if offset < len(kids) else 0
+        levels = {p: 0 for p in adults[:4]}
+        levels.update({p: 1 for p in kids[start:start + 8]})
+        levels.setdefault(center, 0 if center in adults else 1)
+        # Keep the household in place while inspecting one of its members.
+        # Each adjacent generation gets a bounded number of additional cards.
+        for pid, level in list(levels.items()):
+            for other, role, _ in self.edges[pid]:
+                if other in levels or (role == "child" and pid in adults):
+                    continue
+                if len(levels) >= 24:
+                    break
+                levels[other] = level + (1 if role == "child" else 0 if role == "couple" else -1)
+        links = [dict(id=rid, a=p, b=other, couple=role == "couple", cited=bool(self.citations.get(rid)))
+                 for p in levels for other, role, rid in self.edges[p]
+                 if other in levels and (role == "child" or (role == "couple" and p < other))]
+        nodes = [dict(self._person(p), level=level, outside=p not in matches) for p, level in levels.items()]
+        relatives = self.edges[value]
+        rows = [dict(self._person(p), role=role, records=self.citations.get(rid, [])[:4], outside=p not in matches)
+                for p, role, rid in relatives[history_offset:history_offset + 8]]
+        events = [dict(e, records=e["records"][:4], place=self.places[e["place"]]["label"])
+                  for e in self.events.get(value, [])[:8]]
+        return dict(graph=dict(home=key, center=center, nodes=nodes, links=links,
+                               siblings=len(kids), offset=start, missing_parent=len(adults) == 1),
+                    events=events, leads=list(self._leads(value, matches)), outside=value not in matches,
+                    relatives=dict(rows=rows, total=len(relatives)))

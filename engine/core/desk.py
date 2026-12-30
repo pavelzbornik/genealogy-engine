@@ -19,6 +19,8 @@ from .desk_fs import FamilySearch
 from .desk_inbox import Inbox
 from .desk_orders import Orders
 from .desk_paths import Paths
+from .desk_tree import Tree
+from .surnames import load_surnames
 from .desk_queue import DeskQueue, QueueConflict
 from .desk_research import Research, _classify
 from .storage import CanonicalStore, read_json, workspace_lock
@@ -229,7 +231,10 @@ class Desk:
                 report = _research(con, self.root, self.queue)
                 analytics = Analytics(con, self.root)
                 fs = FamilySearch(con, self.root)
-                paths = Paths(con, project.get("root_person_id"), analytics.groups({}, "branch"))
+                branches = analytics.groups({}, "branch")
+                paths = Paths(con, project.get("root_person_id"), branches)
+                tree = Tree(con, analytics.tree_facts(), branches, project, load_surnames(self.root))
+        self.tree = tree
         self.paths = paths
         self.project = project
         self.analytics, self.research, self.fs = analytics, report, fs
@@ -239,7 +244,7 @@ class Desk:
 
     def close(self):
         # The report objects own no open file handles or persistent connections.
-        self.analytics = self.research = self.fs = None
+        self.analytics = self.research = self.fs = self.tree = None
 
     def _decide(self, args):
         """Check the displayed evidence against a fresh snapshot before a revisioned write."""
@@ -367,6 +372,15 @@ class Desk:
         out = dict(project=self.project.get("name") or self.project.get("id"), locale=self.project.get("locale"),
                    as_of=self.as_of, stale=self.stale, revision=state["revision"], queued=len(tasks),
                    tasks=tasks[:3], can_undo=state["can_undo"])
+        if op == "tree":
+            kind = args.get("kind") or "groups"
+            if kind == "choices":
+                return self.tree.choices(value, filters.get("area"), filters.get("search"), offset)
+            out.update(self.tree.report(filters, kind, value, offset, history_offset))
+            if out["mode"] == "graph":
+                out["person"] = self.analytics.profile(value, limit=6)
+                out["questions"] = self.research.page({value}, "questions", {"status": "open"}, 0, 4)
+            return out
         if op in ("home", "branches", "letters", "orders", "branchTasks", "person", "questions", "question", "pick"):
             private = self.orders.read()
             inbox = Inbox(private, self.research, self.analytics)
