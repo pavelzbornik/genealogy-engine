@@ -167,11 +167,32 @@ def test_text_that_names_a_restricted_person_is_left_out(tmp_path):
     assert "Jakub" not in draw(pl) and model.plates_without_text == [REC]
 
 
-def test_text_about_someone_with_a_restricted_event_is_left_out(tmp_path):
-    root, con = workspace(tmp_path, translation_text="Josef, born 3 May")
+@pytest.mark.parametrize("rendition", ["proof", "shared"])
+def test_restricted_birth_withholds_the_entire_baptism_plate(tmp_path, rendition):
+    root, con = workspace(tmp_path, title="Parish baptism entry", summary="Written in violet ink",
+                          translation_text="Josef, born 3 May")
+    model, pl = plate(root, con, rendition=rendition)
+    assert REC in model.source_no_by_record
+    details = (f"{REC}.jpg", pl.title, pl.summary, pl.date_str, pl.url, pl.text)
+    before = build_book_html(model)
+    for detail in details:
+        assert detail and detail in before
+
     con.execute("UPDATE persons SET extra_json=? WHERE id='I32'", (json.dumps({"restricted_events": ["birth"]}),))
+    model = build_book_model(con, root, scope="family", rendition=rendition)
+    assert REC not in model.source_no_by_record
+    assert not any(p.record_id == REC for chapter in model.chapters for p in chapter.archival_plates)
+    after = build_book_html(model)
+    for detail in details:
+        assert detail not in after
+
+
+def test_text_about_someone_with_a_restricted_event_is_left_out(tmp_path):
+    root, con = workspace(tmp_path, translation_text="Josef, died 3 May")
+    assert "died 3 May" in draw(plate(root, con)[1])
+    con.execute("UPDATE persons SET extra_json=? WHERE id='I32'", (json.dumps({"restricted_events": ["death"]}),))
     model, pl = plate(root, con)
-    assert "born 3 May" not in draw(pl) and model.plates_without_text == [REC]
+    assert "died 3 May" not in draw(pl) and model.plates_without_text == [REC]
 
 
 def test_a_shared_book_with_plate_text_passes_clearance(tmp_path):
