@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, TypeVar
 
@@ -19,11 +20,18 @@ def _connect_read_only(path: str) -> sqlite3.Connection:
     return con
 
 
+class _Sessions(threading.local):
+    """Registered providers are shared, but each thread owns its SQLite connections."""
+
+    def __init__(self) -> None:
+        self.by_path: Dict[str, sqlite3.Connection] = {}
+
+
 class SqlitePlaceIndexProvider(PlaceIndexProvider):
     """A place index in one SQLite file. A country adds its build, status and lookups."""
 
     def __init__(self) -> None:
-        self._sessions: Dict[str, sqlite3.Connection] = {}
+        self._sessions = _Sessions()
 
     def _path(self, index_path: Optional[str]) -> str:
         return os.path.abspath(index_path or self.default_index_path())
@@ -32,22 +40,24 @@ class SqlitePlaceIndexProvider(PlaceIndexProvider):
     def session(self: Provider, index_path: Optional[str] = None) -> Iterator[Provider]:
         """Keep one connection open for the lookups inside the block."""
         path = self._path(index_path)
-        if path in self._sessions or not self.is_built(path):
+        sessions = self._sessions.by_path
+        if path in sessions or not self.is_built(path):
             yield self
             return
-        con = self._sessions[path] = _connect_read_only(path)
+        con = sessions[path] = _connect_read_only(path)
         try:
             yield self
         finally:
-            del self._sessions[path]
+            del sessions[path]
             con.close()
 
     @contextlib.contextmanager
     def _connection(self, index_path: Optional[str]) -> Iterator[Optional[sqlite3.Connection]]:
         """The session's connection or a new one, or None when the index is not built."""
         path = self._path(index_path)
-        if path in self._sessions:
-            yield self._sessions[path]
+        sessions = self._sessions.by_path
+        if path in sessions:
+            yield sessions[path]
             return
         if not self.is_built(path):
             yield None
