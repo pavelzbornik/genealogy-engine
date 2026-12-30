@@ -22,12 +22,18 @@ running it. `just test-changed --base <branch>` compares with another branch.
 
 `test-changed` reads [selection_map.json](../tests/selection_map.json), which
 records the test files that ran each engine file, subprocesses included. It
-adds tests that name the changed file, tests written after the recording, and
-tests of callers that changed since. Tests that skipped something during the
-recording are listed as `partial` and also run when they name the file or a
-module that uses it. A changed test brings the tests that import from it. A
-changed file selects the website suites when they ran it, when the website's
-source names it, or when a caller they ran changed since.
+adds tests that name the changed file, every test that is new or changed since
+the recording, and tests of callers that changed since. A test also counts as
+changed when a helper or another test it imports from did. Tests that skipped
+something during the recording are listed as `partial` and also run when they
+name the file or a module that uses it. A changed test brings the tests that
+import from it. A changed engine file selects the website suites when they ran
+it, when the website's source names it, or when a caller they ran changed
+since.
+
+A change in `engine/web/` selects the website suites and the Python tests that
+name its folder or import from `engine.web`. A Python file there also selects
+the tests that ran it and every new or changed test.
 
 These changes select the full gate and the website suites:
 
@@ -52,18 +58,25 @@ reasons name the cause.
   that module selects the full gate too.
 * When a website test, its helpers, its fixtures or `package.json` changed,
   every engine change also selects the website.
-* When a shared test helper or `conftest.py` changed, the tests that use it
-  count as changed. They run if they import the module or one of its callers.
+* New and changed tests run with every change to a Python file of the engine,
+  because their recording is missing or out of date. The reason gives their
+  number.
+* When `conftest.py` changed, a test runs if it imports the module or one of
+  its callers.
 * A map that is damaged or comes from another version selects everything.
 
 The selector reads source text, so it finds an import statement, a script path
 such as `adapters/x.py`, a dotted name that starts with `engine.` and a string
 that is exactly a module name. It does not find a name built at run time, for
-example from a country code. After a recording it can also miss
+example from a country code. After a recording it can also miss an unchanged
+test that now reaches the module through
 
-* a changed test that reaches a module only through the command line
-* a changed file that already used the module and now calls more of it
-* a use more than one import away from the module
+* a changed engine file that already used the module and now calls more of it
+* a changed engine file more than one import away from the module
+* a changed `conftest.py`, beyond the imports above
+
+It can also miss
+
 * a value that passes through more than one other module
 * a test that skipped during the recording, beyond the imports above
 

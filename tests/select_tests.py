@@ -34,6 +34,8 @@ GROUPS = {
     "publishing": ("test_publication*.py", "test_book_*.py", "test_export_book.py", "test_gedcom_clearance.py",
                    "test_gedcom_images.py", "test_gedcom_package.py", "test_gedcom_privacy.py", "test_privacy_contracts.py"),
 }
+# How a test names the website: a path, a folder in quotes, or a Python import
+WEB_USE = r"""engine/web|\bweb/(?:src|scripts)|["']web["']|\bengine\.web\b|\bfrom\s+engine\s+import\b(?:\s*\([^)]*|.*)\bweb\b"""
 BROAD = 60   # a file that more test files than this ran selects the gate
 
 
@@ -199,20 +201,21 @@ def select(root, changed, recording):
         return choice
     root, sources = Path(root), _Sources(root)
     recorded, runs = recording["recorded"], recording["runs"]
-    drifted = {p for p in sources.text if recorded.get(p) not in (None, digest(root / p))}
-    unrecorded = {t for t in sources.tests if t not in recorded}
+    moved_files = {p for p in sources.text if recorded.get(p) != digest(root / p)}
+    drifted = moved_files & set(recorded)
+    # The recording of a test holds for the text it had, and for that of the helpers and tests it imports from. A new
+    # or changed one may reach anything, for example through the command line, so it runs with every engine module.
+    stale = {t for t in sources.tests if moved_files & {t, *sources.reach[t]}}
     new_web_checks = _web_checks(root) != recording["web_checks"]
-    # A test may do something new when a helper it uses is new or changed. conftest.py is a helper of every test.
-    moved_helpers = {p for p in sources.text if p.startswith("tests/") and p not in sources.tests and p not in OWN
-                     and recorded.get(p) != digest(root / p)}
-    changed_tests = {t for t in sources.tests
-                     if t in drifted or moved_helpers & {*sources.reach[t], "tests/conftest.py"}}
+    # conftest.py belongs to every test. Running them all would be the full gate, so here an import has to lead there.
+    unsure = sources.tests if moved_files & {"tests/conftest.py", *sources.reach.get("tests/conftest.py", ())} else set(recording["partial"])
 
     def add(path, tests, why, web=False):
         choice.tests |= tests
         choice.web |= web
         choice.reasons[path] = f"{len(tests)} test files{' and website' if web else ''}: {why}"
 
+    aged = f" ({len(stale)} new or changed since the recording)" if stale else ""
     for path in sorted(changed):
         if path in DOCS or path.startswith("docs/"):
             add(path, set(DOC_TESTS), "documents")
@@ -224,8 +227,10 @@ def select(root, changed, recording):
             if runs.get(path) == "all":
                 full(path, f"more than {BROAD} test files run it")
             else:
-                readers = sources.tests_matching(r"engine/web|\bweb/(?:src|scripts)|[\"']web[\"']")
-                add(path, readers | set(runs.get(path, ())) & sources.tests, "website, and tests that use its folder", web=True)
+                tests, why = sources.tests_matching(WEB_USE), "website, and tests that use its folder"
+                if path.endswith(".py"):   # the map covers only the Python here
+                    tests, why = tests | stale | set(runs.get(path, ())) & sources.tests, f"{why} or may run it{aged}"
+                add(path, tests, why, web=True)
         elif re.fullmatch(r"tests/test_\w+\.py", path):
             add(path, {path} & sources.tests | sources.tests_naming([_stem(path)]), "the test and those that import from it")
         elif re.fullmatch(r"tests/(?!conftest)\w+\.py", path):
@@ -250,9 +255,9 @@ def select(root, changed, recording):
                     continue
                 stems = {_stem(p) for p in {path, *callers} - {"engine/__main__.py"}}
                 moved = {t for caller in callers & drifted if runs.get(caller, "all") != "all" for t in runs[caller]}
-                late = sources.tests_using(stems, changed_tests | set(recording["partial"]))
-                tests = (set(runs[path]) | sources.tests_naming([_stem(path)]) | moved | late | unrecorded) & sources.tests
-                add(path, tests, "ran it when recorded, name it, or may since the recording"
+                late = sources.tests_using(stems, unsure)
+                tests = (set(runs[path]) | sources.tests_naming([_stem(path)]) | moved | late | stale) & sources.tests
+                add(path, tests, f"ran it when recorded, name it, or may since{aged}"
                     + (", and website checks changed since" if new_web_checks else ""),
                     new_web_checks or bool(({path} | callers & drifted) & set(recording["web"])) or sources.web_names(path.removeprefix("engine/")))
         else:

@@ -104,6 +104,12 @@ def pick(tree, *paths):
     return select_tests.select(tree[0], set(paths), tree[1])
 
 
+def remember(tree, name, text):
+    """Write a file as the recording saw it."""
+    (tree[0] / name).write_text(text, encoding="utf-8")
+    tree[1]["recorded"][name] = select_tests.digest(tree[0] / name)
+
+
 def test_nothing_changed_selects_nothing(tree):
     choice = pick(tree)
     assert (choice.full, choice.tests, choice.web) == (False, set(), False)
@@ -208,6 +214,46 @@ def test_python_in_the_website_folder_brings_the_tests_that_ran_it(tree):
     assert choice.web and choice.tests == {"tests/test_other.py"}
 
 
+@pytest.fixture
+def web_module(tree):
+    """A Python file of the website that no Python test ran when the map was recorded."""
+    name = "engine/web/scripts/fixtures/pedigree.py"
+    (tree[0] / name).parent.mkdir()
+    remember(tree, name, "def sync_family(): return 1\n")
+    tree[1].update(select_tests.references(tree[0]))
+    return name
+
+
+DOTTED = ["from engine.web.scripts.fixtures.pedigree import sync_family\n", "from engine.web.scripts.fixtures import pedigree\n",
+          "def test():\n    import engine.web.scripts.fixtures.pedigree as family\n", "from engine import web\n",
+          "from engine import (\n    leaf,\n    web,\n)\n", "run('python3', '-m', 'engine.web.scripts.fixtures.pedigree')\n"]
+
+
+@pytest.mark.parametrize("text", DOTTED)
+@pytest.mark.parametrize("state", ["new", "changed", "unchanged"])
+def test_a_dotted_import_of_the_website_is_a_use(tree, web_module, state, text):
+    """The recording says nothing here, so the source has to: as a dotted name there is no engine/web in it."""
+    name = "tests/test_reader.py"
+    if state == "unchanged":
+        remember(tree, name, text)
+    else:
+        if state == "changed":
+            remember(tree, name, "ROW = 1\n")
+        (tree[0] / name).write_text(text, encoding="utf-8")
+    for path in (web_module, "engine/web/src/lib/page.ts"):
+        choice = pick(tree, path)
+        assert (choice.full, choice.web, choice.tests) == (False, True, {name}), path
+
+
+@pytest.mark.parametrize("state", ["new", "changed"])
+def test_a_website_module_brings_new_and_changed_tests_that_do_not_name_it(tree, web_module, state):
+    if state == "changed":
+        remember(tree, "tests/test_reader.py", "ROW = 1\n")
+    (tree[0] / "tests/test_reader.py").write_text("main(['site'])\n", encoding="utf-8")
+    assert pick(tree, web_module).tests == {"tests/test_reader.py"}
+    assert pick(tree, "engine/web/src/lib/page.ts").tests == set()   # the map never covers these, so nothing went stale
+
+
 def test_a_module_the_website_names_selects_the_website(tree):
     """gate.mjs writes what deploy.py reads: no suite runs both, the source only says so."""
     (tree[0] / "engine/web/scripts/gate.mjs").write_text("// read by engine/leaf.py\n", encoding="utf-8")
@@ -233,7 +279,8 @@ def test_code_changed_since_the_recording_brings_its_own_tests(tree):
 
 def test_a_word_that_happens_to_be_a_module_name_is_not_a_use(tree):
     """`caller` in a sentence or a dictionary key must not drag a partly recorded test in."""
-    (tree[0] / "tests/test_shared.py").write_text("ROW = {'caller': 1}  # the caller\n", encoding="utf-8")
+    remember(tree, "tests/test_shared.py", "ROW = {'caller': 1}  # the caller\n")
+    tree[1]["partial"] = ["tests/test_shared.py"]
     assert "tests/test_shared.py" not in pick(tree, "engine/leaf.py").tests
     (tree[0] / "engine/hub.py").write_text("# a leaf of the tree\n", encoding="utf-8")
     assert not pick(tree, "engine/leaf.py").full
@@ -306,6 +353,33 @@ def test_a_changed_conftest_makes_every_test_that_uses_a_caller_count(tree):
 
 def test_a_test_changed_since_the_recording_counts_when_it_names_a_caller(tree):
     (tree[0] / "tests/test_shared.py").write_text("from engine import caller\n", encoding="utf-8")
+    assert "tests/test_shared.py" in pick(tree, "engine/leaf.py").tests
+
+
+@pytest.mark.parametrize("text", [
+    "from engine.__main__ import main\nmain(['invites'])\n",       # only the command line leads to leaf.py
+    "from engine import book\nbook.build()\n",                     # book.py uses caller.py, which uses leaf.py
+    "from engine import registry\nregistry.load('c' + 'z')\n",     # the name is built at run time
+])
+def test_a_changed_test_runs_however_it_reaches_the_module(tree, text):
+    """Its recording belongs to the old text, so it says nothing about what the test runs now."""
+    remember(tree, "engine/book.py", "from .caller import leaf\n")
+    remember(tree, "engine/registry.py", "def load(code): import_module('engine.' + code)\n")
+    remember(tree, "tests/test_shared.py", "ROW = 1\n")
+    tree[1].update(select_tests.references(tree[0]))
+    assert pick(tree, "engine/leaf.py").tests == {"tests/test_leaf.py"}
+    (tree[0] / "tests/test_shared.py").write_text(text, encoding="utf-8")
+    choice = pick(tree, "engine/leaf.py")
+    assert (choice.full, choice.web, choice.tests) == (False, False, {"tests/test_leaf.py", "tests/test_shared.py"})
+    assert "1 new or changed since the recording" in choice.reasons["engine/leaf.py"]
+
+
+@pytest.mark.parametrize("helper", ["tests/shared_fixture.py", "tests/test_other.py"])
+def test_a_test_runs_when_anything_it_imports_from_the_tests_changed(tree, helper):
+    remember(tree, "tests/shared_fixture.py", "FAMILY = 1\n")
+    remember(tree, "tests/test_shared.py", f"from {Path(helper).stem} import FAMILY\n")
+    assert "tests/test_shared.py" not in pick(tree, "engine/leaf.py").tests
+    (tree[0] / helper).write_text("FAMILY = main(['invites'])\n", encoding="utf-8")
     assert "tests/test_shared.py" in pick(tree, "engine/leaf.py").tests
 
 
