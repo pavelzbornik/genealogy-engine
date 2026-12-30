@@ -1,6 +1,7 @@
 # SQLite scratch snapshot costs
 
-At 100,000 fictional people, [SQLite backup](../engine/core/scratch_snapshot.py)
+The timings and resource tables below describe schema 1.3.41. With
+100,000 fictional people, [SQLite backup](../engine/core/scratch_snapshot.py)
 took a median 341 ms with a committed write-ahead log (WAL). A complete
 [edit check](../engine/core/write_checks.py) with an empty change set took
 8.09 s, including its own backup. Each scratch database needed another
@@ -27,13 +28,22 @@ uvx --from pytest pytest -q tests/test_snapshot_benchmark.py tests/test_scratch_
 ```
 
 Choose 2 to 100,000 people and 1 to 10 pairs. The parent stops the worker
-after 300 seconds and removes its directory. The worker requires at least
-128 MiB free plus 32 KiB per person, about 3.18 GiB for the largest
+after 300 seconds and removes its directory. A timeout leaves no usable
+samples. For an integrity check with both copy orders, try `--pairs 2`.
+
+On a second machine with schema 1.3.42, six pairs at 100,000 people hit
+that limit before the benchmark reported its results. A separate two-pair
+run verified both generations, the committed WAL changes and the edit
+checks. The database and each scratch copy measured 197,963,776 bytes.
+We used that run only to check correctness.
+
+The worker requires at least 128 MiB free plus 32 KiB per person,
+about 3.18 GiB for the largest
 run. It checks free space once and cannot prevent other processes from
 using it. The benchmark sets no memory limit. Use a local disk with SQLite
 locking and room for both sync and scratch files.
 
-## Six pairs per size
+## Six pairs per size on schema 1.3.41
 
 Each cell gives the median in milliseconds and the observed minimum and
 maximum in parentheses. The first three rows use a closed, checkpointed
@@ -88,8 +98,9 @@ set size for the whole run, including setup and validation. Those figures
 do not isolate backup memory. File sizes are logical bytes. Temporary
 journals and intermediate files during sync can raise peak storage.
 
-Measured on 2026-12-30 on `2011c069` with the retry fix described below, Linux
-7.0.0-48, Python 3.14.4, SQLite 3.46.1, an AMD Ryzen 7 8745HS (8 cores,
+We measured schema 1.3.41 on 2026-12-30 using `2011c069` with the retry
+fix described below. The machine ran Linux 7.0.0-48, Python 3.14.4 and
+SQLite 3.46.1. It had an AMD Ryzen 7 8745HS (8 cores,
 16 threads), 26.65 GiB RAM and an ext4 NVMe volume with 133.8 to 134.2 GB free.
 We discarded a run that overlapped a test suite. The reported 100,000-person
 run held the shared job lock from 13:20:12 to 13:21:59 UTC with no concurrent

@@ -27,6 +27,11 @@ writer or recovery to finish and retry the command. Keep the checks enabled.
 Allow enough free space on the temporary filesystem for a full copy plus
 any files the command stages there.
 
+On a scratch timeout, `exception update`, `exception remove` and edits
+under `surname` print the busy message on stderr and exit 2. Commands
+that reach the top-level timeout handler, including `hook check` and
+`check --staged`, add retry advice on stderr and exit 1.
+
 The five-second retry deadline applies to busy and locked backup results.
 A large copy can take longer. See the [measurements and recovery checks](snapshot-performance.md)
 for the cost of each copy and the limits of the tests.
