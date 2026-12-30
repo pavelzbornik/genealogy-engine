@@ -419,3 +419,40 @@ def test_person_overview_pages_history_and_letters(family):
     detail = app({"op": "person", "value": "p1", "history_offset": 12, "filters": {"history": "events"}})["detail"]
     assert len(detail["events"]) == 7 and detail["totals"]["events"] == 19
     assert app({"op": "letters"})["page"]["rows"][0]["recipient"] == "Copies"
+
+
+def test_order_reports_and_conflicts(family):
+    from datetime import date, timedelta
+    from engine.core.storage import append_jsonl
+
+    directory = Path(CanonicalStore(family).research_dir())
+    write_json_atomic(directory / "requests.json", {
+        k: dict(id=k, source_id="local", item_ids=["q"] if k != "solo" else []) for k in ("a", "b", "solo")})
+    for key, days in [("a", 30), ("b", 31)]:
+        append_jsonl(directory / "events.jsonl", dict(id=key, kind="odeslani", item_ids=["q"],
+                     request_id=key, date=str(date.today() - timedelta(days=days)), text="Scans please"))
+    app = Desk(family, default_db_path(family))
+    read = app({"op": "letters", "filters": {"search": "Ada"}})
+    assert read["page"]["total"] == 2 and read["counts"]["overdue"] == 1
+    assert read["selected"]["id"] == "a"
+    assert app({"op": "letters", "filters": {"overdue": "yes"}})["selected"]["id"] == "b"
+    req = dict(op="organize", action="save", order_revision=0, brief="Milltown",
+               questions=["q", "u"], thread="a", due="2031-02-01")
+    key = app(req)["id"]
+    assert app(req) == {"error": "conflict"}
+    app(dict(op="organize", action="link", order_revision=1, thread="b", id=key))
+    app(dict(op="organize", action="labels", order_revision=2, thread="solo", people=["p1"]))
+    order = app({"op": "orders", "filters": {"search": "Baptism"}})["selected"]
+    assert order["due"] == "2031-02-01" and len(order["threads"]) == 2
+    assert order["questions"] == ["q", "u"]
+    assert app({"op": "question", "value": "q"})["related_orders"][0]["id"] == key
+    assert len(app({"op": "person", "value": "p1"})["threads"]) == 3
+    assert app({"op": "home"})["mail"]["overdue"] == 1
+    assert app({"op": "letters", "filters": {"search": key}})["page"]["total"] == 2
+    assert app({"op": "branchTasks", "value": "q"})["paths"][0]["distance"] == 0
+    assert app({"op": "branchTasks"})["page"]["count"] == 2
+    assert app({"op": "pick", "kind": "questions", "value": "Lease"})["rows"][0]["id"] == "u"
+    write_json_atomic(directory / "items.json", {})
+    with pytest.raises(ValueError):
+        app(dict(req, order_revision=3))
+    assert app({"op": "orders"})["order_revision"] == 3
