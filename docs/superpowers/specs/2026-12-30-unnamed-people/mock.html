@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Names in a family list and a child's profile</title>
+  <link rel="stylesheet" href="../../../../engine/web/src/styles/global.css">
+  <style>
+    /* Two excerpts from PersonProfile, with the intervening sections omitted. */
+    main { padding-bottom: 1.5rem; }
+    main + main { border-top: 1px solid var(--line); }
+    .card li { margin-block: .32rem; }
+    .card, .ev-head { overflow-wrap: anywhere; }
+    .name-status {
+      display: inline-block;
+      padding: .08rem .48rem;
+      border-radius: .3rem;
+      background: #f1eee8;
+      color: #5e554a;
+      font: italic .82rem/1.5 var(--sans);
+      vertical-align: middle;
+    }
+    a.name-status { text-underline-offset: .18em; }
+    a.name-status:hover { color: var(--ink); background: var(--accent-soft); }
+    .children li { margin-block: .62rem; }
+    .children a { margin-right: .18rem; }
+    .life-detail { display: block; color: var(--muted); font-size: .83rem; }
+    .life-detail time { font-variant-numeric: tabular-nums; }
+    .outcome { font: italic 1rem/1.4 var(--serif); color: #584c40; }
+    .profile-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; }
+    .profile-heading .name-status { font-size: .9rem; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .timeline { margin-bottom: 0; }
+  </style>
+</head>
+<body>
+  <main aria-label="Family on Thomas Reed's profile" id="thomas">
+    <div class="crumbs"><a href="#thomas">Family Tree</a><span>→</span><span>Thomas Reed</span></div>
+    <h1>Thomas Reed</h1>
+    <div class="chips">
+      <span class="chip">1842–1909</span>
+      <span class="chip">relative</span>
+      <span class="chip st-doc">documented by archive record</span>
+    </div>
+    <h2>Family</h2>
+    <div class="grid2">
+      <div class="card">
+        <h3>Parents</h3>
+        <ul class="facts">
+          <li><b>Father:</b> <a class="name-status" href="#father" id="father">Name unknown</a></li>
+          <li><b>Mother:</b> <a href="#martha" id="martha">Martha Dale</a> <span class="muted small">(1817–1896)</span></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Partners &amp; Children</h3>
+        <p class="small"><b>Partners:</b> <a href="#ellen" id="ellen">Ellen Brook</a></p>
+        <ul class="facts small children">
+          <li><a href="#rose" id="rose">Rose Reed</a> <span class="muted">(1868–1932)</span></li>
+          <li>
+            <a href="#daughter" aria-labelledby="daughter-name daughter-status daughter-year" id="daughter-name">Reed</a>
+            <span class="name-status" id="daughter-status">Given name unknown</span>
+            <span class="life-detail"><time id="daughter-year">1871</time> · <span class="outcome">Died aged two hours</span></span>
+          </li>
+          <li>
+            <a href="#son" id="son" aria-labelledby="son son-status son-year">Reed</a>
+            <span class="name-status" id="son-status">Never named</span>
+            <span class="life-detail"><time id="son-year">1873</time> · <span class="outcome">Stillborn</span></span>
+          </li>
+          <li>
+            <a href="#mary" id="mary">Mary Reed</a>
+            <span class="life-detail"><time>1875</time> · <span class="outcome">Stillborn</span></span>
+          </li>
+          <li>
+            <a href="#child" id="child" aria-labelledby="child child-status child-burial">Reed</a>
+            <span class="name-status" id="child-status">Given name unknown</span>
+            <span class="life-detail" id="child-burial">Buried in <time>1878</time></span>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </main>
+  <main aria-label="Daughter's profile" id="daughter">
+    <div class="crumbs"><a href="#thomas">Family Tree</a><span>→</span><span>Reed · 1871</span></div>
+    <h1 class="profile-heading">Reed <span class="name-status">Given name unknown</span></h1>
+    <div class="chips">
+      <span class="chip">1871</span>
+      <span class="chip">relative</span>
+      <span class="chip st-doc">documented by archive record</span>
+    </div>
+    <h2>Events &amp; Biography</h2>
+    <ol class="timeline">
+      <li><div class="ev-head"><span class="ev-date">12 May 1871</span><b>Birth</b></div>
+        <div>Daughter of <a href="#thomas">Thomas Reed</a> and <a href="#ellen">Ellen Brook</a>.</div>
+      </li>
+      <li><div class="ev-head"><span class="ev-date">12 May 1871</span><b>Death</b></div>
+        <div class="outcome">Died aged two hours.</div>
+        <div class="small" id="register"><span class="chip st-doc">doc</span> <a href="#register">Death register, 1871, entry 42</a></div>
+      </li>
+    </ol>
+  </main>
+</body>
+</html>

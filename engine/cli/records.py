@@ -57,6 +57,10 @@ def register(sub) -> None:
             '               "evidence": [{"record_id": "<rec>", "confidence": "doc|prob|fam|mh"}]}],\n'
             '   "relationships": [{"id": "<ascii_id>", "kind": "parent_child|couple", "from_person_id": "...", "to_person_id": "...",\n'
             '                      "role": "father|mother|marriage", "evidence": [{"record_id": "<rec>", "confidence": "doc"}]}]}\n'
+            'Without a name, supply name_status {"kind":"unknown"}. Keep a known surname.\n'
+            'Use {"kind":"never_named","record_id":"..."} only if a linked record explicitly says so.\n'
+            'A birth, baptism, death or burial with one principal can carry birth_outcome\n'
+            '{"kind":"stillborn","record_id":"..."} or live_birth. Cite an event source. Use null to clear.\n'
             "Run `record coverage <bundle.json>` before applying to verify all ages/occupations/names are extracted."
         ),
     )

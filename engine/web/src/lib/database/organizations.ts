@@ -1,3 +1,4 @@
+import { displayName } from './readerNames.ts';
 import { YEAR_COLUMNS, personYears } from '../yearText.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { isOwnRole, sqlRoleList, OWN_ROLES } from '../roles.ts';
@@ -314,7 +315,7 @@ export function getOrganizationPage(slugOrId: string, dbPath?: string) {
         if (!card) {
           card = {
             id: pid,
-            full_name: String(pr.full_name || pid),
+            full_name: displayName(db, cfg.locale, pr, pid),
             life: personYears(pr, cfg.locale),
             birth_year: pr.birth_year != null ? Number(pr.birth_year) : null,
             death_year: pr.death_year != null ? Number(pr.death_year) : null,

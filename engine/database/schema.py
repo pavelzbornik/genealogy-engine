@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Dict, Optional, Tuple
 
-SCHEMA_VERSION = "1.3.41"
+SCHEMA_VERSION = "1.3.42"
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS _meta (
@@ -491,8 +491,10 @@ CREATE TABLE IF NOT EXISTS person_computed (
     birth_precision TEXT,
     birth_year_end INTEGER,
     death_precision TEXT,
-    death_year_end INTEGER
+    death_year_end INTEGER,
+    reader_facts_json TEXT NOT NULL DEFAULT '{}'
 );
+CREATE INDEX IF NOT EXISTS idx_reader_facts ON person_computed(person_id) WHERE reader_facts_json <> '{}';
 
 CREATE TABLE IF NOT EXISTS person_records (
     person_id TEXT NOT NULL,

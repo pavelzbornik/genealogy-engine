@@ -13,6 +13,7 @@ from .calendars import fold_ascii
 from .edits import _NAME_PLACEHOLDERS, _is_placeholder_name_part
 from .ideas import in_lineage
 from .marks import face_problems, mark_problems
+from .unnamed import birth_claims, linked_record, name_error
 from .reasoner import _haversine_km
 from .layout import find_media, folder_name, media_heads
 
@@ -1392,6 +1393,79 @@ def _variant_names(raw_json: Any) -> List[str]:
     return out
 
 
+_DESCRIPTION = re.compile(
+    r"(?:anonym(?:us|a|e)|unknown(?: (?:name|person|father|mother))?|name unknown|unnamed(?: child)?|"
+    r"(?:stillborn|born dead)(?: (?:child|son|daughter|boy|girl))?|(?:father|mother|child|son|daughter) of .+|"
+    r"enfant(?: sans vie| mort nee?)?|mort nee?|fille|fils|(?:prenom|nom) (?:inconnu|non indique)|"
+    r"mrtve narozen[aye](?: (?:syn|dcera|dite))?|mrtvorozen[aye]|jmeno neuvedeno|dite|dcera|syn|"
+    r"child|daughter|son|father|mother|baby|infans|inconnu|inconnue|neznam[aye]|otec|matka|n n|nn)"
+)
+
+
+def _placeholder(given, surname, full):
+    def words(value):
+        return " ".join(re.findall(r"\w+", fold_ascii(value or "").lower()))
+
+    full = full or " ".join(filter(None, (given, surname)))
+    if not full.strip():
+        return "empty name"
+    if not any(c.isalnum() for c in full):
+        return "punctuation in place of a name"
+    if (given and not any(c.isalnum() for c in given)) or re.match(r"^\s*\[?\?+\]?\s+\w", full):
+        return "punctuation in place of a given name"
+    text = words(full)
+    if _DESCRIPTION.fullmatch(words(given)) or _DESCRIPTION.fullmatch(text):
+        return "description in a name field"
+    # Some imports only supplied a full name. Match a complete description before the surname.
+    if not given and text and _DESCRIPTION.fullmatch(text.rpartition(" ")[0]):
+        return "description followed by a surname"
+    return None
+
+
+def check_unnamed_people(con, main_only=False):
+    """Review candidates without relying on variants or treating a label as evidence."""
+    allowed = _main_person_set(con) if main_only else None
+    result = []
+    for pid, given, surname, full, raw in con.execute(
+            "SELECT id,given_name,surname,full_name,extra_json FROM persons ORDER BY id"):
+        if allowed is not None and pid not in allowed:
+            continue
+        extra = json.loads(raw or "{}")
+        if "name_status" in extra:
+            value = extra["name_status"]
+            problem = name_error(dict(given_name=given, surname=surname, full_name=full, name_status=value))
+            if problem:
+                result.append(AuditFinding("content", "error", "invalid_name_status", f"{pid}: {problem}", [pid]))
+            elif value.get("record_id") and not linked_record(con, pid, value["record_id"]):
+                result.append(AuditFinding("content", "error", "missing_name_citation",
+                                           f"{pid}: name_status lacks a linked record", [pid, value["record_id"]]))
+            continue
+        reason = _placeholder(given, surname, full)
+        if not reason:
+            continue
+        parts = list(con.execute("SELECT event_id,role FROM event_participants WHERE person_id=?", (pid,)))
+        roles = {role for _, role in parts}
+        for kind, role, start in con.execute("""SELECT kind,role,from_person_id FROM relationships
+                WHERE from_person_id=? OR to_person_id=?""", (pid, pid)):
+            roles.add("child" if kind == "parent_child" and start != pid else role)
+        refs = {eid for eid, _ in parts}
+        refs.update(r[0] for r in con.execute("SELECT record_id FROM person_records WHERE person_id=?", (pid,)))
+        context = ", ".join(sorted(roles)) or "no linked role"
+        result.append(AuditFinding("content", "warning", "placeholder_name",
+                                   f"{pid}: {reason} ({context}). Review the sources before setting name_status.",
+                                   [pid, *sorted(refs)]))
+    claims, conflicts, problems = birth_claims(con)
+    for eid, pids, problem in problems:
+        if allowed is None or allowed.intersection(pids):
+            result.append(AuditFinding("content", "error", "invalid_birth_outcome", f"{eid}: {problem}", [eid, *pids]))
+    for pid in sorted(conflicts):
+        if allowed is None or pid in allowed:
+            refs = sorted({ref for _, eid, rid in claims[pid] for ref in (eid, rid)})
+            result.append(AuditFinding("content", "warning", "birth_outcome_conflict",
+                                       f"{pid}: birth outcome contradicts other evidence. Review the events.", [pid, *refs]))
+    return result
+
+
 def check_incomplete_names(con, main_only: bool = False) -> List[AuditFinding]:
     """Flag persons whose primary given_name/surname looks incomplete or split while name_variants holds a fuller name."""
     findings: List[AuditFinding] = []
@@ -1661,6 +1735,7 @@ def run_audit(
         )
     if "content" in selected:
         findings.extend(check_incomplete_names(con, main_only=main_only))
+        findings.extend(check_unnamed_people(con, main_only=main_only))
         findings.extend(check_branches(con))
     if "content" in selected or "references" in selected:
         findings.extend(check_surnames(con, include_content="content" in selected,

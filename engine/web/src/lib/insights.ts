@@ -2,6 +2,7 @@
  * Overview statistics, inherited given names, implex summary, and non-living ancestor calendar
  * computed directly from engine.sqlite (ported from rodokmen-skill #243, #237, #240, #238).
  */
+import { displayName } from './database/readerNames.ts';
 import { isRestrictedId } from './restricted.ts';
 import { withDb, getProjectConfig } from './db.ts';
 import { YEAR_COLUMNS, personYears, yearText } from './yearText.ts';
@@ -124,11 +125,12 @@ export function computeDemographics(
 }
 
 export function computeGivenNames(
-  ancestors: Array<{ given_name?: string | null; full_name?: string | null; primary_kekule?: number | null }>,
+  ancestors: Array<{ surname?: string | null; given_name?: string | null; full_name?: string | null; primary_kekule?: number | null }>,
   lineNames: Record<number, string>,
 ): GivenNameStat[] {
   const byName = new Map<string, { name: string; count: number; lines: Map<string, number> }>();
   for (const a of ancestors) {
+    if (!a.given_name && a.surname && a.surname === a.full_name) continue;
     const raw = String(a.given_name || a.full_name || '').trim();
     const first = raw.split(/\s+/)[0]?.replace(/[.,;()]/g, '') || '';
     if (first.length < 2 || /^(nn|n\.|unknown|neuveden)/i.test(first)) continue;
@@ -248,8 +250,9 @@ export function getOverviewInsights(dbPath?: string) {
       }
     }
 
+    const surname = db.prepare("SELECT 1 FROM pragma_table_info('persons') WHERE name='surname'").get() ? 'p.surname' : 'NULL';
     const personRows = db.prepare(`
-      SELECT p.id, p.given_name, p.full_name, p.slug, p.sex,
+      SELECT p.id, p.given_name, ${surname} AS surname, p.full_name, p.slug, p.sex,
              pc.is_direct_ancestor, pc.is_living, pc.primary_kekule, pc.all_kekules_json,
              ${YEAR_COLUMNS}
       FROM persons p
@@ -308,7 +311,7 @@ export function getOverviewInsights(dbPath?: string) {
         try { allK = JSON.parse(String(p.all_kekules_json || '[]')); } catch { allK = []; }
         return {
           id: String(p.id),
-          full_name: String(p.full_name || p.id),
+          full_name: displayName(db, cfg.locale, p),
           primary_kekule: p.primary_kekule != null ? Number(p.primary_kekule) : null,
           all_kekules: allK,
           years: personYears(p, cfg.locale),
@@ -324,7 +327,7 @@ export function getOverviewInsights(dbPath?: string) {
         date_iso: r.date_iso ? String(r.date_iso) : null,
         precision: r.precision ? String(r.precision) : null,
         person_id: String(r.person_id),
-        full_name: String(r.full_name || r.person_id),
+        full_name: displayName(db, cfg.locale, r, r.person_id),
         is_living: Number(r.is_living || 0),
         any_living: Number(r.any_living || 0),
         profile_url: isRestrictedId(r.person_id) ? undefined : `${cfg.url_policy.ancestor_prefix}${r.slug || r.person_id}/`,
@@ -407,7 +410,7 @@ export function getPlaceTimeline(
       if (info) usedLines.set(info.name, info.color);
       bars.push({
         id: String(r.id),
-        full_name: String(r.full_name || r.id),
+        full_name: displayName(db, cfg.locale, r),
         start,
         end: Math.max(start + 1, end),
         startEst: by == null,

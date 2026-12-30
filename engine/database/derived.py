@@ -9,6 +9,7 @@ from collections import defaultdict, deque
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from ..core.calendars import gedcom_text_calendar, parse_date
+from ..core.unnamed import project_reader_facts
 from ..core.marks import people_named
 from ..core.ontology import Ontology
 
@@ -394,6 +395,7 @@ def recompute_derived(con: sqlite3.Connection, ont: Ontology) -> None:
         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         rows_to_insert,
     )
+    project_reader_facts(con, ont)
 
 
 def store_line(con, root):

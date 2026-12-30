@@ -21,6 +21,7 @@ from .calendars import (OLD_PRECISIONS, PRECISIONS, date_text_error, fold_ascii,
                         to_ordinal_date)
 from .consistency import new_form_warnings, recorded_error
 from .db import _iso_ymd, connect_db, default_db_path, sync_db
+from .unnamed import linked_record, name_error, outcome_error, principal
 from .ontology import Ontology, load_ontology
 from .reasoner import run_reasoner
 from .scratch import VALIDATION_PREFIX, scratch_dir
@@ -860,6 +861,9 @@ def validate_record_bundle(
         err = id_error("Person", pid)
         if err:
             errors.append(err)
+        problem = name_error(np)
+        if problem:
+            errors.append({"severity": "hard", "code": "invalid_name_status", "message": f"{pid}: {problem}"})
         new_persons[pid] = np
     new_ids = {np.get("id") for np in bundle.get("new_persons") or [] if np.get("id")}
     for pid, np in new_persons.items():
@@ -926,6 +930,9 @@ def validate_record_bundle(
             err = id_error("Event", eid)
             if err:
                 errors.append(err)
+        problem = outcome_error(ev)
+        if problem:
+            errors.append({"severity": "hard", "code": "invalid_birth_outcome", "message": f"{eid}: {problem}"})
         errors.extend(validate_date_dict(ev.get("date"), f"event '{eid}'"))
         if ekind not in ont.event_kinds:
             allowed_kinds = sorted(ont.event_kinds)
@@ -1057,6 +1064,8 @@ def validate_record_bundle(
                     if part.get("role") == "principal" and part.get("person_id") in new_persons:
                         new_birth_year[part["person_id"]] = ed.get("year")
         for npid, npdata in new_persons.items():
+            if npdata.get("name_status"):
+                continue
             fn = npdata.get("full_name") or f"{npdata.get('given_name', '')} {npdata.get('surname', '')}".strip()
             ny = new_birth_year.get(npid)
             for ep_id, ey in existing_by_name.get(fold_ascii(fn), []):
@@ -1149,6 +1158,16 @@ def validate_record_bundle(
                         )
                 from .db import _recompute_derived
                 _recompute_derived(con, ont)
+                for pid, person in new_persons.items():
+                    rid = (person.get("name_status") or {}).get("record_id")
+                    if rid and not linked_record(con, pid, rid):
+                        errors.append({"code": "invalid_name_status", "message": f"{pid}: name_status needs a linked record"})
+                for ev in events:
+                    if ev.get("birth_outcome") and not con.execute(
+                            "SELECT 1 FROM records WHERE id=?", (ev["birth_outcome"]["record_id"],)).fetchone():
+                        errors.append({"code": "invalid_birth_outcome", "message": "Unknown birth_outcome record"})
+                if errors:
+                    raise ValidationError(errors)
 
             after = run_reasoner(con, ont=ont, write_results=False)
             new_violations = []
@@ -1404,14 +1423,22 @@ def _add_to_stored(store: CanonicalStore, bundle: Dict[str, Any], relocate: bool
     events = [ev for ev in bundle.get("events") or []]
     if events:
         ids = {ev.get("id") for ev in events if isinstance(ev, dict) and ev.get("id")}
-        copies = {} if relocate else _stored_events(store, ids, volumes)
+        copies = _stored_events(store, ids, volumes)
         for n, ev in enumerate(events):
             if not isinstance(ev, dict):
                 continue
-            if ev.get("id") in copies:
+            if relocate and ev.get("id") in copies and "birth_outcome" not in ev:
+                for _, old in copies[ev["id"]]:
+                    if old.get("birth_outcome"):
+                        ev = events[n] = dict(ev, birth_outcome=old["birth_outcome"])
+            if not relocate and ev.get("id") in copies:
                 events[n], kept[ev["id"]], more = _merge_event([e for _, e in copies[ev["id"]]], ev, record)
                 stay += more
                 known = [e for _, e in copies[ev["id"]]]
+                if (known[-1].get("birth_outcome") and events[n].get("birth_outcome")
+                        and principal(known[-1]) != principal(events[n])):
+                    errors.append({"severity": "hard", "code": "invalid_birth_outcome",
+                                   "message": f"Clear birth_outcome before changing the principal of {ev['id']}"})
                 if ev.get("kind") and ev["kind"] != known[-1].get("kind") and _other_sources(known, rec_id):
                     errors.append({"severity": "hard", "code": "event_contradiction",
                                    "message": f"Event '{ev['id']}' is stored as {known[-1].get('kind')!r}, and another source "
@@ -1420,6 +1447,9 @@ def _add_to_stored(store: CanonicalStore, bundle: Dict[str, Any], relocate: bool
             elif not relocate or not ev.get("evidence"):
                 evidence, _, _ = _merge_evidence([], ev.get("evidence"), record)
                 events[n] = dict(ev, evidence=evidence)
+        for n, event in enumerate(events):
+            if isinstance(event, dict) and "birth_outcome" in event and event["birth_outcome"] is None:
+                events[n] = {k: v for k, v in event.items() if k != "birth_outcome"}
         out["events"] = events
     return out, list(reports.values()), {eid: names for eid, names in kept.items() if names}, stay, errors
 
@@ -1479,12 +1509,13 @@ def _plan_event_relocation(store, record, events_by_shard):
             # Null notes and other empty values carry no additional information.
             if (
                 old.get("kind") != new["kind"]
+                or (old.get("birth_outcome") and old["birth_outcome"] != new.get("birth_outcome"))
                 or not _retains_claims(old.get("evidence") or [], new["evidence"])
                 or not _retains_claims(old.get("participants") or [], new["participants"])
             ):
                 raise ValidationError([{
                     "code": "relocation_incomplete_event",
-                    "message": f"Relocation would drop evidence or participants, or change the kind of '{event_id}' in {rel_path}.",
+                    "message": f"Relocation would drop evidence or participants, change birth_outcome or change the kind of '{event_id}' in {rel_path}.",
                 }])
         if ids and path != destination:
             copies.append((rel_path, path, ids))

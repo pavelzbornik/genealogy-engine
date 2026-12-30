@@ -89,6 +89,50 @@ def _shown_name(person):
     return person.get('full_name') or ' '.join(filter(None, (person.get('given_name'), person.get('surname'))))
 
 
+def _merge_name_status(person, other):
+    """Resolve missing names before the general field merge sees either surname as a full name."""
+    from .unnamed import name_error
+
+    for p in (person, other):
+        if 'name_status' in p and name_error(p):
+            raise ValueError("Correct invalid name_status before merging")
+    left, right = person.get('name_status'), other.get('name_status')
+    if not (left or right):
+        return
+    if person.get('surname') and other.get('surname') and person['surname'] != other['surname']:
+        raise ValueError("Reconcile surnames before merging a person with name_status")
+    if left and right:
+        if left['kind'] == right['kind'] == 'never_named' and left != right:
+            raise ValueError("Reconcile never_named citations before merging")
+        if right['kind'] == 'never_named':
+            person['name_status'] = right
+        if not person.get('surname') and other.get('surname'):
+            person['full_name'] = person['surname'] = other['surname']
+    else:
+        from .writer import _normalize_person_names
+        named = _normalize_person_names(other if left else person)
+        surname = person.get('surname') or other.get('surname')
+        if surname and named.get('surname') and surname != named['surname']:
+            raise ValueError("Reconcile surnames before merging a person with name_status")
+        surname = surname or named.get('surname')
+        if named.get('given_name') or (named.get('full_name') and named['full_name'] != named.get('surname')):
+            if (left or right)['kind'] == 'never_named':
+                raise ValueError("Correct never_named before merging with a named person")
+            if surname and not named.get('surname') and not named.get('given_name'):
+                raise ValueError("Set the known name parts before merging with a surname")
+            person.pop('name_status', None)
+            person['given_name'] = named.get('given_name', '')
+            person['surname'] = surname or ''
+            person['full_name'] = (_shown_name(named) if named.get('surname') or not surname
+                                   else f"{named['given_name']} {surname}")
+        else:
+            person['name_status'] = left or right
+            person['full_name'] = person['surname'] = surname or ''
+    # Keep the original in the undo record. The other entry contributes no extra spelling.
+    for key in ('name_status', 'given_name', 'surname', 'full_name'):
+        other.pop(key, None)
+
+
 def _name_fields_to_fill(person, other):
     """The name fields the kept person may take from the other one.
 
@@ -182,6 +226,8 @@ def merge_person(root, keep, drop, reason='', dry_run=False, db_path=None, _rena
         fs2 = (other.get('external_ids') or {}).get('familysearch')
         if fs1 and fs2 and fs1 != fs2:
             raise ValueError('Conflicting FamilySearch IDs')
+        if not _rename:
+            _merge_name_status(person, other)
         conflicts = []
         # A restriction on either side stays. Lifting it is a decision of its own (`person privacy`).
         marks = [p.get('privacy') for p in (person, other) if (p.get('privacy') or 'default') != 'default']

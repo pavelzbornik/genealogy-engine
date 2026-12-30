@@ -89,7 +89,7 @@ def test_record_apply_rejects_a_slug_already_taken(tmp_path):
 
 def test_profile_url_falls_back_to_the_id_like_the_web(tmp_path):
     root = _workspace(tmp_path)
-    apply_record_bundle(root, _baptism("rec_1", {"id": "P1", "full_name": "", "sex": "F"}))
+    apply_record_bundle(root, _baptism("rec_1", {"id": "P1", "name_status": {"kind": "unknown"}, "sex": "F"}))
     # No name, so no slug: the URL uses the id, as the web's personUrl does.
     assert _person(root, "P1").get("slug") is None
     assert _computed(root, "P1")["profile_url"] == "/parent/P1/"

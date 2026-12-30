@@ -155,6 +155,8 @@ def build_parser() -> argparse.ArgumentParser:
             '    {"op": "log add", "entry": {"text": "..."}, "persons": ["<id>:searched"], "outcome": "found"},\n'
             '    {"op": "research event", "entry": "work/event.json"}\n'
             "  ]}\n"
+            "person set-name takes name_status (unknown, never_named or clear) and record_id for never_named.\n"
+            "event update takes birth_outcome inside entry. Use null to clear it.\n"
             + manifest_help()
         ),
     )
@@ -355,7 +357,8 @@ def build_parser() -> argparse.ArgumentParser:
     event_update = event_sub.add_parser("update", help="Patch one event without changing its evidence or participants")
     event_update.add_argument("id")
     event_update.add_argument("entry", help="JSON file or object with kind, date, place_id, address_id, "
-                               "address_unresolved, occupation, status, conflict_note or detail")
+                               "address_unresolved, occupation, status, conflict_note, detail or birth_outcome "
+                               "(kind stillborn or live_birth and record_id from the event evidence, null to clear)")
     event_update.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
     event_update.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     occupation = person_sub.add_parser("set-occupation", help="Correct one participant's occupation")
@@ -406,6 +409,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_person_sn.add_argument("--surname", default=None, help="New primary surname")
     p_person_sn.add_argument("--full-name", dest="full_name", default=None, help="Explicit display full_name (default: derived from given + surname)")
     p_person_sn.add_argument("--maiden-surname", dest="maiden_surname", default=None, help="Maiden/birth surname (empty string clears)")
+    p_person_sn.add_argument("--name-status", choices=("unknown", "never_named", "clear"),
+                             help="Mark a missing given name or clear the mark when correcting it")
+    p_person_sn.add_argument("--record", dest="record_id", help="Linked record explicitly saying no given name was bestowed")
     keep_grp = p_person_sn.add_mutually_exclusive_group()
     keep_grp.add_argument("--keep-variant", dest="keep_variant", action="store_true", default=None,
                           help="Always preserve the previous primary name in name_variants")
@@ -469,7 +475,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_person_add_part.add_argument("event_id")
     p_person_add_part.add_argument("entry", help='Path to a JSON file, or an inline JSON object, '
                                                  '{"person_id", "role", "occupation", "age_text", "recorded"}; '
-                                                 'give "new_person": {"id", "full_name", "sex"} to create the person; '
+                                                 'give "new_person": {"id", "full_name", "sex"} to create the person. '
+                                                 'For a missing name use "name_status": {"kind":"unknown"} or '
+                                                 '{"kind":"never_named","record_id":"..."} with explicit evidence. '
                                                  '"recorded" is what the record itself says about the person '
                                                  '(given, surname, birth_surname, origin, origin_place_id, house)')
     p_person_add_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
@@ -512,7 +520,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_person_rm_part.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     for group, command in ((person_sub, "merge-events"), (event_sub, "merge")):
         p_person_merge_ev = group.add_parser(
-            command, help="Fold an event recorded twice into one (citations and participants of both)")
+            command, help="Fold an event recorded twice into one (citations and participants of both)",
+            description="Keep both sets of citations. If birth outcomes agree, the first event's source "
+                        "stays on the claim. A private source can hide the outcome from readers.")
         p_person_merge_ev.add_argument("keep_event_id", help="The event that stays")
         p_person_merge_ev.add_argument("drop_event_id", help="The event folded in and deleted")
         p_person_merge_ev.add_argument("--reason", help="Why the two events are one; required")
@@ -1247,6 +1257,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
                     keep_variant=args.keep_variant,
                     slug=args.slug,
                     refresh_slug=args.refresh_slug,
+                    name_status=args.name_status,
+                    record_id=args.record_id,
                     db_path=db_path,
                 )
             elif args.person_cmd == "note":

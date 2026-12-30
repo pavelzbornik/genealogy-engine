@@ -451,7 +451,7 @@ function familyGraph(ui, pagination, openPerson) {
     t(k === "parents" ? "treeParentField" : k === "source" ? "treeSourceField" : k),
   );
   if (r.uncited) gaps.push(t("treeUncited"));
-  const detail = `<aside class="treeDetail" aria-label="${t("treeSelected")}"><h2>${esc(p.full_name || p.id)}</h2>
+  const detail = `<aside class="treeDetail" aria-label="${t("treeSelected")}"><h2>${esc(p.display_name)}</h2>
   <div>${p.birth_year ?? "?"} – ${p.death_year ?? "?"} · ${esc(p.id)}</div>
   ${r.events.length ? hint([r.events[0].place, r.events[0].address].filter(Boolean).map(esc).join(" · ") + " · " + eventLabel(r.events[0].role)) : ""}
   ${r.outside ? hint(t("treeOutside")) : ""}

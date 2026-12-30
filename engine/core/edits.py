@@ -14,6 +14,7 @@ from .calendars import date_text_error, fold_ascii, read_precision
 from .consistency import recorded_error
 from .db import connect_db, default_db_path, is_post_sync_deferred, sync_db
 from .layout import media_heads
+from .unnamed import linked_record, name_error, outcome_error
 from .ontology import load_ontology
 from .writer import (
     OUTSIDE_DATE_KEYS,
@@ -621,6 +622,8 @@ def unlink_person_record(root, person_id, record_id, db_path=None):
         removed = len(links) - len(kept)
         if removed == 0:
             raise ValueError(f"No legacy link from {person_id} to {record_id}")
+        if read_json(store.person_shard_path(person_id), {})[person_id].get("name_status"):
+            check_changes(root, {path: kept}, db_path=db_path)
         write_json_atomic(path, kept)
         result = _sync_result(root, db_path)
     return dict({"id": person_id, "record_id": record_id, "removed": removed}, **result)
@@ -816,6 +819,8 @@ def set_person_name(
     slug=None,
     refresh_slug=False,
     db_path=None,
+    name_status=None,
+    record_id=None,
 ):
     """Update a person's primary given_name, surname, full_name, maiden_surname and optionally slug.
 
@@ -825,7 +830,7 @@ def set_person_name(
     resolving and warns about stories or notes that still reference it.
     """
     if (given_name is None and surname is None and full_name is None
-            and maiden_surname is None and slug is None and not refresh_slug):
+            and maiden_surname is None and slug is None and not refresh_slug and name_status is None):
         raise ValueError(
             "Specify at least one of given_name, surname, full_name, maiden_surname, slug, or refresh_slug"
         )
@@ -875,7 +880,30 @@ def set_person_name(
             else:
                 new_full = old_full
 
-        if not (new_given or new_surname or new_full):
+        previous_status = person.get("name_status")
+        status = previous_status
+        if record_id is not None and name_status != "never_named":
+            raise ValueError("--record requires --name-status never_named")
+        if name_status == "clear":
+            status = None
+        elif name_status is not None:
+            status = {"kind": name_status}
+            if record_id is not None:
+                status["record_id"] = record_id
+        elif new_given and status:
+            if status.get("kind") == "never_named":
+                raise ValueError("Correct never_named explicitly with --name-status clear")
+            status = None
+        if status is not None:
+            problem = name_error(dict(given_name=new_given, surname=new_surname, full_name=new_full, name_status=status))
+            if problem:
+                raise ValueError(problem)
+            if record_id is not None:
+                sync_db(root, db_path=db_path)
+                with contextlib.closing(connect_db(db_path or default_db_path(root), read_only=True)) as con:
+                    if not linked_record(con, person_id, record_id):
+                        raise ValueError("name_status must cite a record linked to the person")
+        elif not (new_given or new_surname or new_full):
             raise ValueError("Person name cannot be empty")
         if not new_full:
             new_full = f"{new_given} {new_surname}".strip()
@@ -910,7 +938,11 @@ def set_person_name(
                 if computed:
                     new_slug = computed
 
-        changed = False
+        changed = previous_status != status
+        if status is None:
+            person.pop("name_status", None)
+        else:
+            person["name_status"] = status
         if (person.get("given_name") or "") != new_given:
             person["given_name"] = new_given
             changed = True
@@ -938,7 +970,7 @@ def set_person_name(
             if keep_variant is False
             else _should_keep_old_name_variant(old_given, old_surname, old_full, new_full)
         )
-        if should_keep:
+        if should_keep and not (status or previous_status or name_status):
             variants = person.get("name_variants")
             if not isinstance(variants, list):
                 variants = []
@@ -1008,6 +1040,9 @@ def set_person_name(
         "added_variant": added_variant,
         "warnings": warnings,
     }
+    if previous_status or name_status:
+        out["name_status"] = status
+        out["previous"]["name_status"] = previous_status
     if maiden_surname is not None or old_maiden is not None:
         out["maiden_surname"] = person.get("maiden_surname")
         out["previous"]["maiden_surname"] = old_maiden
@@ -1155,7 +1190,7 @@ def correct_person_event(root, person_id, event_id, changes, db_path=None, allow
 def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_soft=False,
                  person_id=None, defer_reasoner=False):
     allowed = ("date", "place_id", "status", "conflict_note", "detail", "kind", "address_id",
-               "address_unresolved", "organization_id", "organization_role", "occupation")
+               "address_unresolved", "organization_id", "organization_role", "occupation", "birth_outcome")
     if not isinstance(changes, dict) or not changes or set(changes) - set(allowed):
         extra = sorted(set(changes) - set(allowed)) if isinstance(changes, dict) else []
         raise ValueError("Expected an object with " + ", ".join(allowed)
@@ -1174,6 +1209,8 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
         for key, value in changes.items():
             if value is None and key not in ("kind", "status"):
                 ev.pop(key, None)
+            elif key == "birth_outcome":
+                ev[key] = value
             elif key == "date":
                 if not isinstance(value, str) and not (person_id is not None and isinstance(value, dict)):
                     raise ValueError("Expected a date string or null")
@@ -1232,6 +1269,11 @@ def update_event(root, event_id, changes, dry_run=False, db_path=None, allow_sof
                 orgs = read_json(store.organizations_path(), {})
                 if org_id not in orgs:
                     raise ValueError("Unknown organization: " + org_id)
+        if "birth_outcome" in ev:
+            problem = outcome_error(ev)
+            if problem:
+                raise ValueError(problem)
+            _require_record(store, ev["birth_outcome"]["record_id"])
         events[event_id] = ev
         changed = sorted([k for k in changes if (k in old) != (k in ev) or old.get(k) != ev.get(k)] + misplaced)
         result = {"id": event_id, "file": os.path.relpath(path, root).replace(os.sep, "/"),
@@ -1325,6 +1367,11 @@ def add_event_evidence(root, person_id, event_id, entry, db_path=None, allow_sof
         return dict({"id": event_id, "evidence": citation}, **_sync_result(root, db_path, reasoner=not defer_reasoner))
 
 
+def _require_record(store, rid):
+    if not any(rid in read_json(p, {}) for p in glob.glob(os.path.join(store.data_dir, "records", "*.json"))):
+        raise ValueError("Unknown record: " + rid)
+
+
 def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False, defer_reasoner=False):
     """Add one participant to an existing event, optionally creating the person. The rest of the event stays."""
     from .writer import id_error, person_slug, slug_error
@@ -1339,9 +1386,9 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
     if new_person is not None:
         if not isinstance(new_person, dict) or not new_person.get("id"):
             raise ValueError("new_person must be an object with id, full_name and sex")
-        if not any(isinstance(new_person.get(k), str) and new_person[k].strip()
-                   for k in ("full_name", "given_name", "surname")):
-            raise ValueError("new_person needs a name: full_name, given_name or surname (one name is enough)")
+        problem = name_error(new_person)
+        if problem:
+            raise ValueError(problem)
         if new_person.get("sex", "U") not in ("M", "F", "U"):
             raise ValueError("new_person sex must be M, F or U")
     person_id = entry.get("person_id") or (new_person or {}).get("id")
@@ -1391,6 +1438,11 @@ def add_event_participant(root, event_id, entry, db_path=None, allow_soft=False,
             taken = set(people) | {p.get("slug") for p in people.values() if p.get("slug")}
             taken |= {str(leg) for p in people.values() for leg in (p.get("legacy_ids") or [])}
             person = dict(new_person)
+            rid = (person.get("name_status") or {}).get("record_id")
+            if rid:
+                if not any(e.get("record_id") == rid for e in ev.get("evidence") or []):
+                    raise ValueError("name_status requires a record cited by this event")
+                _require_record(store, rid)
             if person.get("slug") is not None:
                 msg = slug_error(person_id, person["slug"], taken)
                 if msg:
@@ -1610,6 +1662,9 @@ def _finish_participant_change(root, store, path, events, event_id, ev, person_i
                                allow_soft, defer_reasoner):
     """Check and write the event, reopen accepted conflicts of `affected` (everyone on the event before the
     change, since a spouse's role changes how a woman's surname is read) and log the change."""
+    problem = outcome_error(ev)
+    if problem:
+        raise ValueError(problem)
     if not defer_reasoner:
         check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
     write_json_atomic(path, events)
@@ -1685,7 +1740,7 @@ def remove_event_participant(root, event_id, person_id, reason, role=None, db_pa
 
 
 # Event fields two records of one event must agree on; any other field the kept event lacks is filled in.
-_MERGE_MUST_AGREE = ("kind", "date", "place_id", "address_id", "organization_id", "status")
+_MERGE_MUST_AGREE = ("birth_outcome", "kind", "date", "place_id", "address_id", "organization_id", "status")
 # Participant fields that must agree; another differing field keeps the kept event's value with a warning.
 _MERGE_PART_MUST_AGREE = ("age_text", "age")
 
@@ -1708,8 +1763,15 @@ def merge_events(root, keep_id, drop_id, reason, dry_run=False, db_path=None, al
         if keep_path == drop_path:
             drop_events = keep_events
             drop = keep_events[drop_id]
+        for event in (keep, drop):
+            problem = outcome_error(event)
+            if problem:
+                raise ValueError(problem)
         for field in _MERGE_MUST_AGREE:
             a, b = keep.get(field), drop.get(field)
+            if field == "birth_outcome" and a and b:
+                # The kept claim names one source. The evidence union below retains both.
+                a, b = a.get("kind"), b.get("kind")
             if field == "date":
                 a, b = _date_meaning(a), _date_meaning(b)
             if a and b and a != b:
@@ -2272,6 +2334,9 @@ def remove_event_evidence(root, person_id, event_id, record_id, db_path=None, al
                              "`person add-evidence` first, or mark the event with `person correct-event` "
                              "and {\"status\": \"superseded\"}")
         ev["evidence"] = kept
+        problem = outcome_error(ev)
+        if problem:
+            raise ValueError(problem)
         if not defer_reasoner:
             check_changes(root, {path: events}, db_path=db_path, allow_soft=allow_soft)
         write_json_atomic(path, events)
@@ -2376,6 +2441,16 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
                          for p in ev.get("participants") or []}
         before_people |= {pid for items in relationships.values() for rel in items.values()
                           for pid in (rel.get("from_person_id"), rel.get("to_person_id"))}
+        res["cleared_birth_outcomes"] = []
+        res["cleared_name_statuses"] = []
+        for path, items in events.items():
+            for eid, event in items.items():
+                if _cites(event.get("birth_outcome"), record_id):
+                    del event["birth_outcome"]
+                    blockers.append(f"birth_outcome of {eid} cites it")
+                    res["cleared_birth_outcomes"].append(eid)
+                    changes[path] = items
+        res["cleared_birth_outcomes"].sort()
         for path in _detach(events, record_id, "event", blockers, res["removed_events"], res["detached_events"]):
             changes[path] = events[path]
         for path in _detach(relationships, record_id, "relationship", blockers,
@@ -2393,6 +2468,11 @@ def remove_record(root, record_id, cascade=False, keep_media=False, reason=None,
         persons = shards("persons/*.json")
         for path, items in persons.items():
             for pid in sorted(items):
+                if _cites(items[pid].get("name_status"), record_id):
+                    blockers.append(f"name_status of {pid} cites it")
+                    res["cleared_name_statuses"].append(pid)
+                    items[pid]["name_status"] = {"kind": "unknown"}
+                    changes[path] = items
                 variants = items[pid].get("name_variants")
                 hits = [v for v in variants if _cites(v, record_id)] if isinstance(variants, list) else []
                 for variant in hits:

@@ -19,6 +19,7 @@ from typing import Any, Collection, Dict, List, NamedTuple, Optional, Sequence, 
 
 from .calendars import fold_ascii
 from .consistency import PRIMARY_RECORD_SQL, person_conflicts
+from .unnamed import linked_record
 from .ontology import Ontology, given_name_sex_by_language, load_ontology
 
 _US_DETAIL_RE = re.compile(
@@ -330,6 +331,16 @@ def run_reasoner(
         persons[d["id"]] = d
         if not only_main_component or d["in_main"]:
             scope_ids.add(d["id"])
+
+    # A correction must not leave the sole source for a naming claim attached to someone else.
+    for pid, raw in con.execute("SELECT id, extra_json FROM persons WHERE extra_json LIKE '%name_status%'"):
+        if pid not in scope_ids:
+            continue
+        status = json.loads(raw).get("name_status")
+        if isinstance(status, dict) and status.get("kind") == "never_named":
+            rid = status.get("record_id")
+            if not isinstance(rid, str) or not linked_record(con, pid, rid):
+                add_finding("unlinked_name_status", [pid], f"Correct name_status of {pid} before detaching its record")
 
     # Load accepted relationships
     bio_fathers: Dict[str, List[str]] = defaultdict(list)

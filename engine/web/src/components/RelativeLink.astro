@@ -1,0 +1,30 @@
+---
+import type { PersonSummary } from '../lib/database/people.ts';
+
+interface Props {
+  person: Pick<PersonSummary, 'recordedName' | 'profile_url' | 'statusLabel' | 'linkLabel' | 'lifeDetail' | 'displayYears' | 'years'>;
+  compact?: boolean;
+  bold?: boolean;
+}
+const { person: p, compact, bold } = Astro.props;
+const detail = p.statusLabel || p.lifeDetail;
+---
+<a href={p.profile_url} class:list={{ 'name-status': !p.recordedName, bold: bold && p.recordedName }} data-pagefind-ignore={!p.recordedName || undefined} aria-label={p.linkLabel}>
+  {p.recordedName || p.statusLabel}
+</a>
+{p.recordedName && p.statusLabel && <span class="name-status" data-pagefind-ignore>{p.statusLabel}</span>}
+{!compact && (detail ? (
+  (p.displayYears || p.lifeDetail) && <span class="life-detail">
+    {p.displayYears}
+    {p.displayYears && p.lifeDetail && ' · '}
+    {p.lifeDetail && <span class="outcome" data-pagefind-ignore>{p.lifeDetail}</span>}
+  </span>
+) : p.years && <span class="muted"> ({p.years})</span>)}
+
+<style>
+  a { overflow-wrap: anywhere; }
+  .bold { font-weight: bold; }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  a + .name-status { margin-left: .18rem; }
+  .life-detail { display: block; color: var(--muted); font-size: .83rem; font-variant-numeric: tabular-nums; }
+</style>

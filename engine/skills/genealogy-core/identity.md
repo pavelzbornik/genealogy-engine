@@ -8,6 +8,14 @@ A clear reading of an entry does not show that the entry is about your ancestor.
 - A clearly read baptism of another Jan Novák stays `prob`.
 - An original, its duplicate register, its index, a transcription and a tree that copied any of them count as one source.
 
+## A register omits the name
+
+- Leave an unresearched parent slot open. If a source omits a parent and there is nobody to link, use `person unnamed-parent` on the child.
+- If the evidence identifies a particular relative who connects people, give them a person ID and `"name_status":{"kind":"unknown"}`. Cite each link separately. Use `person set-name` on that ID when you find the name.
+- Keep the surname only when the act supports it. Leave descriptions in the transcription. Use `"name_status":{"kind":"never_named","record_id":"rec_1"}` only if that record explicitly says no name was given.
+- A stillborn child can have a name. Record `"birth_outcome":{"kind":"stillborn","record_id":"rec_1"}` on the cited birth, baptism, death or burial. A child who lived two hours has `live_birth` and the stated age on the death's principal. Equal dates or a missing baptism settle neither question.
+- Give twins separate IDs and separate events with one principal each. Never merge them on the strength of the same year, parents or label. Use `audit --section content` to find old descriptions for inspection.
+
 ## Namesakes
 
 - When several people share the name, list each candidate in the person's `note`: baptism, parents, house, spouse, death, and what excludes them.

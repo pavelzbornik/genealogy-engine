@@ -1,4 +1,5 @@
 ---
+import RelativeLink from '../../components/RelativeLink.astro';
 import Base from '../../layouts/Base.astro';
 import { getProjectConfig } from '../../lib/db.ts';
 import { getFamilyPage, listStaticFamilyIds } from '../../lib/views.ts';
@@ -20,7 +21,6 @@ if (!data) {
 
 const title = [data.father?.full_name, data.mother?.full_name].filter(Boolean).join(` ${t.common.and} `) || t.family.fallbackTitle;
 const statusFor = (p: any) => personStatusBadge({ derived_status: p.status, has_vital_register_doc: p.has_vital_register_doc, in_main_component: Boolean(p.in_main_component) }, t);
-const fmtYrs = (p: any) => p.years;
 ---
 <Base title={title}>
   <div class="crumbs">
@@ -36,8 +36,7 @@ const fmtYrs = (p: any) => p.years;
       <h3>{t.person.father}</h3>
       {data.father ? (
         <p style="margin:0">
-          <a href={data.father.profile_url}><b>{data.father.full_name}</b></a>
-          {fmtYrs(data.father) && <span class="muted small"> ({fmtYrs(data.father)})</span>}
+          <RelativeLink person={data.father} bold />
           <br />
           {(() => { const b = statusFor(data.father); return <span class={`chip ${b.cls}`} style="margin-top:0.35rem">{b.label}</span>; })()}
         </p>
@@ -50,8 +49,7 @@ const fmtYrs = (p: any) => p.years;
       <h3>{t.person.mother}</h3>
       {data.mother ? (
         <p style="margin:0">
-          <a href={data.mother.profile_url}><b>{data.mother.full_name}</b></a>
-          {fmtYrs(data.mother) && <span class="muted small"> ({fmtYrs(data.mother)})</span>}
+          <RelativeLink person={data.mother} bold />
           <br />
           {(() => { const b = statusFor(data.mother); return <span class={`chip ${b.cls}`} style="margin-top:0.35rem">{b.label}</span>; })()}
         </p>
@@ -87,8 +85,7 @@ const fmtYrs = (p: any) => p.years;
           return (
           <div class="rec">
             <span class={`chip ${b.cls}`}>{b.label}</span>{' '}
-            <a href={ch.profile_url}><b>{ch.full_name}</b></a>
-            {fmtYrs(ch) && <span class="muted small"> ({fmtYrs(ch)})</span>}
+            <RelativeLink person={ch} bold />
           </div>
           );
         })}

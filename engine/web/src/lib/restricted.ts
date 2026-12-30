@@ -743,6 +743,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
         OR t.birth_precision = 'after' OR (t.birth_precision = 'range' AND (t.birth_year_end IS NULL OR t.birth_year_end > ${cutoff}))
         OR (t.birth_precision = 'approx' AND t.birth_year + 10 > ${cutoff})
         OR (coalesce(t.birth_year, t.est_birth_max) IS NULL AND ${livingRelative})) THEN 1 ELSE t.${c} END`,
+      reader_facts_json: blank(`${isHidden('person_id')} OR t.person_id IN (SELECT id FROM hidden_kind)`, "'{}'"),
       derived_status: blank(isHidden('person_id'), "'unk'"), has_conflict: blank(isHidden('person_id'), '0'),
       ...Object.fromEntries(['birth_year', 'birth_year_end', 'birth_precision', 'birth_date', 'birth_place_id', 'birth_place_derived'].map((c) => [c, noKind('birth')])),
       ...Object.fromEntries(['death_year', 'death_year_end', 'death_precision', 'death_date', 'death_place_id', 'death_place_derived'].map((c) => [c, noKind('death')])),

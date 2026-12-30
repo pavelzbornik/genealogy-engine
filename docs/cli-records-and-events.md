@@ -190,7 +190,9 @@ When two records describe one event, such as two newspaper reports of one weddin
 
 The kept event gains the other's citations, its participants, and any field it lacks, and a participant on both events keeps the first value of each field. The second event is deleted, and exceptions that named it name the kept event. The command refuses events that differ in kind, date (a qualified date such as `BEF 1900` differs from `AFT 1900`; an empty date takes the other's), place, address, or status, a second holder of a single role (merge the people first), and a participant whose age differs (fix it with `person set-age` first). Other differing values, such as a spelling in `recorded`, keep the first event's value and come back as warnings.
 
-It runs the reasoner check and writes an `event_merge` row to the research log that holds the deleted event as it was. The row is written before any event file changes; if a later write fails, both events are put back, and the row stays in the log with a copy of the deleted event, even when putting it back fails. `--dry-run` runs the reasoner check too.
+The command refuses conflicting birth outcomes. When outcomes agree, both citations survive and the kept event's record supports the claim. If that record is private, readers may lose the label. Use `event update` to cite the public record if it supports the same conclusion.
+
+The command runs the reasoner check and writes an `event_merge` row to the research log that holds the deleted event as it was. The row is written before any event file changes; if a later write fails, both events are put back, and the row stays in the log with a copy of the deleted event, even when putting it back fails. `--dry-run` runs the reasoner check too.
 
 ### Undoing a merge or rename
 
@@ -237,6 +239,54 @@ genealogy-engine person side-note P1 --old "Thomas Millar (?)" --new "Thomas Wal
 ```
 
 The passage must occur exactly once in the card. When several of the person's cards hold it, choose one with `--card "<card name>"`. A copy that no longer holds the passage stays as it is and is listed under `warnings`. Omit `--dry-run` to write.
+
+### A person whose name is missing
+
+If an act identifies someone whose name it omits, give that person an ID. For example, link a child to an unidentified father and the father to his own parents. Cite each relationship. If an act only leaves a parent blank, see [Unnamed parents](#unnamed-parents).
+
+In `record apply`, put one object per person in `new_persons`. In `person add-participant`, pass one such object as `new_person`. A new person without any name parts needs a status.
+
+```json
+[
+  {"id":"p_father","name_status":{"kind":"unknown"}},
+  {"id":"p_daughter","surname":"Reed","name_status":{"kind":"unknown"}},
+  {"id":"p_son","surname":"Reed","name_status":{"kind":"never_named","record_id":"rec_son"}}
+]
+```
+
+Use `unknown` when you lack a given name. Use `never_named` only when a record explicitly says nobody gave the person a name. The citation must link to the person, including through the incoming bundle. Leave the given name empty. Keep a surname only when the evidence gives it. Put descriptions in the transcription.
+
+Record a birth outcome independently of the name. A birth, baptism, death or burial with one principal can carry `birth_outcome`. Cite one of that event's records. For twins, enter two people and two events, even when both cite the same register entry.
+
+| What the act says | What to enter |
+| --- | --- |
+| Daughter Reed died aged two hours | Use `unknown`, enter the death with `live_birth` and put `"age_text":"two hours"` on its principal. |
+| Stillborn son Reed, given no name | Cite the act for both `never_named` and `stillborn`. |
+| Mary Reed was stillborn | Keep Mary Reed's name. Enter `stillborn` on the event the act records. |
+| Child Reed buried in 1878 | Use `unknown` and record the burial. Leave the outcome absent. |
+
+A stillbirth supported by accepted, consistent evidence establishes that the child died. It adds no death event or date. A living override still wins. Same-day dates alone establish neither outcome. Conflicting outcomes or evidence of later life go to the audit. Readers see only facts supported by visible evidence.
+
+Use `mentioned` when another person's record only refers to the child. Any other role on someone else's accepted event, including a child or spouse in a census, conflicts with a stillbirth. The child's own birth, baptism, death, burial and post-death events can be consistent with stillbirth. A positive age at death or burial, a later exact death date or participation as the principal of another kind of event triggers review. Until the conflict is resolved, the stillbirth cannot lift living-person privacy protections.
+
+```bash
+genealogy-engine person set-name p_father --given Thomas --surname Reed
+genealogy-engine person set-name p_daughter --given "" --surname Reed --name-status unknown
+genealogy-engine person set-name p_son --given "" --name-status never_named --record rec_son
+genealogy-engine person show p_son --json
+genealogy-engine person set-name p_son --given James --name-status clear
+genealogy-engine event update ev_son '{"birth_outcome":{"kind":"stillborn","record_id":"rec_son"}}'
+genealogy-engine event show ev_son
+genealogy-engine event update ev_son '{"birth_outcome":null}'
+```
+
+Adding a given name clears `unknown`. Correcting `never_named` requires `--name-status clear` in the same edit. Clearing the status requires at least one name part. The edit reports the previous values and keeps the URL by default. It leaves the old description out of the variants.
+
+In a batch, give `person set-name` the keys `person_id`, `name_status` (a string) and, for `never_named`, `record_id`. Include the name parts you are changing. For `event update`, put the outcome object inside `entry`. Both this command and `record apply` preserve an omitted outcome and clear it on explicit `null`.
+
+Clear or reconcile a claim before moving its principal, removing its last citation or merging incompatible claims. Preview `record remove` with `--dry-run` to see dependent claims. With `--cascade`, the affected people revert to `unknown` and surviving events lose the unsupported outcome.
+
+Run `audit --section content` to find possible descriptions, empty names, missing citations and conflicting claims. Add `--main-only` to limit the report to the main tree. Check the listed roles and sources before making a correction. The audit never renames or merges people.
 
 ### Unnamed parents
 
@@ -337,6 +387,8 @@ Use CLI command names and workspace-relative paths. Surname steps take one `line
 | Archive and download tools, access tickets, and deployment | They use external files, credentials, or live services that the copy cannot isolate. |
 
 ## Vital dates and GEDCOM projection
+
+GEDCOM keeps the individual and family links. A visible person with no known name has no `NAME` line. A known surname can stand alone as `1 NAME /Reed/`. Privacy masks still apply. Import gives a nameless individual `unknown`. The standard exchange loses the engine's naming status, birth outcome and their specific citation links. Keep the canonical JSON to preserve these distinctions.
 
 The SQLite `birth_date`, `death_date`, and corresponding place fields come from birth and death events. When the chosen birth or death event has no place, the place comes from another accepted event of the same kind whose date agrees (same full date, years at most one apart, or no date to compare). When those events name different places, the place stays empty. A derived place sets `birth_place_derived` or `death_place_derived` to 1.
 

@@ -171,12 +171,18 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
     from .restricted import event_marks, restricted_ids
     restricted = restricted_ids(con)
     living_label, protected_label = _masked_labels(proj.get("locale"))
-    recent_burials = {r[0] for r in con.execute("""
+    # The stillbirth and its date may come from different events. Check all people
+    # so the same mask covers references to people outside the exported subtree.
+    recent_events = {r[0] for r in con.execute("""
         SELECT ep.person_id FROM events e JOIN event_participants ep ON ep.event_id = e.id
-        WHERE e.kind = 'burial' AND e.status <> 'superseded' AND ep.role = 'principal' AND e.year > ?
+        JOIN person_computed pc ON pc.person_id = ep.person_id
+        WHERE ep.role = 'principal' AND coalesce(e.year_end, e.year) > ? AND (
+            (e.kind = 'burial' AND e.status <> 'superseded') OR
+            (e.status = 'accepted' AND e.kind IN ('birth','baptism','death','burial')
+             AND json_extract(pc.reader_facts_json, '$.birth_outcome') = 'stillborn'))
     """, (today_year - 30,))} if privacy == 'private' else set()
     protected = {p['id']: ('living' if p.get('is_living') else 'recent' if
-                 p['id'] in recent_burials or (p.get('death_year') and today_year - p['death_year'] < 30)
+                 p['id'] in recent_events or (p.get('death_year') and today_year - p['death_year'] < 30)
                  else '') for p in persons}
 
     def hidden(pid):
@@ -191,7 +197,7 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
             r[0] for r in con.execute("SELECT person_id FROM person_computed WHERE is_living = 1")
         }
         if privacy == 'private':
-            all_hidden_pids |= recent_burials
+            all_hidden_pids |= recent_events
             all_hidden_pids |= {
                 r[0] for r in con.execute(
                     "SELECT person_id FROM person_computed WHERE death_year IS NOT NULL AND death_year > ?",
@@ -646,11 +652,13 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         original_name = ' '.join(x for x in (given, surname) if x)
         given = re.sub(r'\s*\([^)]*\)', '', given).strip()
         surname = re.sub(r'\s*\([^)]*\)', '', surname).strip()
-        name = f"{given} /{surname}/".replace("  ", " ")
+        name = f"{given} /{surname}/".strip() if given or surname else (
+            "" if original_name else (p.get("full_name") or "").strip())
         if hidden(pid):
             name = protected_label if restricted and pid in restricted.persons else (
                 living_label if protected[pid] == 'living' else protected_label)
-        lines.extend(_ged_lines(1, 'NAME', name))
+        if name:
+            lines.extend(_ged_lines(1, 'NAME', name))
         if not hidden(pid) and p.get("sex") in ("M", "F"):
             lines.append(f"1 SEX {p['sex']}")
         if p.get("familysearch_id") and not hidden(pid):

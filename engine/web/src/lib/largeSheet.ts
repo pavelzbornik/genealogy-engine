@@ -91,7 +91,7 @@ export function largeSheet(data: any, t: Dictionary, isHidden: (id: string) => b
     let text = '';
     if (locale === 'en' && VITAL.includes(ev.kind)) {
       // English takes any name and place unchanged. Czech and French would have to decline or choose an article.
-      const verb = { birth: 'Born', baptism: 'Baptised', marriage: partner ? `Married ${partner.full_name.split(' ')[0]}` : 'Married', death: 'Died', burial: 'Buried' }[ev.kind];
+      const verb = { birth: 'Born', baptism: 'Baptised', marriage: partner ? `Married ${partner.statusLabel ? partner.full_name : partner.full_name.split(' ')[0]}` : 'Married', death: 'Died', burial: 'Buried' }[ev.kind];
       text = place(ev) ? `${verb} in ${place(ev)}` : verb!;
     } else {
       const what = ev.kind === 'occupation' ? ev.occupation || ev.detail || '' : (t.eventKinds as Record<string, string>)[ev.kind] ?? ev.kind;

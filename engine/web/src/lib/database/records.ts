@@ -1,3 +1,4 @@
+import { displayName, statedAge } from './readerNames.ts';
 import { YEAR_COLUMNS, personYears } from '../yearText.ts';
 import { getDictionary } from '../../i18n/index.ts';
 import { isRestrictedId, restrictedMediaIds } from '../restricted.ts';
@@ -193,10 +194,10 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         const list = evPartMap.get(eid) ?? [];
         list.push({
           id: epPid,
-          full_name: String(ep.full_name || ep.person_id),
+          full_name: displayName(db, cfg.locale, ep, ep.person_id),
           role: String(ep.role || ''),
           occupation: ep.occupation ? String(ep.occupation) : null,
-          age_text: ep.age_text ? String(ep.age_text) : null,
+          age_text: statedAge(db, eid, epPid, ep.role, ep.age_text),
           profile_url: personUrl({ id: epPid, slug: ep.slug ? String(ep.slug) : null, is_direct_ancestor: ep.is_direct_ancestor }, cfg),
         });
         evPartMap.set(eid, list);
@@ -318,7 +319,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
         marks: rec.private ? [] : marksOfRecord(db, rec.marks_json, getDictionary(cfg.locale).bigFamily.livingPerson, (row) => {
           const id = String(row.id);
           const living = row.is_living == null || Boolean(row.is_living) || isRestrictedId(id) || (hiddenLivingPidsOnRecord.has(id) && !visiblePidsOnRecord.has(id));
-          return { living, name: living ? getDictionary(cfg.locale).bigFamily.livingPerson : String(row.full_name || id), years: personYears(row, cfg.locale),
+          return { living, name: living ? getDictionary(cfg.locale).bigFamily.livingPerson : displayName(db, cfg.locale, row), years: personYears(row, cfg.locale),
             url: personUrl({ id, slug: row.slug ? String(row.slug) : null, is_direct_ancestor: row.is_direct_ancestor }, cfg) ?? null };
         }),
         diffs: parseJson<Array<{ co?: string; plati?: string; cte?: string }>>(rec.diffs_json, []),
@@ -333,7 +334,7 @@ export function getRecordPage(recordId: string, dbPath?: string) {
       events: formattedEvents,
       participants: partRows.map((p) => ({
         id: String(p.person_id),
-        full_name: String(p.full_name || p.person_id),
+        full_name: displayName(db, cfg.locale, p, p.person_id),
         years: personYears(p, cfg.locale),
         birth_year: p.birth_year != null ? Number(p.birth_year) : null,
         death_year: p.death_year != null ? Number(p.death_year) : null,
