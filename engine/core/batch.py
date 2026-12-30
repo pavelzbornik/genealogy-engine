@@ -433,12 +433,11 @@ def _run_step(root: str, db_path: str, step: Dict[str, Any]) -> Any:
     fields["db_path"] = db_path
     if op == "surname names":
         fields.setdefault("names", ())
-    if op == "surname import fr-insee":
-        from ..adapters.fr.insee_noms import provider
-        return surnames.import_stats(root, provider(fields.pop("dep"), fields.pop("nat")), **fields)
-    if op == "surname import cz-mvcr":
-        from ..adapters.cz.mvcr_names import provider
-        return surnames.import_stats(root, provider(fields.pop("obec"), fields.pop("dnar")), **fields)
+    if op in ("surname import fr-insee", "surname import cz-mvcr"):
+        from ..adapters.common.countries import surname_statistics
+        source = surname_statistics(op.rsplit(" ", 1)[1])
+        compute = source.load(*[fields.pop(name) for name in source.files])
+        return surnames.import_stats(root, compute, **fields)
     if op in _WRITERS:
         return _WRITERS[op](root, **fields)
     if op == "person merge":

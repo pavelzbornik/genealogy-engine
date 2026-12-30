@@ -8,6 +8,7 @@ defines their types.
 | Capability | `cz` | `fr` | `it` |
 | --- | --- | --- | --- |
 | `place_index`, an offline list of places | ČÚZK RÚIAN | INSEE COG | no |
+| `open_data`, searches in downloaded registers | justice, ARES, elections and others | INSEE deaths, Léonore and others | no |
 | `surname_statistics`, published counts per surname | MV ČR | INSEE | no |
 
 ```python
@@ -18,11 +19,25 @@ country_adapter("fr").place_index()      # a new FrCogProvider
 country_adapter("it").place_index()      # raises UnsupportedCapability
 ```
 
+These callers use the adapters:
+
+- `spatial` commands and geocoding take their place index from them.
+- `open-data status` and `open-data search` take the default folder, the
+  search and the national surname counts. Each search gets every option in an
+  `OpenDataQuery`, and the country ignores the ones it has no use for.
+- `surname import` and the batch steps call `surname_statistics("fr-insee")`
+  from `countries.py`. The adapter names the files it needs, in order.
+
 `UnsupportedCapability` is a `ValueError`, so commands that already report a
 `ValueError` report it too. An unknown country or a misspelt capability is also
 a `ValueError`. Listing capabilities imports no country module.
 
 ## What stays outside the interface
+
+The rules that match an open data result to a person stay in
+[open_data.py](../engine/core/open_data.py). They still name both countries for
+surname spelling, large cities, volumes and record IDs. Command options and
+batch fields also stay explicit, so a new provider needs its own.
 
 Most archive tools serve one portal and share nothing worth a common method.
 Call those modules directly. The capability table does not list them.
@@ -76,7 +91,7 @@ Add its name to `CAPABILITIES`, a `load_<name>` field and a method to
 
 ```sh
 uvx --from pytest pytest -q tests/test_adapter_interfaces.py tests/test_ruian_place_index.py \
-  tests/test_open_data.py tests/test_surnames.py tests/test_cli_contract_adapters.py
+  tests/test_adapter_dispatch.py tests/test_open_data.py tests/test_surnames.py tests/test_cli_contract_adapters.py
 ```
 
 The tests replace the network and never contact an archive.
