@@ -290,7 +290,7 @@ def build_map(root, data):
 
 
 def record(root, workers):
-    """Run every test file on its own under coverage, then the website suites. Takes about 30 minutes."""
+    """Run every test file on its own under coverage, then the website suites. Takes 20 to 30 minutes."""
     problem = web_problem(root)
     if problem:
         print(f"Cannot record the website: {problem}.")

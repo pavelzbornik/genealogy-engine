@@ -39,6 +39,10 @@ These changes select the full gate and the website suites:
 
 A check that cannot run, such as the website without `node_modules`, fails.
 
+The website suite skips four workspace tests unless `GENEALOGY_ENGINE_DB`
+points at a database. `just test-web` passes the variable on. Use the
+[Vale fixture](reader-compatibility.md#running-the-checks) for a complete run.
+
 ### Limits
 
 The map ages. If code on `main` starts calling a module through a file that
@@ -46,7 +50,7 @@ already selects the full gate, a later change to that module can miss a test
 until the map is recorded again. Values read from another module are followed
 one step only, and so are the callers a partial test names. The full gate
 catches these, as far as its own optional libraries are installed. Record the map again after a large
-refactor with `just record-test-map`. It takes about 30 minutes with two
+refactor with `just record-test-map`. It takes 20 to 30 minutes with two
 workers and writes nothing if a test fails. Edit the map only this way.
 
 ## Compatibility checks
