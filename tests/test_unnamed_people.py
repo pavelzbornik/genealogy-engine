@@ -298,3 +298,13 @@ def test_claim_help(route, words, capsys):
     assert result.value.code == 0
     help_text = capsys.readouterr().out
     assert all(word in help_text for word in words)
+
+
+def test_relocation_retains_outcome(family):
+    data = bundle()
+    data.pop("new_persons")
+    data.pop("relationships")
+    data["events"] = data["events"][:1]
+    data["events"][0].pop("birth_outcome")
+    apply_record_bundle(family, data, relocate_events=True)
+    assert show_event(family, "birth_a")["birth_outcome"] == STILL

@@ -1423,11 +1423,15 @@ def _add_to_stored(store: CanonicalStore, bundle: Dict[str, Any], relocate: bool
     events = [ev for ev in bundle.get("events") or []]
     if events:
         ids = {ev.get("id") for ev in events if isinstance(ev, dict) and ev.get("id")}
-        copies = {} if relocate else _stored_events(store, ids, volumes)
+        copies = _stored_events(store, ids, volumes)
         for n, ev in enumerate(events):
             if not isinstance(ev, dict):
                 continue
-            if ev.get("id") in copies:
+            if relocate and ev.get("id") in copies and "birth_outcome" not in ev:
+                for _, old in copies[ev["id"]]:
+                    if old.get("birth_outcome"):
+                        ev = events[n] = dict(ev, birth_outcome=old["birth_outcome"])
+            if not relocate and ev.get("id") in copies:
                 events[n], kept[ev["id"]], more = _merge_event([e for _, e in copies[ev["id"]]], ev, record)
                 stay += more
                 known = [e for _, e in copies[ev["id"]]]
@@ -1505,12 +1509,13 @@ def _plan_event_relocation(store, record, events_by_shard):
             # Null notes and other empty values carry no additional information.
             if (
                 old.get("kind") != new["kind"]
+                or (old.get("birth_outcome") and old["birth_outcome"] != new.get("birth_outcome"))
                 or not _retains_claims(old.get("evidence") or [], new["evidence"])
                 or not _retains_claims(old.get("participants") or [], new["participants"])
             ):
                 raise ValidationError([{
                     "code": "relocation_incomplete_event",
-                    "message": f"Relocation would drop evidence or participants, or change the kind of '{event_id}' in {rel_path}.",
+                    "message": f"Relocation would drop evidence or participants, change birth_outcome or change the kind of '{event_id}' in {rel_path}.",
                 }])
         if ids and path != destination:
             copies.append((rel_path, path, ids))
