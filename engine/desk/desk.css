@@ -253,6 +253,32 @@ section > p {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.name-status {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: #f1eee8;
+  color: #5e554a;
+  font: italic 12px/1.5 system-ui, sans-serif;
+  letter-spacing: normal;
+  vertical-align: middle;
+}
+h1 .name-status {
+  font-size: 15px;
+}
+.link:has(.name-status) {
+  flex-wrap: wrap;
+}
+.link .name-status:only-child {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.outcome {
+  font: italic 16px/1.4 Georgia, "Liberation Serif", serif;
+  color: #584c40;
+}
 .entry {
   display: flex;
   align-items: center;

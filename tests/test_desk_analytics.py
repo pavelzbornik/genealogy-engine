@@ -130,6 +130,32 @@ def test_field_counts_and_details(family, tmp_path):
             desk.page(None, *args)
 
 
+def test_missing_profiles_keep_raw_names_and_only_projected_claims(family, tmp_path):
+    family.executemany("UPDATE persons SET full_name=? WHERE id=?",
+                       [("", "p3"), ("Vale", "p4"), ("Vale ?", "p5"), ("?", "p6")])
+    family.execute("""UPDATE persons SET name_variants_json='[{"name":"Vail"}]',
+                      extra_json='{"name_status":{"kind":"never_named","record_id":"hidden"}}'
+                      WHERE id='p4'""")
+    family.execute("""UPDATE person_computed SET reader_facts_json='{"name_status":"unknown"}'
+                      WHERE person_id='p4'""")
+    family.execute("""UPDATE person_computed SET reader_facts_json='{"name_status":"never_named","birth_outcome":"stillborn"}'
+                      WHERE person_id='p3'""")
+    desk = Analytics(family, str(tmp_path))
+    ids = {"p2", "p3", "p4", "p5", "p6"}
+    missing = desk.page(ids, "missing", "birth_place", 0, 10)
+    assert missing["total"] == 4
+    assert [row["full_name"] for row in missing["rows"]] == ["", "?", "Vale", "Vale ?"]
+    assert missing["rows"][0]["birth_outcome"] == "stillborn"
+    assert desk.profile("p3")["name_status"] == "never_named"
+    assert desk.profile("p4")["name_status"] == "unknown"
+    assert desk.profile("p4")["variants"] == ["Vail"]
+    assert "hidden" not in json.dumps(missing)
+    assert not desk.profile("p6").get("name_status")
+    assert not desk.profile("p6").get("birth_outcome")
+    for query, expected in [("p3", ["p3"]), ("Vale", ["p4", "p5"]), ("?", ["p6", "p5"]), ("stillborn", [])]:
+        assert [r["id"] for r in desk.page(ids, "people", query, 0, 10)["rows"]] == expected
+
+
 def test_ancestor_positions_weak_links_and_ends(family, tmp_path):
     desk = Analytics(family, str(tmp_path))
     positions = desk.summary({"p4"})["generations"]

@@ -432,8 +432,25 @@ function familySearch(full = false) {
   );
 }
 const actorName = (name) => (name === "Unknown" ? label(name, lang) : name);
+function personName(name, status) {
+  // A stale snapshot can still contain a lone "?". Keep uncertain spellings intact.
+  const recorded = name?.trim() === "?" ? "" : esc(name?.trim());
+  let note = "";
+  if (status === "never_named") note = t("neverNamed");
+  else if (!recorded) note = t("nameUnknown");
+  else if (status === "unknown") note = t("givenUnknown");
+  if (!note) return { text: recorded, html: recorded };
+  return {
+    text: [recorded, note].filter(Boolean).join(" "),
+    html: (recorded ? "<span>" + recorded + "</span> " : "") + '<span class="name-status">' + note + "</span>",
+  };
+}
 const personLink = (id, name, context = {}, key = "person") =>
-  jump("person", esc(name || id), { value: id, ...context }, "link", key);
+  jump("person", personName(name).html, { value: id, ...context }, "link", key);
+function birthDetail(person, date) {
+  const outcome = person.birth_outcome;
+  return outcome ? (date ? date + " · " : "") + '<span class="outcome">' + t(outcome) + "</span>" : date;
+}
 function linkedPeople(row, context = {}) {
   return (
     '<div class="action">' +
@@ -715,19 +732,33 @@ function searchForm(key = "search") {
     "</button></form>"
   );
 }
-function profile(row) {
+function profile(row, index) {
+  const finding =
+    current.kind === "missing" || current.op === "quality"
+      ? label("missing", lang) + " · " + label(current.value || "birth_place", lang)
+      : "";
+  const name = personName(row.full_name, row.name_status);
+  const peers = report.page.rows.filter(
+    (p) => p.id !== row.id && personName(p.full_name, p.name_status).text === name.text,
+  );
+  const accessible = [name.text];
+  if ((peers.length || row.birth_outcome) && row.birth_year) accessible.push(esc(row.birth_year));
+  if (row.birth_outcome) accessible.push(t(row.birth_outcome));
+  if (peers.some((p) => p.birth_year === row.birth_year && p.birth_outcome === row.birth_outcome))
+    accessible.push(t("listPosition") + " " + n(index + 1));
+  const meta = [
+    esc(row.id),
+    birthDetail(row, esc(row.birth_year)),
+    joinText([row.birth_place, row.death_year, row.branches?.join(", ")]),
+  ];
+  const attrs = 'aria-label="' + accessible.join(", ") + '"';
   return card(
-    personLink(row.id, row.full_name, {
-      finding:
-        current.kind === "missing" || current.op === "quality"
-          ? label("missing", lang) + " · " + label(current.value || "birth_place", lang)
-          : "",
-    }),
-    joinText([row.id, row.birth_year, row.birth_place, row.death_year, row.branches?.join(", ")]),
+    jump("person", name.html, { value: row.id, finding }, "link", "person", attrs),
+    meta.filter(Boolean).join(" · "),
     ev.icons(row.id),
   );
 }
-function detailRow(row) {
+function detailRow(row, index) {
   const finding =
     row.message || row.group || (row.child ? row.child.full_name + " → " + row.parent.full_name : "");
   const context = {
@@ -760,7 +791,7 @@ function detailRow(row) {
         esc(row.rule_id || row.code),
       linkedPeople(row, context) + esc(row.exception_reason) + details("details", row),
     );
-  return profile(row);
+  return profile(row, index);
 }
 function chunk(key, total, kind = "history") {
   if (!total || total <= 12) return "";
@@ -825,7 +856,9 @@ function person() {
       p[k + "_place"],
     ]);
   const meta = hint(
-    [date("birth"), date("death"), p.memberships.map(groupName).join(", ")].filter(Boolean).join(" • "),
+    [birthDetail(p, date("birth")), date("death"), p.memberships.map(groupName).join(", ")]
+      .filter(Boolean)
+      .join(" • "),
   );
   const path = report.connection.length
     ? `<details class="profilePath"><summary>${t(report.relation.relation)} · ${esc(report.root_name)} · ${t("familyCitations")} ${n(report.connection.filter((s) => s.cited).length)} / ${n(report.connection.length)}</summary>
@@ -2401,7 +2434,7 @@ function draw() {
     }[op] || listing;
   const title =
     op === "person"
-      ? esc(report.person.full_name || report.person.id)
+      ? personName(report.person.full_name, report.person.name_status).html
       : op === "question"
         ? esc(report.detail.title)
         : t(op === "home" ? "overview" : op);
