@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { DEATH_AGE_NEEDS_PUBLIC_EVIDENCE_SQL } from '../restricted.ts';
 import { EVENT_PUBLIC_SQL } from './visibility.ts';
 import { personYears, yearText } from '../yearText.ts';
 
@@ -29,12 +30,7 @@ function factsFor(db: DatabaseSync, id: string): Facts {
 export function statedAge(db: DatabaseSync, event: string, person: string, role: unknown, age: unknown) {
   if (!age) return null;
   if (role === 'principal' && db.prepare(`SELECT 1 FROM events e JOIN persons p ON p.id=?
-      WHERE e.id=? AND e.kind='death' AND NOT ${EVENT_PUBLIC_SQL}
-        AND (instr(p.extra_json, '"name_status"') OR instr(e.extra_json, '"birth_outcome"') OR EXISTS (
-          SELECT 1 FROM event_participants ep JOIN events claim ON claim.id=ep.event_id
-          WHERE ep.person_id=p.id AND ep.role='principal' AND claim.status='accepted'
-            AND instr(claim.extra_json, '"birth_outcome"')
-        ))`).get(person, event)) return null;
+      WHERE e.id=? AND NOT ${EVENT_PUBLIC_SQL} AND ${DEATH_AGE_NEEDS_PUBLIC_EVIDENCE_SQL}`).get(person, event)) return null;
   return String(age);
 }
 

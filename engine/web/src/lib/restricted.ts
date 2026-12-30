@@ -249,6 +249,16 @@ const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 /** Whether the site shows living people. Only a clear yes counts, as in the books and the search index. */
 export const showsLiving = (policy: { show_on_web?: unknown } | null | undefined): boolean => policy?.show_on_web === true;
 
+// Check the principal's name and birth claims before the copy clears shared event metadata.
+// The profile and record readers use the same rule when the site reads the database directly.
+export const DEATH_AGE_NEEDS_PUBLIC_EVIDENCE_SQL = `(e.kind='death' AND (
+  instr(p.extra_json, '"name_status"') OR instr(e.extra_json, '"birth_outcome"') OR EXISTS (
+    SELECT 1 FROM main.event_participants ep JOIN main.events claim ON claim.id=ep.event_id
+    WHERE ep.person_id=p.id AND ep.role='principal' AND claim.status='accepted'
+      AND instr(claim.extra_json, '"birth_outcome"')
+  )
+))`;
+
 function livingHidden(db: DatabaseSync): boolean {
   try {
     return !showsLiving(JSON.parse(String(db.prepare("SELECT value FROM _meta WHERE key = 'project_json'").get()?.value)).living_policy);
@@ -729,6 +739,16 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
   const cutoff = new Date().getFullYear() - presumedYears;
   const blankRecord = 't.id IN (SELECT id FROM blank_record)';
   const noBirth = "(t.person_id, 'birth') IN (SELECT id, kind FROM hidden_kind)";
+  // An event with no evidence to begin with stays public. If it had evidence, check what
+  // survives in the filtered view before the last citation can disappear from the copy.
+  const withheldAge = has('event_evidence') && columns('records').includes('private') && columns('events').includes('extra_json')
+    ? `t.age_text IS NOT NULL AND t.role='principal' AND EXISTS (
+        SELECT 1 FROM main.events e JOIN main.persons p ON p.id=t.person_id
+        WHERE e.id=t.event_id AND ${DEATH_AGE_NEEDS_PUBLIC_EVIDENCE_SQL}
+          AND EXISTS (SELECT 1 FROM main.event_evidence ee WHERE ee.event_id=e.id)
+          AND NOT EXISTS (SELECT 1 FROM temp.event_evidence ee LEFT JOIN main.records r ON r.id=ee.record_id
+            WHERE ee.event_id=e.id AND (ee.record_id IS NULL OR coalesce(r.private, 0)=0))
+      )` : '0';
   const rules: Record<string, Rule> = {
     _meta: { set: { value: (c) => `CASE WHEN t.key = 'project_json' THEN ${routes(c)} ELSE t.${c} END` } },
     // `others`: a new column of this table is blank for a marked person until someone decides otherwise.
@@ -757,7 +777,7 @@ function hideRestricted(db: DatabaseSync, source: string, labelOf: () => Labels)
     events: { set: Object.fromEntries(['detail', 'conflict_note', 'occupation', 'orig_date', 'organization_role'].map((c) => [c, blank(sharedEvent)]).concat([['extra_json', blank(sharedEvent, "'{}'")]])),
       keep: 't.id NOT IN (SELECT id FROM hidden_event)' },
     // An age at another event gives the year of a restricted birth away.
-    event_participants: { set: { age_text: blank(noBirth), recorded_json: blank(`${noBirth} OR t.event_id IN (SELECT ep.event_id FROM main.event_participants ep JOIN hidden_person h ON h.id = ep.person_id)`, "'{}'") },
+    event_participants: { set: { age_text: blank(`${noBirth} OR ${withheldAge}`), recorded_json: blank(`${noBirth} OR t.event_id IN (SELECT ep.event_id FROM main.event_participants ep JOIN hidden_person h ON h.id = ep.person_id)`, "'{}'") },
       keep: `NOT ${isHidden('person_id')} AND t.event_id NOT IN (SELECT id FROM hidden_event)` },
     event_evidence: { set: { note: blank("coalesce(t.record_id, '') IN (SELECT id FROM blank_record)") }, keep: "t.event_id NOT IN (SELECT id FROM hidden_event) AND coalesce(t.record_id, '') NOT IN (SELECT id FROM hidden_record)" },
     records: { set: { id: (c) => `t.${c}`, private: (c) => `t.${c}`, volume_id: (c) => `t.${c}`, kind: (c) => `t.${c}`, title: blank(blankRecord, "''"), summary: blank(blankRecord, "''"), extra_json: blank(blankRecord, "'{}'"),

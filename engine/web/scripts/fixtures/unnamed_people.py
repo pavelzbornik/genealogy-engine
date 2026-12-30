@@ -29,7 +29,7 @@ def make(root, locale):
             links[pid + role] = dict(kind="parent_child", status="accepted", from_person_id=parent,
                                      to_person_id=pid, role=role, evidence=[{"confidence": "doc"}])
 
-    def event(pid, kind, year, outcome="", age="", private=False, second_source=None):
+    def event(pid, kind, year, outcome="", age="", private=False, second_source=None, others=()):
         rid = "rec_" + pid + kind
         date = dict(iso=f"{year}-05-12", year=year, month=5, day=12, precision="exact")
         rec = dict(id=rid, kind=kind, volume_id="vol_x", title=f"{kind.title()} register, {year}",
@@ -38,7 +38,7 @@ def make(root, locale):
         participant = dict(person_id=pid, role="principal")
         if age:
             participant["age_text"] = age
-        ev = dict(id=pid + kind, date=date, kind=kind, participants=[participant], status="accepted",
+        ev = dict(id=pid + kind, date=date, kind=kind, participants=[participant, *others], status="accepted",
                   evidence=[{"record_id": rid, "confidence": "doc"}])
         if second_source:
             ev["evidence"].append({"record_id": second_source, "confidence": "doc"})
@@ -76,6 +76,22 @@ def make(root, locale):
     person("mixed")
     event("mixed", "death", 1880, age="two hours", second_source="rec_nameddeath")
     person("hidden", privacy="restricted")
+    person("infant")
+    event("infant", "birth", 1880)
+    event("infant", "death", 1880, age="three hours", others=[dict(person_id="hidden", role="witness")])
+    person("shared", "Ada")
+    event("shared", "birth", 1880, "live_birth", others=[dict(person_id="hidden", role="godparent")])
+    event("shared", "death", 1880, age="four hours", private=True,
+          others=[dict(person_id="father", role="witness", age_text="sixty years")])
+    person("ordinary", "John")
+    event("ordinary", "death", 1880, age="fifty years", private=True)
+    person("kept")
+    event("kept", "death", 1880, age="five hours", second_source="rec_infantdeath")
+    for pid, evidence in [("uncited", []), ("unlinked", [{"confidence": "known"}])]:
+        person(pid)
+        ev = dict(id=pid + "death", kind="death", status="accepted", evidence=evidence,
+                  participants=[dict(person_id=pid, role="principal", age_text="one day")])
+        store.upsert_sharded_dict(store.event_shard_path(ev), {ev["id"]: ev})
     person("recent", living_override=None)
     event("recent", "birth", 2024, "live_birth")
     store.upsert_sharded_dict(store.relationship_shard_path("parent_child"), links)
