@@ -5,6 +5,8 @@ import json
 import re
 from functools import lru_cache
 
+from .ontology import load_ontology
+
 
 VITAL = ("birth", "baptism", "death", "burial")
 
@@ -56,7 +58,7 @@ def linked_record(con, pid, rid):
                           WHERE pr.person_id=? AND pr.record_id=? LIMIT 1""", (pid, rid)).fetchone() is not None
 
 
-def birth_claims(con):
+def birth_claims(con, ont=None):
     """Return accepted claims, contradictions and malformed entries, including private evidence."""
     claims, problems = {}, []
     for eid, kind, status, raw in con.execute("""
@@ -76,26 +78,32 @@ def birth_claims(con):
         elif status == "accepted":
             claims.setdefault(people[0]["person_id"], []).append((claim["kind"], eid, claim["record_id"]))
     conflicts = set()
+    if claims and ont is None:
+        ont = load_ontology()
     for pid, rows in claims.items():
         kinds = {row[0] for row in rows}
-        if len(kinds) > 1 or ("stillborn" in kinds and later_life(con, pid)):
+        if len(kinds) > 1 or ("stillborn" in kinds and later_life(con, pid, ont)):
             conflicts.add(pid)
     return claims, conflicts, problems
 
 
-def later_life(con, pid):
+def later_life(con, pid, ont=None):
     """A later burial is compatible with stillbirth. A death days later is not."""
+    ont = ont or load_ontology()
     births, deaths = [], []
     for kind, role, iso, precision, age in con.execute("""
             SELECT e.kind,ep.role,e.date_iso,e.precision,ep.age_text
             FROM event_participants ep JOIN events e ON e.id=ep.event_id
             WHERE ep.person_id=? AND e.status='accepted'""", (pid,)):
-        if role in ("bride", "groom", "witness", "officiant", "midwife", "godparent", "household_head"):
+        event = ont.event_kinds.get(kind, {})
+        # A principal can be the deceased. Other roles, such as a census resident,
+        # require a living participant independently of the event's subject.
+        if role != "principal" and ont.participant_roles.get(role, {}).get("must_be_alive"):
+            return True
+        if event.get("sets_life_bound") == "alive" and (role == "principal" or role in event.get("required_roles", ())):
             return True
         if role != "principal":
             continue
-        if kind in ("marriage", "occupation", "military", "divorce"):
-            return True
         if kind in ("death", "burial") and age and _positive_age(age):
             return True
         if iso and precision == "exact" and len(iso) == 10:
@@ -152,7 +160,7 @@ def project_reader_facts(con, ont):
 
     marked = {pid: (given, surname, full, raw) for pid, given, surname, full, raw in con.execute(
         "SELECT id,given_name,surname,full_name,extra_json FROM persons WHERE instr(extra_json,'name_status')>0")}
-    claims, conflicts, _ = birth_claims(con)
+    claims, conflicts, _ = birth_claims(con, ont)
     if not marked and not claims:
         return
     records, events = restricted_evidence(con)

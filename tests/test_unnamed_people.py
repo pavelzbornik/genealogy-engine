@@ -196,6 +196,40 @@ def test_outcomes(tmp_path):
     assert facts(root, "a")[2].get("birth_outcome") is None
 
 
+@pytest.mark.parametrize("kind,role", [
+    ("census", "resident"), ("residence", "principal"), ("membership", "principal"),
+    ("migration", "principal"), ("legitimation", "principal"), ("property", "principal"),
+])
+def test_later_life_keeps_recent_child_private(tmp_path, kind, role):
+    from engine.core.audit import run_audit
+    root = recent_births(tmp_path, 1)
+    apply_record_bundle(root, {
+        "record": {"id": "rec_later", "volume_id": "vol_x", "kind": "other", "date": "2025-01-02",
+                   "title": "Household", "summary": "Child aged ten", "transcription": {"orig": "Reed, 10"}},
+        "events": [{"id": "later", "kind": kind, "date": "2025-01-02", "place_id": "pl_x",
+                    "participants": [{"person_id": "a", "role": role, "age_text": "10 years"}]}],
+    })
+    assert facts(root, "a") == (1, None, {})
+    assert summary(root, "a")["birth_outcome"] is None
+    with connect_db(default_db_path(root)) as con:
+        hits = run_audit(con, root, sections=["content"])["findings"]
+        assert any(f["code"] == "birth_outcome_conflict" and "a" in f["entity_ids"] for f in hits)
+    update_event(root, "later", {"status": "superseded"})
+    assert facts(root, "a")[2]["birth_outcome"] == "stillborn"
+
+
+@pytest.mark.parametrize("kind,role,conflict", [
+    ("census", "mentioned", False), ("succession", "principal", False),
+    ("succession", "heir", True), ("divorce", "spouse", True), ("burial", "spouse", False),
+])
+def test_life_evidence_depends_on_event_and_role(family, kind, role, conflict):
+    from engine.core.unnamed import later_life
+    with connect_db(default_db_path(family)) as con:
+        con.execute("UPDATE events SET kind=? WHERE id='birth_a'", (kind,))
+        con.execute("UPDATE event_participants SET role=? WHERE event_id='birth_a' AND person_id='a'", (role,))
+        assert later_life(con, "a") is conflict
+
+
 def test_conflicting_outcomes(family):
     from engine.core.audit import run_audit
     data = bundle()
