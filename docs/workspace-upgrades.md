@@ -1,7 +1,7 @@
 # Upgrading a workspace
 
-Read `project.json` before choosing a command. Engine versions 0.1.0 and
-0.2.0 both use workspace schema 1. Updating the engine alone requires no
+Read `project.json` before choosing a command. Engine versions 0.1.0, 0.2.0
+and 0.5.0 use workspace schema 1. Updating the engine alone requires no
 folder changes.
 
 | What the copy contains | What to run |
