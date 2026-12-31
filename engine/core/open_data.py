@@ -17,7 +17,6 @@ Connects the Czech (`engine/adapters/cz/open_data.py`) and French
 """
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -27,6 +26,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from ..adapters.common.countries import country_adapters
+from ..adapters.common.interfaces import OpenData, OpenDataQuery
 from ..adapters.common.open_data_validator import (
     DEFAULT_BULK_THRESHOLD,
     can_merge_undated_candidate,
@@ -39,19 +40,12 @@ from ..adapters.common.open_data_validator import (
 from ..adapters.cz.open_data import (
     CZ_BIG_CITIES,
     CZ_VOLUMES,
-    DEFAULT_CZ_DATASETS,
-    cz_cache_status,
-    search_cz_open_data,
     surname_stem_cz,
 )
-from ..adapters.fr.cog import FrCogProvider
 from ..adapters.fr.open_data import (
     FR_BIG_CITIES,
     FR_VOLUMES,
-    fr_cache_status,
-    load_fr_surname_counts,
     norm_fr_surname,
-    search_fr_open_data,
 )
 from .place_index import get_place_index_provider
 from .reasoner import _haversine_km
@@ -1522,17 +1516,19 @@ def _build_batch_and_org_refs(
     return {"steps": steps}, org_refs
 
 
+def _open_data_source(country: str) -> OpenData:
+    code = country.strip().lower()
+    supported = {a.code: a for a in country_adapters("open_data")}
+    if code not in supported:
+        raise ValueError(f"Unsupported open-data country '{country}' (supported: {', '.join(supported)})")
+    return supported[code].open_data()
+
+
 def open_data_status(country: str, *, data_dir: Optional[str] = None) -> Dict[str, Any]:
     """Inspect local open-data cache and place-index availability without downloading."""
     cc = country.strip().upper()
-    if cc == "CZ":
-        default_dir = str(Path.home() / "data" / "czech-open-data")
-        st = cz_cache_status(data_dir or default_dir)
-    elif cc == "FR":
-        default_dir = str(Path.home() / "data" / "french-open-data")
-        st = fr_cache_status(data_dir or default_dir)
-    else:
-        raise ValueError(f"Unsupported open-data country '{country}' (supported: cz, fr)")
+    source = _open_data_source(country)
+    st = source.status(data_dir or str(Path.home() / "data" / source.folder))
     prov = get_place_index_provider(cc)
     st["place_index"] = prov.status() if prov is not None else {"built": False}
     return st
@@ -1558,53 +1554,29 @@ def open_data_search(
 ) -> Dict[str, Any]:
     """Run read-only open-data search, validation, clustering, dedup, and optional batch export."""
     cc = country.strip().upper()
-    if cc not in ("CZ", "FR"):
-        raise ValueError(f"Unsupported open-data country '{country}' (supported: cz, fr)")
+    source = _open_data_source(country)
 
     ws_surnames, stored_counts = _load_workspace_surnames(workspace_root, core_lineages=core_lineages)
     target_surnames = list(surnames) if surnames else ws_surnames
     ws_coords, ws_place_coords, _ws_place_ids = _load_workspace_places(workspace_root)
     existing_persons = _load_existing_persons(workspace_root, cc)
-    place_provider = get_place_index_provider(cc)
     big_cities = CZ_BIG_CITIES if cc == "CZ" else FR_BIG_CITIES
 
     proj = read_json(os.path.join(workspace_root, "project.json"), {}) or {}
     presumed_dead = int((proj.get("living_policy") or {}).get("presumed_dead_after_years", 100))
 
     national_counts: Dict[str, int] = dict(stored_counts)
-    with contextlib.ExitStack() as stack:
-        if cc == "CZ":
-            active_place_provider = place_provider if (place_provider and place_provider.is_built()) else None
-            active_place_index = None
-            raw_res = search_cz_open_data(
-                data_dir,
-                target_surnames,
-                datasets=datasets or DEFAULT_CZ_DATASETS,
-                place_provider=active_place_provider,
-                place_index_path=active_place_index,
-            )
-            excluded_opposition = 0
-            excluded_non_diffusible = 0
-        else:
-            for k, v in load_fr_surname_counts(data_dir, target_surnames).items():
-                national_counts[k] = v
-            cog_prov = FrCogProvider() if (cog_index_path or (place_provider and place_provider.is_built())) else None
-            if cog_prov is not None and cog_prov.is_built(cog_index_path):
-                stack.enter_context(cog_prov.session(cog_index_path))
-            else:
-                cog_prov = None
-            raw_res = search_fr_open_data(
-                data_dir,
-                target_surnames,
-                include_sirene=include_sirene,
-                include_elus=include_elus,
-                cog_provider=cog_prov,
-                cog_index_path=cog_index_path,
-            )
-            excluded_opposition = raw_res.get("excluded_opposition", 0)
-            excluded_non_diffusible = raw_res.get("excluded_non_diffusible", 0)
-            active_place_provider = cog_prov
-            active_place_index = cog_index_path
+    with source.place_index(cog_index_path) as (active_place_provider, active_place_index):
+        national_counts.update(source.national_counts(data_dir, target_surnames))
+        raw_res = source.search(data_dir, target_surnames, OpenDataQuery(
+            datasets=datasets,
+            include_sirene=include_sirene,
+            include_elus=include_elus,
+            place_index=active_place_provider,
+            place_index_path=active_place_index,
+        ))
+        excluded_opposition = raw_res.get("excluded_opposition", 0)
+        excluded_non_diffusible = raw_res.get("excluded_non_diffusible", 0)
 
         raw_entries = raw_res["entries"]
         surname_classification = classify_surnames(

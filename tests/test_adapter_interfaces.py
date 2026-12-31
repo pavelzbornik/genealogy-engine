@@ -215,6 +215,7 @@ def route(monkeypatch, request):
     proxies = {scheme: "http://%s:%d" % PROXY} if proxied else {}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
     monkeypatch.setattr(urllib.request, "_opener", opener)   # urlopen() keeps its first opener for the whole process
+    monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host, proxies=None: False)   # NO_PROXY, system settings
 
     def connect(address, *args, **kwargs):
         raise Contacted(address)
@@ -254,6 +255,29 @@ def test_an_allowed_site_is_contacted_over_the_same_route(route):
     assert contacted.value.args[0] == (PROXY if proxied else direct)
 
 
+BYPASSES = [("NO_PROXY", "*"), ("no_proxy", "*"), ("NO_PROXY", "archive.invalid"), ("no_proxy", "archive.invalid"),
+            ("NO_PROXY", ".invalid"), ("no_proxy", ".invalid"), ("platform", None)]
+
+
+@pytest.fixture
+def bypass(monkeypatch, request):
+    """A shell or system setting that tells urllib to skip the proxy."""
+    name, value = request.param
+    for variable in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+    if name == "platform":   # Windows and macOS read the system settings instead
+        monkeypatch.setattr(urllib.request, "proxy_bypass", lambda host, proxies=None: True)
+    else:
+        monkeypatch.setenv(name, value)
+    assert urllib.request.proxy_bypass("archive.invalid")
+
+
+@pytest.mark.parametrize("route", ROUTES, indirect=True)
+@pytest.mark.parametrize("bypass", BYPASSES, indirect=True, ids=lambda b: "-".join(filter(None, b)))
+def test_a_proxy_bypass_setting_does_not_change_the_route(bypass, route):   # bypass first, as in a real shell
+    test_an_allowed_site_is_contacted_over_the_same_route(route)
+
+
 def test_polite_get_loads_the_brake_and_raises_http_errors_once(tmp_path):
     """In a fresh process, so nothing else has installed the brake."""
     code = """
@@ -282,7 +306,8 @@ assert len(calls) == 1
 def test_capabilities_are_listed_per_country():
     from engine.adapters.common.countries import country_adapter, country_adapters
     assert {a.code: sorted(a.capabilities) for a in country_adapters()} == {
-        "cz": ["place_index", "surname_statistics"], "fr": ["place_index", "surname_statistics"], "it": []}
+        "cz": ["open_data", "place_index", "surname_statistics"],
+        "fr": ["open_data", "place_index", "surname_statistics"], "it": []}
     assert country_adapter(" CZ ") is country_adapter("cz")
     assert country_adapter("fr").supports("place_index") and not country_adapter("it").supports("place_index")
     assert [a.code for a in country_adapters("surname_statistics")] == ["cz", "fr"]

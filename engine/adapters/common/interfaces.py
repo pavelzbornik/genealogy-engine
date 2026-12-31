@@ -5,14 +5,15 @@ Hosts, pacing, bans, consent and sign-in are not described here: `sources.py` ho
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, ContextManager, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
 
 if TYPE_CHECKING:
     from ...core.place_index import PlaceIndexProvider
 
+OPEN_DATA = "open_data"
 PLACE_INDEX = "place_index"
 SURNAME_STATISTICS = "surname_statistics"
-CAPABILITIES = (PLACE_INDEX, SURNAME_STATISTICS)
+CAPABILITIES = (OPEN_DATA, PLACE_INDEX, SURNAME_STATISTICS)
 
 # {line: names} -> {line: figures}, in one call, so that each source file is read once
 SurnameFigures = Callable[[Mapping[Any, Sequence[str]]], Dict[Any, Dict[str, Any]]]
@@ -37,6 +38,34 @@ class SurnameStatistics:
 
 
 @dataclass(frozen=True)
+class OpenDataQuery:
+    """Search options. A country ignores the ones it has no use for."""
+
+    datasets: Optional[Sequence[str]] = None        # None searches the country's default datasets
+    include_sirene: bool = False
+    include_elus: bool = False
+    place_index: Optional[PlaceIndexProvider] = None   # only a built index
+    place_index_path: Optional[str] = None
+
+
+def _no_counts(data_dir: str, surnames: Sequence[str]) -> Dict[str, int]:
+    return {}
+
+
+@dataclass(frozen=True)
+class OpenData:
+    """Published registers the user downloaded, searched on disk."""
+
+    folder: str                                     # the default folder's name in ~/data
+    status: Callable[[str], Dict[str, Any]]         # what the data folder holds
+    # Opens the place index for one search, given the path the user named: the provider (None when not built) and the
+    # path to pass to its lookups. A session opened here ends with the search and belongs to the thread that runs it.
+    place_index: Callable[[Optional[str]], ContextManager[Tuple[Optional[PlaceIndexProvider], Optional[str]]]]
+    search: Callable[[str, Sequence[str], OpenDataQuery], Dict[str, Any]]
+    national_counts: Callable[[str, Sequence[str]], Dict[str, int]] = _no_counts   # people per surname
+
+
+@dataclass(frozen=True)
 class CountryAdapter:
     """One country. Each loader imports its module only when asked."""
 
@@ -44,6 +73,7 @@ class CountryAdapter:
     name: str
     load_place_index: Optional[Callable[[], PlaceIndexProvider]] = None
     load_surname_statistics: Optional[Callable[[], SurnameStatistics]] = None
+    load_open_data: Optional[Callable[[], OpenData]] = None
 
     @property
     def capabilities(self) -> FrozenSet[str]:
@@ -57,6 +87,11 @@ class CountryAdapter:
         if self.load_place_index is None:
             raise UnsupportedCapability(self.code, self.name, PLACE_INDEX)
         return self.load_place_index()
+
+    def open_data(self) -> OpenData:
+        if self.load_open_data is None:
+            raise UnsupportedCapability(self.code, self.name, OPEN_DATA)
+        return self.load_open_data()
 
     def surname_statistics(self) -> SurnameStatistics:
         if self.load_surname_statistics is None:

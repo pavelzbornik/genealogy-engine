@@ -1028,12 +1028,9 @@ def _main(argv: Optional[List[str]] = None) -> int:
             elif args.surname_cmd == "remove":
                 res = surnames.remove_entry(root, args.line, dry_run=args.dry_run, db_path=db_path)
             else:
-                if args.provider == "fr-insee":
-                    from .adapters.fr.insee_noms import provider
-                    compute = provider(args.dep, args.nat)
-                else:
-                    from .adapters.cz.mvcr_names import provider
-                    compute = provider(args.obec, args.dnar)
+                from .adapters.common.countries import surname_statistics
+                source = surname_statistics(args.provider)
+                compute = source.load(*[getattr(args, name) for name in source.files])
                 res = surnames.import_stats(root, compute, args.line, dry_run=args.dry_run, db_path=db_path)
         except (ValueError, OSError, sqlite3.Error) as exc:
             print(str(exc), file=sys.stderr)
