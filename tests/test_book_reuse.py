@@ -1,7 +1,11 @@
 """An unchanged book is taken over from the set online. It must never outlive a change of what may be shown."""
+import copy
+from hashlib import sha256
 import json
+import os
 import shutil
 import sqlite3
+import stat
 import sys
 from pathlib import Path
 
@@ -333,3 +337,259 @@ def test_a_mark_after_reuse_takes_the_set_offline_and_forces_a_reprint(site):
         con.execute("UPDATE persons SET privacy='restricted' WHERE id='I32'")
         assert library.guard_problem(con, root, catalog["guard"])
     assert build(site) == ALL
+
+
+class Painter:
+    """Writes deterministic bytes for each poster and remembers which posters it drew."""
+
+    def __init__(self):
+        self.drawn = []
+
+    def __call__(self, con, out_path, lineage, layout, audience, theme, locale, report,
+                 inputs=None, name_living=False, list_path=None):
+        self.drawn.append((lineage, layout, audience, name_living))
+        for path in (out_path, list_path):
+            Path(path).write_bytes(f"%PDF- {Path(path).name} {len(inputs.people)}".encode("utf-8"))
+            Path(path).with_suffix(".html").write_text("working file", encoding="utf-8")
+        return report
+
+
+@pytest.fixture
+def site_with_posters(tmp_path, monkeypatch):
+    root, db = _seed_book_workspace(tmp_path)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE records SET private=0")
+        con.execute("UPDATE _meta SET value=json_set(value, '$.living_policy.show_on_web', json('true')) "
+                    "WHERE key='project_json'")
+    printer = Printer()
+    painter = Painter()
+    monkeypatch.setattr(library, "_layout", lambda: printer)
+    monkeypatch.setattr(library, "render_branch_tree", painter)
+    monkeypatch.setattr(library, "_poster_preview", lambda pdf, image: image.write_bytes(JPEG))
+    monkeypatch.setattr(library, "_previews", lambda dest: (3, []))
+    monkeypatch.setattr(library, "_renderer", lambda: "renderer 1")
+    monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
+    which = shutil.which
+    monkeypatch.setattr("engine.core.export_book.shutil.which", lambda name: which(name) if name == "node" else None)
+    return root, db, printer, painter
+
+
+def build_with_posters(site_with_posters, *statements, **options):
+    """Change the data, publish with books and posters, and return what was reprinted or redrawn."""
+    root, db, printer, painter = site_with_posters
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT OR REPLACE INTO _file_manifest(path, kind, mtime_ns, size, sha1) "
+                    "VALUES ('data/x.json', 'records', 0, 0, hex(randomblob(4)))")
+        for sql in statements:
+            con.execute(sql)
+    printer.printed.clear()
+    painter.drawn.clear()
+    assert library.publish(root, db, jobs=1, **options)
+    return sorted(printer.printed), list(painter.drawn)
+
+
+def _call_reusable(site_with_posters, catalog=None, maker="default"):
+    root, db, _, _ = site_with_posters
+    books_dir = db.parent / "books"
+    if catalog is None:
+        catalog = json.loads((books_dir / "catalog.json").read_text(encoding="utf-8"))
+    if maker == "default":
+        maker = library._maker()
+    with sqlite3.connect(db) as con:
+        con.row_factory = sqlite3.Row
+        return library._reusable(books_dir, catalog, maker, con, root)
+
+
+ALL_POSTERS = 16  # two lineages, two editions, four sizes
+
+
+def test_unchanged_books_and_posters_are_reused_with_guards_permissions_and_hashes(site_with_posters):
+    printed, drawn = build_with_posters(site_with_posters)
+    assert printed == ALL and len(drawn) == ALL_POSTERS
+    catalog, folder = online(site_with_posters)
+    reuse_path = folder / "reuse.json"
+    if os.name == "posix":
+        assert stat.S_IMODE(reuse_path.stat().st_mode) == 0o600
+    kept = json.loads(reuse_path.read_text(encoding="utf-8"))
+    assert len(kept["books"]) == len(catalog["volumes"]) == len(ALL)
+    assert len(kept["posters"]) == len(catalog["posters"]) == ALL_POSTERS
+    for entry, volume in zip(kept["books"], catalog["volumes"]):
+        assert entry["sha256"] == sha256((folder / volume["file"]).read_bytes()).hexdigest()
+    for entry, poster in zip(kept["posters"], catalog["posters"]):
+        for name in library.POSTER_FILES:
+            assert entry["sha256"][name] == sha256((folder / poster[name]).read_bytes()).hexdigest()
+    before_books = {path.name: path.read_bytes() for path in folder.glob("[0-9]*.pdf")}
+    before_posters = {path.name: path.read_bytes() for path in folder.glob("p*")}
+
+    reprinted, redrawn = build_with_posters(site_with_posters)
+    assert reprinted == [] and redrawn == []
+    now, now_folder = online(site_with_posters)
+    assert now["id"] != catalog["id"]
+    assert now["volumes"] == catalog["volumes"]
+    assert now["posters"] == catalog["posters"]
+    assert {path.name: path.read_bytes() for path in now_folder.glob("[0-9]*.pdf")} == before_books
+    assert {path.name: path.read_bytes() for path in now_folder.glob("p*")} == before_posters
+    if os.name == "posix":
+        assert stat.S_IMODE((now_folder / "reuse.json").stat().st_mode) == 0o600
+    root, db, _, _ = site_with_posters
+    with sqlite3.connect(db) as con:
+        con.row_factory = sqlite3.Row
+        assert library.guard_problem(con, root, now["guard"]) is None
+
+    # A set built from reused books and posters can be reused again.
+    assert build_with_posters(site_with_posters) == ([], [])
+
+    # Checksum verification still forces a single tampered book or poster to be remade.
+    tampered_catalog, tampered_folder = online(site_with_posters)
+    tampered_kept = json.loads((tampered_folder / "reuse.json").read_text(encoding="utf-8"))
+    key_counts = {}
+    for entry in tampered_kept["books"]:
+        key_counts[entry["key"]] = key_counts.get(entry["key"], 0) + 1
+    unique_idx = next(i for i, entry in enumerate(tampered_kept["books"]) if key_counts[entry["key"]] == 1)
+    (tampered_folder / tampered_catalog["volumes"][unique_idx]["file"]).write_bytes(b"%PDF-tampered")
+    (tampered_folder / tampered_catalog["posters"][0]["image"]).write_bytes(b"tampered")
+    reprinted, redrawn = build_with_posters(site_with_posters)
+    assert reprinted == [unique_idx] and len(redrawn) == 1
+
+    # A privacy change still invalidates the guard and forces both books and posters to rebuild.
+    latest, _ = online(site_with_posters)
+    with sqlite3.connect(db) as con:
+        con.row_factory = sqlite3.Row
+        con.execute("UPDATE persons SET privacy='restricted' WHERE id='I32'")
+        assert library.guard_problem(con, root, latest["guard"])
+    reprinted, redrawn = build_with_posters(site_with_posters)
+    assert reprinted == ALL and len(redrawn) == ALL_POSTERS
+
+
+@pytest.mark.parametrize("mismatch", [
+    "books_shorter",
+    "books_longer",
+    "posters_shorter",
+    "posters_longer",
+])
+def test_reusable_rejects_both_maps_on_length_mismatch(site_with_posters, mismatch):
+    printed, drawn = build_with_posters(site_with_posters)
+    assert printed == ALL and len(drawn) == ALL_POSTERS
+    _, folder = online(site_with_posters)
+    reuse_path = folder / "reuse.json"
+    kept = json.loads(reuse_path.read_text(encoding="utf-8"))
+    expected_book_keys = {entry["key"] for entry in kept["books"] if entry["key"]}
+    expected_poster_keys = {entry["key"] for entry in kept["posters"] if entry["key"]}
+    assert expected_book_keys and len(expected_poster_keys) == ALL_POSTERS
+    books, posters = _call_reusable(site_with_posters)
+    assert set(books) == expected_book_keys and set(posters) == expected_poster_keys
+
+    if mismatch == "books_shorter":
+        kept["books"] = kept["books"][:-1]
+    elif mismatch == "books_longer":
+        kept["books"] = [*kept["books"], dict(kept["books"][-1])]
+    elif mismatch == "posters_shorter":
+        kept["posters"] = kept["posters"][:-1]
+    elif mismatch == "posters_longer":
+        kept["posters"] = [*kept["posters"], dict(kept["posters"][-1])]
+    reuse_path.write_bytes(json.dumps(kept).encode("utf-8"))
+
+    assert _call_reusable(site_with_posters) == ({}, {})
+    reprinted, redrawn = build_with_posters(site_with_posters)
+    assert reprinted == ALL and len(redrawn) == ALL_POSTERS
+
+
+def test_reusable_rejects_both_maps_on_malformed_reuse_and_catalog_data(site_with_posters):
+    printed, drawn = build_with_posters(site_with_posters)
+    assert printed == ALL and len(drawn) == ALL_POSTERS
+    catalog, folder = online(site_with_posters)
+    reuse_path = folder / "reuse.json"
+    original_bytes = reuse_path.read_bytes()
+    original_kept = json.loads(original_bytes)
+    expected_book_keys = {entry["key"] for entry in original_kept["books"] if entry["key"]}
+    expected_poster_keys = {entry["key"] for entry in original_kept["posters"] if entry["key"]}
+    assert expected_book_keys and len(expected_poster_keys) == ALL_POSTERS
+    books, posters = _call_reusable(site_with_posters)
+    assert set(books) == expected_book_keys and set(posters) == expected_poster_keys
+
+    def check_case(name, *, raw_bytes=None, kept_mut=None, catalog_mut=None, maker="default"):
+        mutated_catalog = copy.deepcopy(catalog)
+        if catalog_mut is not None:
+            catalog_mut(mutated_catalog)
+        if raw_bytes is not None:
+            reuse_path.write_bytes(raw_bytes)
+        elif kept_mut is not None:
+            mutated_kept = copy.deepcopy(original_kept)
+            kept_mut(mutated_kept)
+            reuse_path.write_bytes(json.dumps(mutated_kept).encode("utf-8"))
+        else:
+            reuse_path.write_bytes(original_bytes)
+        assert _call_reusable(site_with_posters, catalog=mutated_catalog, maker=maker) == ({}, {}), name
+
+    try:
+        check_case("invalid json", raw_bytes=b"{")
+        check_case("json list", raw_bytes=b"[]")
+        check_case("json null", raw_bytes=b"null")
+        check_case("missing maker", kept_mut=lambda k: k.pop("maker"))
+        check_case("wrong maker", kept_mut=lambda k: k.__setitem__("maker", "other"))
+        check_case("none maker", maker=None)
+        check_case("missing permissions", kept_mut=lambda k: k.pop("permissions"))
+        check_case("bad permissions", kept_mut=lambda k: k.__setitem__("permissions", {}))
+        check_case("missing kept books", kept_mut=lambda k: k.pop("books"))
+        check_case("missing kept posters", kept_mut=lambda k: k.pop("posters"))
+        check_case("missing catalog volumes", catalog_mut=lambda c: c.pop("volumes"))
+        check_case("missing catalog posters", catalog_mut=lambda c: c.pop("posters"))
+        check_case("bad generation id", catalog_mut=lambda c: c.__setitem__("id", "../bad"))
+        check_case("legacy guard", catalog_mut=lambda c: c["guard"].__setitem__("version", 1))
+        check_case("kept books dict with empty volumes",
+                   kept_mut=lambda k: k.__setitem__("books", {}),
+                   catalog_mut=lambda c: c.__setitem__("volumes", []))
+        check_case("kept posters dict with empty posters",
+                   kept_mut=lambda k: k.__setitem__("posters", {}),
+                   catalog_mut=lambda c: c.__setitem__("posters", []))
+        check_case("catalog volumes dict with empty kept books",
+                   kept_mut=lambda k: k.__setitem__("books", []),
+                   catalog_mut=lambda c: c.__setitem__("volumes", {}))
+        check_case("catalog posters dict with empty kept posters",
+                   kept_mut=lambda k: k.__setitem__("posters", []),
+                   catalog_mut=lambda c: c.__setitem__("posters", {}))
+        check_case("kept books string same length", kept_mut=lambda k: k.__setitem__("books", "x" * len(ALL)))
+        check_case("kept posters string same length", kept_mut=lambda k: k.__setitem__("posters", "x" * ALL_POSTERS))
+        check_case("kept books none", kept_mut=lambda k: k.__setitem__("books", None))
+        check_case("kept posters none", kept_mut=lambda k: k.__setitem__("posters", None))
+        check_case("catalog volumes none", catalog_mut=lambda c: c.__setitem__("volumes", None))
+        check_case("catalog posters none", catalog_mut=lambda c: c.__setitem__("posters", None))
+        check_case("catalog volumes shorter", catalog_mut=lambda c: c.__setitem__("volumes", c["volumes"][:-1]))
+        check_case("catalog volumes longer",
+                   catalog_mut=lambda c: c.__setitem__("volumes", [*c["volumes"], dict(c["volumes"][-1])]))
+        check_case("catalog posters shorter", catalog_mut=lambda c: c.__setitem__("posters", c["posters"][:-1]))
+        check_case("catalog posters longer",
+                   catalog_mut=lambda c: c.__setitem__("posters", [*c["posters"], dict(c["posters"][-1])]))
+        check_case("book entry not dict", kept_mut=lambda k: k["books"].__setitem__(0, "bad"))
+        check_case("book entry missing key", kept_mut=lambda k: k["books"][0].pop("key"))
+        check_case("book entry missing sha256", kept_mut=lambda k: k["books"][0].pop("sha256"))
+        check_case("book entry unhashable key", kept_mut=lambda k: k["books"][0].__setitem__("key", ["bad"]))
+        check_case("volume entry not dict", catalog_mut=lambda c: c["volumes"].__setitem__(0, "bad"))
+        check_case("volume entry missing file", catalog_mut=lambda c: c["volumes"][0].pop("file"))
+        check_case("volume entry missing images", catalog_mut=lambda c: c["volumes"][0].pop("images"))
+        check_case("poster entry not dict", kept_mut=lambda k: k["posters"].__setitem__(0, "bad"))
+        check_case("poster entry missing key", kept_mut=lambda k: k["posters"][0].pop("key"))
+        check_case("poster entry missing sha256", kept_mut=lambda k: k["posters"][0].pop("sha256"))
+        check_case("poster entry unhashable key", kept_mut=lambda k: k["posters"][0].__setitem__("key", ["bad"]))
+        check_case("catalog poster entry not dict", catalog_mut=lambda c: c["posters"].__setitem__(0, "bad"))
+        check_case("catalog poster bad filename type", catalog_mut=lambda c: c["posters"][0].__setitem__("file", 123))
+        check_case("catalog poster missing list", catalog_mut=lambda c: c["posters"][0].pop("list"))
+    finally:
+        reuse_path.write_bytes(original_bytes)
+
+    books_after, posters_after = _call_reusable(site_with_posters)
+    assert set(books_after) == expected_book_keys and set(posters_after) == expected_poster_keys
+
+
+def test_reusable_works_without_zip_strict_keyword(site_with_posters, monkeypatch):
+    """Guard against reintroducing Python 3.10+ zip(..., strict=...) on newer interpreters."""
+    builtin_zip = zip
+
+    def py39_zip(*iterables):
+        return builtin_zip(*iterables)
+
+    monkeypatch.setattr(library, "zip", py39_zip, raising=False)
+    printed, drawn = build_with_posters(site_with_posters)
+    assert printed == ALL and len(drawn) == ALL_POSTERS
+    reprinted, redrawn = build_with_posters(site_with_posters)
+    assert reprinted == [] and redrawn == []

@@ -397,11 +397,17 @@ def _reusable(output, old, maker, db, root):
         kept = json.loads((folder / "reuse.json").read_text(encoding="utf-8"))
         if kept["maker"] != maker or not _same_permissions(kept["permissions"], db):
             return {}, {}
+        kept_books, old_volumes = kept["books"], old["volumes"]
+        kept_posters, old_posters = kept["posters"], old["posters"]
+        if (not isinstance(kept_books, list) or not isinstance(old_volumes, list)
+                or not isinstance(kept_posters, list) or not isinstance(old_posters, list)
+                or len(kept_books) != len(old_volumes) or len(kept_posters) != len(old_posters)):
+            return {}, {}
         books = {book["key"]: (str(folder / volume["file"]), volume, book["sha256"])
-                 for book, volume in zip(kept["books"], old["volumes"], strict=True)
+                 for book, volume in zip(kept_books, old_volumes)
                  if book["key"] and _strings(volume["images"]) and all("-" in name for name in volume["images"])}
         posters = {made["key"]: (str(folder), poster, made["sha256"])
-                   for made, poster in zip(kept["posters"], old["posters"], strict=True)
+                   for made, poster in zip(kept_posters, old_posters)
                    if made["key"] and all(re.fullmatch(r"p\d+(-list)?\.(pdf|jpg)", poster[name]) for name in POSTER_FILES)}
         return books, posters
     except (OSError, ValueError, KeyError, TypeError):
