@@ -1,11 +1,11 @@
 # Engine versions and the road to 1.0
 
-The engine is in development at **0.2.0**. This number identifies a milestone.
+The engine is in development at **0.5.0**. This number identifies a milestone.
 Several commits can report the same version. Include the commit ID when
 reporting a problem with a checkout.
 
 Run `python -m engine --version` in the repository or `genealogy-engine --version`
-after installation. Both print `genealogy-engine 0.2.0` and exit successfully
+after installation. Both print `genealogy-engine 0.5.0` and exit successfully
 without opening a workspace. Put the option before any command.
 
 ## Choosing a version
@@ -51,6 +51,85 @@ the same. Track these separately from the engine version.
 | Chart JSON and [publication packages](publishing.md) | Read the chart's `report_version` or the manifest's `format` and `version`. Keep old readers working for compatible additions. For incompatible changes, version the format and document conversion or refusal. |
 | [Bundled skills](../engine/skills/manifest.json) | The manifest's `schema_version` describes its structure. Check command examples against the parser and test skill sync separately. |
 
+## Selected changes since 0.2.0 (unreleased)
+
+The items below consolidate changes landed since 0.2.0. Earlier commits did
+not report intermediate 0.3.0 or 0.4.0 versions.
+
+* **Workspace schema and SQLite reliability.** Versions 0.1.0, 0.2.0 and
+  0.5.0 all use workspace schema 1, so updating the engine requires no folder
+  migration. [SQLite recovery](database-rebuild.md) keeps the last complete
+  projection open for private readers after a failed sync and blocks website
+  reads while changed inputs or a stale schema are pending. Concurrent edits
+  during sync exit with status 2. Scratch validation, hooks and batch
+  rehearsals now copy live databases with [SQLite backup](snapshot-performance.md)
+  instead of raw file copies and retry transient recovery locks within a
+  five-second deadline. Standalone reasoner writes reserve SQLite's writer
+  lock before reading so they cannot persist stale findings across a
+  concurrent sync.
+* **SQLite schema 1.3.44 and automatic rebuilds.** Sync now refreshes reader
+  facts when volume privacy changes and withholds stillbirth claims
+  contradicted by later disjoint death dates. Workspaces with older clean
+  manifests, including schemas 1.3.42 and 1.3.43, rebuild their SQLite
+  projection automatically on an ordinary `sync`.
+* **Modular boundaries inside one distribution.** CLI registration and
+  invocation now live in explicit [command families](command-boundaries.md)
+  while preserving `engine.__main__.main(argv)`, `engine.__main__.build_parser()`,
+  top-level help order and existing operation hooks. SQLite schema, projection,
+  indexing, search and website query modules now sit behind `engine.core.db`
+  and `engine/web/src/lib/db.ts` with no schema migration; see
+  [where to change the database](database-architecture.md). Czech and French
+  place indexes, open-data searches and surname statistics now share
+  [country adapter interfaces](adapter-interfaces.md) with thread-isolated
+  SQLite place index sessions. Archive stops and request spacing follow the
+  original destination behind configured HTTP proxies, and `fr geocode` uses
+  the shared brake.
+* **Cross-output privacy and book publication guards.**
+  [Cross-output privacy checks](privacy-contracts.md) exercise CLI, Desk,
+  visitor search, website builds, shared charts, GEDCOM profiles, books and
+  approved editions on one invented family. Saved book downloads now require
+  version 2 of the privacy guard in both Python and the website, and book
+  publication refuses to run while a database sync is pending or failed.
+  Legacy saved download sets with a version 1 or damaged guard stay withheld
+  until you [rebuild the library](book-export.md#website-downloads). If you
+  roll back to an older reader that rejects guard version 2, keep downloads
+  disabled until the library is rebuilt for that reader.
+* **Book PDF metadata and Python 3.9 publication.** Book PDF exports strip
+  JPEG comments and private camera fields even when ImageMagick is absent or
+  fails, keeping orientation and color data intact. Python 3.9 support is
+  restored for book publication writes, sync fixtures and book or poster
+  reuse. After a core engine change, the first rebuild reprints once as
+  expected; later unchanged builds reuse existing books and posters on
+  Python 3.9 just as on newer Python versions.
+* **Private GEDCOM masking and filtered website profiles.** Private GEDCOM
+  exports now mask recent death ranges by their latest accepted end year,
+  protect cited stillbirth claims even when conflicting dates withhold the
+  stillbirth label, and mask uncertain or open deaths ("about" with ten extra
+  years, and "after" or undated deaths bounded only by the person's own
+  accepted events plus one spare year), including shared sources outside a
+  scoped subtree. Existing files remain as written, so review or regenerate
+  previously exported private GEDCOM files that may contain recent death
+  ranges, uncertain deaths or conflicting stillbirth claims. Filtered website
+  profiles now omit withheld death ages when the only death record has a
+  restricted witness or a scrubbed shared birth outcome. Static websites
+  require a rebuild and redeployment to update already built pages or indexes.
+* **Research accuracy, Desk and verification tooling.** Open-data matching
+  now rejects conflicting death dates and conflicting birth or death years.
+  The offline [research accuracy suite](research-accuracy.md) checks 38
+  invented multilingual cases (26 expected positive answers) across seven
+  tasks: on the handpicked v1 suite, accuracy rose from 33/38 on `b6694b79`
+  and 36/38 on `3a1be6ee` to 38/38 with zero false positives, misses or
+  serious false links after the death-conflict fix. Desk adds branch
+  browsing, evidence comparison, unnamed people with cited birth outcomes and
+  inbox links to branch tasks. [Focused test selection](testing.md)
+  (`just test-changed`, `test-charts`, `test-publishing`, `test-web`,
+  `test-full`) and the fail-closed [release verifier](release-verification.md)
+  (`just verify-release` / `just test-release`) verify changes and clean
+  commits repeatably. Chart layout and book-measurement work reduced
+  four-worker full-gate wall time by 29% in the best same-machine pair
+  (`433.7 s` to `308.6 s` on 16 threads under load near 7), while remaining
+  above the 240 s idle target; see [full gate timings](test-performance.md).
+
 ## Selected changes since 0.1.0 (unreleased)
 
 * The new top-level `--version` works from source and in both Python builds.
@@ -81,49 +160,106 @@ the same. Track these separately from the engine version.
 
 ## 1.0 readiness checklist
 
-The gate and wheel checks passed on `cea05dd8` during 0.2.0 development.
-The skipped tests passed separately with their optional dependencies.
+This checklist records 1.0 readiness evidence during 0.5.0 development. It is
+not a 1.0.0 release, tag or publication; bumping to 1.0.0 still requires
+maintainer approval. Earlier development checks ran on `cea05dd8` (0.2.0) and
+across the integrated 0.2.0 roadmap commits; the full 24-check release matrix
+runs on the clean 0.5.0 milestone commit through
+[verify_release.py](../tests/verify_release.py) (`just verify-release`).
 
-- [x] [Version tests](../tests/test_engine_version.py) cover a workspace-free
-  invocation, both build configurations, a changed source version and an
-  approved edition.
-- [x] [Route checks](../tests/test_cli_lifecycle.py) compare every command
-  and its parsed defaults with the reference and exercise usage errors.
+- [x] [Version tests](../tests/test_engine_version.py) and
+  [release verification](release-verification.md) check workspace-free
+  invocation, source and guide parity, both build configurations, a changed
+  source version and an approved edition.
+- [x] [Route checks](../tests/test_cli_lifecycle.py) and
+  [command boundary tests](../tests/test_command_boundaries.py) compare every
+  command, family import direction and parsed defaults against the reference.
   [Invocation tests](cli-contracts.md#checking-a-change) check responses,
   exit codes and refusals, including [chart reports](../tests/test_chart_report_contract.py).
   They use previews or doubles for live services and deployment.
-- [x] [Upgrade tests](../tests/test_workspace_upgrades.py) cover a legacy
-  rodokmen project and both Czech and English schema 1 layouts. They test
-  recovery and compare records, links and restrictions across
+- [x] [Upgrade tests](../tests/test_workspace_upgrades.py) and
+  [SQLite recovery tests](../tests/test_database_rebuild.py) cover a legacy
+  rodokmen project, Czech and English schema 1 layouts, pending-sync reader
+  protection, stale schema rebuilds and parity across
   [incremental sync and rebuilds](../tests/test_incremental_sync.py).
   Follow the [upgrade guide](workspace-upgrades.md) to back up media and
   review privacy defaults after legacy conversion.
-- [x] The [reader guide](reader-compatibility.md) lists earlier and current
-  fixtures, accepted formats and refusals. The [privacy tests](../tests/test_gedcom_privacy.py)
-  use WeasyPrint and PyMuPDF to render and inspect proof and shared PDFs.
-  [Edition tests](../tests/test_publication_package.py) check approval
-  hashes and refuse changed files with both real PDFs and a
-  [PDF test double](../tests/test_publication_flow.py). Pillow opens the
-  packaged JPEG. Separate tests check metadata removal with synthetic EXIF
-  and the 1,600-pixel portrait limit with ImageMagick and the PDF double.
-- [x] The [wheel check](packaging.md) compared both builds with tracked
-  files and installed each without dependencies on Python 3.9 and 3.14.
-  All four installs passed version, Desk, workspace creation and skill
-  sync checks and exported GEDCOM, an HTML fan chart and surname books
-  with Czech and French maps. The Astro site requires a source tree.
+- [x] The [reader guide](reader-compatibility.md) and
+  [cross-output privacy checks](../tests/test_privacy_contracts.py) cover
+  earlier and current fixtures, accepted formats, refusals, volume privacy
+  changes, withheld stillbirths, recent or uncertain death masking in private
+  GEDCOM and filtered website profiles. [Privacy tests](../tests/test_gedcom_privacy.py)
+  and [edition tests](../tests/test_publication_package.py) render and inspect
+  proof and shared PDFs with WeasyPrint and PyMuPDF, check approval hashes
+  with real PDFs and a [PDF test double](../tests/test_publication_flow.py),
+  and verify [JPEG metadata stripping](../tests/test_book_image_metadata.py)
+  both with ImageMagick 7 and with ImageMagick absent from `PATH`.
+- [x] [Python 3.9 compatibility checks](../tests/test_python39_writes.py) and
+  [book reuse tests](../tests/test_book_reuse.py) run in the targeted 27-module
+  Python 3.9 suite and fictional fixture re-sync alongside the
+  [wheel check](packaging.md). Both checkout and standalone wheels install
+  without dependencies on Python 3.9 and 3.14, pass version, Desk asset
+  serving, workspace creation and skill sync checks, and export GEDCOM, an
+  HTML fan chart and surname books with Czech and French maps.
+- [x] Website and Chromium privacy suites run through `just verify-release`
+  on both minimum Node 22.23.4 and a current Node major (`>= 24`), checking
+  lockfile consistency, `css-what` (`>= 8.1.0`) and `domutils` (`>= 4.1.0`)
+  floors, filtered profile age checks and Pagefind visitor privacy with zero
+  skips.
+- [x] Offline [research accuracy tests](../tests/test_research_accuracy.py)
+  and [SQLite scratch snapshot checks](snapshot-performance.md) verify
+  known-answer regressions, backup integrity and recovery lock retries.
+
+### Known limits and caveats
+
+* **Linux-only verification.** Integrated release verification, SQLite
+  recovery tests, scratch snapshot benchmarks and Chromium privacy runs
+  executed on Linux. Native Windows behavior, including SQLite file locking
+  and website suites, remains unverified.
+* **Full-gate duration.** The four-worker Python gate remains above the
+  240 s idle target. The best same-machine pair measured `308.6 s` (final
+  code pair `344.9 s`, both under non-idle load), and observed integrated
+  runs on `main` took roughly `330 s` to `415 s` as coverage grew past 8,500
+  tests.
+* **Database benchmark scope.** The 100,000-person scratch snapshot timings
+  (`341.28 ms` median open WAL backup, `8,087.89 ms` `check_changes`) come
+  from one Linux machine on schema 1.3.41 with small WALs and synthetic
+  pairs; a later two-pair run on schema 1.3.42 verified correctness only.
+  Large WALs, deep pedigrees and Windows remain unmeasured.
+* **Accuracy and test-selector limits.** The 38-case accuracy suite catches
+  regressions on handpicked invented inputs and cannot estimate real-archive
+  precision or recall; malformed date ranges without precision remain a known
+  limit. `just test-changed` relies on a recorded map that ages with edits
+  and cannot trace runtime-constructed module names or changes more than one
+  import away, so the full gate stays mandatory before push.
+* **Minor non-blocking web test-harness items.** Two minor test-only issues
+  remain open without affecting production behavior: a theoretical `ENOENT`
+  race if Python writes temporary bytecode while `privacySite.test.mjs`
+  copies fixture scripts on a fresh checkout (no failure observed), and an
+  occasional (~1 in 3,120) flake in `engine/web/scripts/restricted.test.mjs`
+  when a random 24-hex pseudonym happens to contain `1947` (observed once
+  and passed on unchanged rerun).
+* **Upgrade and rollback actions.** Legacy saved book download sets (guard
+  version 1) require rebuilding the library, stale schema 1.3.42 and 1.3.43
+  SQLite projections rebuild automatically on `sync`, static sites require a
+  rebuild after privacy changes, and private GEDCOM files exported before the
+  recent death-range, uncertain-death and stillbirth-conflict fixes must be
+  reviewed or regenerated manually.
 
 ## Preparing a release
 
 1. Review changes since the previous release, choose the bump and update the
-   notes and examples. Change the literal in [engine/__init__.py](../engine/__init__.py).
-   Setuptools reads it in both the checkout and the extracted source tree.
+   notes and examples. Change the literal in [engine/__init__.py](../engine/__init__.py)
+   and keep both version strings in this guide in sync. Setuptools reads the
+   literal in both the checkout and the extracted source tree.
 2. Run the [focused checks](testing.md) and [repository gate](../AGENTS.md#gate).
    Record skips and run any affected optional suites with their dependencies.
-3. Run the [wheel check](../tests/check_wheels.py) from a clean checkout.
-   It builds from the checkout and a [standalone extraction](../engine/extract.py),
-   checks for zero required runtime packages and compares installed metadata
-   with `engine.__version__` and both version commands. Check that the test
-   still covers the oldest and newest supported Python versions.
-4. Record the tested commit, compatibility results and any migration steps.
-   For 1.0, repeat the checklist on that commit. Obtain maintainer approval
-   before tagging or publishing.
+3. Run `just verify-release` (see [release verification](release-verification.md))
+   from a clean checkout on a POSIX host with the required Python, Node and
+   renderer toolchains. It runs the full gate, optional renderers with and
+   without ImageMagick, the targeted Python 3.9 subset, [both wheels](../tests/check_wheels.py)
+   on the oldest and newest supported Python versions, and the website and
+   privacy suites on minimum and current Node.
+4. Record the tested commit, JSON report, compatibility results and any
+   migration steps. For 1.0, repeat the verifier on that commit and obtain
+   maintainer approval before tagging or publishing.

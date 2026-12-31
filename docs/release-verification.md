@@ -71,7 +71,7 @@ child output, paths, fixture text and individual test IDs.
   "status": "passed",
   "checks": {
     "source": {"status": "passed"},
-    "version": {"status": "passed", "engine": "0.2.0"},
+    "version": {"status": "passed", "engine": "0.5.0"},
     "lock": {"status": "passed", "packages": {"css-what": ["8.1.0"], "domutils": ["4.1.2"]}},
     "tools": {"status": "passed", "magick": "7.1.2-18", "offline": false,
               "minimum": {"node": "22.23.4", "npm": "11.19.1"},
