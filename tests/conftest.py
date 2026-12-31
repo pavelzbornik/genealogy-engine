@@ -1,8 +1,23 @@
 from __future__ import annotations
 
 import gc
+import os
 
 import pytest
+
+
+def _clear_exported_db_env():
+    """Keep tests off the live database a shell may export for the web app."""
+    os.environ.pop("GENEALOGY_ENGINE_DB", None)
+
+
+# Clear on import so bare root invocations (without testpaths) and xdist workers
+# drop GENEALOGY_ENGINE_DB before test collection or scoped fixtures run.
+_clear_exported_db_env()
+
+
+def pytest_configure(config):
+    _clear_exported_db_env()
 
 
 def pytest_collection_finish(session):
@@ -14,10 +29,18 @@ def pytest_collection_finish(session):
         gc.freeze()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _ignore_exported_db_env_session():
+    """Clear any shell-exported GENEALOGY_ENGINE_DB before session- and module-scoped fixtures run."""
+    _clear_exported_db_env()
+
+
 @pytest.fixture(autouse=True)
-def _ignore_exported_db_env(monkeypatch):
+def _ignore_exported_db_env():
     """Keep tests off the live database a shell may export for the web app."""
-    monkeypatch.delenv("GENEALOGY_ENGINE_DB", raising=False)
+    _clear_exported_db_env()
+    yield
+    _clear_exported_db_env()
 
 
 def _genealogy_git_settings(folder):
