@@ -82,8 +82,17 @@ It can also miss
 
 The full gate catches these, as far as its optional libraries are installed.
 Record the map again after a large refactor with `just record-test-map`. It
-takes 20 to 30 minutes with two workers and writes nothing if a test fails.
-Edit the map only this way.
+takes about 17 minutes with two workers (1030 s in the latest clean run) and
+writes nothing if a test fails. Edit the map only this way.
+
+The map records the environment that produced it in its `environment` field:
+the Python version, optional package versions (including WeasyPrint), and
+whether `magick`, `convert`, `fc-list`, `gs`, and `pdftotext` were on `PATH`.
+A missing converter can send code down a fallback path without skipping a
+test. The current map was recorded on Python 3.13.18 with WeasyPrint 70.0,
+PyMuPDF 2.3, Pillow 13.0.0, DuckDB 2.0.1, PyArrow 27.0.0, ImageMagick 7
+(`magick` and `convert`), `fc-list`, and `gs` on `PATH`, and without
+`pdftotext`.
 
 ## Compatibility checks
 
