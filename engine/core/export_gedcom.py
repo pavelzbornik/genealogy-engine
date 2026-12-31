@@ -113,6 +113,45 @@ def _withheld_names(con: sqlite3.Connection, hidden: Set[str], published: List[s
     return WithheldNames(people, published, czech=czech)
 
 
+def _recent_deaths(con: sqlite3.Connection, cutoff: int) -> Set[str]:
+    """Check each accepted death independently, even when another date wins the display preference."""
+    from .ontology import load_ontology
+    from .reasoner import latest_year, life_bounds
+
+    recent, unbounded = set(), set()
+    for pid, year, precision, end in con.execute("""
+            SELECT ep.person_id, e.year, e.precision, e.year_end
+            FROM events e JOIN event_participants ep ON ep.event_id = e.id
+            WHERE e.kind = 'death' AND e.status = 'accepted' AND ep.role = 'principal'
+    """):
+        latest = latest_year(year, precision, end) if year is not None else None
+        if (end or year or 0) > cutoff or (latest is not None and latest > cutoff):
+            recent.add(pid)
+        elif latest is None:
+            unbounded.add(pid)
+
+    unbounded -= recent
+    if not unbounded:
+        return recent
+
+    # Only the person's own accepted events can close an open or undated death.
+    # Leave relatives out and allow a spare year for a birthday late in the year.
+    events = defaultdict(list)
+    for row in con.execute("""
+            SELECT ep.person_id, ep.role, e.id, e.kind, e.year, e.precision, e.year_end
+            FROM events e JOIN event_participants ep ON ep.event_id = e.id
+            WHERE e.status = 'accepted'
+    """):
+        if row["person_id"] in unbounded:
+            events[row["person_id"]].append((dict(row), row["role"]))
+    bounds = life_bounds(unbounded, events, {}, {}, load_ontology(), spare_years=1)
+    for pid in unbounded:
+        if (bounds.d_max[pid] > cutoff or bounds.d_min[pid] > bounds.d_max[pid]
+                or bounds.b_min[pid] > bounds.b_max[pid]):
+            recent.add(pid)
+    return recent
+
+
 def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, redact_living: Optional[bool] = None,
                   privacy: Optional[str] = None, root_person_id: Optional[str] = None,
                   house_in_place: bool = False, today_year: Optional[int] = None,
@@ -179,13 +218,13 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
         # protects the child and references outside the exported subtree.
         claims, _, _ = birth_claims(con)
         stillbirths = {pid for pid, rows in claims.items() if any(kind == 'stillborn' for kind, _, _ in rows)}
+        recent_events = _recent_deaths(con, today_year - 30)
         for pid, kind, status in con.execute("""
                 SELECT ep.person_id, e.kind, e.status FROM events e JOIN event_participants ep ON ep.event_id = e.id
                 WHERE ep.role = 'principal' AND coalesce(e.year_end, e.year) > ?
-                AND e.kind IN ('birth','baptism','death','burial') AND e.status <> 'superseded'
+                AND e.kind IN ('birth','baptism','burial') AND e.status <> 'superseded'
         """, (today_year - 30,)):
-            # A preferred death year can hide a later end date on another accepted death.
-            if kind == 'burial' or (status == 'accepted' and (kind == 'death' or pid in stillbirths)):
+            if kind == 'burial' or (status == 'accepted' and pid in stillbirths):
                 recent_events.add(pid)
     protected = {p['id']: ('living' if p.get('is_living') else 'recent' if
                  p['id'] in recent_events or (p.get('death_year') and today_year - p['death_year'] < 30)
