@@ -16,9 +16,11 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-from engine.core.db import connect_db
+from engine.core.db import connect_db, default_db_path
 from engine.core.export_gedcom import _ged_lines, export_gedcom, export_gedcom_bundle
+from engine.core.writer import apply_record_bundle
 from test_engine_bridges import _seed_family
+from test_unnamed_parent import _workspace
 
 
 def _person_block(text, xref):
@@ -153,6 +155,80 @@ def test_web_and_private_mask_living_names_ids_records_and_unconnected(tmp_path,
         assert "Interview with Pavel Novák" in ged_full
     finally:
         con.close()
+
+
+def _death_range_db(tmp_path, *, preferred_year=False, status="accepted", kind="death"):
+    root = _workspace(tmp_path)
+    principal = {"person_id": "child", "role": "principal"}
+    apply_record_bundle(root, {
+        "record": {"id": "rec_birth", "volume_id": "vol_x", "kind": "birth", "date": "1994",
+                   "title": "Birth", "summary": "Birth of a child"},
+        "new_persons": [{"id": "child", "given_name": "Kit", "surname": "Alder", "sex": "F"}],
+        "events": [{"id": "birth", "kind": "birth", "date": "1994", "place_id": "pl_x",
+                    "participants": [principal]}],
+    })
+    apply_record_bundle(root, {
+        "record": {"id": "rec_range", "volume_id": "vol_x", "kind": kind, "date": "1995-2000",
+                   "title": "Register entry", "summary": "Entry for a child"},
+        "events": [{"id": "range", "kind": kind, "status": status, "date": "1995-2000", "place_id": "pl_x",
+                    "participants": [principal, {"person_id": "I2", "role": "mentioned"}]}],
+    })
+    if preferred_year:
+        apply_record_bundle(root, {
+            "record": {"id": "rec_year", "volume_id": "vol_x", "kind": "death", "date": "1995",
+                       "title": "Death", "summary": "Death of a child"},
+            "events": [{"id": "year", "kind": "death", "date": "1995", "place_id": "pl_x",
+                        "participants": [principal]}],
+        })
+    return default_db_path(root)
+
+
+@pytest.mark.parametrize("preferred_year", [False, True])
+def test_private_death_range_uses_latest_accepted_end(tmp_path, preferred_year):
+    with connect_db(_death_range_db(tmp_path, preferred_year=preferred_year), read_only=True) as con:
+        row = con.execute("SELECT is_living, death_year, death_year_end FROM person_computed "
+                          "WHERE person_id='child'").fetchone()
+        assert tuple(row) == (0, 1995, None if preferred_year else 2000)
+
+        def export(profile, year):
+            return export_gedcom(con, root_person_id="child", privacy=profile, today_year=year)
+
+        for profile, year in (("web", 2026), ("full", 2026), ("private", 2030), ("private", 2031)):
+            visible = export(profile, year)
+            assert "Alder" in visible and "1 BIRT\n2 DATE 1994" in visible
+            assert "1 DEAT" in visible and "rec_range" in visible
+        for year in (2026, 2029):
+            masked = export("private", year)
+            assert "1 NAME Protected person" in masked
+            assert not any(text in masked for text in ("Alder", "1 BIRT", "1 DEAT", "rec_range", "rec_year"))
+
+
+@pytest.mark.parametrize("preferred_year", [False, True])
+def test_private_death_range_hides_shared_source_outside_subtree(tmp_path, preferred_year):
+    with connect_db(_death_range_db(tmp_path, preferred_year=preferred_year), read_only=True) as con:
+        def subtree(profile, year):
+            return export_gedcom(con, root_person_id="I2", privacy=profile, today_year=year)
+
+        for profile, year in (("web", 2026), ("full", 2026), ("private", 2030)):
+            visible = subtree(profile, year)
+            assert "rec_range" in visible and "Alder" not in visible
+        private = subtree("private", 2026)
+        assert "Mary" in private  # A mention does not make this her death.
+        assert "rec_range" not in private
+
+
+@pytest.mark.parametrize("status", ["disputed", "superseded"])
+def test_private_death_range_ignores_unaccepted_deaths(tmp_path, status):
+    with connect_db(_death_range_db(tmp_path, preferred_year=True, status=status), read_only=True) as con:
+        ged = export_gedcom(con, root_person_id="child", privacy="private", today_year=2026)
+        assert "Alder" in ged and "1 BIRT" in ged
+
+
+def test_private_death_range_preserves_disputed_burial_mask(tmp_path):
+    db = _death_range_db(tmp_path, preferred_year=True, kind="burial", status="disputed")
+    with connect_db(db, read_only=True) as con:
+        ged = export_gedcom(con, root_person_id="child", privacy="private", today_year=2026)
+        assert "1 NAME Protected person" in ged and "Alder" not in ged
 
 
 def test_bundle_copies_media_and_refuses_to_overwrite(tmp_path):

@@ -184,7 +184,8 @@ def export_gedcom(con: sqlite3.Connection, only_main_component: bool = True, red
                 WHERE ep.role = 'principal' AND coalesce(e.year_end, e.year) > ?
                 AND e.kind IN ('birth','baptism','death','burial') AND e.status <> 'superseded'
         """, (today_year - 30,)):
-            if kind == 'burial' or (status == 'accepted' and pid in stillbirths):
+            # A preferred death year can hide a later end date on another accepted death.
+            if kind == 'burial' or (status == 'accepted' and (kind == 'death' or pid in stillbirths)):
                 recent_events.add(pid)
     protected = {p['id']: ('living' if p.get('is_living') else 'recent' if
                  p['id'] in recent_events or (p.get('death_year') and today_year - p['death_year'] < 30)
