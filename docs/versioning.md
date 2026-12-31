@@ -69,9 +69,9 @@ not report intermediate 0.3.0 or 0.4.0 versions.
   concurrent sync.
 * **SQLite schema 1.3.44 and automatic rebuilds.** Sync now refreshes reader
   facts when volume privacy changes and withholds stillbirth claims
-  contradicted by later disjoint death dates. Workspaces with older clean
-  manifests, including schemas 1.3.42 and 1.3.43, rebuild their SQLite
-  projection automatically on an ordinary `sync`.
+  contradicted by later disjoint death dates. Workspaces on older schemas
+  (1.3.41 through 1.3.43) rebuild their SQLite projection automatically on an
+  ordinary `sync`.
 * **Modular boundaries inside one distribution.** CLI registration and
   invocation now live in explicit [command families](command-boundaries.md)
   while preserving `engine.__main__.main(argv)`, `engine.__main__.build_parser()`,
@@ -82,53 +82,53 @@ not report intermediate 0.3.0 or 0.4.0 versions.
   place indexes, open-data searches and surname statistics now share
   [country adapter interfaces](adapter-interfaces.md) with thread-isolated
   SQLite place index sessions. Archive stops and request spacing follow the
-  original destination behind configured HTTP proxies, and `fr geocode` uses
-  the shared brake.
+  original destination behind configured HTTP proxies. `fr geocode` uses the
+  shared brake too, so a refusal now stops the command and discards places
+  found earlier in that run.
 * **Cross-output privacy and book publication guards.**
   [Cross-output privacy checks](privacy-contracts.md) exercise CLI, Desk,
   visitor search, website builds, shared charts, GEDCOM profiles, books and
-  approved editions on one invented family. Saved book downloads now require
-  version 2 of the privacy guard in both Python and the website, and book
-  publication refuses to run while a database sync is pending or failed.
-  Legacy saved download sets with a version 1 or damaged guard stay withheld
-  until you [rebuild the library](book-export.md#website-downloads). If you
-  roll back to an older reader that rejects guard version 2, keep downloads
-  disabled until the library is rebuilt for that reader.
+  approved editions on one invented family. Saved book downloads require guard
+  version 2 in Python and the website, and publication refuses a pending or
+  failed sync. Legacy version 1 or damaged sets stay withheld until you
+  [rebuild the library](book-export.md#website-downloads). On rollback to an
+  older engine, keep downloads disabled while that older engine is in use;
+  re-enable them only after returning to a version 2 publisher and website
+  and rebuilding.
 * **Book PDF metadata and Python 3.9 publication.** Book PDF exports strip
   JPEG comments and private camera fields even when ImageMagick is absent or
-  fails, keeping orientation and color data intact. Python 3.9 support is
-  restored for book publication writes, sync fixtures and book or poster
-  reuse. After a core engine change, the first rebuild reprints once as
-  expected; later unchanged builds reuse existing books and posters on
-  Python 3.9 just as on newer Python versions.
-* **Private GEDCOM masking and filtered website profiles.** Private GEDCOM
+  fails, preserving orientation and color data. Python 3.9 support is restored
+  for book writes, sync fixtures and book or poster reuse: after a core change
+  the first rebuild reprints once, and later unchanged builds reuse artifacts.
+* **Private GEDCOM masking, imports and filtered profiles.** Private GEDCOM
   exports now mask recent death ranges by their latest accepted end year,
   protect cited stillbirth claims even when conflicting dates withhold the
   stillbirth label, and mask uncertain or open deaths ("about" with ten extra
   years, and "after" or undated deaths bounded only by the person's own
   accepted events plus one spare year), including shared sources outside a
-  scoped subtree. Existing files remain as written, so review or regenerate
-  previously exported private GEDCOM files that may contain recent death
-  ranges, uncertain deaths or conflicting stillbirth claims. Filtered website
-  profiles now omit withheld death ages when the only death record has a
-  restricted witness or a scrubbed shared birth outcome. Static websites
-  require a rebuild and redeployment to update already built pages or indexes.
-* **Research accuracy, Desk and verification tooling.** Open-data matching
-  now rejects conflicting death dates and conflicting birth or death years.
-  The offline [research accuracy suite](research-accuracy.md) checks 38
-  invented multilingual cases (26 expected positive answers) across seven
-  tasks: on the handpicked v1 suite, accuracy rose from 33/38 on `b6694b79`
-  and 36/38 on `3a1be6ee` to 38/38 with zero false positives, misses or
-  serious false links after the death-conflict fix. Desk adds branch
-  browsing, evidence comparison, unnamed people with cited birth outcomes and
-  inbox links to branch tasks. [Focused test selection](testing.md)
-  (`just test-changed`, `test-charts`, `test-publishing`, `test-web`,
-  `test-full`) and the fail-closed [release verifier](release-verification.md)
-  (`just verify-release` / `just test-release`) verify changes and clean
-  commits repeatably. Chart layout and book-measurement work reduced
-  four-worker full-gate wall time by 29% in the best same-machine pair
-  (`433.7 s` to `308.6 s` on 16 threads under load near 7), while remaining
-  above the 240 s idle target; see [full gate timings](test-performance.md).
+  scoped subtree. Review or regenerate previously exported private GEDCOM
+  files that may contain recent death ranges, uncertain deaths or conflicting
+  stillbirth claims. GEDCOM imports preserve Julian and dual-year dates as
+  text with `unknown` precision (check original files for earlier imports),
+  and new citations of `kind: "index"` records now default to `prob` instead
+  of `doc`. Filtered website profiles omit withheld death ages when the only
+  death record has a restricted witness or a scrubbed shared birth outcome.
+  Static websites require a rebuild and redeployment to update built pages or
+  indexes.
+* **Research accuracy, Desk and tooling.** Open-data matching rejects
+  conflicting death dates and conflicting birth or death years. On the offline
+  [research accuracy suite](research-accuracy.md) (38 invented multilingual
+  cases, 26 expected positives), accuracy rose from 33/38 (`b6694b79`) and
+  36/38 (`3a1be6ee`) to 38/38 with zero false positives, misses or serious
+  false links. Desk adds branch browsing, evidence comparison, unnamed people
+  with cited outcomes and inbox links to branch tasks.
+  [Focused test selection](testing.md) (`just test-changed`, `test-charts`,
+  `test-publishing`, `test-web`, `test-full`) and the fail-closed
+  [release verifier](release-verification.md) (`just verify-release` /
+  `just test-release`) check changes and clean commits. Chart layout and
+  book-measurement work cut four-worker full-gate wall time by 29% in the best
+  same-machine pair (`433.7 s` to `308.6 s`, load near 7), still above the
+  240 s idle target; see [full gate timings](test-performance.md).
 
 ## Selected changes since 0.1.0 (unreleased)
 
@@ -163,8 +163,8 @@ not report intermediate 0.3.0 or 0.4.0 versions.
 This checklist records 1.0 readiness evidence during 0.5.0 development. It is
 not a 1.0.0 release, tag or publication; bumping to 1.0.0 still requires
 maintainer approval. Earlier development checks ran on `cea05dd8` (0.2.0) and
-across the integrated 0.2.0 roadmap commits; the full 24-check release matrix
-runs on the clean 0.5.0 milestone commit through
+across commits developed under 0.2.0; the full 24-check release matrix runs
+on the clean 0.5.0 milestone commit through
 [verify_release.py](../tests/verify_release.py) (`just verify-release`).
 
 - [x] [Version tests](../tests/test_engine_version.py) and
@@ -186,14 +186,18 @@ runs on the clean 0.5.0 milestone commit through
   review privacy defaults after legacy conversion.
 - [x] The [reader guide](reader-compatibility.md) and
   [cross-output privacy checks](../tests/test_privacy_contracts.py) cover
-  earlier and current fixtures, accepted formats, refusals, volume privacy
-  changes, withheld stillbirths, recent or uncertain death masking in private
-  GEDCOM and filtered website profiles. [Privacy tests](../tests/test_gedcom_privacy.py)
-  and [edition tests](../tests/test_publication_package.py) render and inspect
+  earlier and current fixtures, accepted formats, refusals and cross-output
+  visibility. Dedicated regression suites cover
+  [volume privacy changes](../tests/test_volume_reader_facts.py),
+  [withheld stillbirths](../tests/test_unnamed_people.py),
+  [recent or uncertain death masking in private GEDCOM](../tests/test_engine_gedcom.py)
+  and [filtered website profiles](../engine/web/scripts/unnamedPeople.test.mjs).
+  [Privacy tests](../tests/test_gedcom_privacy.py) and
+  [edition tests](../tests/test_publication_package.py) render and inspect
   proof and shared PDFs with WeasyPrint and PyMuPDF, check approval hashes
   with real PDFs and a [PDF test double](../tests/test_publication_flow.py),
   and verify [JPEG metadata stripping](../tests/test_book_image_metadata.py)
-  both with ImageMagick 7 and with ImageMagick absent from `PATH`.
+  with ImageMagick 7 and with ImageMagick absent from `PATH`.
 - [x] [Python 3.9 compatibility checks](../tests/test_python39_writes.py) and
   [book reuse tests](../tests/test_book_reuse.py) run in the targeted 27-module
   Python 3.9 suite and fictional fixture re-sync alongside the
@@ -202,10 +206,10 @@ runs on the clean 0.5.0 milestone commit through
   serving, workspace creation and skill sync checks, and export GEDCOM, an
   HTML fan chart and surname books with Czech and French maps.
 - [x] Website and Chromium privacy suites run through `just verify-release`
-  on both minimum Node 22.23.4 and a current Node major (`>= 24`), checking
-  lockfile consistency, `css-what` (`>= 8.1.0`) and `domutils` (`>= 4.1.0`)
-  floors, filtered profile age checks and Pagefind visitor privacy with zero
-  skips.
+  on minimum Node 22.23.4 and a newer Node major (newer than 22, verified on
+  Node 24), checking lockfile consistency, `css-what` (`>= 8.1.0`) and
+  `domutils` (`>= 4.1.0`) floors, filtered profile age checks and Pagefind
+  visitor privacy with zero skips.
 - [x] Offline [research accuracy tests](../tests/test_research_accuracy.py)
   and [SQLite scratch snapshot checks](snapshot-performance.md) verify
   known-answer regressions, backup integrity and recovery lock retries.
@@ -217,10 +221,9 @@ runs on the clean 0.5.0 milestone commit through
   executed on Linux. Native Windows behavior, including SQLite file locking
   and website suites, remains unverified.
 * **Full-gate duration.** The four-worker Python gate remains above the
-  240 s idle target. The best same-machine pair measured `308.6 s` (final
-  code pair `344.9 s`, both under non-idle load), and observed integrated
-  runs on `main` took roughly `330 s` to `415 s` as coverage grew past 8,500
-  tests.
+  240 s idle target. The best same-machine pair in [full gate timings](test-performance.md)
+  measured `308.6 s` and the final-code pair measured `344.9 s`, both under
+  non-idle load.
 * **Database benchmark scope.** The 100,000-person scratch snapshot timings
   (`341.28 ms` median open WAL backup, `8,087.89 ms` `check_changes`) come
   from one Linux machine on schema 1.3.41 with small WALs and synthetic
@@ -228,23 +231,22 @@ runs on the clean 0.5.0 milestone commit through
   Large WALs, deep pedigrees and Windows remain unmeasured.
 * **Accuracy and test-selector limits.** The 38-case accuracy suite catches
   regressions on handpicked invented inputs and cannot estimate real-archive
-  precision or recall; malformed date ranges without precision remain a known
-  limit. `just test-changed` relies on a recorded map that ages with edits
-  and cannot trace runtime-constructed module names or changes more than one
-  import away, so the full gate stays mandatory before push.
-* **Minor non-blocking web test-harness items.** Two minor test-only issues
-  remain open without affecting production behavior: a theoretical `ENOENT`
-  race if Python writes temporary bytecode while `privacySite.test.mjs`
-  copies fixture scripts on a fresh checkout (no failure observed), and an
-  occasional (~1 in 3,120) flake in `engine/web/scripts/restricted.test.mjs`
-  when a random 24-hex pseudonym happens to contain `1947` (observed once
-  and passed on unchanged rerun).
-* **Upgrade and rollback actions.** Legacy saved book download sets (guard
-  version 1) require rebuilding the library, stale schema 1.3.42 and 1.3.43
-  SQLite projections rebuild automatically on `sync`, static sites require a
-  rebuild after privacy changes, and private GEDCOM files exported before the
-  recent death-range, uncertain-death and stillbirth-conflict fixes must be
-  reviewed or regenerated manually.
+  precision or recall. `just test-changed` relies on a recorded map that ages
+  with edits and cannot trace runtime-constructed module names or changes
+  more than one import away, so the full gate stays mandatory before push.
+* **Minor non-blocking web test-harness items.** Two test-only issues remain
+  open without affecting production: a theoretical `ENOENT` race if Python
+  writes bytecode while `privacySite.test.mjs` copies fixture scripts on a
+  fresh checkout (no failure observed), and a ~1 in 3,120 flake in
+  `engine/web/scripts/restricted.test.mjs` when a random 24-hex pseudonym
+  contains `1947` (observed once, passed on rerun).
+* **Upgrade and rollback actions.** Rebuild legacy guard v1 book libraries,
+  let ordinary `sync` rebuild SQLite schemas 1.3.41 through 1.3.43, rebuild
+  static sites after privacy changes, review earlier Julian/dual-year GEDCOM
+  imports, and regenerate pre-fix private GEDCOM exports that may include
+  recent death ranges, uncertain deaths or conflicting stillbirths. On
+  rollback to an older engine, keep book downloads disabled until returning to
+  a version 2 publisher and website and rebuilding.
 
 ## Preparing a release
 
