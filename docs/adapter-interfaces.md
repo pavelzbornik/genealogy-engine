@@ -1,9 +1,10 @@
 # Country adapter interfaces
 
-Code outside `engine/adapters` asks a country adapter what it offers instead of
-importing a country's module by name. [countries.py](../engine/adapters/common/countries.py)
-lists the adapters. [interfaces.py](../engine/adapters/common/interfaces.py)
-defines their types.
+Country adapters offer the three capabilities in this table. The callers listed
+below it ask an adapter for them instead of importing a country's module by
+name. Other code still [imports country modules](#what-stays-outside-the-interface).
+[countries.py](../engine/adapters/common/countries.py) lists the adapters.
+[interfaces.py](../engine/adapters/common/interfaces.py) defines their types.
 
 | Capability | `cz` | `fr` | `it` |
 | --- | --- | --- | --- |
@@ -25,9 +26,11 @@ These callers use the adapters:
 - `open-data status` and `open-data search` take the default folder, the
   search and the national surname counts. Each search gets every option in an
   `OpenDataQuery`, and the country ignores the ones it has no use for. The
-  adapter also opens the place index for the search. Do not open a session on
-  a registered provider there. Other threads use the same provider, and SQLite
-  refuses a connection from another thread.
+  adapter also opens the place index for the search. The French adapter keeps
+  one connection open on its own provider until the search ends. The Czech
+  adapter uses the registered provider and opens a connection for each lookup.
+  Threads can share a registered provider, because each thread has its own
+  connections.
 - `surname import` and the batch steps call `surname_statistics("fr-insee")`
   from `countries.py`. The adapter names the files it needs, in order.
 
@@ -41,6 +44,9 @@ The rules that match an open data result to a person stay in
 [open_data.py](../engine/core/open_data.py). They still name both countries for
 surname spelling, large cities, volumes and record IDs. Command options and
 batch fields also stay explicit, so a new provider needs its own.
+
+Coordinate lookups in `geocoder.py`, the Italian and Kotík surname lookups, the
+coverage reports and the archive commands also import country modules by name.
 
 Most archive tools serve one portal and share nothing worth a common method.
 Call those modules directly. The capability table does not list them.
