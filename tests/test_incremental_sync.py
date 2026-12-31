@@ -81,7 +81,7 @@ def _drop_log(root, lid):
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     kept = [line for line in lines if f'"{lid}"' not in line]
     assert len(kept) == len(lines) - 1
-    path.write_text("".join(kept), encoding="utf-8", newline="\n")
+    path.write_bytes("".join(kept).encode("utf-8"))
 
 
 def test_incremental_equals_rebuild(workspace):

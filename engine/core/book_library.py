@@ -637,7 +637,7 @@ def _switch(root, db_path, stage, data):
         previous[old["id"]] = links(old)
     data["previous"] = dict(list(previous.items())[-KEEP_LINKS:])
     pending = stage / "catalog.json"
-    pending.write_text(json.dumps(data), encoding="utf-8", newline="\n")
+    pending.write_bytes(json.dumps(data).encode("utf-8"))
     # A WAL reader alone cannot stop sync committing between the guard and the catalog switch.
     # Reserve the writer slot without creating a database or changing its journal mode.
     with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=rw", uri=True)) as db:
@@ -714,10 +714,10 @@ def publish(root, db_path, jobs=2, force=False):
         pages = {digest for volume in volumes for digest in volume.pop("links", ())}
         memory = files / "reuse.json"
         memory.touch(mode=0o600)
-        memory.write_text(json.dumps({
+        memory.write_bytes(json.dumps({
             "maker": maker, "permissions": permissions, "books": [volume.pop("print", {"key": None}) for volume in volumes],
             "posters": [poster.pop("print") for poster in posters],
-        }), encoding="utf-8", newline="\n")
+        }).encode("utf-8"))
         with closing(connect_db(str(snapshot), read_only=True)) as db:
             guard = build_guard(db, root, images, pages)
         _switch(root, db_path, stage, {"id": generation, "revision": version, "register_version": REGISTER_VERSION,

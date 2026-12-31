@@ -122,11 +122,11 @@ def populate(store, locale, show):
             {"id": "m3", "box": [0.7, 0.1, 0.8, 0.3], "person_id": "I1", "note": "Teodora on her birthday", "uncertain": True}]}})
     root = Path(store.root)
     (root / "data" / "stories").mkdir(parents=True, exist_ok=True)
-    (root / "data" / "stories" / "vale.md").write_text(
-        "# The mill\n\n[Cuthbert](/person/cuthbert-vale/) left the mill to [his son](/person/barnaby-vale-1959/).\n", encoding="utf-8", newline="\n")
-    (root / "data" / "news.md").write_text(
-        "# News\n\n## 2026-01-02\n\n- Found [the baptism](/record/rec_cuthbert/) of [Cuthbert](/person/cuthbert-vale/), "
-        "grandfather of [the owner](/person/teodora-vale-1988/).\n", encoding="utf-8", newline="\n")
+    with (root / "data" / "stories" / "vale.md").open("w", encoding="utf-8", newline="\n") as story:
+        story.write("# The mill\n\n[Cuthbert](/person/cuthbert-vale/) left the mill to [his son](/person/barnaby-vale-1959/).\n")
+    with (root / "data" / "news.md").open("w", encoding="utf-8", newline="\n") as news:
+        news.write("# News\n\n## 2026-01-02\n\n- Found [the baptism](/record/rec_cuthbert/) of [Cuthbert](/person/cuthbert-vale/), "
+                   "grandfather of [the owner](/person/teodora-vale-1988/).\n")
     write_json_atomic(str(Path(store.research_dir()) / "items.json"), [
         {"id": "q_barnaby", "title": "x", "public": True, "public_title": "Where did Barnaby go to school?", "person_ids": ["I2"]},
         {"id": "q_ignatz", "title": "x", "public": True, "public_title": "When did Ignatz die?", "person_ids": ["I6"]}])
