@@ -16,9 +16,13 @@ editing and never replace the gate.
 | `just test-publishing` | Books, publication packages and shared-edition privacy |
 | `just test-web` | Both website suites. Run `npm ci` in `engine/web` first |
 | `just test-full` | The Python gate from [AGENTS.md](../AGENTS.md#gate) |
+| `just verify-release` / `just test-release` | Full [release verification](release-verification.md) matrix for the current clean commit; writes JSON to stdout and a summary to stderr |
 
-Add `--explain` to any of them to see the selection and its reasons without
-running it. `just test-changed --base <branch>` compares with another branch.
+Add `--explain` to `test-changed`, `test-charts`, `test-publishing`, `test-web`
+or `test-full` to see the selection and its reasons without running it.
+`just test-changed --base <branch>` compares with another branch.
+`just verify-release` and `just test-release` run the same release verifier
+and accept `--help` and `--offline`; see [release verification](release-verification.md).
 
 `test-changed` reads [selection_map.json](../tests/selection_map.json), which
 records the test files that ran each engine file, subprocesses included. It
@@ -109,6 +113,8 @@ PyMuPDF 2.3, Pillow 13.0.0, DuckDB 2.0.1, PyArrow 27.0.0, ImageMagick 7
   from the Git index.
 * For changes to matching, extraction or evidence rules, compare the
   [research accuracy](research-accuracy.md) results before and after.
+* For an integrated commit or pre-release check, run `just verify-release`
+  (or `just test-release`). See [release verification](release-verification.md).
 
 ## Reports and records
 

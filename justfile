@@ -1,6 +1,7 @@
 # Quick checks while editing. The gate in AGENTS.md still decides what may be pushed. See docs/testing.md.
 
 select := "uv run --no-project tests/select_tests.py"
+release := "python3 -I -S tests/verify_release.py"
 
 # List the recipes
 default:
@@ -29,3 +30,11 @@ test-full *args:
 # Record again which tests run each engine file (about 17 minutes)
 record-test-map *args:
     @uv run --no-project --with pytest,coverage,weasyprint,pymupdf,pillow,duckdb,pyarrow tests/select_tests.py record {{ args }}
+
+# Verify a clean commit against the release matrix (see docs/release-verification.md)
+verify-release *args:
+    @{{ release }} {{ args }}
+
+# Verify a clean commit against the release matrix (same as verify-release)
+test-release *args:
+    @{{ release }} {{ args }}
