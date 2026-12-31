@@ -17,14 +17,21 @@ export function privacySite(t, temp, root, database) {
   for (const name of ['src', 'scripts', 'gate', 'astro.config.mjs', 'package.json', 'tsconfig.json']) {
     fs.cpSync(name, path.join(web, name), { recursive: true });
   }
-  fs.symlinkSync(path.resolve('node_modules'), path.join(web, 'node_modules'), 'junction');
+  // Share packages and CLI tools, but let each build replace its own .astro/vite-sync and .vite caches.
+  const modules = path.join(web, 'node_modules');
+  fs.mkdirSync(modules);
+  for (const name of fs.readdirSync('node_modules')) {
+    if (name.startsWith('.') && name !== '.bin') continue;
+    const source = path.resolve('node_modules', name);
+    if (fs.statSync(source).isDirectory()) fs.symlinkSync(source, path.join(modules, name), 'junction');
+  }
   fs.cpSync('../ontology', path.join(temp, 'ontology'), { recursive: true }); // word lists that the site shares with the engine
   const build = mode => execFileSync('npm', ['run', 'build:' + mode], { cwd: web, env });
   const start = () => {
     build('ssr');
     return startServer(t, web, env);
   };
-  return { python, build, start, out: path.join(web, 'dist-static') };
+  return { web, env, python, build, start, out: path.join(web, 'dist-static') };
 }
 
 function startServer(t, web, env) {
