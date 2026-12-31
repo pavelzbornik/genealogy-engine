@@ -506,7 +506,7 @@ def test_explain_prints_reasons_and_runs_nothing(repo, monkeypatch, capsys):
 
 def test_a_failed_part_fails_the_check_and_the_rest_still_runs(tree, monkeypatch):
     ran = []
-    monkeypatch.setattr(select_tests, "run", lambda command, cwd: ran.append(command) or (1 if len(ran) == 1 else 0))
+    monkeypatch.setattr(select_tests, "run", lambda command, cwd, env=None: ran.append(command) or (1 if len(ran) == 1 else 0))
     monkeypatch.setattr(select_tests, "web_problem", lambda root: None)
     choice = select_tests.Choice(tests={"tests/test_leaf.py"}, web=True)
     assert select_tests.execute(tree[0], choice) == 1 and len(ran) == 3
@@ -528,10 +528,21 @@ def test_the_website_needs_node_and_its_packages(tree, monkeypatch):
 
 def test_workers_change_a_focused_run_and_never_the_gate(tree, monkeypatch):
     ran = []
-    monkeypatch.setattr(select_tests, "run", lambda command, cwd: ran.append(command) or 0)
+    monkeypatch.setattr(select_tests, "run", lambda command, cwd, env=None: ran.append(command) or 0)
     select_tests.execute(tree[0], select_tests.Choice(tests={"tests/test_leaf.py"}), workers=2)
     select_tests.execute(tree[0], select_tests.Choice(full=True), workers=2)
     assert ran[0][-3:] == ["-n", "2", "tests/test_leaf.py"] and ran[1] == select_tests.GATE
+
+
+def test_python_runs_drop_exported_db_env_while_web_keeps_it(tree, monkeypatch):
+    seen = []
+    monkeypatch.setenv("GENEALOGY_ENGINE_DB", "/tmp/example/engine.sqlite")
+    monkeypatch.setattr(select_tests, "web_problem", lambda root: None)
+    monkeypatch.setattr(select_tests, "run", lambda command, cwd, env=None: seen.append((command[0], env)) or 0)
+    assert select_tests.execute(tree[0], select_tests.Choice(tests={"tests/test_leaf.py"}, web=True)) == 0
+    assert seen[0][0] == "uvx" and seen[0][1] is not None and "GENEALOGY_ENGINE_DB" not in seen[0][1]
+    assert seen[1][0] == "npm" and seen[1][1] is None
+    assert seen[2][0] == "npm" and seen[2][1] is None
 
 
 def test_the_full_check_is_the_documented_gate():

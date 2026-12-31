@@ -281,9 +281,14 @@ def group_tests(root, group):
     return sorted({f"tests/{path.name}" for glob in GROUPS[group] for path in (Path(root) / "tests").glob(glob)})
 
 
-def run(command, cwd):
+def run(command, cwd, env=None):
     print("+", " ".join(command), flush=True)
-    return subprocess.call([shutil.which(command[0]) or command[0], *command[1:]], cwd=cwd)
+    return subprocess.call([shutil.which(command[0]) or command[0], *command[1:]], cwd=cwd, env=env)
+
+
+def _python_env():
+    """Keep exported website database paths out of Python test subprocesses."""
+    return {k: v for k, v in os.environ.items() if k != "GENEALOGY_ENGINE_DB"}
 
 
 def web_problem(root):
@@ -302,10 +307,11 @@ def web_problem(root):
 def execute(root, choice, workers=4):
     """Run every part, also after a failure. A part that cannot run is a failure."""
     failed = 0
+    py_env = _python_env()
     if choice.full:
-        failed |= run(GATE, root) != 0
+        failed |= run(GATE, root, env=py_env) != 0
     elif choice.tests:
-        failed |= run([*PYTEST, str(workers), *sorted(choice.tests)], root) != 0
+        failed |= run([*PYTEST, str(workers), *sorted(choice.tests)], root, env=py_env) != 0
     if choice.web:
         problem = web_problem(root)
         if problem:
@@ -416,9 +422,11 @@ def record(root, workers):
                             encoding="utf-8")
             return str(path)
 
+        py_env = _python_env()
+
         def one(test):
             done = subprocess.run([sys.executable, "-m", "coverage", "run", f"--rcfile={rc(test.stem, 'patch = subprocess')}",
-                                   "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                   "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)], cwd=root, env=py_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             (folder / test.stem / "log").write_bytes(done.stdout)
             outcome = recorded_outcome(done.returncode, done.stdout.decode("utf-8", "replace"))
             print(test.name, outcome, flush=True)
