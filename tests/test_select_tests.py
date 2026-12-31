@@ -154,6 +154,9 @@ BAD_MAPS = [
     put("runs", {"engine/leaf.py": [1]}), put("web", "engine/leaf.py"), put("web", [None]), put("partial", {}),
     put("callers", {"engine/leaf.py": "engine/caller.py"}), put("callers", []), put("recorded", {"tests/test_leaf.py": 3}),
     put("web_checks", ["page.test.mjs"]),
+    put("environment", []), put("environment", {"python": 3, "packages": {}, "converters": {}}),
+    put("environment", {"python": "3.13.0", "packages": {"weasyprint": 70}, "converters": {}}),
+    put("environment", {"python": "3.13.0", "packages": {}, "converters": {"magick": "yes"}}),
 ]
 
 
@@ -406,6 +409,46 @@ def test_a_recorded_run_is_complete_partial_or_failed(code, log, outcome):
     assert select_tests.recorded_outcome(code, log) == outcome
 
 
+def test_recording_environment_reports_versions_and_converters(monkeypatch):
+    def fake_version(name):
+        if name == "weasyprint":
+            return "70.0"
+        raise select_tests.importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(select_tests.importlib.metadata, "version", fake_version)
+    monkeypatch.setattr(select_tests.shutil, "which", lambda name: f"/usr/bin/{name}" if name == "magick" else None)
+    env = select_tests.recording_environment()
+    assert env["python"] == ".".join(map(str, sys.version_info[:3]))
+    assert env["packages"]["weasyprint"] == "70.0"
+    assert env["packages"]["pymupdf"] is None
+    assert env["converters"]["magick"] is True
+    assert env["converters"]["pdftotext"] is False
+
+
+def test_build_map_records_environment(tree, tmp_path, monkeypatch):
+    data = tmp_path / "cov"
+    (data / "test_leaf").mkdir(parents=True)
+    (data / "test_leaf" / "log").write_text("1 passed in 0.01s\n", encoding="utf-8")
+
+    class FakeCoverage:
+        def __init__(self, basename):
+            self.basename = basename
+
+        def read(self):
+            pass
+
+        def measured_files(self):
+            return []
+
+        def lines(self, filename):
+            return []
+
+    monkeypatch.setitem(sys.modules, "coverage", type("M", (), {"CoverageData": FakeCoverage}))
+    built = select_tests.build_map(tree[0], data)
+    assert "environment" in built
+    assert select_tests._is_map(built)
+
+
 # The real map, on the paths that must never be narrowed by accident.
 
 @pytest.fixture(scope="module")
@@ -445,9 +488,10 @@ def test_website_queries_bring_the_python_tests_that_load_them(recording, path):
 
 
 def test_the_groups_find_their_subjects():
-    assert {"tests/test_organic_layout.py", "tests/test_charts_cli.py"} <= set(select_tests.group_tests(ROOT, "charts"))
+    assert {"tests/test_organic_layout.py", "tests/test_charts_cli.py",
+            "tests/test_layout_search_equivalence.py"} <= set(select_tests.group_tests(ROOT, "charts"))
     assert {"tests/test_export_book.py", "tests/test_publication.py", "tests/test_book_plates.py",
-            "tests/test_privacy_contracts.py"} <= set(select_tests.group_tests(ROOT, "publishing"))
+            "tests/test_book_pending_sync.py", "tests/test_privacy_contracts.py"} <= set(select_tests.group_tests(ROOT, "publishing"))
 
 
 def test_explain_prints_reasons_and_runs_nothing(repo, monkeypatch, capsys):

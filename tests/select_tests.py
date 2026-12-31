@@ -9,6 +9,7 @@ import argparse
 import ast
 import functools
 import hashlib
+import importlib.metadata
 import json
 import os
 import re
@@ -30,10 +31,12 @@ DOCS = {"README.md", "AGENTS.md", "CLAUDE.md", "PRODUCT.md"}
 OWN = {"justfile", MAP, "tests/select_tests.py"}
 GROUPS = {
     "charts": ("test_*chart*.py", "test_branch*.py", "test_canopy_*.py", "test_couple_*.py", "test_organic_*.py",
-               "test_lifelines_hourglass.py"),
+               "test_lifelines_hourglass.py", "test_layout_search_equivalence.py"),
     "publishing": ("test_publication*.py", "test_book_*.py", "test_export_book.py", "test_gedcom_clearance.py",
                    "test_gedcom_images.py", "test_gedcom_package.py", "test_gedcom_privacy.py", "test_privacy_contracts.py"),
 }
+OPTIONAL_PACKAGES = ("weasyprint", "pymupdf", "pillow", "duckdb", "pyarrow")
+CONVERTERS = ("magick", "convert", "fc-list", "gs", "pdftotext")
 # How a test names the website: a path, a folder in quotes, or a Python import
 WEB_USE = r"""engine/web|\bweb/(?:src|scripts)|["']web["']|\bengine\.web\b|\bfrom\s+engine\s+import\b(?:\s*\([^)]*|.*)\bweb\b"""
 BROAD = 60   # a file that more test files than this ran selects the gate
@@ -82,6 +85,14 @@ def load_map(root):
     return recording if _is_map(recording) else None
 
 
+def _is_environment(value):
+    if not isinstance(value, dict) or not isinstance(value.get("python"), str):
+        return False
+    packages, converters = value.get("packages"), value.get("converters")
+    return (isinstance(packages, dict) and all(isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in packages.items())
+            and isinstance(converters, dict) and all(isinstance(k, str) and isinstance(v, bool) for k, v in converters.items()))
+
+
 def _is_map(value):
     def names(item):
         return isinstance(item, list) and all(isinstance(name, str) for name in item)
@@ -89,6 +100,7 @@ def _is_map(value):
     shapes = {"recorded": lambda item: isinstance(item, str), "web_checks": lambda item: isinstance(item, str),
               "runs": lambda item: item == "all" or names(item), "callers": names}
     return (isinstance(value, dict) and all(names(value.get(key)) for key in ("web", "partial"))
+            and ("environment" not in value or _is_environment(value["environment"]))
             and all(isinstance(value.get(key), dict) and all(map(good, value[key].values())) for key, good in shapes.items()))
 
 
@@ -338,6 +350,21 @@ def recorded_outcome(code, log):
     return "partial" if re.search(r"\b\d+ skipped\b", log) else "failed" if code else "ok"
 
 
+def recording_environment():
+    """Versions and PATH converters active during a recording. A missing converter can change paths without a skip."""
+    packages = {}
+    for name in OPTIONAL_PACKAGES:
+        try:
+            packages[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            packages[name] = None
+    return {
+        "python": ".".join(map(str, sys.version_info[:3])),
+        "packages": packages,
+        "converters": {name: shutil.which(name) is not None for name in CONVERTERS},
+    }
+
+
 def build_map(root, data):
     """Read the coverage and the pytest log in data/<test file stem>/, and the coverage in data/web/."""
     from coverage import CoverageData
@@ -368,7 +395,8 @@ def build_map(root, data):
     helpers = sorted(p.relative_to(root).as_posix() for p in root.glob("tests/*.py") if not p.name.startswith("test_"))
     logs = {f"tests/{folder.name}.py": folder / "log" for folder in data.iterdir()}
     partial = [t for t in tests if t in logs and recorded_outcome(0, logs[t].read_text(encoding="utf-8")) == "partial"]
-    return {"partial": partial, "recorded": {name: digest(root / name) for name in [*helpers, *tests, *sorted(engine)]}, "runs": runs,
+    return {"environment": recording_environment(), "partial": partial,
+            "recorded": {name: digest(root / name) for name in [*helpers, *tests, *sorted(engine)]}, "runs": runs,
             "web": sorted(name for name, users in ran.items() if "web" in users), **references(root)}
 
 
