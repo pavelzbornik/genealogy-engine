@@ -2,7 +2,7 @@
 
 Death registers of these years are closed (SKILL.md, section 3), so the date often comes from a grave register, a notice or a newspaper. None of them is an act, so nothing read from them is `doc`. Rules of the sites checked in January 2027.
 
-**An entry in a grave register does not prove a death. Only a burial date does.** Registers also list living people who hold a grave.
+**An entry in a grave register does not prove a death. Only a burial date does.** Registers also list living people who hold a grave. The municipal graves of `grave <id>` have no burial field: there a stated death date (`Úmrtí`) counts.
 
 **Do not take over relatives named in a notice without need: many of them are alive.**
 
@@ -38,6 +38,7 @@ death_sources.py prague "Nováková" "Anna"
 ## Recording
 
 - Record an accepted match in a volume for the site, kind `other`, confidence `prob`, with the result's address in `url` and the organisation that runs the site in the volume description. Accept it only when the birth date, or the age and the place, or named relatives agree with the tree.
-- From a grave register, add a death only when there is a burial date, and record the burial, not a guessed death date. Without one, add no death and no burial.
+- From the Prague register, add a death only when there is a burial date, and record the burial, not a guessed death date. Without one, add no death and no burial.
+- From a municipal grave (`grave <id>`), record the death date it states. Without one, add no death.
 - From a notice, add only the relatives the research needs, each as a `mentioned` participant, with a relationship only where the notice states it. Mark one named as surviving with `person living <id> true`, unless the tree already records their death. This replaces "add every relative" in the French press rules.
-- Leads and the search log: as in `genealogy-core/graves-and-notices.md`.
+- Leads and the search log: as in `genealogy-core/graves-and-notices.md`, but a search that `death_sources.py` ran has `"access": "script"` in its `coverage` entry.

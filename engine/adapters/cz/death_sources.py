@@ -20,6 +20,7 @@ more than the name (archives-cz, deaths.md). Requests go through the shared brak
 from __future__ import annotations
 
 import argparse
+import datetime
 import html
 import json
 import os
@@ -35,6 +36,8 @@ GRAVES = "https://www.ceskehrbitovy.cz/scripts"
 NOTICES = "https://pohrebniradce.cz"
 PRAGUE = "https://mapy.hrbitovy.cz"
 PRAGUE_CONTROL = ("Palach", "Jan")   # a long-known public grave at Olšany: a search that can't find it is broken
+_PRAGUE_NONE = "##Nenalezen žádný odpovídající záznam"   # the map's two answers without entries, in full
+_PRAGUE_TOO_MANY = "##Nalezeno příliš mnoho záznamů, upřesněte kritéria"
 _STROKED = str.maketrans({"ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "đ": "d", "Đ": "D", "ß": "ss"})   # NFKD keeps these
 GRAVES_LIMIT = 15        # ceskehrbitovy.cz sends no more names and does not say that there are more
 WAR_PAGE = 80            # the page size of the register's own web page
@@ -180,11 +183,15 @@ def _prague_search(surname: str, given: str) -> list | None:
     unreadable = ValueError("Unexpected answer from mapy.hrbitovy.cz: the entries cannot be read.")
     if not isinstance(answer, dict) or answer.get("status") != "OK":
         raise unreadable
-    items, message = answer.get("items"), str(answer.get("msg", ""))
-    if items is None and "Nenalezen" in message:
-        return []
-    if items is None and "příliš mnoho" in message:
-        return None
+    if "items" not in answer:
+        if answer.get("msg") == _PRAGUE_NONE:
+            return []
+        if answer.get("msg") == _PRAGUE_TOO_MANY:
+            return None
+        raise unreadable
+    items = answer["items"]
+    if not isinstance(items, list) or not items or "msg" in answer:
+        raise unreadable
     try:
         rows = [(_text(i["jmeno"]), str(i["id"]), _text(i["datum"]), str(i["typdatum"])) for i in items]
     except (KeyError, TypeError) as e:
@@ -192,6 +199,15 @@ def _prague_search(surname: str, given: str) -> list | None:
     if not all(grave_id.isdecimal() for _, grave_id, _, _ in rows):
         raise unreadable
     return rows
+
+
+def _is_date(value: str) -> bool:
+    """A real day written D.M.YYYY: a placeholder or an impossible date proves nothing."""
+    match = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", value)
+    try:
+        return bool(match and datetime.date(int(match[3]), int(match[2]), int(match[1])))
+    except ValueError:
+        return False
 
 
 def prague(surname: str, given: str) -> dict:
@@ -203,14 +219,15 @@ def prague(surname: str, given: str) -> dict:
         control = _prague_search(*PRAGUE_CONTROL)
     except (OSError, ValueError) as e:
         raise ValueError(f"{broken}. {e}") from e
-    if control == []:
+    # too many entries, or another name among them, would mean the map no longer searches by the name sent
+    if not control or not all(row[0].startswith(" ".join(PRAGUE_CONTROL)) for row in control):
         raise ValueError(f"{broken}. Do not log this as a miss.")
     rows = _prague_search(surname, given)
     if rows is None:
         raise ValueError("The map found too many entries for this name and lists none. This is not a miss.")
     results = []
     for name, grave_id, date, kind in rows:
-        date = date if re.fullmatch(r"\d{1,2}\.\d{1,2}\.(?!0000)\d{4}", date) else ""
+        date = date if _is_date(date) else ""
         results.append({"name": name, "born": date if kind == "n" else "", "buried": date if kind == "l" else "",
                         "grave_id": grave_id, "url": f"{PRAGUE}/basproxy/sph/mpo_sph/sphm.do?id_hrobu={grave_id}"})
     return {"total": len(results), "complete": True, "results": results}
