@@ -371,6 +371,14 @@ test('branches, maps/pictures, and address precision read English and Czech keys
   const emptyEnPic = readPictureItem({ img: 'p1', caption: '', popis: 'Old photo' });
   assert.equal(emptyEnPic.caption, 'Old photo');
   assert.equal(emptyEnPic.popis, 'Old photo');
+  // Empty Czech dum stays '' to suppress hint via ??, and numeric dum/popis convert to text
+  const emptyDumMap = readMapItem({ img: 'm2', dum: '' });
+  assert.equal(emptyDumMap.house, '');
+  assert.equal(emptyDumMap.dum, '');
+  const numericMap = readMapItem({ img: 'm3', popis: 1838, dum: 12 });
+  assert.equal(numericMap.caption, '1838');
+  assert.equal(numericMap.house, '12');
+  assert.equal(numericMap.dum, '12');
 
   // Address precision helpers cover all English and Czech values
   assert.equal(normalizeAddressPrecision('municipality'), 'obec');

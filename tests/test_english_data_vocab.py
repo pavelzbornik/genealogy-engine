@@ -296,6 +296,14 @@ def test_record_id_rules_english_and_czech():
     assert coverage.record_census_year("northfield_census_1900_cp13", 1906, {}) == 1900
     assert coverage.record_census_year("northfield_census_family_1910", None, {}) == 1910
     assert coverage.record_census_year("northfield_scitani_family_1900", 1906, {}) == 1900
+    wl = coverage.worklist_rows(
+        {"I1": {"name": "Anna", "gid": "I1", "fs": None, "by": 1880, "birth": ["1880", "Northfield"], "death": ["", ""],
+                "resi": ["", ""], "parents": [], "children": [], "spouses": [], "records": ["northfield_census_anna_1820"]}},
+        [{"klic": "northfield_census_anna_1820", "nazev": "Census 1906", "druh": "S", "rok": 1906}],
+        {"sources": {}},
+        {},
+    )
+    assert wl[0]["scitani_ctena"] == [1906]
 
     # side_records.record_of with Czech and English record ID parts
     person = {"name": "Anna Miller", "by": 1820, "death": ["1885"]}

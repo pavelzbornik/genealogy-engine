@@ -130,16 +130,26 @@ export function isStateHistoricalEvent(ev) {
   return kind === 'stat' || kind === 'state';
 }
 
-function pickNonEmptyText(enVal, csVal) {
-  if (typeof enVal === 'string' && enVal) return enVal;
-  if (typeof csVal === 'string' && csVal) return csVal;
+function asText(value) {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+
+function pickText(enVal, csVal) {
+  const en = asText(enVal);
+  const cs = asText(csVal);
+  if (en) return en;
+  if (cs) return cs;
+  if (en !== undefined) return en;
+  if (cs !== undefined) return cs;
   return undefined;
 }
 
 export function readMapItem(m) {
   const out = { ...m };
-  const caption = pickNonEmptyText(m?.caption, m?.popis);
-  const house = pickNonEmptyText(m?.house, m?.dum);
+  const caption = pickText(m?.caption, m?.popis);
+  const house = pickText(m?.house, m?.dum);
   if (caption !== undefined) {
     out.caption = caption;
     out.popis = caption;
@@ -159,7 +169,7 @@ export function readMapItem(m) {
 
 export function readPictureItem(pic) {
   const out = { ...pic };
-  const caption = pickNonEmptyText(pic?.caption, pic?.popis);
+  const caption = pickText(pic?.caption, pic?.popis);
   if (caption !== undefined) {
     out.caption = caption;
     out.popis = caption;

@@ -376,8 +376,10 @@ def worklist_rows(people, records, snapshot, parishes, census_years_override=Non
         return (places.name(pid) if pid else _place_name(text)), pid
 
     titles = {z["klic"]: z.get("nazev", "") for z in records}
-    census_records = {z["klic"]: census_year(z["klic"]) or z.get("rok") for z in records
-               if z.get("druh") == "S" and (census_year(z["klic"]) or z.get("rok"))}
+    census_records = {
+        z["klic"]: yr for z in records if z.get("druh") == "S"
+        for yr in (record_census_year(z["klic"], z.get("rok"), {}),) if yr
+    }
     census_place = {z["klic"]: z["place_id"] for z in records if z.get("place_id")}
     read_by_person = {i: {census_records[r]: r for r in p.get("records", []) if r in census_records} for i, p in people.items()}
     dist = _distances(people)
