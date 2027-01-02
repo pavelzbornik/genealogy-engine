@@ -247,27 +247,27 @@ class MatrikyIndexProvider(ParishProvider):
             for occ in entry.get("vyskyty") or []:
                 if not isinstance(occ, dict):
                     continue
-                farnost = str(occ.get("farnost") or "").strip()
-                if not farnost:
+                parish_name = str(occ.get("farnost") or "").strip()
+                if not parish_name:
                     continue
-                fkey = _fold(farnost)
+                fkey = _fold(parish_name)
                 # Also match leading word before book number ("Albrechtice 02, ...")
-                lead_key = _fold(re.split(r"[\d,]", farnost, maxsplit=1)[0].strip())
+                lead_key = _fold(re.split(r"[\d,]", parish_name, maxsplit=1)[0].strip())
                 target = parish_by_fold.get(fkey) or parish_by_fold.get(lead_key)
                 if target is None:
                     continue
                 for n in names:
                     if n and n not in target["affiliated_villages"]:
                         target["affiliated_villages"].append(n)
-                zapisu = _safe_int(occ.get("zapisu") or entry.get("zapisu"), 0)
-                knihy = _safe_int(occ.get("knihy"), 1)
-                archiv = str(occ.get("archiv") or "matriky-index")
-                book_id = f"matriky-index:{slug}:{archiv}"
+                entry_count = _safe_int(occ.get("zapisu") or entry.get("zapisu"), 0)
+                book_count = _safe_int(occ.get("knihy"), 1)
+                archive = str(occ.get("archiv") or "matriky-index")
+                book_id = f"matriky-index:{slug}:{archive}"
                 if not any(b.get("id") == book_id for b in target["books"]):
                     target["books"].append({
                         "id": book_id,
                         "parish": target["name"],
-                        "number": f"PERO OCR ({knihy} books, {zapisu} entries)",
+                        "number": f"PERO OCR ({book_count} books, {entry_count} entries)",
                         "kinds": {},
                         "index": True,
                         "online": True,
@@ -277,7 +277,7 @@ class MatrikyIndexProvider(ParishProvider):
                         "matched_logs": [],
                         "other_person_logs": [],
                         "url": f"https://pe-pan.github.io/matriky-index/obec/{slug}.html",
-                        "note": f"Community PERO OCR index ({archiv})",
+                        "note": f"Community PERO OCR index ({archive})",
                     })
         return []
 

@@ -1,6 +1,6 @@
 """Deterministic v1 migration from legacy rodokmen files to canonical genealogy-engine layout.
 
-NEVER mutates the source workspace. Always writes into a clean target directory (e.g. pracovni/migrace_test/)
+NEVER mutates the source workspace. Always writes into a clean target directory (e.g. work/v1_test/)
 so full parity verification and reasoner audits can run safely before any live cutover.
 """
 from __future__ import annotations
@@ -135,8 +135,8 @@ def _exec_py(path: str) -> Dict[str, Any]:
     return ns
 
 
-def _detect_country(place_name: str, mista_entry: Dict[str, Any]) -> str:
-    osm = fold_ascii(mista_entry.get("osm") or mista_entry.get("dotaz") or "")
+def _detect_country(place_name: str, place_entry: Dict[str, Any]) -> str:
+    osm = fold_ascii(place_entry.get("osm") or place_entry.get("dotaz") or "")
     if any(k in osm for k in ("osterreich", "austria", "rakousk", "niederosterreich", "wien")):
         return "AT"
     if any(k in osm for k in ("france", "francie")):
@@ -181,19 +181,19 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
 
     # Load legacy raw files
     web_cfg = read_json(os.path.join(src_data, "web.json"), {})
-    osoby_ns = _exec_py(os.path.join(src_data, "osoby.py"))
-    domy_ns = _exec_py(os.path.join(src_data, "domy.py"))
-    svazky_raw = read_json(os.path.join(src_data, "svazky.json"), {})
-    zaznamy_raw = read_json(os.path.join(src_data, "zaznamy.json"), [])
-    prepisy_raw = read_json(os.path.join(src_data, "prepisy.json"), {})
-    zvyraz_raw = read_json(os.path.join(src_data, "zvyrazneni.json"), {})
-    mista_raw = read_json(os.path.join(src_data, "mista.json"), {})
-    fary_raw = read_json(os.path.join(src_data, "fary.json"), {})
-    vetve_raw = read_json(os.path.join(src_data, "vetve.json"), {})
-    vetve_presmer = read_json(os.path.join(src_data, "vetve_presmerovani.json"), {})
+    people_module = _exec_py(os.path.join(src_data, "osoby.py"))
+    houses_module = _exec_py(os.path.join(src_data, "domy.py"))
+    volumes_raw = read_json(os.path.join(src_data, "svazky.json"), {})
+    records_raw = read_json(os.path.join(src_data, "zaznamy.json"), [])
+    transcriptions_raw = read_json(os.path.join(src_data, "prepisy.json"), {})
+    highlights_raw = read_json(os.path.join(src_data, "zvyrazneni.json"), {})
+    places_raw = read_json(os.path.join(src_data, "mista.json"), {})
+    parishes_raw = read_json(os.path.join(src_data, "fary.json"), {})
+    branches_raw = read_json(os.path.join(src_data, "vetve.json"), {})
+    branch_redirects = read_json(os.path.join(src_data, "vetve_presmerovani.json"), {})
     fs_raw = read_json(os.path.join(src_data, "familysearch.json"), {})
-    hledani_raw = read_json(os.path.join(src_data, "hledani.json"), [])
-    udalosti_hist = read_json(os.path.join(src_data, "udalosti.json"), [])
+    searches_raw = read_json(os.path.join(src_data, "hledani.json"), [])
+    history_events = read_json(os.path.join(src_data, "udalosti.json"), [])
     site_json = read_json(os.path.join(src_root, "web", "src", "data", "site.json"), {})
     site_lines: Dict[str, Dict[str, Any]] = site_json.get("lines") or {}
     site_k_to_slug: Dict[int, str] = {
@@ -220,16 +220,16 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
             if isinstance(_pinfo, dict) and _pinfo.get("id"):
                 site_gid_to_slug.setdefault(str(_pinfo["id"]), str(_pslug))
 
-    P_dict: Dict[int, Dict[str, Any]] = osoby_ns.get("P", {})
-    LINES_dict: Dict[int, Any] = osoby_ns.get("LINES", {})
-    SAME_dict: Dict[int, int] = {int(k): int(v) for k, v in (osoby_ns.get("SAME") or {}).items()}
-    SIDE_list: List[Dict[str, Any]] = osoby_ns.get("SIDE", [])
-    HYPOTEZY_list: List[Dict[str, Any]] = osoby_ns.get("HYPOTEZY", [])
+    P_dict: Dict[int, Dict[str, Any]] = people_module.get("P", {})
+    LINES_dict: Dict[int, Any] = people_module.get("LINES", {})
+    SAME_dict: Dict[int, int] = {int(k): int(v) for k, v in (people_module.get("SAME") or {}).items()}
+    SIDE_list: List[Dict[str, Any]] = people_module.get("SIDE", [])
+    hypotheses_list: List[Dict[str, Any]] = people_module.get("HYPOTEZY", [])
     side_by_k: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
-    for poradi, s_item in enumerate(SIDE_list):
+    for card_index, s_item in enumerate(SIDE_list):
         if isinstance(s_item, dict) and s_item.get("k") is not None:
             side_by_k[int(s_item["k"])].append({
-                "poradi": poradi,  # same index as databaze.sqlite side.poradi
+                "poradi": card_index,  # same index as databaze.sqlite side.poradi
                 "name": s_item.get("n") or "",
                 "text": s_item.get("t") or "",
                 "st": s_item.get("st") or "doc",
@@ -239,21 +239,21 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     # Open legacy databaze.sqlite (builds/refreshes automatically if needed)
     con_old = legacy_db.otevri(rejstrik=False)
     try:
-        old_osoby = [dict(r) for r in con_old.execute("SELECT * FROM osoby")]
-        old_aliasy = [dict(r) for r in con_old.execute("SELECT * FROM aliasy")]
-        old_rodice = [dict(r) for r in con_old.execute("SELECT * FROM rodice")]
-        old_rodiny = [dict(r) for r in con_old.execute("SELECT * FROM rodiny")]
-        old_manzele = [dict(r) for r in con_old.execute("SELECT * FROM manzele")]
-        old_udalosti = [dict(r) for r in con_old.execute("SELECT * FROM udalosti")]
-        old_ud_pramenu = [dict(r) for r in con_old.execute("SELECT * FROM udalosti_pramenu")]
-        old_zaz_osob = [dict(r) for r in con_old.execute("SELECT * FROM zaznamy_osob")]
-        old_ev_zdroje = [dict(r) for r in con_old.execute("SELECT * FROM evidence_zdroje")]
-        old_ev_polozky = [dict(r) for r in con_old.execute("SELECT * FROM evidence_polozky")]
-        old_ev_pol_osoby = [dict(r) for r in con_old.execute("SELECT * FROM evidence_polozky_osoby")]
-        old_ev_zadosti = [dict(r) for r in con_old.execute("SELECT * FROM evidence_zadosti")]
-        old_ev_udalosti = [dict(r) for r in con_old.execute("SELECT * FROM evidence_udalosti")]
-        old_ev_ud_pol = [dict(r) for r in con_old.execute("SELECT * FROM evidence_udalosti_polozky")]
-        old_side_osoby = [dict(r) for r in con_old.execute("SELECT * FROM side_osoby ORDER BY poradi, rowid")]
+        old_persons = [dict(r) for r in con_old.execute("SELECT * FROM osoby")]
+        old_aliases = [dict(r) for r in con_old.execute("SELECT * FROM aliasy")]
+        old_parents = [dict(r) for r in con_old.execute("SELECT * FROM rodice")]
+        old_families = [dict(r) for r in con_old.execute("SELECT * FROM rodiny")]
+        old_spouses = [dict(r) for r in con_old.execute("SELECT * FROM manzele")]
+        old_events = [dict(r) for r in con_old.execute("SELECT * FROM udalosti")]
+        old_source_events = [dict(r) for r in con_old.execute("SELECT * FROM udalosti_pramenu")]
+        old_person_records = [dict(r) for r in con_old.execute("SELECT * FROM zaznamy_osob")]
+        old_research_sources = [dict(r) for r in con_old.execute("SELECT * FROM evidence_zdroje")]
+        old_research_items = [dict(r) for r in con_old.execute("SELECT * FROM evidence_polozky")]
+        old_research_item_persons = [dict(r) for r in con_old.execute("SELECT * FROM evidence_polozky_osoby")]
+        old_research_requests = [dict(r) for r in con_old.execute("SELECT * FROM evidence_zadosti")]
+        old_research_events = [dict(r) for r in con_old.execute("SELECT * FROM evidence_udalosti")]
+        old_research_event_items = [dict(r) for r in con_old.execute("SELECT * FROM evidence_udalosti_polozky")]
+        old_side_persons = [dict(r) for r in con_old.execute("SELECT * FROM side_osoby ORDER BY poradi, rowid")]
         old_coverage_records = legacy_db.zapisy_podle_osob(con_old)
         legacy_people = legacy_db.osoby_velke_rodiny(con_old)
         old_history = [dict(r) for r in con_old.execute("SELECT * FROM badani ORDER BY poradi")]
@@ -265,13 +265,13 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     gid_to_pid: Dict[str, str] = {}
     k_to_pid: Dict[int, str] = {}
     aliases_by_kept: Dict[str, List[str]] = defaultdict(list)
-    for row in old_osoby:
+    for row in old_persons:
         gid = row["gid"]
         pid = _clean_gid(gid)
         gid_to_pid[gid] = pid
         if row.get("k") is not None:
             k_to_pid[int(row["k"])] = pid
-    for al in old_aliasy:
+    for al in old_aliases:
         kept_gid = al["gid_ponechany"]
         if kept_gid in gid_to_pid:
             aliases_by_kept[gid_to_pid[kept_gid]].append(al["gid"])
@@ -283,8 +283,8 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     lineages = []
     line_colors = {8: "#EFB45F", 9: "#F09A78", 10: "#E58AA6", 11: "#B99AE0",
                    12: "#86B8E8", 13: "#6FCBB9", 14: "#9CD17A", 15: "#D3D46A"}
-    pribeh_cfg = web_cfg.get("pribeh") or {}
-    main_story_k = pribeh_cfg.get("rod")
+    story_config = web_cfg.get("pribeh") or {}
+    main_story_k = story_config.get("rod")
     for k, lval in sorted(LINES_dict.items()):
         lname = lval[0] if isinstance(lval, (list, tuple)) else str(lval)
         ldesc = lval[1] if isinstance(lval, (list, tuple)) and len(lval) > 1 else ""
@@ -309,7 +309,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         })
 
     hypotheses_out = []
-    for hyp in HYPOTEZY_list:
+    for hyp in hypotheses_list:
         if isinstance(hyp, dict):
             hypotheses_out.append({
                 "line_k": int(hyp.get("rod") or 0),
@@ -341,12 +341,12 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         },
         "lineages": lineages,
         "hypotheses": hypotheses_out,
-        "historical_events": udalosti_hist,
+        "historical_events": history_events,
         "branch_redirects": {
-            "branches": dict(vetve_presmer.get("vetve") or {}),
+            "branches": dict(branch_redirects.get("vetve") or {}),
             "persons": {
                 k: gid_to_pid.get(v, _clean_gid(v))
-                for k, v in (vetve_presmer.get("osoby") or {}).items()
+                for k, v in (branch_redirects.get("osoby") or {}).items()
             },
         },
         "surname_variants": web_cfg.get("varianty_prijmeni") or [],
@@ -356,7 +356,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
             "contact": web_cfg.get("kontakt") or {},
             "intro": web_cfg.get("uvod") or {},
             "footer_note": web_cfg.get("zapati") or "",
-            "story": pribeh_cfg,
+            "story": story_config,
             "curiosities_cards": web_cfg.get("zajimavosti_na_uvodu") or [],
         },
     }
@@ -364,7 +364,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
 
     # 2. volumes.json
     volumes_out: Dict[str, Dict[str, Any]] = {}
-    for vid, v in sorted(svazky_raw.items()):
+    for vid, v in sorted(volumes_raw.items()):
         entry = {
             "archive": v.get("archiv") or "",
             "portal": v.get("portal") or "",
@@ -382,13 +382,13 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     # 3. places.json (mista.json + fary.json + domy.py MAPY_OBCI/OSADY)
     places_out: Dict[str, Dict[str, Any]] = {}
     place_name_to_id: Dict[str, str] = {}
-    mapy_obci = domy_ns.get("MAPY_OBCI", {})
-    historie_obci = domy_ns.get("HISTORIE_OBCI", {})
-    osady = domy_ns.get("OSADY", {})
+    town_maps = houses_module.get("MAPY_OBCI", {})
+    town_histories = houses_module.get("HISTORIE_OBCI", {})
+    hamlets = houses_module.get("OSADY", {})
 
-    fary_obce = fary_raw.get("obce", fary_raw) if isinstance(fary_raw, dict) else {}
+    town_parishes = parishes_raw.get("obce", parishes_raw) if isinstance(parishes_raw, dict) else {}
 
-    for pname, m in sorted(mista_raw.items()):
+    for pname, m in sorted(places_raw.items()):
         pl_slug = _slugify(pname)
         pl_id = f"pl_{pl_slug}"
         if pl_id in places_out:
@@ -397,12 +397,12 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         place_name_to_id[fold_ascii(pname)] = pl_id
 
         jurs = []
-        f_entry = fary_obce.get(pname) if isinstance(fary_obce, dict) else None
+        f_entry = town_parishes.get(pname) if isinstance(town_parishes, dict) else None
         if isinstance(f_entry, dict):
-            fara_list = f_entry.get("fary") or f_entry.get("knihy") or []
-            if isinstance(fara_list, list):
+            parish_list = f_entry.get("fary") or f_entry.get("knihy") or []
+            if isinstance(parish_list, list):
                 by_parish: Dict[str, Dict[str, Any]] = {}
-                for item in fara_list:
+                for item in parish_list:
                     if not isinstance(item, dict):
                         continue
                     fname = item.get("fara") or item.get("nazev") or ""
@@ -420,8 +420,8 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
                     g["volume_ids"] = sorted(set(g["volume_ids"]))
                     jurs.append(g)
 
-        maps = [mapy_obci[pname]] if pname in mapy_obci else []
-        hist_raw = historie_obci.get(pname)
+        maps = [town_maps[pname]] if pname in town_maps else []
+        hist_raw = town_histories.get(pname)
         hist_obj = None
         if isinstance(hist_raw, dict):
             hist_obj = {
@@ -453,13 +453,13 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         }
 
     # Register hamlets (OSADY) as child places if not already present
-    for osada_name, (parent_name, rx) in sorted(osady.items()):
-        if osada_name not in place_name_to_id:
-            pl_id = f"pl_{_slugify(osada_name)}"
-            place_name_to_id[osada_name] = pl_id
-            place_name_to_id[fold_ascii(osada_name)] = pl_id
+    for hamlet_name, (parent_name, rx) in sorted(hamlets.items()):
+        if hamlet_name not in place_name_to_id:
+            pl_id = f"pl_{_slugify(hamlet_name)}"
+            place_name_to_id[hamlet_name] = pl_id
+            place_name_to_id[fold_ascii(hamlet_name)] = pl_id
             places_out[pl_id] = {
-                "name": osada_name,
+                "name": hamlet_name,
                 "country": "CZ",
                 "admin_code": None,
                 "parent_place_id": place_name_to_id.get(parent_name),
@@ -488,24 +488,24 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
 
     # 4. addresses.json from domy.py (DOMY) + any (obec, cp) in events
     addresses_out: Dict[str, Dict[str, Any]] = {}
-    domy_dict = domy_ns.get("DOMY", {})
-    for key, d in sorted(domy_dict.items()):
+    houses = houses_module.get("DOMY", {})
+    for key, d in sorted(houses.items()):
         parts = key.rsplit(" ", 1)
         if len(parts) != 2:
             continue
-        obec, cp = parts[0].strip(), parts[1].strip()
-        pl_id = resolve_place_id(obec)
+        town, cp = parts[0].strip(), parts[1].strip()
+        pl_id = resolve_place_id(town)
         if not pl_id:
-            pl_id = f"pl_{_slugify(obec)}"
+            pl_id = f"pl_{_slugify(town)}"
             places_out[pl_id] = {
-                "name": obec, "country": "CZ", "admin_code": None, "parent_place_id": None,
+                "name": town, "country": "CZ", "admin_code": None, "parent_place_id": None,
                 "lat": d.get("lat"), "lon": d.get("lon"), "aliases": [], "historical_names": [],
                 "jurisdictions": [], "maps": [], "note": "",
             }
-            place_name_to_id[obec] = pl_id
-            place_name_to_id[fold_ascii(obec)] = pl_id
-        aid = f"addr_{_slugify(obec)}_{_slugify(cp)}"
-        aslug = f"{_slugify(obec)}-{_slugify(cp)}"
+            place_name_to_id[town] = pl_id
+            place_name_to_id[fold_ascii(town)] = pl_id
+        aid = f"addr_{_slugify(town)}_{_slugify(cp)}"
+        aslug = f"{_slugify(town)}-{_slugify(cp)}"
         hist = []
         for item in d.get("cisla") or []:
             if isinstance(item, (list, tuple)) and len(item) >= 2:
@@ -534,21 +534,21 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     for h_slug, hd in sorted(site_houses.items()):
         if not isinstance(hd, dict):
             continue
-        obec = (hd.get("obec") or "").strip()
+        town = (hd.get("obec") or "").strip()
         cp = str(hd.get("cp") or "").strip()
-        if not obec or not cp:
+        if not town or not cp:
             continue
-        pl_id = resolve_place_id(obec)
+        pl_id = resolve_place_id(town)
         if not pl_id:
-            pl_id = f"pl_{_slugify(obec)}"
+            pl_id = f"pl_{_slugify(town)}"
             places_out[pl_id] = {
-                "slug": _slugify(obec),
-                "name": obec, "region": "", "country": "CZ", "admin_code": None, "parent_place_id": None,
+                "slug": _slugify(town),
+                "name": town, "region": "", "country": "CZ", "admin_code": None, "parent_place_id": None,
                 "lat": hd.get("lat"), "lon": hd.get("lon"), "aliases": [], "historical_names": [],
                 "jurisdictions": [], "maps": [], "history": None, "note": "",
             }
-            place_name_to_id[obec] = pl_id
-            place_name_to_id[fold_ascii(obec)] = pl_id
+            place_name_to_id[town] = pl_id
+            place_name_to_id[fold_ascii(town)] = pl_id
         aid = f"addr_{_slugify(places_out[pl_id]['name'])}_{_slugify(cp)}"
         hist = []
         for item in hd.get("numbers") or []:
@@ -587,8 +587,8 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
             if hd.get("records"):
                 existing["record_ids"] = sorted(set(existing.get("record_ids") or []) | set(hd["records"]))
 
-    def ensure_address(obec: Optional[str], cp: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
-        pl_id = resolve_place_id(obec)
+    def ensure_address(town: Optional[str], cp: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+        pl_id = resolve_place_id(town)
         if not pl_id or not cp:
             return pl_id, None
         pl_slug = _slugify(places_out[pl_id]["name"])
@@ -610,21 +610,21 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     # 5. records/<volume_id>.json (zaznamy + prepisy + zvyrazneni)
     rec_to_vol: Dict[str, str] = {}
     records_by_vol: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
-    structured_rec_ids: Set[str] = {r["pramen"] for r in old_ud_pramenu if r.get("pramen")}
+    structured_rec_ids: Set[str] = {r["pramen"] for r in old_source_events if r.get("pramen")}
 
-    for z in zaznamy_raw:
-        klic = z["klic"]
+    for z in records_raw:
+        record_key = z["klic"]
         vid = z.get("svazek") or "unassigned"
-        rec_to_vol[klic] = vid
-        pr = prepisy_raw.get(klic) or {}
-        zv = zvyraz_raw.get(klic) or {}
-        records_by_vol[vid][klic] = {
-            "id": klic,
+        rec_to_vol[record_key] = vid
+        pr = transcriptions_raw.get(record_key) or {}
+        zv = highlights_raw.get(record_key) or {}
+        records_by_vol[vid][record_key] = {
+            "id": record_key,
             "volume_id": vid,
             "scan": str(z.get("snimek") or ""),
             "kind": RECORD_KIND_MAP.get(z.get("druh", "J"), "other"),
             "date": parse_date(z.get("datum") or ""),
-            "title": z.get("nazev") or klic,
+            "title": z.get("nazev") or record_key,
             "summary": z.get("shrnuti") or "",
             "url": z.get("odkaz") or "",
             "transcription": {
@@ -634,7 +634,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
             },
             "boxes": zv.get("boxes") or [],
             "crop_status": zv.get("status") or "",
-            "extraction_state": "complete" if klic in structured_rec_ids else "legacy_backfill",
+            "extraction_state": "complete" if record_key in structured_rec_ids else "legacy_backfill",
             "diffs": z.get("rozdily") or [],
         }
 
@@ -642,21 +642,21 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         write_json_atomic(store.record_shard_path(vid), rec_map)
 
     # 6. persons/<bucket>.json
-    overena_jmena = fs_raw.get("overena_jmena") or {}
+    verified_names = fs_raw.get("overena_jmena") or {}
     birth_year_by_gid: Dict[str, int] = {}
-    for _u in old_udalosti:
+    for _u in old_events:
         _ugid = _u.get("gid")
-        _urok = _u.get("rok")
+        _source_year = _u.get("rok")
         _udruh = _u.get("druh")
-        if not _ugid or not _urok:
+        if not _ugid or not _source_year:
             continue
         if _udruh == "narozeni" and _ugid not in birth_year_by_gid:
-            birth_year_by_gid[_ugid] = int(_urok)
-    for _u in old_udalosti:
+            birth_year_by_gid[_ugid] = int(_source_year)
+    for _u in old_events:
         _ugid = _u.get("gid")
-        _urok = _u.get("rok")
-        if _ugid and _urok and _u.get("druh") == "krest" and _ugid not in birth_year_by_gid:
-            birth_year_by_gid[_ugid] = int(_urok)
+        _source_year = _u.get("rok")
+        if _ugid and _source_year and _u.get("druh") == "krest" and _ugid not in birth_year_by_gid:
+            birth_year_by_gid[_ugid] = int(_source_year)
 
     persons_by_bucket: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
     used_slugs: Set[str] = set()
@@ -664,7 +664,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     # so stale pids from an older site.json cannot steal clean slugs from newly added relatives.
     for sl in site_k_to_slug.values():
         used_slugs.add(sl)
-    for _row in old_osoby:
+    for _row in old_persons:
         _gid = _row["gid"]
         if _gid in vr_gid_to_slug:
             used_slugs.add(vr_gid_to_slug[_gid])
@@ -687,7 +687,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         used_slugs.add(cand)
         return cand
 
-    for row in old_osoby:
+    for row in old_persons:
         gid = row["gid"]
         pid = gid_to_pid[gid]
         k = row.get("k")
@@ -708,8 +708,8 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
 
         variants = []
         for lk in (str(k) if k is not None else "", gid, f"g:{gid}"):
-            if lk and lk in overena_jmena:
-                for v in overena_jmena[lk]:
+            if lk and lk in verified_names:
+                for v in verified_names[lk]:
                     if isinstance(v, dict):
                         variants.append({"name": v.get("name", ""), "record_id": v.get("record")})
                     else:
@@ -813,7 +813,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     # 7. relationships/<bucket>.json (parent_child + couple)
     rels_by_bucket: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
     seen_pc: Set[Tuple[str, str, str]] = set()
-    for row in old_rodice:
+    for row in old_parents:
         child_pid = gid_to_pid.get(row["dite"])
         parent_pid = gid_to_pid.get(row["rodic"])
         if not child_pid or not parent_pid:
@@ -827,7 +827,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         # Attach napojeni proof if child is a direct ancestor with napojeni
         proof = None
         evidence = []
-        child_row = next((x for x in old_osoby if x["gid"] == row["dite"]), None)
+        child_row = next((x for x in old_persons if x["gid"] == row["dite"]), None)
         if child_row and child_row.get("k") is not None:
             nap = P_dict.get(int(child_row["k"]), {}).get("napojeni")
             if isinstance(nap, dict):
@@ -854,15 +854,15 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         }
         rels_by_bucket[bucket_for_id(rid)][rid] = rel_obj
 
-    vyradit_snatky = vr_cfg.get("vyradit_snatky") or []
+    dropped_marriages = vr_cfg.get("vyradit_snatky") or []
     excluded_spouses: List[Tuple[Optional[str], str]] = [
         (k_to_pid.get(int(k_val)), fold_ascii(str(name_part)))
-        for k_val, name_part in vyradit_snatky
+        for k_val, name_part in dropped_marriages
     ]
-    pid_name_fold = {gid_to_pid[r["gid"]]: fold_ascii(r.get("jmeno") or "") for r in old_osoby}
+    pid_name_fold = {gid_to_pid[r["gid"]]: fold_ascii(r.get("jmeno") or "") for r in old_persons}
 
     seen_couples: Set[Tuple[str, str]] = set()
-    for row in old_manzele:
+    for row in old_spouses:
         a = gid_to_pid.get(row["a"])
         b = gid_to_pid.get(row["b"])
         if not a or not b or a == b:
@@ -938,13 +938,13 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
             if facts:
                 coverage_vitals[pid] = facts
     write_json_atomic(os.path.join(store.research_dir(), "coverage-legacy-vitals.json"), coverage_vitals)
-    person_st_map = {gid_to_pid[r["gid"]]: CONF_MAP.get(r.get("st") or "mh", "mh") for r in old_osoby}
+    person_st_map = {gid_to_pid[r["gid"]]: CONF_MAP.get(r.get("st") or "mh", "mh") for r in old_persons}
 
     # Track whether a person already has a high-confidence (osoby_f) vital event so mh duplicates become superseded
     has_strong_vital: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
     seen_fact_texts: Dict[str, Set[str]] = defaultdict(set)
     has_birth_event: Set[str] = set()
-    for u in old_udalosti:
+    for u in old_events:
         pid = gid_to_pid.get(u["gid"])
         ek = EVENT_KIND_MAP.get(u.get("druh", ""), "other")
         if pid and u.get("text"):
@@ -963,7 +963,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     linked_person_records: Set[Tuple[str, str]] = set()
 
     # 8A. Structured source-backed events (udalosti_osob.json)
-    for u in old_ud_pramenu:
+    for u in old_source_events:
         pid = gid_to_pid.get(u["gid"])
         rec_id = u.get("pramen")
         if not pid or not rec_id:
@@ -989,14 +989,14 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         linked_person_records.add((pid, rec_id))
 
     # 8B. Legacy events from osoby_f / gedcom / SIDE
-    for u in old_udalosti:
+    for u in old_events:
         pid = gid_to_pid.get(u["gid"])
         if not pid:
             continue
         ev_seq += 1
         ek = EVENT_KIND_MAP.get(u.get("druh", ""), "other")
-        zdroj = u.get("zdroj") or "gedcom"
-        conf = "mh" if zdroj == "gedcom" else person_st_map.get(pid, "doc")
+        source_row = u.get("zdroj") or "gedcom"
+        conf = "mh" if source_row == "gedcom" else person_st_map.get(pid, "doc")
         d_obj = parse_date(u.get("datum") or "")
         if not d_obj.get("year") and u.get("rok"):
             d_obj["year"] = int(u["rok"])
@@ -1030,9 +1030,9 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
             "occupation": None,
             "detail": u.get("text") or u.get("misto") or "",
             "participants": [{"person_id": pid, "role": "principal"}],
-            "evidence": [{"record_id": None, "confidence": conf, "note": f"migrated:{zdroj}"}],
+            "evidence": [{"record_id": None, "confidence": conf, "note": f"migrated:{source_row}"}],
         }
-        ev_obj = preserve_legacy_vital(ev_obj, zdroj, pid, has_strong_vital)
+        ev_obj = preserve_legacy_vital(ev_obj, source_row, pid, has_strong_vital)
         events_unlinked[bucket_for_id(eid)][eid] = ev_obj
 
     # 8B2. Migrate ALL remaining rich biographical facts from osoby.py P[k]['f'] not already in udalosti!
@@ -1124,7 +1124,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
 
     # 8C. Preserve direct zaznamy_osob links in clean legacy_record_links.json (NEVER as fake events!)
     legacy_links_out: List[Dict[str, str]] = []
-    for row in old_zaz_osob:
+    for row in old_person_records:
         pid = gid_to_pid.get(row["gid"])
         rec_id = row["klic"]
         if not pid or not rec_id or (pid, rec_id) in linked_person_records:
@@ -1146,9 +1146,9 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     write_json_atomic(store.legacy_record_links_path(), legacy_links_out)
 
     # 8D. Migrate family documents (data/dokumenty.json -> data/documents.json)
-    dokumenty_raw = read_json(os.path.join(src_data, "dokumenty.json"), [])
+    documents_raw = read_json(os.path.join(src_data, "dokumenty.json"), [])
     docs_out: List[Dict[str, Any]] = []
-    for doc in dokumenty_raw:
+    for doc in documents_raw:
         pids = []
         for o in doc.get("osoby") or []:
             if isinstance(o, int) and o in k_to_pid:
@@ -1175,7 +1175,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
 
     # 8E. Link SIDE cards to persons already in the graph (one person, one entry on the profile)
     side_years: Dict[str, int] = {}
-    for row in old_osoby:
+    for row in old_persons:
         if row.get("nar_rok"):
             side_years[gid_to_pid[row["gid"]]] = int(row["nar_rok"])
     for emap in list(events_by_vol.values()) + list(events_unlinked.values()):
@@ -1189,17 +1189,17 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     all_persons: Dict[str, Dict[str, Any]] = {pid: po for pmap in persons_by_bucket.values() for pid, po in pmap.items()}
     accepted_rels = [r for rmap in rels_by_bucket.values() for r in rmap.values() if r["status"] == "accepted"]
     known_side_links: Dict[int, List[Tuple[str, str]]] = defaultdict(list)
-    for row in old_side_osoby:
+    for row in old_side_persons:
         pid = gid_to_pid.get(row["gid"])
         if pid:
             known_side_links[int(row["poradi"])].append((pid, row["jak"]))
     # A card that names its tree person ("Anna jako @I946011@") is linked to it even when side_osoby is not.
-    for poradi, s_item in enumerate(SIDE_list):
-        if poradi in known_side_links:
+    for card_index, s_item in enumerate(SIDE_list):
+        if card_index in known_side_links:
             continue
         for gid in explicit_person_gids(s_item.get("t") or ""):
             if gid_to_pid.get(gid):
-                known_side_links[poradi].append((gid_to_pid[gid], "text"))
+                known_side_links[card_index].append((gid_to_pid[gid], "text"))
     side_stats = link_side_notes(
         all_persons,
         known_side_links,
@@ -1212,12 +1212,12 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
 
     # 9. branches.json (vetve.json + all 42 legacy branchPages from site.json)
     branches_out: Dict[str, Dict[str, Any]] = {}
-    for line_slug, blist in sorted(vetve_raw.items()):
+    for line_slug, blist in sorted(branches_raw.items()):
         for b in blist:
             slug = b["slug"]
             bid = f"{line_slug}/{slug}"
-            zak = b.get("zakladatel")
-            founders = zak if isinstance(zak, list) else ([zak] if zak else [])
+            extra_record = b.get("zakladatel")
+            founders = extra_record if isinstance(extra_record, list) else ([extra_record] if extra_record else [])
             branches_out[bid] = {
                 "line_slug": line_slug,
                 "slug": slug,
@@ -1323,57 +1323,57 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     sources_out = {
         s["id"]: {"id": s["id"], "name": s["nazev"], "kind": s["druh"], "url": s["odkaz"] or "",
                   "internal": _parse_interni(s.get("interni"))}
-        for s in old_ev_zdroje
+        for s in old_research_sources
     }
-    pol_osoby_map: Dict[str, List[str]] = defaultdict(list)
-    for po in old_ev_pol_osoby:
+    item_persons: Dict[str, List[str]] = defaultdict(list)
+    for po in old_research_item_persons:
         p = gid_to_pid.get(po["gid"])
         if p:
-            pol_osoby_map[po["polozka"]].append(p)
+            item_persons[po["polozka"]].append(p)
 
     # Load exact badani.py computed states (per-source statuses, public remaining, public steps)
-    badani_dir = os.path.join(src_data, "badani")
-    badani_raw: Optional[Dict[str, Any]] = None
-    badani_st: Optional[Dict[str, Any]] = None
-    badani_popis_druhu: Dict[str, str] = {}
-    if os.path.isdir(badani_dir):
+    research_dir = os.path.join(src_data, "badani")
+    research_raw: Optional[Dict[str, Any]] = None
+    research_status: Optional[Dict[str, Any]] = None
+    research_kind_labels: Dict[str, str] = {}
+    if os.path.isdir(research_dir):
         try:
-            import badani as legacy_badani
-            badani_raw = legacy_badani.nacti(badani_dir)
-            badani_st = legacy_badani.stavy(badani_raw)
-            badani_popis_druhu = dict(getattr(legacy_badani, "POPIS_DRUHU", {}))
-            for zid, zobj in (badani_raw.get("zdroje") or {}).items():
+            import badani as legacy_research_module
+            research_raw = legacy_research_module.nacti(research_dir)
+            research_status = legacy_research_module.stavy(research_raw)
+            research_kind_labels = dict(getattr(legacy_research_module, "POPIS_DRUHU", {}))
+            for zid, zobj in (research_raw.get("zdroje") or {}).items():
                 _merge_research_source(sources_out, zid, dict(zobj, interni=_parse_interni(zobj.get("interni"))))
         except Exception:
-            badani_raw = None
-            badani_st = None
+            research_raw = None
+            research_status = None
 
-    if badani_raw and badani_st:
-        alias_gid_map = {al["gid"]: al["gid_ponechany"] for al in old_aliasy}
+    if research_raw and research_status:
+        alias_gid_map = {al["gid"]: al["gid_ponechany"] for al in old_aliases}
         items_out = {}
-        for pid_b, pobj in sorted((badani_raw.get("polozky") or {}).items()):
+        for pid_b, pobj in sorted((research_raw.get("polozky") or {}).items()):
             ver = pobj.get("verejne") if isinstance(pobj.get("verejne"), dict) else None
-            st_p = badani_st["polozky"][pid_b]
-            vazby = [
+            st_p = research_status["polozky"][pid_b]
+            links = [
                 z["zdroj"] for z in (pobj.get("zdroje") or [])
-                if isinstance(z, dict) and isinstance(z.get("zdroj"), str) and z["zdroj"] in badani_raw["zdroje"]
+                if isinstance(z, dict) and isinstance(z.get("zdroj"), str) and z["zdroj"] in research_raw["zdroje"]
             ]
             item_sources = [
-                {"id": z["zdroj"], "status": badani_st["postupy"].get((pid_b, z["zdroj"]), "k_provereni"),
+                {"id": z["zdroj"], "status": research_status["postupy"].get((pid_b, z["zdroj"]), "k_provereni"),
                  "next_step": z.get("dalsi_krok")}
-                for z in (pobj.get("zdroje") or []) if isinstance(z, dict) and z.get("zdroj") in vazby
+                for z in (pobj.get("zdroje") or []) if isinstance(z, dict) and z.get("zdroj") in links
             ]
             public_steps = []
             for u in st_p.get("kroky") or []:
                 vt = u.get("verejny_text")
-                txt = vt.strip() if isinstance(vt, str) and vt.strip() else badani_popis_druhu.get(u.get("druh"), "")
+                txt = vt.strip() if isinstance(vt, str) and vt.strip() else research_kind_labels.get(u.get("druh"), "")
                 public_steps.append({
                     "datum": u.get("datum") or "",
                     "druh": u.get("druh") or "",
                     "text": txt,
                 })
             # Map osoby (int Kekule or @I...@ gid)
-            p_ids = list(pol_osoby_map.get(pid_b, []))
+            p_ids = list(item_persons.get(pid_b, []))
             for o in pobj.get("osoby") or []:
                 if isinstance(o, bool):
                     continue
@@ -1408,17 +1408,17 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
             it["id"]: {
                 "id": it["id"], "title": it["nazev"], "public_title": it.get("verejny_nazev"),
                 "status": it["stav"], "reason": it.get("duvod"), "next_step": it.get("dalsi_krok"),
-                "public": bool(it.get("verejne")), "person_ids": sorted(set(pol_osoby_map.get(it["id"], []))),
+                "public": bool(it.get("verejne")), "person_ids": sorted(set(item_persons.get(it["id"], []))),
                 "extra": {},
             }
-            for it in old_ev_polozky
+            for it in old_research_items
         }
     reqs_out = {
         rq["id"]: {"id": rq["id"], "source_id": rq.get("zdroj"), "status": rq.get("stav") or ""}
-        for rq in old_ev_zadosti
+        for rq in old_research_requests
     }
-    if badani_raw:
-        for rid, request in badani_raw.get("zadosti", {}).items():
+    if research_raw:
+        for rid, request in research_raw.get("zadosti", {}).items():
             if rid in reqs_out:
                 reqs_out[rid]["item_ids"] = request.get("polozky", [])
     write_json_atomic(os.path.join(res_dir, "sources.json"), sources_out)
@@ -1426,13 +1426,13 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
     write_json_atomic(os.path.join(res_dir, "requests.json"), reqs_out)
 
     ud_pol_map: Dict[str, List[str]] = defaultdict(list)
-    for up in old_ev_ud_pol:
+    for up in old_research_event_items:
         ud_pol_map[up["udalost"]].append(up["polozka"])
     ev_jsonl_path = os.path.join(res_dir, "events.jsonl")
     if os.path.exists(ev_jsonl_path):
         os.unlink(ev_jsonl_path)
-    raw_events = {ev["id"]: ev for ev in legacy_badani.serazene(badani_raw["udalosti"])} if badani_raw else {}
-    for ev in old_ev_udalosti:
+    raw_events = {ev["id"]: ev for ev in legacy_research_module.serazene(research_raw["udalosti"])} if research_raw else {}
+    for ev in old_research_events:
         raw = raw_events.get(ev["id"], {})
         append_jsonl(ev_jsonl_path, {
             "id": ev["id"], "date": ev.get("datum"), "recorded_at": ev.get("zapsano"),
@@ -1483,7 +1483,7 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
                 "persons": [], "outcome": "unspecified", "matches_complete": True,
             }
             append_jsonl(store.log_month_path(ym), section_entry)
-    for idx, h in enumerate(hledani_raw, 1):
+    for idx, h in enumerate(searches_raw, 1):
         log_count += 1
         log_entry = {
             "id": f"hledani_{idx:04d}",
@@ -1512,12 +1512,12 @@ def migrate_workspace(src_root: str, dst_root: str) -> Dict[str, Any]:
         src_md = os.path.join(src_data, md_name)
         if os.path.isfile(src_md):
             shutil.copy2(src_md, os.path.join(store.data_dir, md_name))
-    src_pribehy = os.path.join(src_data, "pribehy")
-    dst_pribehy = os.path.join(store.data_dir, "pribehy")
-    if os.path.isdir(src_pribehy):
-        if os.path.exists(dst_pribehy):
-            shutil.rmtree(dst_pribehy)
-        shutil.copytree(src_pribehy, dst_pribehy)
+    src_stories = os.path.join(src_data, "pribehy")
+    dst_stories = os.path.join(store.data_dir, "pribehy")
+    if os.path.isdir(src_stories):
+        if os.path.exists(dst_stories):
+            shutil.rmtree(dst_stories)
+        shutil.copytree(src_stories, dst_stories)
 
     # 13. empty exceptions.json
     write_json_atomic(store.exceptions_path(), [])

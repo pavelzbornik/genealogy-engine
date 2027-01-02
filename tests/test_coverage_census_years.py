@@ -10,7 +10,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from engine.adapters.fr.tables_decennales import FR_CENSUS_YEARS
-from engine.core.coverage import SCITANI, PlaceCatalogue, census_calendar, stav
+from engine.core.coverage import CZ_CENSUS_YEARS, PlaceCatalogue, census_calendar, worklist_rows
 
 SNAPSHOT = {"sources": {"FS-1": []}}
 
@@ -32,7 +32,7 @@ def person(**values):
 
 
 def row_for(p, override=None):
-    return stav({"I1": p}, [], SNAPSHOT, {}, census_years_override=override, places=PlaceCatalogue(ROWS))[0]
+    return worklist_rows({"I1": p}, [], SNAPSHOT, {}, census_years_override=override, places=PlaceCatalogue(ROWS))[0]
 
 
 def years(pairs):
@@ -41,7 +41,7 @@ def years(pairs):
 
 def test_calendar_file_matches_the_existing_lists():
     cal = census_calendar()
-    assert tuple(cal["CZ"]["years"]) == SCITANI
+    assert tuple(cal["CZ"]["years"]) == CZ_CENSUS_YEARS
     assert cal["FR"]["years"] == FR_CENSUS_YEARS
 
 
@@ -97,5 +97,5 @@ def test_catalogue_from_db_reads_country_and_region(tmp_path):
 def test_logged_search_wins_over_a_lost_census_year():
     p = person(by=1885, birth=["1885", "Prairie Town"], death=["1895", "Prairie Town"])
     searches = {"I1": [{"year": 1890, "place_id": "pl_prairie", "place": "Prairie Town", "log_id": "L1"}]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=PlaceCatalogue(ROWS), searches=searches)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=PlaceCatalogue(ROWS), searches=searches)[0]
     assert [y for y, _, _ in row["census_searched"]] == [1890] and row["census_not_online"] == []

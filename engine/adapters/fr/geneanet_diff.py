@@ -367,37 +367,37 @@ def format_diff_markdown(diff: Dict[str, Any]) -> str:
     lines = [
         f"# Geneanet GEDCOM diff (`{Path(diff['gedcom_path']).name}`)",
         "",
-        f"- Osoby v GEDCOM: **{diff['gedcom_individuals']}** (rodin: {diff['gedcom_families']})",
-        f"- Spárováno s místní DB: **{diff['matched_count']}** "
-        f"(shodné: {len(diff['matched_identical'])}, rozpory: {len(diff['matched_discrepancies'])}, "
-        f"doplňky: {len(diff['matched_enrichments'])})",
-        f"- Noví kandidáti napojení na spárované osoby: **{len(diff['new_candidates'])}**",
+        f"- People in the GEDCOM: **{diff['gedcom_individuals']}** (families: {diff['gedcom_families']})",
+        f"- Matched with this workspace: **{diff['matched_count']}** "
+        f"(identical: {len(diff['matched_identical'])}, conflicts: {len(diff['matched_discrepancies'])}, "
+        f"additions: {len(diff['matched_enrichments'])})",
+        f"- New candidates linked to matched people: **{len(diff['new_candidates'])}**",
         "",
     ]
     if diff["matched_discrepancies"]:
-        lines.append("## Rozpory (chráněné `doc` záznamy se nepřepisují)")
+        lines.append("## Conflicts (values proven by a record, `doc`, are not overwritten)")
         for item in diff["matched_discrepancies"]:
             parts = []
             for d in item["discrepancies"]:
-                lock = " [chráněno `doc`]" if d.get("local_protected_doc") else ""
-                parts.append(f"{d['field']}: místní `{d['local']}` vs. Geneanet `{d['geneanet']}`{lock}")
+                lock = " [protected `doc`]" if d.get("local_protected_doc") else ""
+                parts.append(f"{d['field']}: here `{d['local']}` vs. Geneanet `{d['geneanet']}`{lock}")
             lines.append(f"- **{item['name']}** (`{item['local_id']}`): " + "; ".join(parts))
         lines.append("")
 
     if diff["matched_enrichments"]:
-        lines.append("## Stopy k ověření v matrikách (chybějící údaje v místní DB)")
+        lines.append("## Leads to check in the registers (facts missing here)")
         for item in diff["matched_enrichments"]:
             parts = [f"{e['field']}=`{e['geneanet']}`" for e in item["enrichments"]]
             lines.append(f"- **{item['name']}** (`{item['local_id']}`): " + ", ".join(parts))
         lines.append("")
 
     if diff["new_candidates"]:
-        lines.append("## Noví kandidáti z připojených rodin")
+        lines.append("## New candidates from linked families")
         for c in diff["new_candidates"]:
             yrs = f"*{c['birth_year'] or '?'}–†{c['death_year'] or '?'}"
             pl = f", {c['birth_place']}" if c["birth_place"] else ""
             lines.append(
-                f"- **{c['name']}** ({yrs}{pl}) – role `{c['role_in_family']}` u `{', '.join(c['linked_local_ids'])}`"
+                f"- **{c['name']}** ({yrs}{pl}), role `{c['role_in_family']}` with `{', '.join(c['linked_local_ids'])}`"
             )
         lines.append("")
 

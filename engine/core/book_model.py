@@ -90,11 +90,11 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "register_privacy": "Žijící osoby nejsou ve vývodu uvedeny.",
         "paternal_side": "Otcova strana",
         "maternal_side": "Matčina strana",
-        "register_vyvod": "Vývod z předků (Kekulé)",
+        "register_ancestors": "Vývod z předků (Kekulé)",
         "lineage_register": "Předci a jejich nejbližší",
         "relatives": "P označuje další manžele, manželky a děti předků.",
         "parents": "Rodiče",
-        "register_rozrod": "Rozrod (d’Aboville)",
+        "register_descendants": "Rozrod (d’Aboville)",
         "unlinked_heading": "Další zmapované rodiny a zmínky téhož příjmení",
         "questions_heading": "Otevřené badatelské otázky",
         "sources_heading": "Chronologický rejstřík archivních pramenů",
@@ -166,11 +166,11 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "register_privacy": "Les personnes vivantes ne figurent pas dans cette table.",
         "paternal_side": "Côté paternel",
         "maternal_side": "Côté maternel",
-        "register_vyvod": "Table d'ascendance (Sosa-Stradonitz)",
+        "register_ancestors": "Table d'ascendance (Sosa-Stradonitz)",
         "lineage_register": "Ascendance et proches",
         "relatives": "P désigne les proches sans numéro Sosa (conjoints et enfants).",
         "parents": "Parents",
-        "register_rozrod": "Descendance (d'Aboville)",
+        "register_descendants": "Descendance (d'Aboville)",
         "unlinked_heading": "Autres familles et mentions du même patronyme",
         "questions_heading": "Pistes et questions ouvertes",
         "sources_heading": "Registre chronologique des sources",
@@ -242,11 +242,11 @@ LOCALE_STRINGS: Dict[str, Dict[str, str]] = {
         "register_privacy": "Living people are omitted from this register.",
         "paternal_side": "Paternal side",
         "maternal_side": "Maternal side",
-        "register_vyvod": "Ancestor register (Ahnentafel)",
+        "register_ancestors": "Ancestor register (Ahnentafel)",
         "lineage_register": "Ancestors and close relatives",
         "relatives": "P marks partners and children without an ancestor number.",
         "parents": "Parents",
-        "register_rozrod": "Descendant Register (d'Aboville)",
+        "register_descendants": "Descendant Register (d'Aboville)",
         "unlinked_heading": "Additional Families & Unlinked Mentions",
         "questions_heading": "Open Research Questions",
         "sources_heading": "Chronological Source Register",
@@ -579,7 +579,7 @@ class RegisterGroup:
     group_id: str
     title: str
     subtitle: str
-    kind: str  # 'vyvod' | 'lineage' | 'rozrod' | 'unlinked'
+    kind: str  # 'ancestors' | 'lineage' | 'descendants' | 'unlinked'
     entries: List[BioEntry]
     families: Dict[int, Tuple[str, str]] = field(default_factory=dict)
     side_names: Dict[int, str] = field(default_factory=dict)
@@ -1877,7 +1877,7 @@ def build_book_model(
             restricted_children_count=0 if shared else restricted_kids,
         )
 
-    def build_rozrod_entries(root_pid: str, visited: Set[str]) -> List[BioEntry]:
+    def build_descendant_entries(root_pid: str, visited: Set[str]) -> List[BioEntry]:
         entries: List[BioEntry] = []
         stack = [(root_pid, "", 0)]
         while stack:
@@ -2081,7 +2081,7 @@ def build_book_model(
                     )
 
         # Act III: Kekule biographical register grouped by generation
-        vyvod_entries: List[BioEntry] = []
+        ancestor_entries: List[BioEntry] = []
         for g in range(1, max_generation + 1):
             for p in sorted(by_gen.get(g, []), key=lambda x: int(x["primary_kekule"])):
                 if p["withheld"]:
@@ -2102,7 +2102,7 @@ def build_book_model(
                 if p["death_date"] or p["death_year"] or p["death_place"]:
                     vparts.append(d_str)
                 det = " · ".join(occ_by_p.get(pid, [])[:2] + addr_by_p.get(pid, [])[:2])
-                vyvod_entries.append(
+                ancestor_entries.append(
                     BioEntry(
                         anchor_id=anchor,
                         number=f"{prefix} {p['primary_kekule']}",
@@ -2117,7 +2117,7 @@ def build_book_model(
                         implex_note=implex,
                     )
                 )
-        if vyvod_entries:
+        if ancestor_entries:
             families = {}
             side_names = {}
             for line in lineages:
@@ -2133,18 +2133,18 @@ def build_book_model(
                     side_names.setdefault(head - 2, safe_text(forms[0]) if forms else label)
             register_groups.append(
                 RegisterGroup(
-                    group_id="reg-vyvod",
-                    title=t["register_vyvod"],
+                    group_id="reg-ancestors",
+                    title=t["register_ancestors"],
                     subtitle=f"G1–G{max_generation}",
-                    kind="vyvod",
-                    entries=vyvod_entries,
+                    kind="ancestors",
+                    entries=ancestor_entries,
                     families=families,
                     side_names=side_names,
                 )
             )
 
     else:
-        # Lineage / Surname / Branch scopes -> Spine & Tributaries River + Branch Chapters + d'Aboville Rozrod
+        # Lineage / Surname / Branch scopes -> Spine & Tributaries River + Branch Chapters + d'Aboville descendant register
         if active_lineage:
             opening_surname = _build_surname_profile(
                 str(active_lineage["slug"]), str(active_lineage["name"]), surnames_map
@@ -2152,7 +2152,7 @@ def build_book_model(
 
         origin = origins.get(str(active_lineage["slug"]), {}) if active_lineage and scope_norm != "branch" else {}
         opening_geo = area(non_living_in_scope, origin)
-        visited_rozrod: Set[str] = set()
+        visited_descendants: Set[str] = set()
         if scope_norm == "branch" and active_branch:
             target_branches = [active_branch]
         elif active_lineage:
@@ -2245,7 +2245,7 @@ def build_book_model(
                         )
                     )
 
-        # One chapter + rozrod group per branch
+        # One chapter + descendant group per branch
         for b in target_branches:
             try:
                 fids = json.loads(b["founder_ids_json"] or "[]")
@@ -2307,14 +2307,14 @@ def build_book_model(
                 continue  # The single generation register includes branch members.
             b_entries: List[BioEntry] = []
             for fid in fids:
-                b_entries.extend(build_rozrod_entries(fid, visited_rozrod))
+                b_entries.extend(build_descendant_entries(fid, visited_descendants))
             if b_entries:
                 register_groups.append(
                     RegisterGroup(
                         group_id=f"reg-{b['id']}",
-                        title=f"{t['register_rozrod']} · {b['name']}",
+                        title=f"{t['register_descendants']} · {b['name']}",
                         subtitle=f"{len(b_entries)} {t['people_unit']}",
-                        kind="rozrod",
+                        kind="descendants",
                         entries=b_entries,
                     )
                 )
@@ -2332,7 +2332,7 @@ def build_book_model(
                     subtitle=f"{len(entries)} {t['people_unit']}", kind="lineage", entries=entries,
                 ))
         else:
-            remaining = set(non_living_in_scope) - visited_rozrod
+            remaining = set(non_living_in_scope) - visited_descendants
             # A matching surname alone does not establish a connection. Trace
             # only visible parent-child links, never through withheld relatives.
             connected = set()
@@ -2350,13 +2350,13 @@ def build_book_model(
                 roots = [pid for pid in members if members.isdisjoint(parents_of[pid])]
                 entries = []
                 for pid in sorted(roots, key=person_sort_key):
-                    entries.extend(build_rozrod_entries(pid, visited_rozrod))
+                    entries.extend(build_descendant_entries(pid, visited_descendants))
                 if entries:
                     register_groups.append(RegisterGroup(
                         group_id="reg-unlinked" if unlinked else "reg-descendants",
-                        title=t["unlinked_heading"] if unlinked else t["register_rozrod"],
+                        title=t["unlinked_heading"] if unlinked else t["register_descendants"],
                         subtitle=f"{len(entries)} {t['people_unit']}",
-                        kind="unlinked" if unlinked else "rozrod", entries=entries,
+                        kind="unlinked" if unlinked else "descendants", entries=entries,
                     ))
 
             add_trees(remaining & connected, False)
@@ -2554,7 +2554,7 @@ def build_book_model(
             pid = entry.anchor_id[2:]
             entry.partners = [f"p-{p}" for p in spouses_of[pid] if f"p-{p}" in registered]
             entry.tree_years = person_years(persons[pid])
-            if group.kind in ("rozrod", "unlinked"):
+            if group.kind in ("descendants", "unlinked"):
                 for parent in parents_of[pid]:
                     p = persons.get(parent)
                     if p and not p["withheld"] and p["full_name"] != t["unknown_name"]:

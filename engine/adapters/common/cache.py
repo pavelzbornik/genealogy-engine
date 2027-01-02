@@ -438,7 +438,7 @@ def assemble_from_viewer(image_path, W, H, out, full_res=False):
     if not M:
         sys.exit("ImageMagick (magick) is missing, and the scan cannot be assembled without it")
     import tempfile
-    tmp = tempfile.mkdtemp(prefix="rodokmen_dlazdice_")
+    tmp = tempfile.mkdtemp(prefix="genealogy_tiles_")
     try:
         args = [M, "-size", f"{w}x{h}", "xc:white"]
         for (l, x, y), data in t.items():

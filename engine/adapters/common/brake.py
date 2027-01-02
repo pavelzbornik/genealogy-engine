@@ -1113,7 +1113,7 @@ def check_response(host, status, image, body=None, url_path=None):
 
 # --- brake for http.client: covers urllib, requests and your own scripts without changes ------------------------
 def _host(conn):
-    return getattr(conn, "_tunnel_host", None) or getattr(conn, "_slusne_host", None) or conn.host
+    return getattr(conn, "_tunnel_host", None) or getattr(conn, "_brake_host", None) or conn.host
 
 
 def _proxy_target(url):
@@ -1196,7 +1196,7 @@ def _response_from_disk(path):
 
 def _install_http_brake():
     C = http.client.HTTPConnection
-    if getattr(C, "_slusne", False):
+    if getattr(C, "_slusne", False):   # the marker keeps its old name: another copy of the brake checks it (issue #17)
         return
     put, get, connect = C.putrequest, C.getresponse, C.connect
     putheader, endheaders, send = C.putheader, C.endheaders, C.send
@@ -1205,29 +1205,29 @@ def _install_http_brake():
     def putrequest(self, method, url, skip_host=False, *a, **k):
         # http.client has no forward-proxy flag. The engine's direct callers use origin-form paths.
         # An absolute HTTP target names the destination, even if a caller connects to a different host.
-        self._slusne_host = None
+        self._brake_host = None
         host_header = None
         path = url
         if url[:7].lower() == "http://" and not getattr(self, "_tunnel_host", None):
-            target, self._slusne_host = _proxy_target(url)
+            target, self._brake_host = _proxy_target(url)
             path = (target.path or "/") + ("?" + target.query if target.query else "")
             # http.client can mistake a percent escape for an IPv6 zone when generating Host.
             if "%" in target.netloc and not skip_host and self._http_vsn == 11:
                 host_header = target.netloc
                 skip_host = True
         host = _host(self)
-        self._slusne_obr = is_image(path, host)
-        self._slusne_cesta = path
-        self._slusne_disk = self._slusne_ulozit = None
+        self._brake_image = is_image(path, host)
+        self._brake_path = path
+        self._brake_cached = self._brake_save_full = None
         check_banned(host, path)
-        if _image_cache and method == "GET" and self._slusne_obr and _site_group(host)[0]:
+        if _image_cache and method == "GET" and self._brake_image and _site_group(host)[0]:
             full = _full_url(self, url)
             cached = _image_cache.find_url(full) if type(self) in DIRECT_CLASSES else None
             if cached:   # from the cache: nothing goes to the archive, no brake wait either
-                self._slusne_disk = cached
+                self._brake_cached = cached
                 return None
-            self._slusne_ulozit = full
-        wait_turn(host, self._slusne_obr)
+            self._brake_save_full = full
+        wait_turn(host, self._brake_image)
         # A workspace allowance can expire or be revoked while waiting for the slot.
         check_banned(host, path)
         result = put(self, method, url, skip_host, *a, **k)
@@ -1236,16 +1236,16 @@ def _install_http_brake():
         return result
 
     def putheader_(self, *a, **k):
-        return None if getattr(self, "_slusne_disk", None) else putheader(self, *a, **k)
+        return None if getattr(self, "_brake_cached", None) else putheader(self, *a, **k)
 
     def endheaders_(self, *a, **k):
-        return None if getattr(self, "_slusne_disk", None) else endheaders(self, *a, **k)
+        return None if getattr(self, "_brake_cached", None) else endheaders(self, *a, **k)
 
     def send_(self, data, *a, **k):
-        return None if getattr(self, "_slusne_disk", None) else send(self, data, *a, **k)
+        return None if getattr(self, "_brake_cached", None) else send(self, data, *a, **k)
 
     def connect_(self):
-        if getattr(self, "_slusne_disk", None):
+        if getattr(self, "_brake_cached", None):
             return None
         try:
             return connect(self)
@@ -1254,9 +1254,9 @@ def _install_http_brake():
             raise
 
     def getresponse(self):
-        cached = getattr(self, "_slusne_disk", None)
+        cached = getattr(self, "_brake_cached", None)
         if cached:
-            self._slusne_disk = None
+            self._brake_cached = None
             r, size = _response_from_disk(cached)
             _count_image(_host(self), size)
             return r
@@ -1265,14 +1265,14 @@ def _install_http_brake():
         except (TimeoutError, socket.timeout) as e:   # connected, but no response came (the archive "hangs")
             _connection_failed(_host(self), e)
             raise
-        host, img = _host(self), getattr(self, "_slusne_obr", False)
+        host, img = _host(self), getattr(self, "_brake_image", False)
         body = None
         group_name, _ = _site_group(host)
         if group_name in BAN_TEXT and r.status == 200 and "html" in (r.getheader("Content-Type") or ""):
             body = r.read()             # read it and put it back so the caller gets the whole body
             r.fp, r.length, r.chunked, r.will_close = io.BytesIO(body), len(body), False, True
-        check_response(host, r.status, img, body, getattr(self, "_slusne_cesta", None))
-        full = getattr(self, "_slusne_ulozit", None)
+        check_response(host, r.status, img, body, getattr(self, "_brake_path", None))
+        full = getattr(self, "_brake_save_full", None)
         if full and r.status == 200 and not r.getheader("Content-Encoding"):
             declared_len = r.getheader("Content-Length")
             data = r.read()             # save the image and return all of it to the caller

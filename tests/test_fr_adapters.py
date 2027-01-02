@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -208,6 +209,8 @@ def test_scaffold_fr_workspace_and_geneanet_diff(tmp_path: Path):
     assert len(diff["new_candidates"]) == 1
     assert diff["new_candidates"][0]["name"] == "Pierre Dupont"
     md = format_diff_markdown(diff)
+    assert "People in the GEDCOM" in md and "Matched with this workspace" in md
+    assert not re.search("[ěščřžůťďň]", md), "the report is in English"
     assert "Pierre Dupont" in md
 
 
@@ -319,7 +322,7 @@ def test_arko_js_guards():
     assert "already running" in js and "revokeObjectURL" in js and "blocked" in js
 
 
-def test_arko_batches_respect_slusne_stop_and_hourly_cap(tmp_path: Path, monkeypatch):
+def test_arko_batches_respect_brake_stop_and_hourly_cap(tmp_path: Path, monkeypatch):
     from engine.adapters.common import brake
     from engine.adapters.fr import arko
     import pytest

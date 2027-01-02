@@ -86,8 +86,8 @@ def reader_pages(model, mobile, trees=False):
     catalog = json.loads((Path(__file__).parents[1] / "ontology/glossary.json").read_text(encoding="utf-8"))
     terms = {}
     groups = model.register_groups
-    ancestor = next((g for g in groups if g.kind in ("vyvod", "lineage")), None)
-    descendants = next((g for g in groups if g.kind in ("rozrod", "unlinked")), None)
+    ancestor = next((g for g in groups if g.kind in ("ancestors", "lineage")), None)
+    descendants = next((g for g in groups if g.kind in ("descendants", "unlinked")), None)
     register = ancestor or descendants
     entries = [e for g in groups for e in g.entries]
 
@@ -105,7 +105,7 @@ def reader_pages(model, mobile, trees=False):
     if register:
         include(register.group_id, "generation")
     for group in groups:
-        if group.kind != "vyvod" and any(e.is_direct for e in group.entries):
+        if group.kind != "ancestors" and any(e.is_direct for e in group.entries):
             include(group.group_id, "direct")
             break
     if model.fan_wedges:

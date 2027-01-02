@@ -863,10 +863,10 @@ def check_research_and_content(
                     )
 
         # Historical events (data/udalosti.json if present)
-        udalosti_path = root_path / "data" / "udalosti.json"
-        if udalosti_path.is_file():
+        events_path = root_path / "data" / "udalosti.json"
+        if events_path.is_file():
             try:
-                events_data = json.loads(udalosti_path.read_text(encoding="utf-8"))
+                events_data = json.loads(events_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 events_data = []
                 findings.append(

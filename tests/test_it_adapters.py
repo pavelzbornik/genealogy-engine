@@ -122,7 +122,7 @@ def test_italian_ontology_overlay_loads():
     assert "comune" in ont.adapters["it"]["jurisdiction_kinds"]
 
 
-def test_slusne_italian_rules(tmp_path, monkeypatch):
+def test_brake_italian_rules(tmp_path, monkeypatch):
     monkeypatch.setenv("SLUSNE_STAV", str(tmp_path))
     sys.path.insert(0, str(ROOT / "engine" / "adapters" / "common"))
     import brake

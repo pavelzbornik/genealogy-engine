@@ -117,3 +117,10 @@ def test_portafontium_svazek_jen_vypsat_still_prints_only(monkeypatch, capsys):
     key, _, body = out.partition(" ")
     assert key == "pf_abc"
     assert json.loads(body)["snimku"] == 2
+
+
+def test_coverage_keeps_its_old_names():
+    from engine.core import coverage
+    assert coverage.stav is coverage.worklist_rows
+    assert coverage.SCITANI is coverage.CZ_CENSUS_YEARS
+    assert coverage.KLIC_SCITANI is coverage.CENSUS_KEY_RE

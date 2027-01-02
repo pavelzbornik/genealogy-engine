@@ -1,4 +1,4 @@
-"""Coverage worklist steps (`stav`) and the comparison of research-round snapshots (`diff_coverage`).
+"""Coverage worklist steps (`worklist_rows`) and the comparison of research-round snapshots (`diff_coverage`).
 
 Row keys and texts (`krok`, `kroky`, `zapisy`, `nove_fs`, `splnene_kroky`…) are the engine's own snapshot format.
 """
@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from engine.core.coverage import diff_coverage, stav
+from engine.core.coverage import diff_coverage, worklist_rows
 
 
 def person(**values):
@@ -26,31 +26,31 @@ def person(**values):
 # ---- steps ----
 
 def test_step_one_missing_fs():
-    assert stav({"I1": person()}, [], None, {})[0]["krok"] == 1
+    assert worklist_rows({"I1": person()}, [], None, {})[0]["krok"] == 1
 
 
 def test_step_two_unread_fs():
-    assert stav({"I1": person(fs="FS-1")}, [], None, {})[0]["krok"] == 2
+    assert worklist_rows({"I1": person(fs="FS-1")}, [], None, {})[0]["krok"] == 2
 
 
 def test_step_three_census():
     p = person(fs="FS-1", by=1899, birth=["1899", "Horní Lhota"])
-    assert stav({"I1": p}, [], {"sources": {"FS-1": []}}, {})[0]["krok"] == 3
+    assert worklist_rows({"I1": p}, [], {"sources": {"FS-1": []}}, {})[0]["krok"] == 3
 
 
 def test_step_four_parish():
     p = person(fs="FS-1", by=1800, birth=["1800", "Horní Lhota"])
     parishes = {"Horní Lhota": {"fara": "Horní Lhota"}}
-    assert stav({"I1": p}, [], {"sources": {"FS-1": []}}, parishes)[0]["krok"] == 4
+    assert worklist_rows({"I1": p}, [], {"sources": {"FS-1": []}}, parishes)[0]["krok"] == 4
 
 
 def test_step_five_no_clue():
-    assert stav({"I1": person(fs="FS-1")}, [], {"sources": {"FS-1": []}}, {})[0]["krok"] == 5
+    assert worklist_rows({"I1": person(fs="FS-1")}, [], {"sources": {"FS-1": []}}, {})[0]["krok"] == 5
 
 
 def test_step_one_includes_parent_fs_hint():
     people = {"I1": person(parents=["I2"]), "I2": person(name="Jan", fs="FS-2")}
-    row = next(r for r in stav(people, [], None, {}) if r["id"] == "I1")
+    row = next(r for r in worklist_rows(people, [], None, {}) if r["id"] == "I1")
     assert "Jan má FS ID FS-2" in row["popis"]
 
 
@@ -98,14 +98,14 @@ def test_census_year_later_in_the_record_key_counts_as_read():
                {"klic": "town_scitani_house_39_owner_1910", "nazev": "Census 1910", "druh": "S"}]
     p = person(fs="FS-1", by=1880, birth=["1880", "Horní Lhota"],
                records=["town_scitani_family_1900", "town_scitani_house_39_owner_1910"])
-    row = stav({"I1": p}, records, {"sources": {"FS-1": []}}, {})[0]
+    row = worklist_rows({"I1": p}, records, {"sources": {"FS-1": []}}, {})[0]
     assert row["scitani_ctena"] == [1900, 1910]
 
 
 def test_record_without_a_census_year_in_its_key_is_not_read():
     records = [{"klic": "town_registration_1912", "nazev": "Registration", "druh": "S"}]
     p = person(fs="FS-1", by=1880, records=["town_registration_1912"])
-    assert stav({"I1": p}, records, {"sources": {"FS-1": []}}, {})[0]["scitani_ctena"] == []
+    assert worklist_rows({"I1": p}, records, {"sources": {"FS-1": []}}, {})[0]["scitani_ctena"] == []
 
 
 @pytest.mark.parametrize("key, year", [("town_scitani_1900_person_1880", 1900),
