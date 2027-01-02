@@ -1,5 +1,5 @@
 /**
- * Builds the interactive Velká rodina graph JSON directly from engine.sqlite
+ * Builds the interactive family tree graph JSON directly from engine.sqlite
  * (matching the exact schema consumed by legacy web/src/pages/velka-rodina.astro & vrTree.ts).
  */
 import { displayName } from './database/readerNames.ts';

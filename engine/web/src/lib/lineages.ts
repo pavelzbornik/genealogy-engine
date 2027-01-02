@@ -220,7 +220,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         relText: relationLabel(rel, locale),
         desc: String(entry?.description || ''),
         href: `${linePrefix}${lineSlug}/${b.slug}/`,
-        misto: parseJson<Record<string, any>>(entry?.extra_json, {}).misto || null,
+        place: parseJson<Record<string, any>>(entry?.extra_json, {}).misto || null,
         from: b.from,
         to: b.to,
         people: b.people,
@@ -239,7 +239,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         href: `${linePrefix}${lineSlug}/${b.slug}/`,
         attach: ex.attach || null,
         region: ex.kraj || null,
-        misto: ex.misto || null,
+        place: ex.misto || null,
         from: ex.from_year != null ? Number(ex.from_year) : null,
         to: ex.to_year != null ? Number(ex.to_year) : null,
         people: Number(ex.people_count || (Array.isArray(ex.member_slugs) ? ex.member_slugs.length : 1) || 1),
@@ -273,7 +273,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     }
     const coverage = Array.from(covByGen.values()).sort((a, b) => a.gen - b.gen);
 
-    // LineTimeline ("Životy v dějinách") over surnameLine
+    // LineTimeline over surnameLine
     const histEvents = (cfg.historical_events ?? []).filter(
       (e) => !Array.isArray(e.rody) || e.rody.length === 0 || e.rody.includes(lineSlug)
     );
@@ -323,7 +323,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     const tlTo = tlRows.length ? Math.max(...tlRows.map((r) => (r.dyKnown ? r.dy : Math.min(nowYear, r.dy + 15)))) : 0;
     const timeline = { rows: tlRows, events: histEvents, from: tlFrom, to: tlTo };
 
-    // LineMap ("Kde rod žil") over surnameLine events with coordinates
+    // LineMap over surnameLine events with coordinates
     const mapPoints: Array<{ year: number; name: string; lat: number; lon: number; label: string }> = [];
     const seenPt = new Set<string>();
     for (const s of surnameLine) {

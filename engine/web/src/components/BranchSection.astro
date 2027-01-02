@@ -25,7 +25,7 @@ const generationCount = (n: number) =>
 const span = (b: any) => (!b.from ? '' : b.from === b.to ? `${b.from}` : `${b.from}–${b.to ?? dict.common.today}`);
 const meta = (b: any) => [span(b), peopleCount(b.people)].filter(Boolean).join(' · ');
 const onlyProbable = (chips: any[]) => chips.length > 0 && chips.every((b) => b.rel === 'prob');
-const extra = (b: any) => (b.misto && !b.name.includes(b.misto.split(' ')[0]) ? b.misto : '');
+const extra = (b: any) => (b.place && !b.name.includes(b.place.split(' ')[0]) ? b.place : '');
 const L = loc === 'fr' ? {
   heading: 'Branches de la lignée',
   intro: `Familles portant le nom ${line.name} relevées dans les registres et dans l’arbre. Les branches collatérales se détachent de l’ancêtre commun ; celles dont le lien n’est pas encore prouvé figurent ci-dessous.`,

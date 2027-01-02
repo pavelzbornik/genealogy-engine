@@ -583,7 +583,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
     `).all(pid) as Array<Record<string, any>>;
 
     // Prefer direct records (event/legacy_link) over relationship_proof-only records so parent-proof records
-    // don't clutter the person's own Zápisy z matrik unless also directly linked to this person!
+    // don't clutter the person's own parish register records unless also directly linked to this person!
     const directRecIds = new Set<string>();
     for (const r of recRows) {
       if (String(r.role) !== 'relationship_proof') directRecIds.add(String(r.id));

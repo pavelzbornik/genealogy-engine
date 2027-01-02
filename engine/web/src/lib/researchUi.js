@@ -1,4 +1,4 @@
-// Pure rendering & filtering helpers for Research / Co hledáme / Recherches (i18n cs/fr/en)
+// Pure rendering & filtering helpers for the research page (Czech, French and English)
 import { foldSearchLetters } from './searchLetters.js';
 
 const I18N = {

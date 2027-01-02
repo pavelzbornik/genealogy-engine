@@ -1,4 +1,4 @@
-// Interactive family tree layout & SVG renderer for Velká rodina (ported from legacy web/src/lib/vrTree.ts)
+// Interactive family tree layout & SVG renderer (ported from legacy web/src/lib/vrTree.ts)
 
 export type Person = {
   name: string;

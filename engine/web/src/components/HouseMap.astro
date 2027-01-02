@@ -1,5 +1,5 @@
 ---
-// Interactive house map for /domy/, /obec/<slug>/, and /dum/<id>/.
+// Interactive house map for the houses, place and house pages.
 // Verified house = green circle, approx/adresa = brown circle, village-only ('obec') = single dashed circle per village.
 import 'leaflet/dist/leaflet.css';
 import { getProjectConfig } from '../lib/db.ts';
@@ -37,7 +37,7 @@ const payload = JSON.stringify(
 );
 const i18nPayload = JSON.stringify({
   approx: t.houses.mapPopupApprox,
-  adresa: t.houses.mapPopupAddress,
+  address: t.houses.mapPopupAddress,
   house: t.houses.mapPopupHouse,
   villageOnly: t.houses.mapPopupVillageOnly,
 });
@@ -63,10 +63,10 @@ const i18nPayload = JSON.stringify({
     }).addTo(map);
 
     const villages = new Map<string, { at: [number, number]; items: string[] }>();
-    for (const [la, lo, label, url, prec, obec] of rows) {
+    for (const [la, lo, label, url, prec, place] of rows) {
       const link = `<a href="${esc(url)}">${esc(label)}</a>`;
       if (!prec || prec === 'obec') {
-        const key = obec || `${la.toFixed(4)},${lo.toFixed(4)}`;
+        const key = place || `${la.toFixed(4)},${lo.toFixed(4)}`;
         const v = villages.get(key) ?? { at: [la, lo], items: [] };
         v.items.push(link);
         villages.set(key, v);
@@ -76,7 +76,7 @@ const i18nPayload = JSON.stringify({
           prec === 'priblizne'
             ? Lh.approx
             : prec === 'adresa'
-              ? Lh.adresa
+              ? Lh.address
               : Lh.house;
         L.circleMarker([la, lo], {
           radius: 8,
@@ -90,7 +90,7 @@ const i18nPayload = JSON.stringify({
       }
     }
 
-    for (const [obec, v] of villages) {
+    for (const [village, v] of villages) {
       L.circleMarker(v.at, {
         radius: 9 + Math.min(10, v.items.length),
         color: '#7a6a55',
@@ -99,7 +99,7 @@ const i18nPayload = JSON.stringify({
         fillColor: '#d9cbb3',
         fillOpacity: 0.55,
       })
-        .bindPopup(`<b>${esc(obec)}</b> – ${esc(Lh.villageOnly)}<br>${v.items.join(', ')}`)
+        .bindPopup(`<b>${esc(village)}</b> – ${esc(Lh.villageOnly)}<br>${v.items.join(', ')}`)
         .addTo(map);
     }
 
