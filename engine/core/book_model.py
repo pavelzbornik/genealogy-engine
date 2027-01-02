@@ -2133,7 +2133,7 @@ def build_book_model(
                     side_names.setdefault(head - 2, safe_text(forms[0]) if forms else label)
             register_groups.append(
                 RegisterGroup(
-                    group_id="reg-ancestors",
+                    group_id="reg-vyvod",   # an address in books already shared (issue #17)
                     title=t["register_ancestors"],
                     subtitle=f"G1–G{max_generation}",
                     kind="ancestors",

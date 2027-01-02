@@ -877,7 +877,7 @@ def test_french_sosa_labels_and_ancestor_groups(tmp_path, profile):
     assert not re.search(r"\bK\s+\d|numéros K\b", html)
     assert "Sosa 16" in html and "Sosa 10" in html
     assert "3ᵉ génération" in html
-    register = html.split('id="reg-ancestors">')[1].split('</section>')[0]
+    register = html.split('id="reg-vyvod">')[1].split('</section>')[0]
     if profile == "print":
         assert "Côté paternel" in register
         assert 'class="family"' in register and "Kovářové" in register
@@ -906,7 +906,7 @@ def test_deceased_root_precedes_both_sides(tmp_path):
     with sqlite3.connect(str(db)) as con:
         con.execute("UPDATE person_computed SET is_living=0 WHERE primary_kekule=1")
         html = build_book_html(build_book_model(con, root))
-    register = html.split('id="reg-ancestors">')[1].split('</section>')[0]
+    register = html.split('id="reg-vyvod">')[1].split('</section>')[0]
     assert register.index('id="p-I1"') < register.index('class="duo"')
     assert register.count('id="p-I1"') == 1
 
@@ -1019,7 +1019,7 @@ def test_book_reader_pages_follow_register(tmp_path, locale, heading, system):
             assert heading in guide and 'href="#sec-glossary"' in guide
             assert 'href="#sec-guide"' in html and 'href="#sec-glossary"' in html
             if scope in ("family", "lineage"):
-                register_id = "reg-ancestors" if scope == "family" else "reg-lineage"
+                register_id = "reg-vyvod" if scope == "family" else "reg-lineage"
                 assert system in guide and f'href="#{register_id}"' in guide
                 assert "d’Aboville" not in guide
             else:
@@ -1475,7 +1475,7 @@ def test_family_print_links_recorded_partners_without_showing_hidden_child(tmp_p
                     "'accepted',NULL,'','test')")
         model = build_book_model(con, root, rendition="shared")
     html = build_book_html(model, measure_register=True)
-    register = html.split('id="reg-ancestors"')[1].split('id="tree-sources"')[0]
+    register = html.split('id="reg-vyvod"')[1].split('id="tree-sources"')[0]
     assert 'Partner<br><a href="#p-I4">Jan Kovář</a>' in register
     assert 'href="#p-I5">Marie Dvořáková</a>' in register
     assert register.count('id="p-I5"') == 1
@@ -1724,7 +1724,7 @@ def test_repeated_parent_keeps_generation_and_years(tmp_path, monkeypatch):
                     "'accepted',NULL,'','test')")
         model = build_book_model(con, root)
     monkeypatch.setattr("engine.core.book_register._measure", lambda markup: {})
-    register = build_book_html(model, measure_register=True).split('id="reg-ancestors"')[1].split('id="tree-sources"')[0]
+    register = build_book_html(model, measure_register=True).split('id="reg-vyvod"')[1].split('id="tree-sources"')[0]
     repeated = register.split('href="#p-I8">Václav Kovář</a>')[1].split('</div>')[0]
     assert "1900–1972" in repeated
     assert register.count('class="ft-gen">G4<') >= 3

@@ -469,7 +469,12 @@ def worklist_rows(people, records, snapshot, parishes, census_years_override=Non
 
 
 # The old Czech names, kept until every known workspace uses the English ones (issue #17)
-stav, SCITANI, KLIC_SCITANI = worklist_rows, CZ_CENSUS_YEARS, CENSUS_KEY_RE
+SCITANI, KLIC_SCITANI = CZ_CENSUS_YEARS, CENSUS_KEY_RE
+
+
+def stav(people, zaznamy, snapshot, fary, *args, **kwargs):
+    """Old name of worklist_rows, with its old argument names."""
+    return worklist_rows(people, zaznamy, snapshot, fary, *args, **kwargs)
 
 
 def build_coverage(con: sqlite3.Connection, limit: Optional[int] = None, root: Optional[str] = None,

@@ -29,8 +29,9 @@ def first_key(name):
 
 def record_of(key, vr_p):
     """Whether a record of a group card belongs to this person. A key without a given name (a census sheet) belongs to
-    everybody. Any other key must name the person, in any form, and the year of birth or death, such as
-    "lhota_krest_mariana_novak_1798"."""
+    everybody. Any other key must name the person, in any form, and hold a year that fits: the birth, the death in a
+    death record's key, or a plausible wedding year in a marriage record's key. "lhota_krest_mariana_novak_1798" is a
+    birth. When no year is known for the person, the name alone decides."""
     tokens = key.split("_")
     names = [t for t in tokens if t in _CANON]
     if not names:
