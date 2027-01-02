@@ -34,8 +34,8 @@ TESTS = [
     ("war-dead", ["death_sources.py", "war-dead", "Novák Josef"], "People/Detail", False),
     ("graves", ["death_sources.py", "graves", "Novák Josef"], "grave_id=", False),
     ("notices", ["death_sources.py", "notices", "Novák"], "/parte/oznameni/", False),
-    # letters no name starts with: the command checks a known grave itself, and a failure prints no one's entry
-    ("prague", ["death_sources.py", "prague", "Qqxqq", "Qqx"], "Found 0", False),
+    # a made-up name, as JSON: a failure quotes the last line of the output, which then never holds anyone's entry
+    ("prague", ["death_sources.py", "prague", "Qqxqq", "Qqx", "--json"], '"total": 0', False),
     ("brno", ["brno_encyklopedie.py", "search", "Bakala dirigent"], "Bakala", False),
     ("mauthausen", ["mauthausen.py", "search", "Novak", "--pages", "1"], "Novak", False),
     ("holocaust", ["holocaust.py", "search", "--surname", "Neumannová", "--given", "Anna", "--pages", "1"], "Neumann", False),

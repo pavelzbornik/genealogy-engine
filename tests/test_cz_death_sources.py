@@ -261,7 +261,10 @@ def test_prague_cli_says_which_entries_prove_no_death(monkeypatch, capsys):
     assert "born 13.01.1950" in born and "no proof of death, may be living" in born and born.endswith("=10000002")
 
 
-@pytest.mark.parametrize("control", [NOTHING, TOO_MANY, _map(), _map(_entry()), "<html>Údržba</html>",
+LONGER_NAME = _map(_entry(name=" ".join(ds.PRAGUE_CONTROL) + "a"))   # the map also matches longer given names
+
+
+@pytest.mark.parametrize("control", [NOTHING, TOO_MANY, LONGER_NAME, _map(), _map(_entry()), "<html>Údržba</html>",
                                      '({"status": "ERROR"});', OSError("HTTP Error 500")])
 def test_a_failed_control_search_is_not_a_miss_and_the_name_is_not_sent(monkeypatch, capsys, control):
     calls = _network(monkeypatch, control)
@@ -297,6 +300,18 @@ def test_prague_removes_diacritics(monkeypatch, name, plain):
     calls = _network(monkeypatch, CONTROL, NOTHING)
     ds.prague(name, "Jana")
     assert _query(calls[1])["prijmeni"] == plain
+
+
+def test_the_smoke_check_prints_nobodys_entry_when_the_made_up_name_is_found(monkeypatch, capsys):
+    smoke = importlib.import_module("smoke_test")
+    _, command, expected, optional = next(t for t in smoke.TESTS if t[0] == "prague")
+    _network(monkeypatch, CONTROL, NOTHING, CONTROL, _map(_entry("n", "13.01.1950")))
+    for status in ("OK", "ERROR"):
+        code = ds.main(command[1:])
+        out = capsys.readouterr()
+        found, detail = smoke.evaluate(code, out.out, out.err, expected, optional)
+        assert found == status
+        assert "Vzorn" not in detail and "13.01.1950" not in detail and "10000001" not in detail
 
 
 def test_the_prague_map_is_asked_once_in_four_seconds():

@@ -220,7 +220,7 @@ def prague(surname: str, given: str) -> dict:
     except (OSError, ValueError) as e:
         raise ValueError(f"{broken}. {e}") from e
     # too many entries, or another name among them, would mean the map no longer searches by the name sent
-    if not control or not all(row[0].startswith(" ".join(PRAGUE_CONTROL)) for row in control):
+    if not control or any(row[0] != " ".join(PRAGUE_CONTROL) for row in control):   # it matches longer names too
         raise ValueError(f"{broken}. Do not log this as a miss.")
     rows = _prague_search(surname, given)
     if rows is None:
