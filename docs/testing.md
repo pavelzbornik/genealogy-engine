@@ -132,6 +132,11 @@ The record tests call the CLI for every command. Each test builds its own
 parser. When adding a command with a mutable default, check that running it
 twice with different flags gives the same results as two fresh parsers.
 
+The research tests call the CLI through `cli_result` in
+[cli_contract.py](../tests/cli_contract.py). It gives the exit code and output
+of a separate process and shares one parser between calls, so the same check
+applies.
+
 ## Chart commands and ancestry
 
 For chart CLI changes, run the [chart command checks](architecture.md#focused-checks)
@@ -161,6 +166,16 @@ example, set `results` to an unused file outside the checkout and run
 ```sh
 uvx --from pytest --with pytest-xdist pytest -q -n 4 -rs --junitxml="$results"
 ```
+
+With `-n`, [conftest.py](../tests/conftest.py) puts the temporary folders in
+`/dev/shm`, so SQLite does not wait for the disk. It needs 4 GB of free memory
+and a mount that can run programs. Otherwise, and on macOS and Windows, pytest
+uses its normal folder. `--basetemp`, `TMPDIR`, `TEMP`, `TMP` or
+`PYTEST_DEBUG_TEMPROOT` also turns it off. Set the same ones for both runs of a
+comparison. pytest deletes the folder of a passed test when the test ends and
+keeps the folder of a failed one. To look at the files of a passed test, add
+`-o tmp_path_retention_policy=all`. After a run that was killed, delete what is
+left in `/dev/shm/pytest-of-<user>`.
 
 Use pytest's final elapsed time for wall time. Sum the XML `time` values
 by test module to see where workers spent time, including setup and teardown.
