@@ -6,6 +6,25 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { privacySite } from './privacySite.mjs';
 
+test('the copy of the site leaves Python bytecode out, which another test can replace while it is copied', t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'privacy-copy-'));
+  const here = process.cwd();
+  t.after(() => {
+    process.chdir(here);
+    fs.rmSync(temp, { recursive: true, force: true });
+  });
+  // A small site of its own, so that no bytecode is planted in the working tree.
+  const source = path.join(temp, 'source', 'web'), site = path.join(temp, 'site');
+  for (const folder of ['src', 'gate', 'node_modules', 'scripts/fixtures/__pycache__', '../ontology']) fs.mkdirSync(path.join(source, folder), { recursive: true });
+  for (const file of ['astro.config.mjs', 'package.json', 'tsconfig.json', 'scripts/fixtures/family.py', 'scripts/fixtures/__pycache__/family.cpython-313.pyc']) {
+    fs.writeFileSync(path.join(source, file), '');
+  }
+  fs.mkdirSync(site);
+  process.chdir(source);
+  const { web } = privacySite(t, site, site, path.join(site, 'engine.sqlite'));
+  assert.deepEqual(fs.readdirSync(path.join(web, 'scripts', 'fixtures')), ['family.py']);
+});
+
 test('parallel privacy sites replace their Astro and Vite caches independently', t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'privacy-sites-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 }));

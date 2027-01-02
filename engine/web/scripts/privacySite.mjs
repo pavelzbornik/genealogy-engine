@@ -14,8 +14,10 @@ export function privacySite(t, temp, root, database) {
   // Keep the build stamp, generated gate, server and static output away from the working tree.
   const web = path.join(temp, 'web');
   fs.mkdirSync(web);
+  // Not Python's bytecode: a test running beside this one can replace it while it is copied.
+  const filter = from => path.basename(from) !== '__pycache__';
   for (const name of ['src', 'scripts', 'gate', 'astro.config.mjs', 'package.json', 'tsconfig.json']) {
-    fs.cpSync(name, path.join(web, name), { recursive: true });
+    fs.cpSync(name, path.join(web, name), { recursive: true, filter });
   }
   // Share packages and CLI tools, but let each build replace its own .astro/vite-sync and .vite caches.
   const modules = path.join(web, 'node_modules');
