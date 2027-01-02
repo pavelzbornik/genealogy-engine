@@ -26,7 +26,7 @@ syncBuiltinESMExports();
 const yearKey = (file) => fs.writeFileSync(path.join(path.dirname(file), '.person-url-key'), 'made-up key 00000000000000364588', { mode: 0o600 });
 
 // The hex of a made-up id or address says nothing about anyone. Its prefix and all the text around it are still checked.
-const MADE_UP_HEX = /(private-)[0-9a-f]{12}(?![0-9a-z])|((?:person|family|b)-)[0-9a-f]{24}(?![0-9a-z])/g;
+const MADE_UP_HEX = /(?<![0-9a-z])(?:(private-)[0-9a-f]{12}|((?:person|family|b)-)[0-9a-f]{24})(?![0-9a-z])/g;
 const withoutMadeUp = (text) => text.replace(MADE_UP_HEX, '$1$2');
 const assertNoTrace = (text, pattern, message) => assert.doesNotMatch(withoutMadeUp(text), pattern, message);
 
@@ -94,7 +94,7 @@ const dump = (file, open = withDb) => open((db) => Object.fromEntries(TABLES.map
 test('year checks skip the random hex of a made-up id or address, and nothing else', () => {
   const hex = '19471999abcd19471999abcd';
   for (const made of [`private-${hex.slice(0, 12)}`, `/osoba/person-${hex}/`, `family-${hex}`, `b-${hex}-2`, `b-private-${hex.slice(0, 12)}`]) assertNoTrace(made, /1947|1999/, made);
-  for (const leak of ['zork-quill-1947', 'b-quill-jon-1947', '1947-07-07', 'person-1947', 'private-1947', `person-${hex}1947`, `person-${hex} born 1947`]) {
+  for (const leak of ['zork-quill-1947', 'b-quill-jon-1947', '1947-07-07', 'person-1947', 'private-1947', `person-${hex}1947`, `person-${hex} born 1947`, `club-${hex}`, `xprivate-${hex.slice(0, 12)}`]) {
     assert.throws(() => assertNoTrace(leak, /1947/), { name: 'AssertionError' }, leak);
   }
 });
