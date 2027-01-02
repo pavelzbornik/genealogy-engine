@@ -151,7 +151,7 @@ def _clean_date_iso(val: Any) -> Tuple[Optional[str], Optional[int]]:
     return None, None
 
 
-_CZ_PSC_RE = re.compile(r"\b\d{3}\s?\d{2}\b")
+_CZ_POSTCODE_RE = re.compile(r"\b\d{3}\s?\d{2}\b")
 _CZ_BIG_CITY_DISTRICT_RE = re.compile(
     r"^(Praha|Brno|Ostrava|Plze[ňn])(?:\s+(?:\d{1,2}|[IVX]+)(?:\s*[-–].*)?|\s*[-–]\s*(?!venkov\b)\S.*)$",
     re.I,
@@ -165,7 +165,7 @@ _CZ_TRAILING_HOUSE_RE = re.compile(r"\s+(?:č\.?\s*[peo]\.?\s*)?\d+[a-z]?(?:/\d+
 
 
 def _normalize_muni_segment(seg: str) -> str:
-    s = _CZ_PSC_RE.sub("", seg)
+    s = _CZ_POSTCODE_RE.sub("", seg)
     s = re.sub(r"\s+", " ", s).strip(" ,;.-")
     m = _CZ_BIG_CITY_DISTRICT_RE.match(s)
     if m:
@@ -198,7 +198,7 @@ def _clean_municipality(raw: Any) -> str:
     if len(parts) > 1:
         # Prefer segment carrying a Czech postal code (e.g. '110 00 Praha 1')
         for part in parts:
-            if _CZ_PSC_RE.search(part):
+            if _CZ_POSTCODE_RE.search(part):
                 cleaned = _normalize_muni_segment(part)
                 if cleaned and not _CZ_STREET_PART_RE.search(cleaned):
                     return cleaned
@@ -558,30 +558,30 @@ def _search_cz_duckdb_justice(db_path: Path, wanted_variants: Set[str]) -> List[
             ORDER BY a.ico, a.jmeno_prijmeni, a.datum_narozeni, a.funkce, a.funkce_od, a.clenstvi_od, a.datum_zapis
         """
         for row in con.execute(sql, params).fetchall():
-            ico_raw, jp, dob, funkce, f_od, f_do, c_od, c_do, d_zap, d_vym, bydl, adresa, org_name = row
+            ico_raw, jp, born, position, f_od, f_do, c_od, c_do, d_entered, d_deleted, residence, address, org_name = row
             given, surname = _split_cz_name(str(jp or ""))
             if not _match_surname_variants(surname, wanted_variants):
                 continue
             ico = _format_ico(ico_raw)
-            b_iso, b_year = _clean_date_iso(dob)
-            from_iso, _ = _clean_date_iso(f_od or c_od or d_zap)
-            to_iso, _ = _clean_date_iso(f_do or c_do or d_vym)
-            rec_iso, _ = _clean_date_iso(d_zap or f_od or c_od)
+            b_iso, b_year = _clean_date_iso(born)
+            from_iso, _ = _clean_date_iso(f_od or c_od or d_entered)
+            to_iso, _ = _clean_date_iso(f_do or c_do or d_deleted)
+            rec_iso, _ = _clean_date_iso(d_entered or f_od or c_od)
             # Keep municipality name only (never street/house number); fall back from bydliste to adresa.obec
-            muni = _clean_municipality(bydl) or _clean_municipality(adresa)
+            muni = _clean_municipality(residence) or _clean_municipality(address)
             org_name_clean = str(org_name or "").strip() or None
             is_party = sensitive_organization_category(org_name_clean or "", "", "organizace") == "political_party"
             url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY" if (ico and not is_party) else ""
             out.append(_build_cz_entry(
                 dataset="justice",
-                source_id=_stable_cz_id("cz_justice", ico, jp, b_iso, funkce, from_iso, to_iso, rec_iso),
+                source_id=_stable_cz_id("cz_justice", ico, jp, b_iso, position, from_iso, to_iso, rec_iso),
                 given_name=given,
                 surname=surname,
                 sex=_infer_sex(given, surname),
                 birth_date=b_iso,
                 birth_year=b_year,
                 municipality=muni,
-                role=str(funkce or "").strip(),
+                role=str(position or "").strip(),
                 event_kind="membership",
                 record_date=rec_iso,
                 date_from=from_iso,
@@ -683,25 +683,25 @@ def _search_cz_duckdb_ares(
             ORDER BY f.ico, f.prijmeni, f.jmeno, f.nazev_funkce, f.datum_zapisu
         """
         for row in con.execute(sql, params).fetchall():
-            ico_raw, jmeno, prijmeni, funkce, organ, d_zap, d_vym, bydl, adresa, org_name, sidlo = row
-            jmeno_s = _CZ_TITLE_RE.sub(" ", _CZ_LIST_PREFIX_RE.sub("", str(jmeno or ""))).strip(" ,;")
-            prijmeni_s = _CZ_TITLE_RE.sub(" ", _CZ_LIST_PREFIX_RE.sub("", str(prijmeni or ""))).strip(" ,;")
-            if jmeno_s.isupper():
-                jmeno_s = jmeno_s.title()
-            if prijmeni_s.isupper():
-                prijmeni_s = prijmeni_s.title()
-            if jmeno_s and prijmeni_s:
-                given, surname = jmeno_s, prijmeni_s
+            ico_raw, first_name, last_name, position, body, d_entered, d_deleted, residence, address, org_name, seat = row
+            first_clean = _CZ_TITLE_RE.sub(" ", _CZ_LIST_PREFIX_RE.sub("", str(first_name or ""))).strip(" ,;")
+            last_clean = _CZ_TITLE_RE.sub(" ", _CZ_LIST_PREFIX_RE.sub("", str(last_name or ""))).strip(" ,;")
+            if first_clean.isupper():
+                first_clean = first_clean.title()
+            if last_clean.isupper():
+                last_clean = last_clean.title()
+            if first_clean and last_clean:
+                given, surname = first_clean, last_clean
             else:
-                given, surname = _split_cz_name(f"{jmeno_s} {prijmeni_s}".strip())
+                given, surname = _split_cz_name(f"{first_clean} {last_clean}".strip())
             if not given or not _match_surname_variants(surname, wanted_variants):
                 continue
             ico = _format_ico(ico_raw)
-            from_iso, _ = _clean_date_iso(d_zap)
-            to_iso, _ = _clean_date_iso(d_vym)
-            raw_muni = _clean_municipality(bydl) or _clean_municipality(adresa) or _clean_municipality(sidlo)
+            from_iso, _ = _clean_date_iso(d_entered)
+            to_iso, _ = _clean_date_iso(d_deleted)
+            raw_muni = _clean_municipality(residence) or _clean_municipality(address) or _clean_municipality(seat)
             mcode, muni = _resolve_cz_muni_name(raw_muni, place_provider, place_index_path, muni_name_cache)
-            role_txt = str(funkce or organ or "").strip() or "člen orgánu"
+            role_txt = str(position or body or "").strip() or "člen orgánu"
             org_name_clean = str(org_name or "").strip() or None
             is_party = sensitive_organization_category(org_name_clean or "", "", "organizace") == "political_party"
             url = f"https://or.justice.cz/ias/ui/rejstrik-$firma?ico={ico}&jenPlatne=VSECHNY" if (ico and not is_party) else ""
@@ -769,15 +769,15 @@ def _search_cz_duckdb_volby(
                 ORDER BY datum, jmeno_prijmeni, vek, bydlisten, povolani
             """
             for row in con.execute(sql, params).fetchall():
-                datum, jp, vek, povolani, bydl, mcode_raw = row
+                election_date, jp, age, occupation, residence, mcode_raw = row
                 given, surname = _split_cz_name(str(jp or ""))
                 if not _match_surname_variants(surname, wanted_variants):
                     continue
-                rec_iso, rec_year = _clean_date_iso(datum)
+                rec_iso, rec_year = _clean_date_iso(election_date)
                 b_year: Optional[int] = None
-                if rec_year and vek is not None:
+                if rec_year and age is not None:
                     try:
-                        age_i = int(vek)
+                        age_i = int(age)
                         if 18 <= age_i <= 110:
                             b_year = rec_year - age_i
                     except (TypeError, ValueError):
@@ -785,10 +785,10 @@ def _search_cz_duckdb_volby(
                 mcode = re.sub(r"[^0-9]", "", str(mcode_raw or "").strip()) or None
                 # Resolve canonical municipality from kodzastup/bydlistek first (bydlisten often holds a sub-part name)
                 resolved_muni = _resolve_cz_muni_code(mcode, place_provider, place_index_path, muni_cache) if mcode else ""
-                muni = _clean_municipality(resolved_muni) if resolved_muni else _clean_municipality(bydl)
+                muni = _clean_municipality(resolved_muni) if resolved_muni else _clean_municipality(residence)
                 out.append(_build_cz_entry(
                     dataset="volby",
-                    source_id=_stable_cz_id(f"cz_volby_{tbl}", rec_iso, jp, vek, bydl, mcode, povolani),
+                    source_id=_stable_cz_id(f"cz_volby_{tbl}", rec_iso, jp, age, residence, mcode, occupation),
                     given_name=given,
                     surname=surname,
                     sex=_infer_sex(given, surname),
@@ -798,7 +798,7 @@ def _search_cz_duckdb_volby(
                     municipality=muni,
                     municipality_code=mcode,
                     role=role_lbl,
-                    activity=str(povolani or "").strip(),
+                    activity=str(occupation or "").strip(),
                     event_kind="membership",
                     record_date=rec_iso,
                     date_from=rec_iso,
@@ -837,25 +837,25 @@ def _search_cz_duckdb_res(
             ORDER BY ico, firma, datum_vznik
         """
         for row in con.execute(sql, params).fetchall():
-            ico_raw, firma, pforma, d_vzn, d_zan, ic_zuj = row
-            # Sole-trader 'firma' sometimes appends a profession after a comma (e.g. 'Bc. Jana Nováková, advokát')
-            firma_person = str(firma or "").split(",", 1)[0].strip()
-            given, surname = _split_cz_name(firma_person)
+            ico_raw, business_name, pforma, d_founded, d_dissolved, zuj_raw = row
+            # The business name of a sole trader sometimes appends a profession after a comma (e.g. 'Bc. Jana Nováková, advokát')
+            business_person = str(business_name or "").split(",", 1)[0].strip()
+            given, surname = _split_cz_name(business_person)
             if not given or not _match_surname_variants(surname, wanted_variants):
                 continue
             ico = _format_ico(ico_raw)
-            from_iso, _ = _clean_date_iso(d_vzn)
-            to_iso, _ = _clean_date_iso(d_zan)
-            raw_zuj = str(ic_zuj or "").strip()
-            if raw_zuj and raw_zuj.isdigit():
-                mcode = raw_zuj
+            from_iso, _ = _clean_date_iso(d_founded)
+            to_iso, _ = _clean_date_iso(d_dissolved)
+            zuj_code = str(zuj_raw or "").strip()
+            if zuj_code and zuj_code.isdigit():
+                mcode = zuj_code
                 muni = _clean_municipality(_resolve_cz_muni_code(mcode, place_provider, place_index_path, muni_cache))
             else:
-                mcode, muni = _resolve_cz_muni_name(raw_zuj, place_provider, place_index_path, muni_name_cache)
+                mcode, muni = _resolve_cz_muni_name(zuj_code, place_provider, place_index_path, muni_name_cache)
             url = f"https://ares.gov.cz/ekonomicke-subjekty?ico={ico}" if ico else ""
             out.append(_build_cz_entry(
                 dataset="res",
-                source_id=f"cz_res_{ico}" if ico else _stable_cz_id("cz_res", firma, from_iso, to_iso, ic_zuj),
+                source_id=f"cz_res_{ico}" if ico else _stable_cz_id("cz_res", business_name, from_iso, to_iso, zuj_raw),
                 given_name=given,
                 surname=surname,
                 sex=_infer_sex(given, surname),
@@ -891,19 +891,19 @@ def _search_cz_duckdb_psp(db_path: Path, wanted_variants: Set[str]) -> List[Dict
             ORDER BY id_osoba, jmeno_prijmeni
         """
         for row in con.execute(sql, params).fetchall():
-            oid, jp, nar, pohl, umrti = row
+            oid, jp, born, sex_raw, died = row
             given, surname = _split_cz_name(str(jp or ""))
             if not _match_surname_variants(surname, wanted_variants):
                 continue
-            b_iso, b_year = _clean_date_iso(nar)
-            d_iso, d_year = _clean_date_iso(umrti)
+            b_iso, b_year = _clean_date_iso(born)
+            d_iso, d_year = _clean_date_iso(died)
             url = f"https://www.psp.cz/sqw/detail.sqw?id={oid}" if oid else ""
             out.append(_build_cz_entry(
                 dataset="psp",
                 source_id=f"cz_psp_{oid}",
                 given_name=given,
                 surname=surname,
-                sex=_infer_sex(given, surname, pohl),
+                sex=_infer_sex(given, surname, sex_raw),
                 birth_date=b_iso,
                 birth_year=b_year,
                 death_date=d_iso,
@@ -932,23 +932,23 @@ def _search_cz_duckdb_udhpsh(db_path: Path, wanted_variants: Set[str]) -> List[D
             ORDER BY rok, datum, jmeno_prijmeni, datum_narozeni, adresa_mesto, ico_prijemce
         """
         for row in con.execute(sql, params).fetchall():
-            rok, ico_raw, party_raw, datum, jp, dob, mesto = row
+            year_raw, ico_raw, party_raw, donated_on, jp, born, town = row
             given, surname = _split_cz_name(str(jp or ""))
             if not _match_surname_variants(surname, wanted_variants):
                 continue
-            b_iso, b_year = _clean_date_iso(dob)
-            rec_iso, _ = _clean_date_iso(datum or (str(rok) if rok else None))
+            b_iso, b_year = _clean_date_iso(born)
+            rec_iso, _ = _clean_date_iso(donated_on or (str(year_raw) if year_raw else None))
             ico_str = _format_ico(ico_raw)
             party_name = str(party_raw or "").strip() or None
             out.append(_build_cz_entry(
                 dataset="udhpsh",
-                source_id=_stable_cz_id("cz_udhpsh", rok, rec_iso, jp, b_iso, mesto, ico_str or party_name or ""),
+                source_id=_stable_cz_id("cz_udhpsh", year_raw, rec_iso, jp, b_iso, town, ico_str or party_name or ""),
                 given_name=given,
                 surname=surname,
                 sex=_infer_sex(given, surname),
                 birth_date=b_iso,
                 birth_year=b_year,
-                municipality=_clean_municipality(mesto),
+                municipality=_clean_municipality(town),
                 role="dárce",
                 event_kind="other",
                 record_date=rec_iso,

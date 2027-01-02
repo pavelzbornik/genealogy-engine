@@ -80,7 +80,7 @@ def families(group, parents):
     Start a new tree at every visible boundary, including disconnected relatives.
     A shared ancestor can appear on several paths but expands only once.
     """
-    if group.kind in ("rozrod", "unlinked"):
+    if group.kind in ("descendants", "unlinked"):
         return _descendants(group)
     entries = {e.anchor_id: e for e in group.entries}
     core = {k for k, e in entries.items() if group.kind != "lineage" or e.kekule}
@@ -234,7 +234,7 @@ def _cells(groups, entries, t, copy, highlight_direct, parents):
     """Give each biography one destination even when several trees refer to it."""
     seen = set()
     for group, cards in groups:
-        down = group.kind in ("rozrod", "unlinked")
+        down = group.kind in ("descendants", "unlinked")
         focuses = {f.focus for f in cards}
         local = {e.anchor_id for e in group.entries}
 
@@ -295,7 +295,7 @@ def _cells(groups, entries, t, copy, highlight_direct, parents):
             # Partners may have separate trees when no shared child is
             # published. Link them without creating a placeholder child.
             for person in [focus, *(p for p, _ in sides), *(g for _, gps in sides for g in gps)]:
-                if not person.anchor or group.kind != "vyvod":
+                if not person.anchor or group.kind != "ancestors":
                     continue
                 entry = entries[person.anchor]
                 for mate in entry.partners:
@@ -602,7 +602,7 @@ def render_trees(model, css):
         _measure(repeats, css, lang, copy.page)
     out = []
     for group, chunk in groupby(cards, key=lambda row: row[0]):
-        down = group.kind in ("rozrod", "unlinked")
+        down = group.kind in ("descendants", "unlinked")
         generations = copy.descendants if down else copy.ancestors
         if any(e.gen == 0 for e in group.entries):
             generations += " " + copy.younger

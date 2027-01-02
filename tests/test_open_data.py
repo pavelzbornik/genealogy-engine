@@ -953,7 +953,7 @@ def test_birth_matches_check_death_evidence(tmp_path, birth_date, basis, candida
     assert match == (("od_existing01", basis, "matched") if compatible else None)
 
 
-def test_volby_kodzastup_resolution_and_mdh_death_conflict_guard(tmp_path: Path):
+def test_election_municipality_code_resolution_and_mdh_death_conflict_guard(tmp_path: Path):
     """volby resolves kodzastup to canonical municipality ahead of bydlisten part-name; Priority 2 blocks conflicting death dates."""
     duckdb = pytest.importorskip("duckdb")
     from engine.core.open_data import _match_existing_person

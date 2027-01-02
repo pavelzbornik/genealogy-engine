@@ -15,7 +15,7 @@ if ROOT not in sys.path:
 from engine.core import writer
 from engine.core.calendars import parse_date
 from engine.core.coverage import (PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
-                                  format_coverage_markdown, stav)
+                                  format_coverage_markdown, worklist_rows)
 from engine.core.db import connect_db, sync_db
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
 
@@ -63,27 +63,27 @@ def test_catalogue_query_names_cover_every_alias():
     assert {"upper hill", "oberberg", "hillam"} <= names
 
 
-# ---- stav: places ----
+# ---- worklist_rows: places ----
 
 def test_missing_census_uses_canonical_place_name():
     p = person(by=1895, birth=["1895", "Oberberg 12"])
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue())[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue())[0]
     assert [1900, "Upper Hill (rodiště)"] in [list(x) for x in row["scitani_chybi"]]
     assert any(k == 3 and "Upper Hill" in text and "Oberberg" not in text for k, text in row["kroky"])
 
 
 def test_unresolved_place_text_stays_as_it_is():
     p = person(by=1895, birth=["1895", "Nowhere 3"])
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue())[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue())[0]
     assert [1900, "Nowhere (rodiště)"] in [list(x) for x in row["scitani_chybi"]]
 
 
-# ---- stav: census states ----
+# ---- worklist_rows: census states ----
 
 def test_searched_census_leaves_the_missing_list_and_step_three():
     p = person(by=1895, birth=["1895", "Oberberg"])
     searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill", "log_id": "L1"}]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
     assert [list(x) for x in row["census_searched"]] == [[1900, "Upper Hill (rodiště)", "L1"]]
     assert 1900 not in [y for y, _ in row["scitani_chybi"]]
     assert all(k != 3 for k, _ in row["kroky"])
@@ -92,7 +92,7 @@ def test_searched_census_leaves_the_missing_list_and_step_three():
 def test_search_in_another_place_does_not_count():
     p = person(by=1895, birth=["1895", "Oberberg"])
     searches = {"I1": [{"year": 1900, "place_id": "pl_lower", "place": "Lower Brook", "log_id": "L1"}]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
     assert row["census_searched"] == []
     assert 1900 in [y for y, _ in row["scitani_chybi"]]
 
@@ -100,7 +100,7 @@ def test_search_in_another_place_does_not_count():
 def test_search_without_place_counts_for_that_year():
     p = person(by=1895, birth=["1895", "Oberberg"])
     searches = {"I1": [{"year": 1900, "place_id": None, "place": "", "log_id": "L1"}]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
     assert [y for y, _, _ in row["census_searched"]] == [1900]
 
 
@@ -108,14 +108,14 @@ def test_read_census_wins_over_a_search():
     records = [{"klic": "x_scitani_1900_1", "nazev": "Census 1900: Upper Hill 4", "druh": "S"}]
     p = person(by=1895, birth=["1895", "Oberberg"], records=["x_scitani_1900_1"])
     searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill", "log_id": "L1"}]}
-    row = stav({"I1": p}, records, SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    row = worklist_rows({"I1": p}, records, SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
     assert row["scitani_ctena"] == [1900] and row["census_searched"] == []
 
 
 def test_census_not_online_is_reported_separately():
     rows = [dict(CATALOGUE_ROWS[0], census_not_online=[1900]), CATALOGUE_ROWS[1]]
     p = person(by=1895, birth=["1895", "Oberberg"])
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(rows))[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(rows))[0]
     assert [list(x) for x in row["census_not_online"]] == [[1900, "Upper Hill (rodiště)"]]
     assert 1900 not in [y for y, _ in row["scitani_chybi"]]
 
@@ -123,13 +123,13 @@ def test_census_not_online_is_reported_separately():
 def test_census_not_online_true_covers_every_year():
     rows = [dict(CATALOGUE_ROWS[0], census_not_online=True), CATALOGUE_ROWS[1]]
     p = person(by=1885, birth=["1885", "Oberberg"])
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(rows))[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(rows))[0]
     assert [y for y, _ in row["census_not_online"]] == [1890]
 
 
-def test_stav_without_catalogue_or_searches_keeps_old_shape():
+def test_worklist_without_catalogue_or_searches_keeps_old_shape():
     p = person(by=1895, birth=["1895", "Horní Lhota 4"])
-    row = stav({"I1": p}, [], SNAPSHOT, {})[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {})[0]
     assert [list(x) for x in row["scitani_chybi"]][0] == [1900, "Horní Lhota (rodiště)"]
     assert row["census_searched"] == [] and row["census_not_online"] == []
 
@@ -140,7 +140,7 @@ def _rows():
     p = person(by=1895, birth=["1895", "Oberberg"])
     q = person(name="Bob", gid="I2", by=1895, birth=["1895", "Lower Brook"])
     searches = {"I2": [{"year": 1900, "place_id": "pl_lower", "place": "Lower Brook", "log_id": "L7"}]}
-    return stav({"I1": p, "I2": q}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)
+    return worklist_rows({"I1": p, "I2": q}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)
 
 
 @pytest.mark.parametrize("query", ["Oberberg", "Upper Hill", "Hillam", "Oberberge"])
@@ -313,7 +313,7 @@ def test_household_sheet_keeps_its_house_number_under_the_catalogue_name():
     records = [{"klic": "x_scitani_1900_1", "nazev": "Census 1900: Oberberg čp. 13", "druh": "S"}]
     people = {"I1": person(by=1895, parents=["I2"]),
               "I2": person(name="Jan", gid="I2", by=1860, records=["x_scitani_1900_1"])}
-    row = next(r for r in stav(people, records, SNAPSHOT, {}, places=catalogue()) if r["id"] == "I1")
+    row = next(r for r in worklist_rows(people, records, SNAPSHOT, {}, places=catalogue()) if r["id"] == "I1")
     assert [1900, "Upper Hill čp. 13 (domácnost Jan)"] in [list(x) for x in row["scitani_chybi"]]
 
 
@@ -334,14 +334,14 @@ def test_full_catalogue_names_with_parens_commas_and_digits_resolve(text, pid):
 
 def test_disambiguated_place_shows_its_full_name_and_not_a_doubled_number():
     cat = PlaceCatalogue(DISAMBIGUATED)
-    row = stav({"I1": person(by=1895, birth=["1895", "Port 1"])}, [], SNAPSHOT, {}, places=cat)[0]
+    row = worklist_rows({"I1": person(by=1895, birth=["1895", "Port 1"])}, [], SNAPSHOT, {}, places=cat)[0]
     assert [1900, "Port 1 (rodiště)"] in [list(x) for x in row["scitani_chybi"]]
     from engine.core.coverage import census_of
     assert census_of({"year": 1900, "place": "Port 1"}, None, cat)["place"] == "Port 1"
     records = [{"klic": "x_scitani_1900_1", "nazev": "Census 1900: Port 1", "druh": "S"}]
     people = {"I1": person(by=1895, parents=["I2"]),
               "I2": person(name="Jan", gid="I2", by=1860, records=["x_scitani_1900_1"])}
-    row = next(r for r in stav(people, records, SNAPSHOT, {}, places=cat) if r["id"] == "I1")
+    row = next(r for r in worklist_rows(people, records, SNAPSHOT, {}, places=cat) if r["id"] == "I1")
     assert [1900, "Port 1 (domácnost Jan)"] in [list(x) for x in row["scitani_chybi"]]
 
 
@@ -349,7 +349,7 @@ def test_search_in_a_namesake_village_does_not_count():
     cat = PlaceCatalogue(DISAMBIGUATED)
     p = person(by=1895, birth=["1895", "Marsh (District A)"])
     searches = {"I1": [{"year": 1900, "place_id": "pl_b", "place": "Marsh (District B)", "log_id": "L1"}]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=cat, searches=searches)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=cat, searches=searches)[0]
     assert row["census_searched"] == [] and 1900 in [y for y, _ in row["scitani_chybi"]]
 
 
@@ -357,7 +357,7 @@ def test_search_with_place_id_does_not_match_unresolved_text_of_the_same_stem():
     cat = PlaceCatalogue(DISAMBIGUATED)
     p = person(by=1895, birth=["1895", "Marsh"])
     searches = {"I1": [{"year": 1900, "place_id": "pl_b", "place": "Marsh (District B)", "log_id": "L1"}]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=cat, searches=searches)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=cat, searches=searches)[0]
     assert row["census_searched"] == []
 
 
@@ -376,7 +376,7 @@ def test_logged_search_wins_over_not_online():
     rows = [dict(CATALOGUE_ROWS[0], census_not_online=[1900]), CATALOGUE_ROWS[1]]
     p = person(by=1895, birth=["1895", "Oberberg"])
     searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill", "log_id": "L1"}]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(rows), searches=searches)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(rows), searches=searches)[0]
     assert [y for y, _, _ in row["census_searched"]] == [1900] and row["census_not_online"] == []
 
 
@@ -398,7 +398,7 @@ def test_census_volume_marked_offline_reports_not_online(tmp_path):
 def test_searched_census_without_a_place_hint_shows_the_catalogue_name():
     p = person(by=1885)
     searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill čp. 3", "log_id": "L1"}]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
     assert [1900, "Upper Hill čp. 3", "L1"] in [list(x) for x in row["census_searched"]]
 
 
@@ -431,7 +431,7 @@ def test_house_check_does_not_mark_the_whole_place_searched():
     p = person(by=1895, birth=["1895", "Oberberg"])
     searches = {"I1": [{"year": 1900, "place_id": "pl_upper", "place": "Upper Hill", "log_id": "L1",
                         "houses": ["14", "194"]}]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), searches=searches)[0]
     assert row["census_searched"] == []
     assert 1900 in [y for y, _ in row["scitani_chybi"]]
 
@@ -439,20 +439,20 @@ def test_house_check_does_not_mark_the_whole_place_searched():
 def test_houses_read_are_shown_next_to_a_missing_year():
     p = person(by=1895, birth=["1895", "Oberberg"])
     houses = {("pl_upper", 1900): ["14", "194"]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), houses=houses)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), houses=houses)[0]
     assert [list(x) for x in row["census_houses_read"]] == [[1900, "Upper Hill (rodiště)", ["14", "194"]]]
 
 
 def test_houses_read_are_not_shown_for_an_unknown_place_or_another_year():
     p = person(by=1895, birth=["1895", "Nowhere"])
     houses = {("pl_upper", 1900): ["14"], ("pl_upper", 1910): ["2"]}
-    row = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), houses=houses)[0]
+    row = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), houses=houses)[0]
     assert row["census_houses_read"] == []
 
 
 def test_markdown_lists_houses_read():
     p = person(by=1895, birth=["1895", "Oberberg"])
-    rows = stav({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), houses={("pl_upper", 1900): ["14", "194"]})
+    rows = worklist_rows({"I1": p}, [], SNAPSHOT, {}, places=catalogue(), houses={("pl_upper", 1900): ["14", "194"]})
     assert "houses read 1900: 14, 194" in format_coverage_markdown({"summary": {}, "queue": rows})
 
 
@@ -639,7 +639,7 @@ def test_census_record_without_any_year_is_not_read(tmp_path):
 
 def test_scitani_key_year_wins_over_a_record_date():
     p = person(by=1885, records=["x_scitani_1900_cp1"])
-    rows = stav({"I1": p}, [{"klic": "x_scitani_1900_cp1", "druh": "S", "rok": 1901}], SNAPSHOT, {})
+    rows = worklist_rows({"I1": p}, [{"klic": "x_scitani_1900_cp1", "druh": "S", "rok": 1901}], SNAPSHOT, {})
     assert rows[0]["scitani_ctena"] == [1900]
 
 
@@ -648,7 +648,7 @@ def test_household_census_place_falls_back_to_the_volume_place():
     husband = person(by=1875, records=["ex_rp_1"], spouses=[{"id": "I2", "marr": "1899"}])
     records = [{"klic": "ex_rp_1", "nazev": "Census register, page 4", "druh": "S", "rok": 1900,
                 "place_id": "pl_upper"}]
-    rows = stav({"I1": husband, "I2": wife}, records, SNAPSHOT, {}, places=catalogue())
+    rows = worklist_rows({"I1": husband, "I2": wife}, records, SNAPSHOT, {}, places=catalogue())
     missing = dict(next(r for r in rows if r["id"] == "I2")["scitani_chybi"])
     assert missing[1900].startswith("Upper Hill (")
 

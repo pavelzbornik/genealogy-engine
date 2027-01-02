@@ -65,7 +65,7 @@ def sjtsk_to_wgs84(x_epsg5514: float, y_epsg5514: float) -> Tuple[float, float]:
     cos_uq = 0.504348889819882
     sin_vq = 0.420215144586493
     cos_vq = 0.907424504992097
-    alfa = 1.000597498371542
+    alpha = 1.000597498371542
     k = 1.003419163966575
 
     ro = math.hypot(x, y)
@@ -80,8 +80,8 @@ def sjtsk_to_wgs84(x_epsg5514: float, y_epsg5514: float) -> Tuple[float, float]:
     cos_dv = math.sqrt(max(0.0, 1.0 - sin_dv * sin_dv))
     sin_v = sin_vq * cos_dv - cos_vq * sin_dv
     cos_v = cos_vq * cos_dv + sin_vq * sin_dv
-    ljtsk = 2.0 * math.atan(sin_v / (1.0 + cos_v)) / alfa
-    t = math.exp(2.0 / alfa * math.log((1.0 + sin_u) / cos_u / k))
+    ljtsk = 2.0 * math.atan(sin_v / (1.0 + cos_v)) / alpha
+    t = math.exp(2.0 / alpha * math.log((1.0 + sin_u) / cos_u / k))
     sin_b = (t - 1.0) / (t + 1.0)
     for _ in range(10):
         pom = t * math.exp(e * math.log((1.0 + e * sin_b) / (1.0 - e * sin_b)))
@@ -152,13 +152,13 @@ def _parse_vfr_stream(xml_stream: Any) -> Tuple[Optional[str], List[Tuple[Any, .
 
     Returns ``(data_date, rows, municipality_count)``.
     """
-    vusc: Dict[str, Tuple[str, str]] = {}
-    okresy: Dict[str, Tuple[str, str, Optional[str]]] = {}
-    obce: Dict[str, Tuple[str, str, Optional[str], Optional[str], Optional[float], Optional[float]]] = {}
-    casti: List[Tuple[str, str, Optional[str], Optional[str], Optional[float], Optional[float]]] = []
-    momc: List[Tuple[str, str, Optional[str], Optional[str], Optional[float], Optional[float]]] = []
-    ku: Dict[str, Optional[str]] = {}
-    zsj: List[Tuple[str, str, Optional[str], Optional[float], Optional[float]]] = []
+    regions: Dict[str, Tuple[str, str]] = {}
+    districts: Dict[str, Tuple[str, str, Optional[str]]] = {}
+    municipalities: Dict[str, Tuple[str, str, Optional[str], Optional[str], Optional[float], Optional[float]]] = {}
+    municipality_parts: List[Tuple[str, str, Optional[str], Optional[str], Optional[float], Optional[float]]] = []
+    city_districts: List[Tuple[str, str, Optional[str], Optional[str], Optional[float], Optional[float]]] = []
+    cadastral_areas: Dict[str, Optional[str]] = {}
+    settlements: List[Tuple[str, str, Optional[str], Optional[float], Optional[float]]] = []
     data_date: Optional[str] = None
 
     depth = 0
@@ -187,13 +187,13 @@ def _parse_vfr_stream(xml_stream: Any) -> Tuple[Optional[str], List[Tuple[Any, .
                 data_date = el.text.strip()[:10]
             elif section != "PlatnostDatK":
                 expected_parent = section_parent_tag.get(section)
-                kod = nazev = parent = pad2 = pos = None
+                code = label = parent = genitive = pos = None
                 for child in el:
                     ctag = child.tag.split("}")[-1]
                     if ctag == "Kod" and child.text:
-                        kod = child.text.strip()
+                        code = child.text.strip()
                     elif ctag == "Nazev" and child.text:
-                        nazev = child.text.strip()
+                        label = child.text.strip()
                     elif expected_parent and ctag == expected_parent:
                         for gchild in child:
                             if gchild.tag.split("}")[-1] == "Kod" and gchild.text:
@@ -202,7 +202,7 @@ def _parse_vfr_stream(xml_stream: Any) -> Tuple[Optional[str], List[Tuple[Any, .
                     elif ctag == "MluvnickeCharakteristiky":
                         for gchild in child:
                             if gchild.tag.split("}")[-1] == "Pad2" and gchild.text:
-                                pad2 = gchild.text.strip()
+                                genitive = gchild.text.strip()
                                 break
                     elif ctag == "Geometrie":
                         for gchild in child.iter():
@@ -218,21 +218,21 @@ def _parse_vfr_stream(xml_stream: Any) -> Tuple[Optional[str], List[Tuple[Any, .
                         except (ValueError, ZeroDivisionError):
                             lat = lon = None
 
-                if kod and nazev:
+                if code and label:
                     if section == "Vusc":
-                        vusc[kod] = (kod, nazev)
+                        regions[code] = (code, label)
                     elif section == "Okresy":
-                        okresy[kod] = (kod, nazev, parent)
+                        districts[code] = (code, label, parent)
                     elif section == "Obce":
-                        obce[kod] = (kod, nazev, parent, pad2, lat, lon)
+                        municipalities[code] = (code, label, parent, genitive, lat, lon)
                     elif section == "CastiObci":
-                        casti.append((kod, nazev, parent, pad2, lat, lon))
+                        municipality_parts.append((code, label, parent, genitive, lat, lon))
                     elif section == "Momc":
-                        momc.append((kod, nazev, parent, pad2, lat, lon))
+                        city_districts.append((code, label, parent, genitive, lat, lon))
                     elif section == "KatastralniUzemi":
-                        ku[kod] = parent
+                        cadastral_areas[code] = parent
                     elif section == "Zsj":
-                        zsj.append((kod, nazev, parent, lat, lon))
+                        settlements.append((code, label, parent, lat, lon))
             el.clear()
         elif depth == 3:
             el.clear()
@@ -247,8 +247,8 @@ def _parse_vfr_stream(xml_stream: Any) -> Tuple[Optional[str], List[Tuple[Any, .
         mcode: str,
         mname: str,
         pcode: Optional[str],
-        okres_kod: Optional[str],
-        pad2: Optional[str],
+        district_code: Optional[str],
+        genitive: Optional[str],
         lat: Optional[float],
         lon: Optional[float],
     ) -> None:
@@ -258,38 +258,38 @@ def _parse_vfr_stream(xml_stream: Any) -> Tuple[Optional[str], List[Tuple[Any, .
         if not fn or (fn, mcode) in seen:
             return
         seen.add((fn, mcode))
-        ok_rec = okresy.get(okres_kod) if okres_kod else None
-        if ok_rec:
-            district = ok_rec[1]
-            v_kod = ok_rec[2]
+        district_row = districts.get(district_code) if district_code else None
+        if district_row:
+            district = district_row[1]
+            region_code = district_row[2]
         elif mcode == PRAGUE_OBEC_CODE:
             district = "Hlavní město Praha"
-            v_kod = PRAGUE_VUSC_CODE
+            region_code = PRAGUE_VUSC_CODE
         else:
             district = None
-            v_kod = None
-        region = vusc[v_kod][1] if v_kod and v_kod in vusc else None
-        gen_folded = fold_place_name(pad2) if pad2 else None
+            region_code = None
+        region = regions[region_code][1] if region_code and region_code in regions else None
+        gen_folded = fold_place_name(genitive) if genitive else None
         rows.append((fn, gen_folded, name, kind, mcode, mname, pcode, district, region, lat, lon))
 
     # Insert in strict admin rank order so higher ranks win deduplication per (folded_name, municipality_code)
-    for kod, nazev, ok_kod, pad2, lat, lon in obce.values():
-        _add(nazev, "municipality", kod, nazev, None, ok_kod, pad2, lat, lon)
-    for kod, nazev, ob_kod, pad2, lat, lon in casti:
-        ob = obce.get(ob_kod or "")
-        if ob:
-            _add(nazev, "part", ob[0], ob[1], kod, ob[2], pad2, lat, lon)
-    for kod, nazev, ob_kod, pad2, lat, lon in momc:
-        ob = obce.get(ob_kod or "")
-        if ob:
-            _add(nazev, "district_part", ob[0], ob[1], kod, ob[2], pad2, lat, lon)
-    for kod, nazev, ku_kod, lat, lon in zsj:
-        ob_kod = ku.get(ku_kod or "")
-        ob = obce.get(ob_kod or "")
-        if ob:
-            _add(nazev, "settlement", ob[0], ob[1], kod, ob[2], None, lat, lon)
+    for code, label, district_code, genitive, lat, lon in municipalities.values():
+        _add(label, "municipality", code, label, None, district_code, genitive, lat, lon)
+    for code, label, municipality_code, genitive, lat, lon in municipality_parts:
+        municipality = municipalities.get(municipality_code or "")
+        if municipality:
+            _add(label, "part", municipality[0], municipality[1], code, municipality[2], genitive, lat, lon)
+    for code, label, municipality_code, genitive, lat, lon in city_districts:
+        municipality = municipalities.get(municipality_code or "")
+        if municipality:
+            _add(label, "district_part", municipality[0], municipality[1], code, municipality[2], genitive, lat, lon)
+    for code, label, area_code, lat, lon in settlements:
+        municipality_code = cadastral_areas.get(area_code or "")
+        municipality = municipalities.get(municipality_code or "")
+        if municipality:
+            _add(label, "settlement", municipality[0], municipality[1], code, municipality[2], None, lat, lon)
 
-    return data_date, rows, len(obce)
+    return data_date, rows, len(municipalities)
 
 
 def _write_sqlite_index(

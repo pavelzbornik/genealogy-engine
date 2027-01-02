@@ -718,13 +718,13 @@ def _story_trees(
     return diagrams
 
 
-def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_vyvod: bool = False, compact: bool = False,
+def _render_bio_entry(entry: BioEntry, t: Dict[str, str], is_ancestors: bool = False, compact: bool = False,
                       lineage: bool = False) -> str:
     st_cls = "st-doc" if entry.status == "doc" else ("st-prob" if entry.status == "prob" else "st-fam")
-    indent = 0 if is_vyvod else min(entry.gen - 1, 6) * 10
+    indent = 0 if is_ancestors else min(entry.gen - 1, 6) * 10
     if lineage:
         indent = 0 if entry.kekule else 10
-    highlight_direct = (entry.is_direct and not is_vyvod)
+    highlight_direct = (entry.is_direct and not is_ancestors)
     refs = ""
     if entry.source_refs:
         parts = []
@@ -1549,9 +1549,9 @@ def build_book_html(
     # Act III: Reference Archive
     act3_parts: List[str] = [portrait, tree_register or ""]
     for grp in (() if tree_register else model.register_groups):
-        is_vyvod = grp.kind == "vyvod"
-        if is_vyvod and profile == "print" and not tree_print:
-            rows = {e.kekule: _render_bio_entry(e, t, is_vyvod=True, compact=True) for e in grp.entries}
+        is_ancestors = grp.kind == "ancestors"
+        if is_ancestors and profile == "print" and not tree_print:
+            rows = {e.kekule: _render_bio_entry(e, t, is_ancestors=True, compact=True) for e in grp.entries}
             act3_parts.append(render_register(grp, rows, model.locale, css, measure_register))
             continue
         row_parts: List[str] = []
@@ -1561,14 +1561,14 @@ def build_book_html(
                 heading = generation_label(e.gen, model.locale) if e.gen else t["story_children"]
                 row_parts.append(f'<div class="gen-band">{heading}</div>')
                 last_gen = e.gen
-            if is_vyvod and e.gen != last_gen:
+            if is_ancestors and e.gen != last_gen:
                 k_lo = 2 ** (e.gen - 1)
                 k_hi = (2 ** e.gen) - 1
                 row_parts.append(
                     f'<div class="gen-band">{generation_label(e.gen, model.locale)} · {prefix} {k_lo}–{k_hi}</div>'
                 )
                 last_gen = e.gen
-            row_parts.append(_render_bio_entry(e, t, is_vyvod=is_vyvod, lineage=grp.kind == "lineage"))
+            row_parts.append(_render_bio_entry(e, t, is_ancestors=is_ancestors, lineage=grp.kind == "lineage"))
         act3_parts.append(
             f'<section class="archive-sec" id="{_esc(grp.group_id)}">'
             f'<h2 class="sec-h2">{_esc(grp.title)}</h2>'

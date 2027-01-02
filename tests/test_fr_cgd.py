@@ -96,7 +96,7 @@ def test_robots_disallow_refuses():
                           cgd.build_search_url("dec", surname="X", year_from=1700, year_to=1710))
 
 
-def test_slusne_holds_the_host_to_robots_crawl_delay():
+def test_brake_holds_the_host_to_robots_crawl_delay():
     sys.path.insert(0, str(ROOT / "engine" / "adapters" / "common"))
     import brake
     assert brake._site_group("caids.geneabank.org")[1][0] >= 10.0

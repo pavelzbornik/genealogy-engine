@@ -17,7 +17,7 @@ from engine.__main__ import build_parser, main
 from engine.core import coverage as cov_mod
 from engine.core.calendars import parse_date
 from engine.core.coverage import (ROW_KEYS, PlaceCatalogue, build_coverage, diff_coverage, filter_coverage_queue,
-                                  read_snapshots, stav)
+                                  read_snapshots, worklist_rows)
 from engine.core.coverage_archives import group_by_archive, place_archives, portal_archive
 from engine.core.db import connect_db, sync_db
 from engine.core.layout import main_checkout
@@ -199,16 +199,16 @@ def _person(**values):
 
 def test_unread_step_two_does_not_hide_the_later_steps():
     p = _person(by=1899, birth=["1899", "Horní Lhota"])
-    row = stav({"I1": p}, [], None, {})[0]
+    row = worklist_rows({"I1": p}, [], None, {})[0]
     assert [k for k, _ in row["kroky"]] == [2, 3]
     assert row["krok"] == 3 and "1900" in row["popis"]
 
 
 def test_diff_does_not_count_an_unknown_step_two_as_done():
     p = {"I1": _person()}
-    before, after = stav(p, [], None, {}), stav(p, [], {"sources": {"FS-1": {}}}, {})
+    before, after = worklist_rows(p, [], None, {}), worklist_rows(p, [], {"sources": {"FS-1": {}}}, {})
     assert diff_coverage(before, after)["splnene_kroky"] == []
-    unread = stav(p, [], {"sources": {}}, {})
+    unread = worklist_rows(p, [], {"sources": {}}, {})
     assert len(diff_coverage(unread, after)["splnene_kroky"]) == 1
 
 

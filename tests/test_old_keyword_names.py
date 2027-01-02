@@ -117,3 +117,15 @@ def test_portafontium_svazek_jen_vypsat_still_prints_only(monkeypatch, capsys):
     key, _, body = out.partition(" ")
     assert key == "pf_abc"
     assert json.loads(body)["snimku"] == 2
+
+
+def test_coverage_keeps_its_old_names():
+    from engine.core import coverage
+    people = {"I1": {"name": "Anna", "by": 1850, "birth": ["1850", "Lhota"], "records": ["r1"]}}
+    records = [{"klic": "r1", "nazev": "Record", "druh": "N"}]
+    parishes = {"Lhota": {"parish": "Lhota"}}
+    new = coverage.worklist_rows(people, records, None, parishes)
+    assert coverage.stav(people, records, None, parishes) == new
+    assert coverage.stav(people=people, zaznamy=records, snapshot=None, fary=parishes) == new
+    assert coverage.SCITANI is coverage.CZ_CENSUS_YEARS
+    assert coverage.KLIC_SCITANI is coverage.CENSUS_KEY_RE

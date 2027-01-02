@@ -360,7 +360,7 @@ def test_lineage_keeps_public_story_citations_outside_register(tmp_path):
         assert model.source_no_by_record == {"rec_1780_marr": 1}
 
 
-def test_lineage_and_surname_scopes_include_rozrod_and_choropleth(tmp_path):
+def test_lineage_and_surname_scopes_include_descendants_and_choropleth(tmp_path):
     root, db_path = _seed_book_workspace(tmp_path)
     con = sqlite3.connect(str(db_path))
     try:
@@ -412,7 +412,7 @@ def test_export_book_writes_html(tmp_path):
         con.close()
 
 
-def test_prose_generalization_url_unquote_and_vyvod_bands(tmp_path):
+def test_prose_generalization_url_unquote_and_ancestor_bands(tmp_path):
     root, db_path = _seed_book_workspace(tmp_path)
     con = sqlite3.connect(str(db_path))
     try:
