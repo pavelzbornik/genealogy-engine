@@ -342,3 +342,39 @@ def test_snapshot_exclusion_settings(tmp_path, capsys):
     assert store.load_project()["lineages"][0]["mvcr_exclude"] == {"people": ["P1"]}
     assert update(None) == 0
     assert "mvcr_exclude" not in store.load_project()["lineages"][0]
+
+
+def _check(store, capsys):
+    assert main(["--root", store.root, "check"]) == 0
+    text = capsys.readouterr().out
+    assert main(["--root", store.root, "check", "--json"]) == 0
+    return text, json.loads(capsys.readouterr().out)["unknown_volume_refs"]
+
+
+def test_check_is_quiet_when_every_volume_exists(tmp_path, capsys):
+    text, refs = _check(_workspace(tmp_path), capsys)
+    assert "unknown volume" not in text and refs == []
+
+
+@pytest.mark.parametrize("as_list", [False, True])
+def test_check_sums_up_unknown_volumes_in_one_line(tmp_path, capsys, as_list):
+    store = _workspace(tmp_path)
+    _outdated_place(store)
+    scan = {"id": "doc_scan", "caption": "Scan", "extra": {"volume_id": "gone"}}
+    fine = {"id": "doc_fine", "caption": "Page", "extra": {"volume_id": "vol_parish"}}
+    write_json_atomic(store.documents_path(), [scan, fine] if as_list else {"doc_scan": scan, "doc_fine": fine})
+    text, refs = _check(store, capsys)
+    assert text.count("unknown volume") == 1
+    assert "3 references to unknown volumes in 2 registry entries. Use check --json for IDs." in text
+    assert "older" not in text and "gone" not in text
+    assert refs == [{"registry": "places", "id": "pl_county", "volume_ids": ["old", "older"]},
+                    {"registry": "documents", "id": "doc_scan", "volume_ids": ["gone"]}]
+
+
+def test_check_counts_one_unknown_volume(tmp_path, capsys):
+    store = _workspace(tmp_path)
+    addresses = read_json(store.addresses_path(), {})
+    addresses["addr_dup_4"]["extra"] = {"volume_id": "gone"}
+    write_json_atomic(store.addresses_path(), addresses)
+    text, _ = _check(store, capsys)
+    assert "1 reference to unknown volumes in 1 registry entry. Use check --json for IDs." in text

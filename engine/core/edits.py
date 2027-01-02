@@ -112,14 +112,54 @@ def _patch_fields(entry, fields, prefix=""):
     return changed
 
 
+_LINK_TARGETS = dict(REGISTRIES, persons="person", records="record")
+
+
+def _registry_links(obj, *, strict=True):
+    """Yield (target, id) for every `*_id` and `*_ids` reference in a registry entry, at any depth."""
+    if isinstance(obj, list):
+        for item in obj:
+            yield from _registry_links(item, strict=strict)
+    elif isinstance(obj, dict):
+        for field, value in obj.items():
+            if value is None:
+                continue
+            for target, name in _LINK_TARGETS.items():
+                suffix = "_" + name + "_id"
+                if ("_" + field).endswith(suffix) and value != "":
+                    yield target, value
+                elif ("_" + field).endswith(suffix + "s"):
+                    if not isinstance(value, list):
+                        if strict:
+                            raise ValueError(f"{field} must be a list")
+                        continue
+                    for item in value:
+                        yield target, item
+            yield from _registry_links(value, strict=strict)
+
+
+def unknown_volume_refs(root):
+    """Registry entries that name volumes missing from data/volumes.json, with those volume IDs."""
+    store = CanonicalStore(root)
+    volumes = read_json(store.volumes_path(), {})
+    found = []
+    for kind in REGISTRIES:
+        data = read_json(getattr(store, kind + "_path")(), {})
+        rows = data.items() if isinstance(data, dict) else ((row.get("id"), row) for row in data if isinstance(row, dict))
+        for key, row in rows:
+            unknown = [value for target, value in _registry_links(row, strict=False)
+                       if target == "volumes" and (not isinstance(value, str) or value not in volumes)]
+            if unknown:
+                found.append({"registry": kind, "id": key, "volume_ids": unknown})
+    return found
+
+
 def _validate_registry_entry(store, kind, entries, key, *, old=None):
     row = entries[key]
     registries = {kind: entries}
 
-    targets = dict(REGISTRIES, persons="person", records="record")
-
     def check(target, value):
-        target_name = targets[target]
+        target_name = _LINK_TARGETS[target]
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"Invalid {target_name} ID")
         if (target, value) in stored:
@@ -137,34 +177,13 @@ def _validate_registry_entry(store, kind, entries, key, *, old=None):
         if value not in data:
             raise ValueError(f"Unknown {target_name}: {value}")
 
-    def links(obj, *, strict=True):
-        if isinstance(obj, list):
-            for item in obj:
-                yield from links(item, strict=strict)
-        elif isinstance(obj, dict):
-            for field, value in obj.items():
-                if value is None:
-                    continue
-                for target, name in targets.items():
-                    suffix = "_" + name + "_id"
-                    if ("_" + field).endswith(suffix) and value != "":
-                        yield target, value
-                    elif ("_" + field).endswith(suffix + "s"):
-                        if not isinstance(value, list):
-                            if strict:
-                                raise ValueError(f"{field} must be a list")
-                            continue
-                        for item in value:
-                            yield target, item
-                yield from links(value, strict=strict)
-
     # A reference belongs to the entry, regardless of its position in a list.
-    stored = {(target, value) for target, value in links(old, strict=False) if isinstance(value, str) and value.strip()}
+    stored = {(target, value) for target, value in _registry_links(old, strict=False) if isinstance(value, str) and value.strip()}
     if old and kind == "branches" and isinstance(old.get("founder_ids"), list):
         stored.update(("persons", uid) for uid in old["founder_ids"] if isinstance(uid, str))
     if old and kind == "organizations" and isinstance(old.get("sources"), list):
         stored.update(("records", uid) for uid in old["sources"] if isinstance(uid, str) and uid.strip())
-    for target, value in links(row):
+    for target, value in _registry_links(row):
         check(target, value)
     for field in _REGISTRY_SCALAR_FIELDS.get(kind, ()):
         if field in row and not _is_sqlite_scalar(row[field]):

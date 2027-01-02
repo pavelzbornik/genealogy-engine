@@ -24,7 +24,7 @@ from .core.edits import (REGISTRIES, clear_boxes, record_media, accept_conflict,
                          set_participant_recorded, set_participant_role,
                          edit_side_note, set_person_living, set_person_name, set_person_note, set_person_privacy, set_person_sex,
                          set_unnamed_parent, show_record, unlink_person_record, update_record,
-                         upsert_registry)
+                         unknown_volume_refs, upsert_registry)
 from .core.consistency import export_records
 from .core.merge import merge_person, rename_person
 from .core.mailto import build_links
@@ -841,6 +841,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                            "explanation_chain": []} for message in git_launch_findings(root)])
         res["soft"][:0] = bad_sources
         res["soft_count"] += len(bad_sources)
+        res["unknown_volume_refs"] = unknown_volume_refs(root)
         if fixed is not None:
             res["fixed_event_copies"] = fixed
         if audit_res is not None:
@@ -858,6 +859,11 @@ def _main(argv: Optional[List[str]] = None) -> int:
                 hint = f" {registers} cite{'s' if registers == 1 else ''} a parish or civil register." if registers else ""
                 print(f"  {count} event{'s' if count != 1 else ''} without a place "
                       f"(marriage, baptism or burial).{hint} Use check --json for IDs.")
+            if res["unknown_volume_refs"]:
+                entries = len(res["unknown_volume_refs"])
+                count = sum(len(r["volume_ids"]) for r in res["unknown_volume_refs"])
+                print(f"  {count} reference{'s' if count != 1 else ''} to unknown volumes in {entries} "
+                      f"registry entr{'ies' if entries != 1 else 'y'}. Use check --json for IDs.")
             for r in (fixed or {}).get("removed", []):
                 print(f"  Removed stale copy of {r['id']} from {r['file']} (kept {r['kept']}"
                       + (f"; it differed in {', '.join(r['changed'])})" if r["changed"] else ")"))
