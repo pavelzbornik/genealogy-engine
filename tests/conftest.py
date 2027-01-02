@@ -16,8 +16,40 @@ def _clear_exported_db_env():
 _clear_exported_db_env()
 
 
+_MEMORY_ROOT = "/dev/shm"
+_MEMINFO = "/proc/meminfo"
+_MEMORY_NEEDED = 4 * 1024 ** 3
+
+
+def _memory_room(root):
+    """How many bytes the tests may put in a memory folder. 0 where they cannot start the programs they write there."""
+    try:
+        found = os.statvfs(root)
+        with open(_MEMINFO, encoding="ascii") as f:
+            free = next(int(line.split()[1]) * 1024 for line in f if line.startswith("MemAvailable:"))
+    except (AttributeError, OSError, StopIteration):
+        return 0
+    if found.f_flag & getattr(os, "ST_NOEXEC", 0) or not os.access(root, os.W_OK | os.X_OK):
+        return 0
+    return min(free, found.f_bavail * found.f_frsize)
+
+
+def _gate_temp_root(config):
+    """Where a run with several workers keeps its temporary folders, or None for pytest's own choice.
+
+    Nearly every test builds databases, and SQLite waits for the disk again and again. In memory that costs nothing.
+    A folder chosen with --basetemp or in the environment wins."""
+    if (hasattr(config, "workerinput") or not getattr(config.option, "numprocesses", None) or config.option.basetemp
+            or any(os.environ.get(name) for name in ("TMPDIR", "TEMP", "TMP", "PYTEST_DEBUG_TEMPROOT"))):
+        return None
+    return _MEMORY_ROOT if _memory_room(_MEMORY_ROOT) >= _MEMORY_NEEDED else None
+
+
 def pytest_configure(config):
     _clear_exported_db_env()
+    root = _gate_temp_root(config)
+    if root:
+        os.environ["PYTEST_DEBUG_TEMPROOT"] = root   # pytest reads it when it makes its first folder
 
 
 def pytest_collection_finish(session):
