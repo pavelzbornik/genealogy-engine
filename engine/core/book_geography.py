@@ -14,6 +14,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .layout import find_media
+from .vocab import read_text_field
 from .year_text import written_year
 
 
@@ -64,7 +65,7 @@ def geography(places, people, root, origin, seen, safe_text, reserved=(), locale
             for ext in (".jpg", ".jpeg", ".png", ".webp"):
                 path = find_media(root, "crops", image + ext)
                 if path:
-                    result.plates.append((key, row["name"], path, safe_text(item.get("popis") or "")))
+                    result.plates.append((key, row["name"], path, safe_text(read_text_field(item, "caption", "popis"))))
                     seen.add(key)
                     break
             if key in seen:

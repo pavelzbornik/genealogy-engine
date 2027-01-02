@@ -140,13 +140,15 @@ def line_ends_report(con: sqlite3.Connection, root: str) -> Dict[str, Any]:
     return line_ends_for_items(con, research_status(root)['items'])
 
 
+from .vocab import canonical_closure_reason, canonical_research_status, is_closed_research_status
+
 def line_ends_for_items(con, questions):
     """Use the same line-end definitions for canonical and projected questions."""
     line = DirectLine(con)
     weakest, searches = line.weakest(), _searches(con)
     items: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for key, item in sorted(questions.items()):
-        closed = item.get('status') == 'uzavreno'
+        closed = is_closed_research_status(item.get('status'))
         for pid in dict.fromkeys(item.get('person_ids') or []):
             items[pid].append({'id': key, 'title': item.get('title') or key, 'status': item.get('status') or '',
                                'reason': item.get('reason') if closed else None, 'next_step': item.get('next_step')})
@@ -161,13 +163,13 @@ def line_ends_for_items(con, questions):
             living += 1
             continue
         marks = _json(extras[pid], {}).get('unnamed_parents') or {}
-        linked = sorted(items[pid], key=lambda i: i['status'] == 'uzavreno')
+        linked = sorted(items[pid], key=lambda i: is_closed_research_status(i['status']))
         if all(marks.get(role) for role in missing):
             group = 'unnamed'
         elif not linked:
             group = 'no_item'
         else:
-            group = 'closed_items' if linked[0]['status'] == 'uzavreno' else 'open_item'
+            group = 'closed_items' if is_closed_research_status(linked[0]['status']) else 'open_item'
         link = weakest[pid]
         ends.append({
             'person': line.person(pid), 'group': group,
@@ -246,7 +248,7 @@ def line_end_reasons(con: sqlite3.Connection, root: str, quiet_logs: Any = (), q
         items = [i for i in end['items'] if i['id'] not in quiet_items]
         searches = {how: [x for x in found if x['id'] not in quiet_logs] for how, found in end['searches'].items()}
         silent = any(len(searches[how]) < len(found) for how, found in end['searches'].items())
-        states = {i['status'] for i in items}
+        states = {canonical_research_status(i['status']) for i in items}
         latest = searches['confirmed'][-1] if searches['confirmed'] else None
         code, years = None, ''
         if hidden_events(row)[0]:
@@ -257,14 +259,14 @@ def line_end_reasons(con: sqlite3.Connection, root: str, quiet_logs: Any = (), q
             code = LineEndCode.WAITING
         elif 'probiha' in states:
             code = LineEndCode.IN_PROGRESS
-        elif any(i['reason'] == 'vycerpano' for i in items):
+        elif any(canonical_closure_reason(i['reason']) == 'vycerpano' for i in items):
             code = LineEndCode.EXHAUSTED
         elif latest and latest['outcome'] == 'not_found':
             code = LineEndCode.NOT_FOUND
             years = _years_read(_json(con.execute('SELECT coverage_json FROM search_log WHERE id=?', (latest['id'],)).fetchone()[0], []))
         elif latest:
             code = LineEndCode.SEARCHED
-        elif 'k_provereni' in states:
+        elif 'k_provereni' in states or 'otevreno' in states:
             code = LineEndCode.TO_CHECK
         elif not searches['possible'] and not silent:
             code = LineEndCode.NO_SEARCH

@@ -399,19 +399,20 @@ def status_report(con: sqlite3.Connection) -> Dict[str, int]:
     return result
 
 
-IN_PROGRESS_STATUSES = ('probiha', 'cekame')  # research item statuses: in progress, waiting for a reply
+IN_PROGRESS_STATUSES = ('probiha', 'cekame', 'in_progress', 'waiting')  # research item statuses: in progress, waiting for a reply
 
 
 def handoff_report(con: sqlite3.Connection, root: str, today: Optional[str] = None) -> Dict[str, Any]:
     """What the next session needs: open research threads, overdue requests, recent log, content warnings."""
     from .audit import run_audit
     from .research import status as research_status
+    from .vocab import is_closed_research_status
 
     research = research_status(root, today=today)
     in_progress = [
         {'id': key, 'title': item.get('title') or key, 'status': item.get('status'), 'next_step': item.get('next_step')}
         for key, item in sorted(research['items'].items())
-        if item.get('status') in IN_PROGRESS_STATUSES or (item.get('status') != 'uzavreno' and item.get('next_step'))
+        if item.get('status') in IN_PROGRESS_STATUSES or (not is_closed_research_status(item.get('status')) and item.get('next_step'))
     ]
     overdue = [
         {'id': key, 'source_id': research['requests'][key].get('source_id'),
@@ -577,10 +578,19 @@ def format_weak_links(report: Dict[str, Any]) -> str:
     return '\n'.join(out)
 
 
-_ITEM_STATUS = {'k_provereni': 'to check', 'probiha': 'in progress', 'cekame': 'waiting for a reply',
-                'uzavreno': 'closed'}
-_CLOSING_REASON = {'vyreseno': 'solved', 'vyloucena': 'ruled out', 'vycerpano': 'sources exhausted',
-                   'odlozeno': 'postponed'}
+_ITEM_STATUS = {
+    'otevreno': 'open', 'otevrene': 'open', 'open': 'open',
+    'k_provereni': 'to check', 'to_verify': 'to check',
+    'probiha': 'in progress', 'in_progress': 'in progress',
+    'cekame': 'waiting for a reply', 'waiting': 'waiting for a reply',
+    'uzavreno': 'closed', 'closed': 'closed',
+}
+_CLOSING_REASON = {
+    'vyreseno': 'solved', 'resolved': 'solved',
+    'vyloucena': 'ruled out', 'ruled_out': 'ruled out',
+    'vycerpano': 'sources exhausted', 'exhausted': 'sources exhausted',
+    'odlozeno': 'postponed', 'deferred': 'postponed',
+}
 
 
 def _end_lines(end: Dict[str, Any]) -> List[str]:

@@ -192,7 +192,7 @@ def link_side_notes(
             card["linked"] = linked
             card["matches"] = {pid: ("vlastni" if how == "vytvoreno" else how)
                                for pid, how in known_links.get(card.get("poradi"), [])
-                               if pid in linked and how in ("vlastni", "vytvoreno", "skupina")}
+                               if pid in linked and how in ("vlastni", "vytvoreno", "skupina", "own", "group")}
             name = card.get("name") or ""
             for pid in linked:
                 persons[pid].setdefault("side_text", []).append({

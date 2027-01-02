@@ -8,9 +8,19 @@ import uuid
 from .db import is_post_sync_deferred, sync_db
 from .mailto import parse_addresses
 from .storage import CanonicalStore, append_jsonl, read_json, read_jsonl, workspace_lock, write_json_atomic
+from .vocab import (
+    CANONICAL_CLOSURE_REASONS,
+    CANONICAL_REQUEST_RESULTS,
+    RESEARCH_EVENT_KINDS,
+    canonical_closure_reason,
+    canonical_request_result,
+    canonical_request_status,
+    canonical_research_event_kind,
+    canonical_research_status,
+    is_closed_research_status,
+)
 
-KINDS = {"zalozeni", "koncept", "odeslani", "odpoved", "konec_zadosti", "pokus",
-         "vycerpano_u_zdroje", "uzavreni", "znovuotevreni", "dalsi_krok"}
+KINDS = set(RESEARCH_EVENT_KINDS)
 
 
 def _check_public(text, sources, field="public text", *, new_contacts=None):
@@ -144,10 +154,11 @@ def _validate(event, items, requests, sources):
     kind = event.get("kind")
     if kind not in KINDS:
         raise ValueError("Unknown event kind: %s" % kind)
+    ckind = canonical_research_event_kind(kind)
     if event.get("date") is not None:
         _date(event["date"])
     ids = event.get("item_ids")
-    if not isinstance(ids, list) or (not ids and kind != "konec_zadosti"):
+    if not isinstance(ids, list) or (not ids and ckind != "konec_zadosti"):
         raise ValueError("Event requires item_ids")
     for item in ids:
         if item not in items:
@@ -155,36 +166,36 @@ def _validate(event, items, requests, sources):
     source, request = event.get("source_id"), event.get("request_id")
     if source and source not in sources:
         raise ValueError("Unknown source: %s" % source)
-    if kind in ("pokus", "vycerpano_u_zdroje") and not source:
+    if ckind in ("pokus", "vycerpano_u_zdroje") and not source:
         raise ValueError("Event requires source_id")
-    if kind in ("koncept", "odeslani", "odpoved", "konec_zadosti") and request not in requests:
+    if ckind in ("koncept", "odeslani", "odpoved", "konec_zadosti") and request not in requests:
         raise ValueError("Unknown request: %s" % request)
     allowed = requests.get(request, {}).get("item_ids")
     if allowed is not None and any(item not in allowed for item in ids):
         raise ValueError("Item is not part of request: %s" % request)
-    if kind == "konec_zadosti" and event.get("result") not in ("vyrizeno", "zamitnuto", "bez_odpovedi", "zruseno"):
+    if ckind == "konec_zadosti" and canonical_request_result(event.get("result")) not in CANONICAL_REQUEST_RESULTS:
         raise ValueError("Invalid request result")
-    if kind == "uzavreni" and event.get("reason") not in ("vyreseno", "vyloucena", "vycerpano", "odlozeno"):
+    if ckind == "uzavreni" and canonical_closure_reason(event.get("reason")) not in CANONICAL_CLOSURE_REASONS:
         raise ValueError("Invalid closure reason")
-    if kind == "dalsi_krok" and not isinstance(event.get("next_step"), str):
+    if ckind == "dalsi_krok" and not isinstance(event.get("next_step"), str):
         raise ValueError("Event requires next_step")
 
 
 def _sequence_errors(events):
     closed, sent, errors = set(), set(), set()
     for event in sorted(events, key=lambda e: (e.get("date") is not None, e.get("date") or "", e.get("recorded_at") or "", e["id"])):
-        kind, uid = event.get("kind"), event["id"]
+        ckind, uid = canonical_research_event_kind(event.get("kind")), event["id"]
         request = event.get("request_id")
-        if kind == "odeslani":
+        if ckind == "odeslani":
             sent.add(request)
-        elif kind == "odpoved" and request not in sent:
+        elif ckind == "odpoved" and request not in sent:
             errors.add((uid, "answer without a sent request"))
         for item in event.get("item_ids") or []:
-            if kind == "uzavreni":
+            if ckind == "uzavreni":
                 if item in closed:
                     errors.add((uid, "item already closed: " + item))
                 closed.add(item)
-            elif kind == "znovuotevreni":
+            elif ckind == "znovuotevreni":
                 if item not in closed:
                     errors.add((uid, "item already open: " + item))
                 closed.discard(item)
@@ -273,7 +284,7 @@ def _check_item_sources(root, item, sources, *, old=None, new_links=True):
     if not isinstance(item.get("source_id") or "", str):
         raise ValueError("Expected text for source_id")
     for link in links:
-        if new_links and (set(link) - {"id", "next_step", "status"} or any(
+        if new_links and (set(link) - {"id", "next_step", "status", "stav"} or any(
                 v is not None and not isinstance(v, str) for v in link.values())):
             raise ValueError("Invalid source fields")
     unknown = [uid for uid in _item_sources(item) if uid not in sources]
@@ -455,15 +466,15 @@ def replay_events(items, requests, rows):
                     for source_id, source in item["sources"].items()}
     sent = {}
     for event in events:
-        kind, request = event.get("kind"), event.get("request_id")
+        ckind, request = canonical_research_event_kind(event.get("kind")), event.get("request_id")
         if request in requests:
-            if kind == "odeslani":
+            if ckind == "odeslani":
                 sent[request] = event.get("date")
                 request_view[request].update(status="odeslano", sent_date=event.get("date"))
-            elif kind in ("odpoved", "konec_zadosti"):
+            elif ckind in ("odpoved", "konec_zadosti"):
                 sent.pop(request, None)
-                request_view[request]["status"] = "odpoved" if kind == "odpoved" else event.get("result")
-            elif kind == "koncept":
+                request_view[request]["status"] = "odpoved" if ckind == "odpoved" else event.get("result")
+            elif ckind == "koncept":
                 sent.pop(request, None)
                 request_view[request]["status"] = "koncept"
         for item_id in event.get("item_ids") or []:
@@ -471,22 +482,22 @@ def replay_events(items, requests, rows):
                 continue
             item = result[item_id]
             item["events"].append(event)
-            source_id = requests.get(request, {}).get("source_id") if kind in ("koncept", "odeslani", "odpoved", "konec_zadosti") else event.get("source_id")
+            source_id = requests.get(request, {}).get("source_id") if ckind in ("koncept", "odeslani", "odpoved", "konec_zadosti") else event.get("source_id")
             source = item["sources"].get(source_id)
-            if kind == "uzavreni":
+            if ckind == "uzavreni":
                 item.update(status="uzavreno", reason=event.get("reason", items[item_id].get("reason")))
                 for source_state in item["sources"].values():
-                    if source_state["status"] not in ("vycerpano", "uzavreno"):
+                    if canonical_research_status(source_state["status"]) not in ("vycerpano", "uzavreno"):
                         source_state["status"] = "uzavreno"
-            elif kind == "znovuotevreni":
+            elif ckind == "znovuotevreni":
                 item.update(status="probiha", reason=None)
-            elif item.get("status") != "uzavreno":
-                if kind in ("zalozeni", "odeslani", "odpoved", "pokus"):
-                    item["status"] = {"zalozeni": "k_provereni", "odeslani": "cekame", "odpoved": "probiha", "pokus": "probiha"}[kind]
-                if source_id and kind in ("odeslani", "odpoved", "pokus", "vycerpano_u_zdroje"):
+            elif not is_closed_research_status(item.get("status")):
+                if ckind in ("zalozeni", "odeslani", "odpoved", "pokus"):
+                    item["status"] = {"zalozeni": "k_provereni", "odeslani": "cekame", "odpoved": "probiha", "pokus": "probiha"}[ckind]
+                if source_id and ckind in ("odeslani", "odpoved", "pokus", "vycerpano_u_zdroje"):
                     source = item["sources"].setdefault(source_id, {"status": "k_provereni", "next_step": source_steps.get((item_id, source_id))})
-                    source["status"] = {"odeslani": "cekame", "odpoved": "probiha", "pokus": "probiha", "vycerpano_u_zdroje": "vycerpano"}[kind]
-            if kind == "dalsi_krok":
+                    source["status"] = {"odeslani": "cekame", "odpoved": "probiha", "pokus": "probiha", "vycerpano_u_zdroje": "vycerpano"}[ckind]
+            if ckind == "dalsi_krok":
                 item["next_step"] = event.get("next_step")
                 if source_id:
                     source_steps[(item_id, source_id)] = event.get("next_step")
@@ -630,7 +641,7 @@ def stale_items(root, broad=False):
                     roles.append(part.get("role") or "")
     found = []
     for key, item in sorted(view.items()):
-        if item.get("status") == "uzavreno":
+        if is_closed_research_status(item.get("status")):
             continue
         since = item_times[key]
         asks = set() if broad else item_kinds(item)
@@ -677,11 +688,14 @@ CHANNEL_KINDS = ("email", "data_box", "post", "web_form", "in_person")
 
 def _request_plan(view):
     """Sort requests by what to do next. A request waits until each request in its waits_on has a reply or ended."""
-    answered = {key for key, request in view.items() if request.get("status") in REQUEST_RESULTS + ("odpoved",)}
+    answered = {
+        key for key, request in view.items()
+        if canonical_request_status(request.get("status") or "") in REQUEST_RESULTS + ("odpoved",)
+    }
     plan = {group: [] for group in ("send_now", "blocked", "sent", "replied", "closed", "unclear")}
     for key in sorted(view):
         request = view[key]
-        state = request.get("status") or ""
+        state = canonical_request_status(request.get("status") or "")
         request["blocked_by"] = [other for other in request.get("waits_on") or [] if other not in answered]
         if state in REQUEST_RESULTS:
             group = "closed"

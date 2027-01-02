@@ -2166,7 +2166,7 @@ def build_book_model(
                     tier = 4
                 elif rel_t in ("direct", "root"):
                     tier = 0
-                elif rel_t in ("prob", "probable", "bocni", "collateral"):
+                elif rel_t in ("prob", "probable", "bocni", "collateral", "side"):
                     tier = 1
                 else:
                     tier = 2

@@ -10,6 +10,8 @@ import json
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
+from .vocab import canonical_historical_event_kind, read_field, read_text_field
+
 # Epidemic years seen across Central and Western Europe. A project adds its own through
 # project.json historical_events with druh "nemoc" (disease) or "valka" (war).
 DEFAULT_EPIDEMICS = {1832: "cholera", 1849: "cholera", 1854: "cholera", 1918: "Spanish flu", 1919: "Spanish flu"}
@@ -64,14 +66,20 @@ def _hazard_years(project: Dict[str, Any]) -> Dict[int, Tuple[str, str]]:
     """{year: (label, "nemoc" | "valka")} from the defaults and project.json historical_events."""
     years = {y: (label, "nemoc") for y, label in DEFAULT_EPIDEMICS.items()}
     for item in project.get("historical_events") or []:
-        kind = item.get("druh")
+        kind = canonical_historical_event_kind(read_field(item, "kind", "druh"))
+        if kind == "mor":
+            kind = "nemoc"
         if kind not in ("nemoc", "valka"):
             continue
-        start, end = item.get("od"), item.get("do") or item.get("od")
+        start = read_field(item, "from", "od")
+        end = read_field(item, "to", "do")
+        if end is None:
+            end = start
         if isinstance(start, int) and isinstance(end, int):
+            title = read_text_field(item, "title", "nazev")
             for y in range(start, end + 1):
                 if kind == "nemoc" or y not in years:
-                    years[y] = (item.get("nazev") or "", kind)
+                    years[y] = (title, kind)
     return years
 
 

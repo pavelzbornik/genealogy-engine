@@ -16,6 +16,11 @@ from .marks import face_problems, mark_problems
 from .unnamed import birth_claims, linked_record, name_error
 from .reasoner import _haversine_km
 from .layout import find_media, folder_name, media_heads
+from .vocab import (
+    VALID_RESEARCH_STATUSES as _VOCAB_RESEARCH_STATUSES,
+    canonical_historical_event_kind,
+    read_field,
+)
 
 
 # A hamlet or house further than this from its commune's point is likely geocoded to the wrong place.
@@ -48,16 +53,9 @@ _STATIC_WEB_ROUTES = {
 _MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\((/[^)\s]+)\)")
 _HTML_ATTR_RE = re.compile(r"""(?:href|src)=["'](/[^"']+)["']""", re.I)
 
-EVENT_KINDS = ("valka", "mor", "hlad", "pravo", "puda", "skola", "doprava", "stat", "prumysl", "kriz", "obecne")
+EVENT_KINDS = ("valka", "mor", "nemoc", "hlad", "pravo", "puda", "skola", "doprava", "stat", "prumysl", "kriz", "obecne")
 
-VALID_RESEARCH_STATUSES = {
-    "otevreno",
-    "otevrene",
-    "k_provereni",
-    "probiha",
-    "cekame",
-    "uzavreno",
-}
+VALID_RESEARCH_STATUSES = set(_VOCAB_RESEARCH_STATUSES)
 
 _GODPARENT_LINE_RE = re.compile(
     r"^(?:\[?(?:Kmot(?:r|ra|ři)|Svěd(?:ek|ci|kyně)|Bába|Porodní bába|Pathen?|Taufpaten?|Zeugen?)\]?\s*:?)\s*(.+)$",
@@ -874,31 +872,36 @@ def check_research_and_content(
                 )
             if isinstance(events_data, list):
                 for idx, ev in enumerate(events_data):
-                    label = str(ev.get("nazev") or f"#{idx}")
-                    if not ev.get("nazev"):
+                    title = read_field(ev, "title", "nazev")
+                    label = str(title or f"#{idx}")
+                    if not title:
                         findings.append(
                             AuditFinding("content", "error", "udalost_missing_name", f"Historical event missing nazev ({label})", [label])
                         )
-                    od, do = ev.get("od"), ev.get("do")
+                    od, do = read_field(ev, "from", "od"), read_field(ev, "to", "do")
                     if not (isinstance(od, int) and isinstance(do, int) and od <= do):
                         findings.append(
                             AuditFinding("content", "error", "udalost_invalid_range", f"Historical event needs od <= do ({label})", [label])
                         )
-                    if ev.get("druh") not in EVENT_KINDS:
+                    raw_kind = read_field(ev, "kind", "druh")
+                    if canonical_historical_event_kind(raw_kind) not in EVENT_KINDS:
                         findings.append(
-                            AuditFinding("content", "error", "udalost_invalid_kind", f"Unknown historical event kind: {ev.get('druh')} ({label})", [label])
+                            AuditFinding("content", "error", "udalost_invalid_kind", f"Unknown historical event kind: {raw_kind} ({label})", [label])
                         )
-                    if "veta" in ev and not (isinstance(ev["veta"], str) and ev["veta"].strip()):
-                        findings.append(
-                            AuditFinding("content", "error", "udalost_empty_veta", f"Historical event has empty veta ({label})", [label])
-                        )
-                    if "rody" in ev and lineage_slugs:
-                        if not (isinstance(ev["rody"], list) and ev["rody"] and all(isinstance(s, str) for s in ev["rody"])):
+                    if "sentence" in ev or "veta" in ev:
+                        sentence = ev["sentence"] if "sentence" in ev else ev["veta"]
+                        if not (isinstance(sentence, str) and sentence.strip()):
+                            findings.append(
+                                AuditFinding("content", "error", "udalost_empty_veta", f"Historical event has empty veta ({label})", [label])
+                            )
+                    if ("families" in ev or "rody" in ev) and lineage_slugs:
+                        families = ev["families"] if "families" in ev else ev["rody"]
+                        if not (isinstance(families, list) and families and all(isinstance(s, str) for s in families)):
                             findings.append(
                                 AuditFinding("content", "error", "udalost_invalid_rody", f"Historical event has invalid rody ({label})", [label])
                             )
                         else:
-                            for rslug in ev["rody"]:
+                            for rslug in families:
                                 if rslug not in lineage_slugs:
                                     findings.append(
                                         AuditFinding("content", "error", "udalost_unknown_rod", f"Historical event references unknown lineage '{rslug}' ({label})", [label, rslug])

@@ -171,9 +171,13 @@ possible|Possible connection|Možná příbuznost|Lien possible
 witness|Shared witness|Společný svědek|Témoin commun
 godparent|Shared godparent|Společný kmotr|Parrain ou marraine en commun
 vyrizeno|Resolved|Vyřízeno|Traitée
+fulfilled|Resolved|Vyřízeno|Traitée
 zamitnuto|Refused|Zamítnuto|Refusée
+rejected|Refused|Zamítnuto|Refusée
 bez_odpovedi|No reply|Bez odpovědi|Sans réponse
+no_reply|No reply|Bez odpovědi|Sans réponse
 zruseno|Cancelled|Zrušeno|Annulée
+cancelled|Cancelled|Zrušeno|Annulée
 email|Email|E-mail|Courriel
 post|Post|Pošta|Courrier
 data_box|Data box|Datová schránka|Boîte de données
@@ -243,8 +247,14 @@ senderYou|You|Vy|Vous
 summary|Summary|Shrnutí|Résumé
 odeslani|Sent|Odesláno|Envoyé
 odpoved|Reply|Odpověď|Réponse
+reply|Reply|Odpověď|Réponse
 koncept|Draft|Koncept|Brouillon
+draft|Draft|Koncept|Brouillon
 konec_zadosti|Request closed|Žádost uzavřena|Demande close
+request_closed|Request closed|Žádost uzavřena|Demande close
+created|Created|Založeno|Créée
+attempt|Attempt|Pokus|Tentative
+closure|Closed|Uzavřeno|Clôture
 draftOnly|Saving changes here never sends a request or accepts a quote.|Uložení neodešle žádost ani nepotvrdí nabídku.|Enregistrer ne transmet aucune demande et ne valide aucun devis.
 orderConflict|Another edit was saved. Your draft is still here. Review changes before saving again.|Někdo uložil změnu. Před dalším uložením zkontrolujte svůj návrh.|Une modification a été enregistrée. Vérifiez votre brouillon avant de le soumettre à nouveau.
 reviewChanges|Review latest version|Zkontrolovat změny|Vérifier la dernière version
@@ -346,7 +356,9 @@ spouse|Spouse|Partner|Conjoint
 accepted|Accepted|Přijato|Accepté
 disputed|Disputed|Sporné|Contesté
 k_provereni|To investigate|K prověření|À vérifier
+to_verify|To investigate|K prověření|À vérifier
 probiha|In progress|Probíhá|En cours
+in_progress|In progress|Probíhá|En cours
 cekame|Waiting|Čekáme|En attente
 uzavreno|Closed|Uzavřeno|Clos
 reopenSession|Reopen workspace|Znovu otevřít|Rouvrir l’espace
@@ -430,7 +442,10 @@ closed|Closed|Uzavřené|Clôturées
 answered|Answered|Vyřešené|Résolues
 vycerpano|Closed, sources exhausted|Uzavřeno po vyčerpání zdrojů|Clôturées faute de sources
 odlozeno|Postponed|Odložené|Reportées
+deferred|Postponed|Odložené|Reportées
 vyloucena|Ruled out|Vyloučené|Pistes écartées
+ruled_out|Ruled out|Vyloučené|Pistes écartées
+resolved|Resolved|Vyřešeno|Résolue
 unassigned|No linked person|Bez přiřazené osoby|Sans personne liée
 compare|Compare groups|Porovnat skupiny|Comparer les groupes
 connection|Connection to tree|Vztah ke stromu|Lien avec l’arbre
