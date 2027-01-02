@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .branches import LARGE_MIN, UNLINKED_MIN, Branch, LineageBranches
@@ -38,6 +39,16 @@ class Dot:
     group: str
 
 
+@lru_cache(maxsize=32)
+def _bezier_weights(n: int) -> Tuple[Tuple[float, float, float, float], ...]:
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        mt = 1 - t
+        out.append((mt ** 3, 3 * t * mt ** 2, 3 * t * t * mt, t ** 3))
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class Curve:
     child: str
@@ -47,13 +58,10 @@ class Curve:
     dashed: bool = False
 
     def sample(self, n: int) -> List[Point]:
-        a, b, c, d = self.points
-        out = []
-        for i in range(n + 1):
-            t = i / n
-            k = ((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)
-            out.append((sum(f * p[0] for f, p in zip(k, (a, b, c, d))), sum(f * p[1] for f, p in zip(k, (a, b, c, d)))))
-        return out
+        (ax, ay), (bx, by), (cx, cy), (dx, dy) = self.points
+        return [(sum((k0 * ax, k1 * bx, k2 * cx, k3 * dx)),
+                 sum((k0 * ay, k1 * by, k2 * cy, k3 * dy)))
+                for k0, k1, k2, k3 in _bezier_weights(n)]
 
 
 @dataclass(frozen=True)

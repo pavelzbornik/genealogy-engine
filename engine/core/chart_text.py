@@ -6,6 +6,7 @@ The widths live in chart_metrics.py. Regenerate them after adding a font to a th
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -38,16 +39,35 @@ def family_for(stack: str) -> str:
     return "Nimbus Sans"
 
 
+_CHAR_WIDTHS: Dict[Tuple[str, str], Dict[str, float]] = {}
+
+
+def _char_widths(family: str, style: str) -> Dict[str, float]:
+    key = (family, style)
+    found = _CHAR_WIDTHS.get(key)
+    if found is None:
+        index, tables = _tables()
+        widths = tables.get(key) or tables[("Nimbus Sans", style)]
+        fallback = _FALLBACK_EM * 1000
+        found = {ch: (widths[i] if widths[i] >= 0 else fallback) for ch, i in index.items()}
+        _CHAR_WIDTHS[key] = found
+    return found
+
+
+@lru_cache(maxsize=16384)
+def _em_width(text: str, family: str, style: str) -> float:
+    widths = _char_widths(family, style)
+    fallback = _FALLBACK_EM * 1000
+    get = widths.get
+    total: float = 0
+    for ch in text:
+        total += get(ch, fallback)
+    return total
+
+
 def text_width(text: str, family: str, size_pt: float, style: str = "regular") -> float:
     """Advance width of `text` in points, without kerning."""
-    index, tables = _tables()
-    widths = tables.get((family, style)) or tables[("Nimbus Sans", style)]
-    total = 0
-    for ch in text:
-        i = index.get(ch)
-        w = widths[i] if i is not None else -1
-        total += w if w >= 0 else _FALLBACK_EM * 1000
-    return total * size_pt / 1000
+    return _em_width(text, family, style) * size_pt / 1000
 
 
 def width_mm(text: str, family: str, size_pt: float, style: str = "regular") -> float:

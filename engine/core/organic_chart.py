@@ -305,8 +305,10 @@ class _Attempt:
     """The sheet with one set of positions. `missing` counts the names that found no place."""
 
     def __init__(self, family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, tune: Tune,
-                 left_out: Mapping[str, int] = MappingProxyType({})):
+                 left_out: Mapping[str, int] = MappingProxyType({}),
+                 free_cache: Optional[Dict[Any, Free]] = None):
         self.family, self.fmt, self.shape, self.tune, self.left_out = family, fmt, shape, tune, left_out
+        self._free_cache = free_cache
         self.k = 1.0 if fmt.name == "poster" else .5
         self.paper = get_theme(theme).css_vars.get("--paper", "#FBF9F5")
         self.plate, self.body = _frame(family, fmt, theme)
@@ -386,7 +388,15 @@ class _Attempt:
         fmt, plate, tune = self.fmt, self.plate, self.tune
         lh = line_height_mm(fmt.min_pt, 1.0)
         margin = lh * .08
-        free = self.free(lh / 8, margin)
+        if self._free_cache is not None:
+            gkey = (tune.fan, tune.fan_even, tune.wing, tune.wing_even, fmt, self.body.h)
+            cached = self._free_cache.get(gkey)
+            if cached is None:
+                cached = self.free(lh / 8, margin)
+                self._free_cache[gkey] = cached
+            free = cached.clone()
+        else:
+            free = self.free(lh / 8, margin)
         self.centers(free, margin)
         asks = []
         for node, x, y, r, group in self.dots:
@@ -509,7 +519,8 @@ class _Attempt:
     def labels(self) -> None:
         """The surname of each family line and the heading of the descendants, in serif beside their dots."""
         fmt, plate, k, s = self.fmt, self.plate, self.k, strings(self.family.locale)
-        coarse, airy = self.free(2 * k, k), self.free(2 * k, k)
+        coarse = self.free(2 * k, k)
+        airy = coarse.clone()
         for _, x, y, r, _ in self.dots:                 # beside a dot the surname would look like that person's name
             airy.take(x - r - 7 * k, y - r - 3 * k, x + r + 7 * k, y + r + 3 * k)
         largest = 24.0 if self.family.kind == "bowtie" else 22.0
@@ -610,13 +621,14 @@ def _missing(sheet: _Attempt) -> int:
 
 
 def _fit(family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str, patient: bool,
-         attempts: Optional[int] = None) -> Optional[_Attempt]:
+         attempts: Optional[int] = None, free_cache: Optional[Dict[Any, Free]] = None) -> Optional[_Attempt]:
     """The first attempt with every name, or None. Unless `patient`, a depth far from fitting is given up at once.
     Whoever found no place most often chooses first in the next one."""
     left_out: Counter = Counter()
+    cache = {} if free_cache is None else free_cache
     for n, tune in enumerate(tunes(bool(family.down and family.down.kids))[:attempts]):
         try:
-            sheet = _Attempt(family, fmt, theme, shape, tune, left_out)
+            sheet = _Attempt(family, fmt, theme, shape, tune, left_out, cache)
             sheet.finish()
         except Fit:
             return None                                 # the header or the footer has no room
@@ -635,13 +647,15 @@ def _without_years(sheet: _Attempt) -> List[str]:
             if count_years(" ".join(line[0] for line in n.lines)) < count_years(" ".join(n.ask.texts[0]))]
 
 
-def _with_more_years(made: _Attempt, family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str) -> _Attempt:
+def _with_more_years(made: _Attempt, family: _Family, fmt: PlateFormat, theme: Optional[str], shape: str,
+                     free_cache: Optional[Dict[Any, Free]] = None) -> _Attempt:
     """The sheet, or one of the same size that prints more years: those who lost theirs choose first, then with signs
     instead of words for everybody."""
     best, lost = made, _without_years(made)
     words = {key: entry.texts for key, entry in family.entries.items()}
     signs = {key: [rows for rows in texts if all(short_years(row) == row for row in rows)] or texts
              for key, texts in words.items()}
+    cache = {} if free_cache is None else free_cache
     try:
         for texts in (words, signs) if signs != words else (words,):
             for key, entry in family.entries.items():
@@ -651,7 +665,7 @@ def _with_more_years(made: _Attempt, family: _Family, fmt: PlateFormat, theme: O
                 if not lost:
                     return best
                 try:
-                    sheet = _Attempt(family, fmt, theme, shape, tune, first)
+                    sheet = _Attempt(family, fmt, theme, shape, tune, first, cache)
                 except Fit:
                     continue
                 left = _without_years(sheet)
@@ -917,6 +931,7 @@ def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bo
     floor = f"{fmt.min_pt * scale:g}"
     for u, d in _depths(up, down, exact):
         family, facts = selection.family(u, d)
+        free_cache: Dict[Any, Free] = {}
 
         def fit(size: PlateFormat, growing: bool = False) -> Optional[_Attempt]:
             # A legend often fits on the existing caption line. Only a change in the room
@@ -928,7 +943,7 @@ def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bo
             key = (u, d, size, body.h, growing)
             if key not in fits:
                 fits[key] = _fit(family, size, theme, shape, patient=exact and not growing,
-                                 attempts=6 if growing else None)
+                                 attempts=6 if growing else None, free_cache=free_cache)
             return fits[key]
 
         made = fit(fmt)
@@ -941,7 +956,7 @@ def _lay_out(selection: _Selection, layout: str, theme: Optional[str], exact: bo
                 break
             made, fmt, scale = grown, larger, larger_scale
         if made not in best:
-            best[made] = _with_more_years(made, family, fmt, theme, shape)
+            best[made] = _with_more_years(made, family, fmt, theme, shape, free_cache)
         made = best[made]
         chart = selection.chart
         warnings = list(chart.warnings)

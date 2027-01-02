@@ -177,46 +177,140 @@ def _thin(dots: Sequence[Tuple[float, float]], most: int = 40) -> Sequence[Tuple
 
 
 def _distance(x: float, y: float, w: float, h: float, dots: Sequence[Tuple[float, float]]) -> float:
-    return min(math.hypot(max(x - a, 0, a - x - w), max(y - b, 0, b - y - h)) for a, b in dots)
+    hypot = math.hypot
+    best = math.inf
+    for a, b in dots:
+        dx = x - a if a < x else (a - x - w if a - x - w > 0 else 0.0)
+        if dx >= best:
+            continue
+        dy = y - b if b < y else (b - y - h if b - y - h > 0 else 0.0)
+        if dy >= best:
+            continue
+        d = hypot(dx, dy)
+        if d < best:
+            best = d
+    return best
 
 
 def nearest_spot(free: _Free, w: float, h: float, own: Sequence[Tuple[float, float]],
                  others: Sequence[Tuple[float, float]]) -> Optional[Tuple[float, float]]:
     """Where a branch's name stands: the free place nearest to its own dots, not nearer to another branch if there is a
     choice. None when the sheet has no free place of this size."""
-    mx, my = (sum(p[k] for p in own) / len(own) for k in (0, 1))
+    c, ax, ay = free.cell, free.area.x, free.area.y
+    di, dj = math.ceil(w / c), math.ceil(h / c)
+    ni, nj = free.nx - di + 1, free.ny - dj + 1
+    if ni <= 0 or nj <= 0:
+        return None
+    if not free.sums:
+        free._sum()
+    s = free.sums
+    if s[free.ny][free.nx] == free.nx * free.ny:
+        return None
+
+    mx = sum(p[0] for p in own) / len(own)
+    my = sum(p[1] for p in own) / len(own)
     xs, ys = zip(*own)
     left, right, top, bottom = min(xs), max(xs), min(ys), max(ys)
     hypot = math.hypot
-    # No dot is nearer than the box around all of them. Places are measured in the order of that bound, and only
-    # while one of them can still win. The bound stays below the cost despite rounding.
-    heap = [(hypot(max(a - right, 0, left - a - w), max(b - bottom, 0, top - b - h))
-             + .08 * hypot(a + w / 2 - mx, b + h / 2 - my) - 1e-6, False, a, b) for a, b in free.spots(w, h)]
-    heapq.heapify(heap)
-    first = None
-    while heap:
-        _, measured, a, b = heap[0]
-        if not measured:
-            cost = _distance(a, b, w, h, own) + .08 * hypot(a + w / 2 - mx, b + h / 2 - my)
-            heapq.heapreplace(heap, (cost, True, a, b))
-            continue
-        heapq.heappop(heap)
-        first = first or (a, b)
-        if not others or _distance(a, b, w, h, own) <= _distance(a, b, w, h, others):
-            return a, b
-    return first
+    half_w, half_h = w / 2, h / 2
+
+    # 1D lower bounds per column and row: every free cell outside the current radius has lb > radius.
+    a_vals = [ax + i * c for i in range(ni)]
+    dx_box = [max(a - right, 0.0, left - a - w) for a in a_vals]
+    dx_m = [a + half_w - mx for a in a_vals]
+    hx = [dx_box[i] + .08 * abs(dx_m[i]) - 2e-6 for i in range(ni)]
+
+    b_vals = [ay + j * c for j in range(nj)]
+    dy_box = [max(b - bottom, 0.0, top - b - h) for b in b_vals]
+    dy_m = [b + half_h - my for b in b_vals]
+    hy = [dy_box[j] + .08 * abs(dy_m[j]) - 2e-6 for j in range(nj)]
+
+    cols_by_h = sorted(range(ni), key=hx.__getitem__)
+    rows_by_h = sorted(range(nj), key=hy.__getitem__)
+    max_bound = max(hx[cols_by_h[-1]], hy[rows_by_h[-1]])
+
+    heap: List[Tuple[float, bool, float, float]] = []
+    heappush, heappop, heapreplace = heapq.heappush, heapq.heappop, heapq.heapreplace
+    first: Optional[Tuple[float, float]] = None
+    ci_done = 0
+    rj_done = 0
+    radius = max(hx[cols_by_h[0]], hy[rows_by_h[0]]) + 12.0 * c
+    while True:
+        prev_ci, prev_rj = ci_done, rj_done
+        while ci_done < ni and hx[cols_by_h[ci_done]] <= radius:
+            ci_done += 1
+        while rj_done < nj and hy[rows_by_h[rj_done]] <= radius:
+            rj_done += 1
+        new_cols = cols_by_h[prev_ci:ci_done]
+        all_cols = cols_by_h[:ci_done]
+        new_rows = rows_by_h[prev_rj:rj_done]
+        old_rows = rows_by_h[:prev_rj]
+        for j in new_rows:
+            s0, s1 = s[j], s[j + dj]
+            b, dyb, dym = b_vals[j], dy_box[j], dy_m[j]
+            for i in all_cols:
+                if s1[i + di] - s0[i + di] - s1[i] + s0[i] == 0:
+                    heappush(heap, (hypot(dx_box[i], dyb) + .08 * hypot(dx_m[i], dym) - 1e-6, False, a_vals[i], b))
+        if new_cols and old_rows:
+            for j in old_rows:
+                s0, s1 = s[j], s[j + dj]
+                b, dyb, dym = b_vals[j], dy_box[j], dy_m[j]
+                for i in new_cols:
+                    if s1[i + di] - s0[i + di] - s1[i] + s0[i] == 0:
+                        heappush(heap, (hypot(dx_box[i], dyb) + .08 * hypot(dx_m[i], dym) - 1e-6, False, a_vals[i], b))
+        all_added = ci_done == ni and rj_done == nj
+        while heap and (all_added or heap[0][0] <= radius):
+            _, measured, a, b = heap[0]
+            if not measured:
+                cost = _distance(a, b, w, h, own) + .08 * hypot(a + half_w - mx, b + half_h - my)
+                heapreplace(heap, (cost, True, a, b))
+                continue
+            heappop(heap)
+            first = first or (a, b)
+            if not others or _distance(a, b, w, h, own) <= _distance(a, b, w, h, others):
+                return a, b
+        if all_added:
+            return first
+        next_h = math.inf
+        if ci_done < ni:
+            next_h = min(next_h, hx[cols_by_h[ci_done]])
+        if rj_done < nj:
+            next_h = min(next_h, hy[rows_by_h[rj_done]])
+        radius = max(radius * 2.0, next_h + 4.0 * c)
+        if radius >= max_bound:
+            radius = max_bound + 1.0
 
 
 def visible_runs(points: Sequence[Tuple[float, float]], boxes: Sequence[Box], area: Box,
                  clear: float) -> List[List[Tuple[float, float]]]:
     """The parts of a line inside the area that keep away from the texts in `boxes`."""
+    if not points:
+        return []
+    ax0, ax1, ay0, ay1 = area.x, area.right, area.y, area.bottom
+    px0 = min(p[0] for p in points)
+    px1 = max(p[0] for p in points)
+    py0 = min(p[1] for p in points)
+    py1 = max(p[1] for p in points)
+    cy = clear * .3
+    padded = []
+    for o in boxes:
+        bx0, bx1 = o.x - clear, o.x + o.w + clear
+        if bx1 <= px0 or bx0 >= px1:
+            continue
+        by0, by1 = o.y - cy, o.y + o.h + cy
+        if by1 <= py0 or by0 >= py1:
+            continue
+        padded.append((bx0, bx1, by0, by1))
     runs: List[List[Tuple[float, float]]] = []
     run: List[Tuple[float, float]] = []
     for a, b in points:
-        if (not any(o.x - clear < a < o.right + clear and o.y - clear * .3 < b < o.bottom + clear * .3 for o in boxes)
-                and area.x <= a <= area.right and area.y <= b <= area.bottom):
-            run.append((a, b))
-            continue
+        if ax0 <= a <= ax1 and ay0 <= b <= ay1:
+            for bx0, bx1, by0, by1 in padded:
+                if bx0 < a < bx1 and by0 < b < by1:
+                    break
+            else:
+                run.append((a, b))
+                continue
         if len(run) > 1:
             runs.append(run)
         run = []
