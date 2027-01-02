@@ -919,7 +919,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
       FROM research_item_persons rip
       JOIN research_items ri ON ri.id = rip.item_id
       WHERE rip.person_id IN (${[...owners].map(() => '?').join(',')})
-      ORDER BY CASE WHEN ri.status = 'uzavreno' THEN 1 ELSE 0 END, ri.id
+      ORDER BY CASE WHEN ri.status IN ('uzavreno', 'closed') THEN 1 ELSE 0 END, ri.id
     `).all(...owners) as Array<Record<string, any>>;
     // Publication approves the question's wording, never the original card or its copies.
     const claimedCards = new Map<string, Set<string>>();

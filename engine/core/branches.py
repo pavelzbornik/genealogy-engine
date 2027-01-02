@@ -25,7 +25,7 @@ LARGE_MIN = 12          # a branch from this size is worth a name and a text
 
 _ROLE_ORDER = {"father": 0, "mother": 1}
 _DECIDED = {"accepted", "disputed", "superseded", "rejected", "proposed"}   # a status somebody chose on purpose
-_STATUSES = {"side": {"collateral", "bocni"}, "probable": {"probable", "prob"}, "unlinked": {"unlinked", "none"}}
+_STATUSES = {"side": {"collateral", "bocni", "side"}, "probable": {"probable", "prob"}, "unlinked": {"unlinked", "none"}}
 
 
 def fold(value: Any) -> str:

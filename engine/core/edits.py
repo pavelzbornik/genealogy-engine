@@ -202,7 +202,7 @@ def _validate_registry_entry(store, kind, entries, key, *, old=None):
         if any(other != key and b.get("line_slug") == row["line_slug"] and b.get("slug") == row["slug"]
                for other, b in entries.items()):
             raise ValueError("Duplicate branch slug")
-        if row.get("relation_type") not in {"direct", "collateral", "probable", "unlinked", "by_marriage",
+        if row.get("relation_type") not in {"direct", "collateral", "side", "probable", "unlinked", "by_marriage",
                                            "bocni", "prob", "none"}:
             raise ValueError("Invalid branch relation_type")
         founders = row.get("founder_ids")

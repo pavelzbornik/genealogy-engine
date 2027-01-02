@@ -8,6 +8,12 @@ from . import cases, reports, research
 from .db import _INTERNAL_LOG_KINDS
 from .history import validate_coverage
 from .storage import read_jsonl
+from .vocab import (
+    canonical_closure_reason,
+    canonical_research_event_kind,
+    canonical_research_status,
+    is_closed_research_status,
+)
 
 
 def _fingerprint(value):
@@ -194,8 +200,8 @@ def _current(assessment, key, fingerprint):
 
 
 def _classify(item, sources, letters, assessment, stale):
-    if item.get("status") == "uzavreno":
-        return "answered" if item.get("reason") == "vyreseno" else "closed"
+    if is_closed_research_status(item.get("status")):
+        return "answered" if canonical_closure_reason(item.get("reason")) == "vyreseno" else "closed"
     if stale:
         return "unknown"
     sent = {letter["source_id"] for letter in letters
@@ -211,7 +217,7 @@ def _classify(item, sources, letters, assessment, stale):
     source = (assessment.get("source") or "").strip()
     linked = next((s for s in sources if s["id"] == source and not s.get("missing")), None)
     if (status == "ai" and linked and source not in sent and (assessment.get("instruction") or "").strip()
-            and linked.get("status") not in ("vycerpano", "uzavreno", "cekame")):
+            and canonical_research_status(linked.get("status")) not in ("vycerpano", "uzavreno", "cekame")):
         return "ai"
     if status == "waiting" and linked and source in sent:
         return "waiting"
@@ -230,9 +236,9 @@ def _latest(events, logs, assessment):
     updates = []
     seen = set()
     for event in events:
-        kind = event["kind"]
+        kind = canonical_research_event_kind(event["kind"])
         if kind == "uzavreni":
-            kind = {"vyreseno": "answered", "vyloucena": "excluded"}.get(event.get("reason"), kind)
+            kind = {"vyreseno": "answered", "vyloucena": "excluded"}.get(canonical_closure_reason(event.get("reason")), kind)
         if kind == "pokus":
             kind = "partial" if event.get("source_id") in seen else "new_source"
         seen.add(event.get("source_id"))
@@ -363,7 +369,7 @@ class Research:
                     and (not status or r["status"] == status or
                          (status == "open" and r["status"] not in ("answered", "closed")))
                     and (not filters.get("focus") or filters["focus"] in self.focus(r))
-                    and (not filters.get("reason") or filters["reason"] == r["reason"])
+                    and (not filters.get("reason") or canonical_closure_reason(filters["reason"]) == canonical_closure_reason(r["reason"]))
                     and (not filters.get("actor") or filters["actor"] == r["actor"])
                     and (not filters.get("case_id") or filters["case_id"] in r["case_ids"])
                     and (not filters.get("unassigned") or not r["person_ids"])

@@ -4,6 +4,7 @@ import { getDictionary } from '../../i18n/index.ts';
 import { sqlRoleList, OWN_ROLES, PRESENT_ROLES } from '../roles.ts';
 import { resolveMediaRoot, mediaFile, withDb } from './access.ts';
 import { parseJson, getProjectConfigFromDb } from './project.ts';
+import { isVillageOnlyPrecision, readMapItem, readPictureItem } from '../vocab.js';
 import { placeSlug, addressSlug, personUrl, organizationSlug, organizationUrl, formatYearRange } from './shared.ts';
 import {
   hasOrganizationsTable, organizationsEnabledInDb, hideLivingOnWeb, normalizeSensitiveCategory,
@@ -35,7 +36,8 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
     const aExtra = parseJson<Record<string, any>>(addr.extra_json, {});
     const pExtra = parseJson<Record<string, any>>(addr.place_extra_json, {});
     const plSlug = placeSlug(String(addr.place_id), pExtra);
-    const villageMaps = parseJson<Array<{ img: string; popis?: string; dum?: string }>>(addr.place_maps_json, []);
+    const villageMaps = parseJson<Array<{ img: string; caption?: string; house?: string; popis?: string; dum?: string }>>(addr.place_maps_json, [])
+      .map((m) => readMapItem(m));
 
     const hiddenCatsAddr = hiddenSensitiveOrgCategories(cfg);
     const hasOrgsAddr = hasOrganizationsTable(db);
@@ -202,7 +204,8 @@ export function getAddressPage(addressIdOrSlug: string, dbPath?: string) {
         precision: String(addr.precision || ''),
         source: String(addr.source || ''),
         history: parseJson<Array<{ period: string; label: string }>>(addr.history_json, []),
-        images: parseJson<Array<{ img: string; popis?: string; alt?: string }>>(addr.images_json, []),
+        images: parseJson<Array<{ img: string; caption?: string; popis?: string; alt?: string }>>(addr.images_json, [])
+          .map((pic) => readPictureItem(pic)),
         village_map: mapImg,
         note: String(addr.note || ''),
       },
@@ -348,8 +351,9 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
 
     const evCount = Number((db.prepare("SELECT COUNT(*) AS c FROM events WHERE place_id = ? AND status <> 'superseded'").get(placeId) as { c: number }).c);
     const mediaRoot = resolveMediaRoot();
-    const maps = parseJson<Array<{ img: string; popis?: string; dum?: string }>>(pl.maps_json, [])
-      .filter((m) => mediaFile(mediaRoot, 'crops', `${m.img}.jpg`) !== null);
+    const maps = parseJson<Array<{ img: string; caption?: string; house?: string; popis?: string; dum?: string }>>(pl.maps_json, [])
+      .filter((m) => mediaFile(mediaRoot, 'crops', `${m.img}.jpg`) !== null)
+      .map((m) => readMapItem(m));
 
     const mappedHouses = houses.map((h) => {
       const he = parseJson<Record<string, any>>(h.extra_json, {});
@@ -376,7 +380,7 @@ export function getPlacePage(placeIdOrSlug: string, dbPath?: string) {
         url: `${cfg.url_policy.house_prefix}${addressSlug(id, he)}/`,
       };
     });
-    const located = mappedHouses.filter((h) => h.precision && h.precision !== 'obec').length;
+    const located = mappedHouses.filter((h) => !isVillageOnlyPrecision(h.precision)).length;
     const allYears = mappedHouses
       .flatMap((h) => (h.years ? h.years : []))
       .concat(placeYearBounds?.min_y != null ? [placeYearBounds.min_y, placeYearBounds.max_y ?? placeYearBounds.min_y] : []);

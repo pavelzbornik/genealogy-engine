@@ -39,13 +39,13 @@ export function getFamilyMapPayload(compact = false, dbPath?: string) {
       .all() as Array<Record<string, any>>;
     const placeMap = new Map<string, { name: string; lat: number; lon: number; maps: Array<{ img: string; popis?: string; anchor: string }> }>();
     for (const pl of placeRows) {
-      let rawMaps: Array<{ img?: string; popis?: string }> = [];
+      let rawMaps: Array<{ img?: string; caption?: string; popis?: string }> = [];
       try { rawMaps = JSON.parse(String(pl.maps_json || '[]')); } catch { rawMaps = []; }
       const maps = rawMaps
         .filter((m) => m?.img)
         .map((m) => ({
           img: String(m.img),
-          popis: m.popis ? String(m.popis) : '',
+          popis: m.caption ? String(m.caption) : m.popis ? String(m.popis) : '',
           anchor: `map-${String(m.img).replace(/[^a-zA-Z0-9_-]/g, '-')}`,
         }));
       placeMap.set(String(pl.id), { name: String(pl.name), lat: Number(pl.lat), lon: Number(pl.lon), maps });

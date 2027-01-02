@@ -14,6 +14,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Set, Union
 from .side_records import record_of
+from .vocab import CENSUS_KEY_RE, CENSUS_MARKER_RE, canonical_side_match
 from .storage import write_json_atomic
 from .layout import folder as layout_folder, main_checkout, parishes_file
 import re
@@ -112,29 +113,38 @@ def census_candidate_years():
 
 
 CZ_CENSUS_YEARS = tuple(census_calendar()["CZ"]["years"])
-CENSUS_KEY_RE = re.compile(r"_scitani_(\d{4})(?:_|$)")
 
 
 def census_year(key):
-    """Census year of a record key: the part right after "_scitani_" ("x_scitani_1900_cp13"), else the last year
-    part after it ("x_scitani_family_1900", "x_scitani_house_1850_owner_1910"). None without "_scitani_"."""
-    m = CENSUS_KEY_RE.search(key or "")
+    """Census year of a record key: the part right after "_scitani_" or "_census_"
+    ("x_scitani_1900_cp13", "x_census_1900_cp13"), else the last year part after it
+    ("x_scitani_family_1900", "x_census_house_1850_owner_1910"). None without either marker."""
+    text = key or ""
+    m = CENSUS_KEY_RE.search(text)
     if m:
         return int(m.group(1))
-    later = re.findall(r"(?<=_)(1[89]\d\d)(?=_|$)", (key or "").partition("_scitani_")[2])
-    return int(later[-1]) if "_scitani_" in (key or "") and later else None
+    marker = CENSUS_MARKER_RE.search(text)
+    if not marker:
+        return None
+    later = re.findall(r"(?<=_)(1[89]\d\d)(?=_|$)", text[marker.end():])
+    return int(later[-1]) if later else None
 
 
 def record_census_year(key, year, volume):
-    """Census year of a census record: the "_scitani_" key rule first (unchanged for keys that have it), then the
-    record's date year, then its census volume's `year`. None when none of them gives a year."""
-    if census_year(key):
-        return census_year(key)
+    """Census year of a census record: `_scitani_` keys (unchanged) and explicit `_census_<YYYY>` keys first, then
+    the record's date year, then its census volume's `year`, then the loose `_census_` trailing-year fallback."""
+    text = key or ""
+    if "_scitani_" in text or CENSUS_KEY_RE.search(text):
+        cy = census_year(text)
+        if cy:
+            return cy
     if isinstance(year, int) and not isinstance(year, bool):
         return year
     volume = volume if isinstance(volume, dict) else {}
     vy = volume.get("year")
-    return vy if isinstance(vy, int) and not isinstance(vy, bool) else None
+    if isinstance(vy, int) and not isinstance(vy, bool):
+        return vy
+    return census_year(text)
 
 
 def _census_volumes(con):
@@ -366,8 +376,10 @@ def worklist_rows(people, records, snapshot, parishes, census_years_override=Non
         return (places.name(pid) if pid else _place_name(text)), pid
 
     titles = {z["klic"]: z.get("nazev", "") for z in records}
-    census_records = {z["klic"]: census_year(z["klic"]) or z.get("rok") for z in records
-               if z.get("druh") == "S" and (census_year(z["klic"]) or z.get("rok"))}
+    census_records = {
+        z["klic"]: yr for z in records if z.get("druh") == "S"
+        for yr in (record_census_year(z["klic"], z.get("rok"), {}),) if yr
+    }
     census_place = {z["klic"]: z["place_id"] for z in records if z.get("place_id")}
     read_by_person = {i: {census_records[r]: r for r in p.get("records", []) if r in census_records} for i, p in people.items()}
     dist = _distances(people)
@@ -873,10 +885,11 @@ def coverage_rows(con, root=None, *, legacy_before=None, snapshot=None):
         for card in extra.get("side_notes", []):
             for pid, how in (card.get("matches") or {}).items():
                 p = people.get(pid)
-                if p and not p.get("k") and how in ("vlastni", "skupina"):
+                canon_how = canonical_side_match(how)
+                if p and not p.get("k") and canon_how in ("vlastni", "skupina"):
                     p["records"] = list(dict.fromkeys(p["records"] +
                                         [rec for rec in card.get("records", []) if rec in valid_records
-                                         and (how == "vlastni" or record_of(rec, p))]))
+                                         and (canon_how == "vlastni" or record_of(rec, p))]))
     root = root or "."
     links_path = os.path.join(root, "data", "research", "coverage-legacy-links.json")
     if legacy_before is not None and os.path.isfile(links_path):

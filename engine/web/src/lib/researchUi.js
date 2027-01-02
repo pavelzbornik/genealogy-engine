@@ -1,5 +1,12 @@
 // Pure rendering & filtering helpers for the research page (Czech, French and English)
 import { foldSearchLetters } from './searchLetters.js';
+import {
+  isClosedResearchStatus,
+  normalizeResearchFilterStatus,
+  normalizeResearchReason,
+  normalizeResearchStatus,
+  normalizeSourceKind,
+} from './vocab.js';
 
 const I18N = {
   cs: {
@@ -24,6 +31,7 @@ const I18N = {
       ['ostatni', 'Ostatní'],
     ],
     badges: {
+      otevreno: 'Otevřené',
       k_provereni: 'K prověření',
       probiha: 'Probíhá',
       cekame: 'Čekáme',
@@ -73,6 +81,7 @@ const I18N = {
       ['ostatni', 'Autres'],
     ],
     badges: {
+      otevreno: 'Ouverte',
       k_provereni: 'À vérifier',
       probiha: 'En cours',
       cekame: 'En attente',
@@ -122,6 +131,7 @@ const I18N = {
       ['ostatni', 'Other'],
     ],
     badges: {
+      otevreno: 'Open',
       k_provereni: 'To check',
       probiha: 'In progress',
       cekame: 'Waiting',
@@ -162,7 +172,7 @@ export function getResearchViews(locale = 'cs') {
 
 export const STATUSES = I18N.cs.statuses;
 export const VIEWS = I18N.cs.views;
-const STATUS_CLASS = { k_provereni: 'st-unk', uzavreno: 'st-doc', vycerpano: 'st-doc' };
+const STATUS_CLASS = { otevreno: 'st-unk', k_provereni: 'st-unk', uzavreno: 'st-doc', vycerpano: 'st-doc' };
 const DEFAULTS = { q: '', status: 'otevrene', view: 'zdroj' };
 export const PER_SOURCE = 8;
 export const PAGE_SIZE = 20;
@@ -172,8 +182,11 @@ export function foldText(text) {
   return foldSearchLetters(String(text ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, ''));
 }
 
-const isOpen = (p) => p.status !== 'uzavreno';
-const matchesStatus = (p, status) => status === 'vse' || (status === 'otevrene' ? isOpen(p) : p.status === status);
+const isOpen = (p) => !isClosedResearchStatus(p.status);
+const matchesStatus = (p, status) => {
+  const filter = normalizeResearchFilterStatus(status);
+  return filter === 'vse' || (filter === 'otevrene' ? isOpen(p) : normalizeResearchStatus(p.status) === filter);
+};
 
 export function searchText(p, sources = {}) {
   return foldText([p.title, p.remaining, ...p.people.map((o) => o.name),
@@ -223,7 +236,10 @@ export function groupBySource(items, sources, locale = 'cs') {
     kind,
     heading,
     sources: [...byId]
-      .filter(([id]) => (knownKinds.has(sources[id].kind) ? sources[id].kind : 'ostatni') === kind)
+      .filter(([id]) => {
+        const k = normalizeSourceKind(sources[id].kind);
+        return (knownKinds.has(k) ? k : 'ostatni') === kind;
+      })
       .map(([id, ps]) => ({
         id,
         title: sources[id].title || id,
@@ -238,7 +254,8 @@ export function groupBySource(items, sources, locale = 'cs') {
 
 export function readSearch(search) {
   const p = new URLSearchParams(search);
-  const status = p.get('stav');
+  const rawStatus = p.get('stav');
+  const status = rawStatus ? normalizeResearchFilterStatus(rawStatus) : null;
   const view = p.get('pohled');
   return {
     q: p.get('q') ?? '',
@@ -301,9 +318,11 @@ export function date(d, locale = 'cs') {
 }
 
 function badge(status, reason, L) {
-  const lbl = L.badges[status] || status;
-  const text = lbl + (status === 'uzavreno' && L.reasons[reason] ? ` · ${L.reasons[reason]}` : '');
-  return `<span class="chip bd-status ${STATUS_CLASS[status] ?? ''}">${esc(text)}</span>`;
+  const normStatus = normalizeResearchStatus(status);
+  const normReason = normalizeResearchReason(reason);
+  const lbl = L.badges[normStatus] || status;
+  const text = lbl + (normStatus === 'uzavreno' && L.reasons[normReason] ? ` · ${L.reasons[normReason]}` : '');
+  return `<span class="chip bd-status ${STATUS_CLASS[normStatus] ?? ''}">${esc(text)}</span>`;
 }
 
 function itemHtml(p, data, source, printed, L) {
@@ -311,11 +330,14 @@ function itemHtml(p, data, source, printed, L) {
   printed.add(p.id);
   const last = lastStep(p);
   const people = p.people.map((o) => (o.href ? `<a href="${esc(o.href)}">${esc(o.name)}</a>` : esc(o.name))).join(', ');
-  const atSource = source && source.status !== p.status
+  const atSource = source && normalizeResearchStatus(source.status) !== normalizeResearchStatus(p.status)
     ? `<p class="bd-meta muted">${esc(L.atSource)} ${badge(source.status, null, L)}</p>` : '';
   const steps = p.steps.map((k) => `<li><span class="bd-date">${esc(L.fmtDate(k.date))}</span><span>${esc(k.text)}</span></li>`).join('');
   const sources = p.sources.filter((z) => data.sources[z.id])
-    .map((z) => `${esc(data.sources[z.id].title)} (${esc((L.badges[z.status] || z.status).toLowerCase())})`).join(', ');
+    .map((z) => {
+      const zStatus = normalizeResearchStatus(z.status);
+      return `${esc(data.sources[z.id].title)} (${esc((L.badges[zStatus] || z.status).toLowerCase())})`;
+    }).join(', ');
   return `<article class="bd-item"${id} data-id="${esc(p.id)}" data-status="${esc(p.status)}" data-search="${esc(searchText(p, data.sources))}">`
     + '<details><summary>'
     + `<div class="bd-row"><h3>${esc(p.title)}</h3>${badge(p.status, p.reason, L)}</div>`

@@ -123,7 +123,7 @@ const mapHouses = hs.map((h: any) => ({
       <a href={`/sources/${m.img}.jpg`} target="_blank" rel="noopener">
         <img src={`/img/${m.img}.jpg`} alt={`${t.houses.oldMapAlt} ${pl.name}`} loading="lazy" />
       </a>
-      <figcaption class="small muted">{m.popis} {t.houses.oldMapClick}</figcaption>
+      <figcaption class="small muted">{m.caption ?? m.popis} {t.houses.oldMapClick}</figcaption>
     </figure>
   ))}
 

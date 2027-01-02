@@ -508,7 +508,7 @@ function stepRow(r) {
       '</small></span><span class="stepState"><strong class="' +
       (r.overdue ? "warning" : "") +
       '">' +
-      t(!status || status === "open" ? "k_provereni" : status) +
+      t(!status || status === "open" || status === "otevreno" || status === "otevrene" ? "k_provereni" : status) +
       "</strong><small>" +
       (r.due
         ? t("due") + " " + esc(localDate(r.due))
@@ -1235,9 +1235,9 @@ function threadDetail(r) {
     .map((e, i) => {
       const text = e.text || e.note || e.summary;
       const from =
-        e.kind === "odeslani" || e.kind === "koncept"
+        e.kind === "odeslani" || e.kind === "sent" || e.kind === "koncept" || e.kind === "draft"
           ? t("senderYou")
-          : e.kind === "odpoved"
+          : e.kind === "odpoved" || e.kind === "reply"
             ? esc(threadName(r))
             : esc(e.actor);
       return (

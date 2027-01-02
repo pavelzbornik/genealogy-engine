@@ -2,6 +2,8 @@
 import re
 import unicodedata
 
+from .vocab import DEATH_RECORD_TOKENS, MARRIAGE_RECORD_TOKENS
+
 
 def fold(text):
     value = unicodedata.normalize('NFKD', (text or '').replace('(?)', ' '))
@@ -38,9 +40,9 @@ def record_of(key, vr_p):
         return True
     key_first = first_key(vr_p["name"])
     years = {str(vr_p["by"])} if vr_p.get("by") else set()
-    if "umrti" in tokens:                                  # the key of a death record has the year of death
+    if DEATH_RECORD_TOKENS.intersection(tokens):            # the key of a death/burial record has the year of death
         years |= set(re.findall(r"\d{4}", (vr_p.get("death") or [""])[0] or ""))
-    if "snatek" in tokens and vr_p.get("by"):              # a marriage record has the wedding year, at age 14 to 80
+    if MARRIAGE_RECORD_TOKENS.intersection(tokens) and vr_p.get("by"):  # a marriage record has the wedding year, at age 14 to 80
         years |= {t for t in tokens if t.isdigit() and vr_p["by"] + 14 <= int(t) <= vr_p["by"] + 80}
     return any(_CANON[t] == key_first for t in names) and (not years or bool(years & set(tokens)))
 
