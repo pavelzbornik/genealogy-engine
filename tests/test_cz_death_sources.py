@@ -34,6 +34,8 @@ def _network(monkeypatch, *responses):
     def fetch(url, data=None):
         calls.append((url, data))
         assert len(calls) <= len(responses), "Unexpected extra network request"
+        if isinstance(responses[len(calls) - 1], Exception):
+            raise responses[len(calls) - 1]
         return responses[len(calls) - 1]
 
     monkeypatch.setattr(ds, "_fetch", fetch)
@@ -206,6 +208,115 @@ def test_cli_tells_a_birth_from_a_death(monkeypatch, capsys):
     assert ds.main(["war-dead", "Vzorný"]) == 0
     out = capsys.readouterr().out
     assert "† 5.6.1915" in out and "* 5.6.1915" not in out
+
+
+def _map(*items, message=""):
+    """An answer of the Prague map: JSON in brackets, with a message instead of items when it lists nothing."""
+    body = {"status": "OK", **({"msg": "##" + message} if message else {"items": list(items)})}
+    return "(" + json.dumps(body, ensure_ascii=False) + ");"
+
+
+def _entry(kind="l", date="02.03.1980", grave="10000001", name="Vzorná Božena    "):
+    return {"jmeno": name, "datum": date, "typdatum": kind, "id": grave}
+
+
+CONTROL = _map(_entry(name=" ".join(ds.PRAGUE_CONTROL) + "    ", grave="10000000"))
+NOTHING = _map(message="Nenalezen žádný odpovídající záznam")
+TOO_MANY = _map(message="Nalezeno příliš mnoho záznamů, upřesněte kritéria")
+GRAVE_PAGE = "https://mapy.hrbitovy.cz/basproxy/sph/mpo_sph/sphm.do?id_hrobu="
+
+
+def _query(call):
+    return {key: values[0] for key, values in parse_qs(urlsplit(call[0]).query).items()}
+
+
+def test_prague_checks_a_known_grave_and_then_searches_without_diacritics(monkeypatch):
+    calls = _network(monkeypatch, CONTROL, NOTHING)
+    assert ds.prague("  Vzorná ", "Božena") == {"total": 0, "complete": True, "results": []}
+    assert urlsplit(calls[0][0]).path == "/MACRO/MPOEHS"
+    surname, given = ds.PRAGUE_CONTROL
+    assert _query(calls[0]) == {"OP": "400", "prijmeni": surname, "jmeno": given, "hrb": "*"}
+    assert _query(calls[1]) == {"OP": "400", "prijmeni": "Vzorna", "jmeno": "Bozena", "hrb": "*"}
+
+
+def test_only_a_burial_date_proves_a_death_and_a_person_can_stand_at_two_graves(monkeypatch):
+    _network(monkeypatch, CONTROL, _map(_entry(), _entry("n", "13.01.1950", "10000002"), _entry("l", "", "10000003"),
+                                        _entry("l", "00.00.0000", "10000004"), _entry("x", "05.06.1990", "10000005"),
+                                        _entry("l", "31.02.1980", "10000006"), _entry("l", "00.00.1980", "10000007")))
+    found = ds.prague("Vzorná", "Božena")
+    assert found["total"] == 7 and found["complete"] is True
+    assert found["results"][:2] == [
+        {"name": "Vzorná Božena", "born": "", "buried": "02.03.1980", "grave_id": "10000001", "url": GRAVE_PAGE + "10000001"},
+        {"name": "Vzorná Božena", "born": "13.01.1950", "buried": "", "grave_id": "10000002",
+         "url": GRAVE_PAGE + "10000002"}]
+    assert [r["buried"] for r in found["results"][2:]] == [""] * 5, "no date, an impossible one or another kind of date"
+
+
+def test_prague_cli_says_which_entries_prove_no_death(monkeypatch, capsys):
+    _network(monkeypatch, CONTROL, _map(_entry(), _entry("n", "13.01.1950", "10000002")))
+    assert ds.main(["prague", "Vzorná", "Božena"]) == 0
+    head, buried, born = capsys.readouterr().out.splitlines()
+    assert head == "Found 2 entries."
+    assert "buried 02.03.1980" in buried and "no proof of death" not in buried
+    assert "born 13.01.1950" in born and "no proof of death, may be living" in born and born.endswith("=10000002")
+
+
+LONGER_NAME = _map(_entry(name=" ".join(ds.PRAGUE_CONTROL) + "a"))   # the map also matches longer given names
+
+
+@pytest.mark.parametrize("control", [NOTHING, TOO_MANY, LONGER_NAME, _map(), _map(_entry()), "<html>Údržba</html>",
+                                     '({"status": "ERROR"});', OSError("HTTP Error 500")])
+def test_a_failed_control_search_is_not_a_miss_and_the_name_is_not_sent(monkeypatch, capsys, control):
+    calls = _network(monkeypatch, control)
+    assert ds.main(["prague", "Vzorná", "Božena"]) == 2
+    out = capsys.readouterr()
+    assert "search does not work" in out.err and "Found" not in out.out and len(calls) == 1
+
+
+@pytest.mark.parametrize("answer, message", [
+    (TOO_MANY, "too many"), (_map(message="Something else"), "mapy.hrbitovy.cz"), ("[]", "mapy.hrbitovy.cz"),
+    (_map({"jmeno": "Vzorná Božena"}), "mapy.hrbitovy.cz"), (_map(_entry(grave="1&x=2")), "mapy.hrbitovy.cz"),
+    ('({"status": "OK", "items": {}});', "mapy.hrbitovy.cz"), ('({"status": "OK", "items": ""});', "mapy.hrbitovy.cz"),
+    ('({"status": "OK", "items": [], "msg": "##Chyba"});', "mapy.hrbitovy.cz"),
+    (_map(message="Nenalezen server"), "mapy.hrbitovy.cz"),
+    ('({"status": "OK", "items": [], "msg": "##Nenalezen žádný odpovídající záznam"});', "mapy.hrbitovy.cz")])
+def test_prague_never_reports_an_unreadable_answer_as_a_miss(monkeypatch, answer, message):
+    _network(monkeypatch, CONTROL, answer)
+    with pytest.raises(ValueError, match=message):
+        ds.prague("Vzorná", "Božena")
+
+
+@pytest.mark.parametrize("surname, given", [
+    ("V", "Božena"), ("Vzorná", "Bo"), ("Vzorná", ""), ("%", "Božena"), ("Vz*", "Božena"), ("Вз", "Božena")])
+def test_prague_sends_nothing_for_less_than_one_full_name(monkeypatch, surname, given):
+    _network(monkeypatch)
+    with pytest.raises(ValueError, match="surname|given name"):
+        ds.prague(surname, given)
+
+
+@pytest.mark.parametrize("name, plain", [("Žluťoučký", "Zlutoucky"), ("Łukasz", "Lukasz"), ("Groß", "Gross"),
+                                         ("de la Vzorná-Ďulíková", "de la Vzorna-Dulikova")])
+def test_prague_removes_diacritics(monkeypatch, name, plain):
+    calls = _network(monkeypatch, CONTROL, NOTHING)
+    ds.prague(name, "Jana")
+    assert _query(calls[1])["prijmeni"] == plain
+
+
+def test_the_smoke_check_prints_nobodys_entry_when_the_made_up_name_is_found(monkeypatch, capsys):
+    smoke = importlib.import_module("smoke_test")
+    _, command, expected, optional = next(t for t in smoke.TESTS if t[0] == "prague")
+    _network(monkeypatch, CONTROL, NOTHING, CONTROL, _map(_entry("n", "13.01.1950")))
+    for status in ("OK", "ERROR"):
+        code = ds.main(command[1:])
+        out = capsys.readouterr()
+        found, detail = smoke.evaluate(code, out.out, out.err, expected, optional)
+        assert found == status
+        assert "Vzorn" not in detail and "13.01.1950" not in detail and "10000001" not in detail
+
+
+def test_the_prague_map_is_asked_once_in_four_seconds():
+    assert sources.source_for("https://mapy.hrbitovy.cz/MACRO/MPOEHS").name == "prazskehrbitovy"
+    assert brake.LIMITS["mapy.hrbitovy.cz"] == (4.0, 4.0)
 
 
 def test_scripts_are_paced_and_kept_off_disallowed_paths():

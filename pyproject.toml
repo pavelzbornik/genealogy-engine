@@ -37,6 +37,7 @@ engine = [
     "skills/manifest.json",
     "skills/archives-at/SKILL.md", "skills/archives-at/sources.md",
     "skills/archives-cz/SKILL.md", "skills/archives-cz/indexes.md",
+    "skills/archives-cz/deaths.md",
     "skills/archives-de/SKILL.md", "skills/archives-de/sources.md",
     "skills/archives-fr/SKILL.md", "skills/archives-fr/javascript-check.md",
     "skills/archives-it/SKILL.md",

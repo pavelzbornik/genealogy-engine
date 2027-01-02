@@ -52,6 +52,7 @@ FROZEN_LIMITS = {
     "deces.matchid.io": (2.0, 2.0),
     "evidencevh.mo.gov.cz": (5.0, 5.0),
     "ceskehrbitovy.cz": (5.0, 5.0),
+    "mapy.hrbitovy.cz": (4.0, 4.0),
     "pohrebniradce.cz": (10.0, 10.0),
     "matricula-online.eu": (10, 10),
     "friedhoefewien.at": (10.0, 10.0),
