@@ -804,7 +804,7 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
         copies = [(pid, c) for pid, (_, p) in persons.items()
                   for c in ((p.get("side_notes") or []) if pid == anchor else [])
                   + [t for t in p.get("side_text") or [] if t.get("anchor_id") == anchor] if title(c) == name]
-        changed, warnings, research = [], [], {}
+        changed, warnings, research = [], [], []
         if rename is not None:
             warnings += [f"The copy on {pid} already had the new title; it now belongs to this card"
                          for pid, (_, p) in sorted(persons.items()) for c in p.get("side_text") or []
@@ -822,7 +822,7 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
                 if isinstance(names, list) and about & reached and name in (str(n).strip() for n in names):
                     item["extra"]["side_cards"] = (names + [rename] if about & others else
                                                    [rename if str(n).strip() == name else n for n in names])
-                    research[key] = item
+                    research.append(key)
         for pid, entry in sorted(copies, key=lambda item: (item[0] != anchor, item[0])):
             if not edits_text:
                 changed.append(pid)
