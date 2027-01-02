@@ -122,7 +122,13 @@ migration without warning.
 ```sh
 mv -n ../copy/data/fary.json.before-migrate ../copy/data/fary.json
 mv -n ../copy/data/novinky.md.before-migrate ../copy/data/novinky.md
+mv -n ../copy/data/pribeh.md.before-migrate ../copy/data/pribeh.md
+mv -n ../copy/data/zajimavosti.md.before-migrate ../copy/data/zajimavosti.md
+mv -n ../copy/data/pozvanky.json.before-migrate ../copy/data/pozvanky.json
 ```
+
+If you restored `data/pozvanky.json` this way, delete the `data/invites.json`
+that the failed run wrote.
 
 Compare the result with your backup and fix the cause. Check that the dry
 run lists each restored file before retrying.

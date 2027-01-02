@@ -180,8 +180,8 @@ Put these settings under `book` in the workspace project configuration or pass a
 {
   "primary_lineage": "kovar",
   "branch_titles": {"kovar/roots": "Horní Ves · probable connection"},
-  "story_titles": {"data/pribehy/kovar/roots.md": "The mill at Horní Ves"},
-  "omit_stories": ["data/pribehy/kovar/in-laws.md"],
+  "story_titles": {"data/stories/kovar/roots.md": "The mill at Horní Ves"},
+  "omit_stories": ["data/stories/kovar/in-laws.md"],
   "omit_records": ["survey_1890"],
   "shared_replacements": {"see the website": "see the register"},
   "origins": {
@@ -190,13 +190,13 @@ Put these settings under `book` in the workspace project configuration or pass a
       "place_id": "PL1",
       "title": "Horní Ves",
       "intro": "The parish register first mentions the household in 1742.",
-      "story": "data/pribehy/kovar/roots.md",
+      "story": "data/stories/kovar/roots.md",
       "branch": "kovar/roots",
       "places": ["PL2", "PL3"]
     }
   },
   "stories": {
-    "data/pribeh.md": {
+    "data/story.md": {
       "general_lead": "The family lived in the valley for four generations.",
       "personal_lead": "Your family lived in the valley for four generations.",
       "general_headings": {"Your grandparents": "The next generation"},
@@ -204,8 +204,8 @@ Put these settings under `book` in the workspace project configuration or pass a
     }
   },
   "maps": {
-    "data/pribeh.md": {"PL2": "The mill"},
-    "data/pribehy/kovar/roots.md": ["PL3"]
+    "data/story.md": {"PL2": "The mill"},
+    "data/stories/kovar/roots.md": ["PL3"]
   },
   "replacements": {"our family line": "this family line"}
 }
