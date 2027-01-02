@@ -47,12 +47,23 @@ When both sides changed the same key, row, or entry differently, the driver prin
 
 A workspace made by `init` uses `work/`, `sources/`, `crops/`, `documents/`, and `data/news.md`, and `project.json` sets `"layout": "english"`.
 
-A workspace made before that keeps `pracovni/`, `zdroje/`, `vyrezy/`, `dokumenty/`, `data/novinky.md`, and `data/fary.json`, and the engine and web keep using them. To move one to the English names, back it up, commit everything, then run:
+A workspace made before that keeps `pracovni/`, `zdroje/`, `vyrezy/`, `dokumenty/`, `data/novinky.md`, `data/fary.json`, and the other Czech file names in the table, and the engine and web keep using them. To move one to the English names, back it up, commit everything, then run:
 
 ```bash
 python -I -X utf8 -m engine migrate --dry-run
 python -I -X utf8 -m engine migrate
 ```
+
+| Old name | New name |
+| --- | --- |
+| `pracovni/`, `zdroje/`, `vyrezy/`, `dokumenty/` | `work/`, `sources/`, `crops/`, `documents/` |
+| `data/novinky.md` | `data/news.md` |
+| `data/pribeh.md`, `data/pribehy/` | `data/story.md`, `data/stories/` |
+| `data/zajimavosti.md` | `data/curiosities.md` |
+| `data/fary.json` | `data/parishes.json`, with English keys |
+| `data/pozvanky.json` | `data/invites.json`, with English keys |
+
+`migrate` also rewrites the rules in `.gitignore` and `.gitattributes` for the renamed paths, and path values in `data/` and `project.json` that name a moved file, such as the book's `omit_stories`. Website addresses stay the same. When `data/pozvanky.json` is not in Git, the new `data/invites.json` is not staged.
 
 The old module and command names (`slusne.py stav`, `fary.py zapis` ...) keep working until every known workspace has moved over.
 
