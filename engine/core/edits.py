@@ -852,7 +852,8 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
         changes = {items_path: items} if research else {}   # first, so no card shows a title before it is claimed
         changes.update((path, shards[path]) for path in sorted({persons[pid][0] for pid in changed}))
         originals = {path: read_json(path, {}) for path in changes}
-        log_path = store.log_month_path(datetime.date.today().isoformat()[:7])
+        today = datetime.date.today().isoformat()
+        log_path = store.log_month_path(today[:7])
         log_size = os.path.getsize(log_path) if os.path.isfile(log_path) else None
         cited = {"evidence": [{"record_id": r} for r in chosen.get("records") or []]}
         edits = ([f"title '{name}' -> '{rename}'"] if rename is not None else []) + ([f"'{old}' -> '{new}'"] if edits_text else [])
@@ -860,23 +861,24 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
             for path, data in changes.items():
                 write_json_atomic(path, data)
             result["log_id"] = _participant_log(store, cited, changed, f"SIDE card '{name}': {', '.join(edits)}. {reason.strip()}",
-                                                kind="side_note_correction")
+                                                kind="side_note_correction", today=today)
         except BaseException as error:
             stuck = False
-            for path in (log_path, *reversed(changes)):
+            for path in reversed(changes):
                 if stuck and research and path == items_path:
                     break   # a card may still have the new title, so its claim stays
                 try:
-                    if path != log_path:
-                        write_json_atomic(path, originals[path])
-                    elif log_size is not None:
-                        os.truncate(path, log_size)
-                    elif os.path.isfile(path):
-                        os.remove(path)
+                    write_json_atomic(path, originals[path])
                 except OSError as restore_error:
                     stuck = True
                     if hasattr(error, "add_note"):
                         error.add_note(f"Could not restore {path}: {restore_error}")
+            try:   # cut off a line that was written in part
+                if os.path.isfile(log_path) and os.path.getsize(log_path) != log_size:
+                    os.remove(log_path) if log_size is None else os.truncate(log_path, log_size)
+            except OSError as restore_error:
+                if hasattr(error, "add_note"):
+                    error.add_note(f"Could not restore {log_path}: {restore_error}")
             raise
         return dict(result, **_sync_result(root, db_path))
 
@@ -1715,11 +1717,11 @@ def _missing_role_warnings(ev, event_id, kind):
             for r in kind.get("required_roles", []) if r not in roles]
 
 
-def _participant_log(store, ev, person_ids, text, kind="participant_correction"):
+def _participant_log(store, ev, person_ids, text, kind="participant_correction", today=None):
     """Write a research log row for a correction, citing the event's records."""
     now = datetime.datetime.now(datetime.timezone.utc)
     record_ids = [e["record_id"] for e in ev.get("evidence") or [] if isinstance(e, dict) and e.get("record_id")]
-    row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": datetime.date.today().isoformat(),
+    row = {"id": f"log_{now.strftime('%Y%m%dT%H%M%S%f')}", "date": today or datetime.date.today().isoformat(),
            "kind": kind, "persons": [{"id": p, "role": "mentioned", "how": "id"} for p in person_ids],
            "outcome": "unspecified", "volume_id": "", "record_ids": record_ids, "text": text}
     append_jsonl(store.log_month_path(row["date"][:7]), row)

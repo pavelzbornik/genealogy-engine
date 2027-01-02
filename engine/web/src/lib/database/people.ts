@@ -907,7 +907,7 @@ export function getPersonProfile(slugOrId: string, dbPath?: string) {
         const originals = parseJson<{ side_notes?: RawSide[] }>(row.extra_json, {})?.side_notes;
         if (!Array.isArray(originals)) continue;
         for (const copy of copies.filter((s) => s.anchor_id === row.id)) {
-          const named = originals.filter((s) => String(s.name).trim() === String(copy.name).trim());
+          const named = originals.filter((s) => String(s.name).trim() === String(copy.name).trim() && s.linked?.includes(pid));
           // A copy that lost its original (a title changed by hand) may belong to any of the holder's cards.
           copy.linked = (named.length ? named : originals).flatMap((s) => s.linked ?? []);
         }

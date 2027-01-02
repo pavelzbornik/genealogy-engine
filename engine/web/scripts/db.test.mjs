@@ -586,11 +586,14 @@ test('profiles hide unpublished research and its side cards, including copies on
   assert.deepEqual(empty.openQuestions, []);
 
   // A copy whose title no longer matches the original still belongs to one of the holder's cards.
-  const renamed = new DatabaseSync(dbPath);
-  renamed.prepare('UPDATE persons SET extra_json = ? WHERE id = ?')
-    .run(JSON.stringify({ side_notes: cards.map((c) => (c.name === 'Group' ? { ...c, name: 'Clan' } : c)) }), 'A');
-  renamed.close();
-  assert.doesNotMatch(JSON.stringify(getPersonProfile('jo', dbPath)), /hidden/);
+  // That holds even when another card, not linked to this person, has taken the title.
+  const renamed = cards.map((c) => (c.name === 'Group' ? { ...c, name: 'Clan' } : c));
+  for (const notes of [renamed, [...renamed, { name: 'Group', text: 'Independent' }]]) {
+    const changed = new DatabaseSync(dbPath);
+    changed.prepare('UPDATE persons SET extra_json = ? WHERE id = ?').run(JSON.stringify({ side_notes: notes }), 'A');
+    changed.close();
+    assert.doesNotMatch(JSON.stringify(getPersonProfile('jo', dbPath)), /hidden/);
+  }
 });
 
 test('the first row of the branch timeline counts the derived direct line', (t) => {

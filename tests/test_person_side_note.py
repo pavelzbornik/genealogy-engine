@@ -254,6 +254,21 @@ def test_a_failed_write_puts_every_file_back(root, monkeypatch, failing, earlier
     assert calls[0] == path   # the claim on the new title comes before any card shows it
 
 
+def test_a_log_that_cannot_be_written_leaves_no_claim_behind(root, monkeypatch):
+    path = _claim(root, holder=(["I1"], [OLD_TITLE]))
+    edit_side_note(root, "I1", "again", "twice", REASON)
+
+    def denied(*_args):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(edits, "append_jsonl", denied)
+    monkeypatch.setattr(edits.os, "truncate", denied)
+    with pytest.raises(PermissionError) as raised:
+        edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    assert _titles(root) == [OLD_TITLE] * 3 and _claims(path) == {"holder": [OLD_TITLE]}
+    assert not getattr(raised.value, "__notes__", None)   # nothing was written, so nothing had to be cut off
+
+
 def test_a_correction_is_logged_for_the_family_only(root):
     """Its line quotes the card, and the card may be one that the site hides."""
     res = edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename="The Quillfeather family")
