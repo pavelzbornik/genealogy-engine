@@ -58,7 +58,7 @@ OPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "person name-variant": (("person_id", "name"), ("record_id", "remove")),
     "person set-name": (("person_id",), ("given_name", "surname", "full_name", "maiden_surname", "keep_variant", "slug", "refresh_slug", "name_status", "record_id")),
     "person note": (("person_id", "text"), ("append",)),
-    "person side-note": (("person_id", "old", "new", "reason"), ("card",)),
+    "person side-note": (("person_id", "reason"), ("old", "new", "card", "rename")),
     "person sex": (("person_id", "sex"), ()),
     "person living": (("person_id", "living"), ()),
     "person privacy": (("person_id", "privacy"), ("reason",)),

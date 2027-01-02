@@ -117,3 +117,110 @@ def test_cli_dry_run_then_write_then_batch(root, capsys):
                                          "reason": "Back"}]})
     assert res["ok"], res
     assert _texts(root) == [TEXT] * 3
+
+
+def _titles(root):
+    return [_person(root, "I1")["side_notes"][0]["name"]] + [_person(root, p)["side_text"][0]["name"] for p in ("I2", "I3")]
+
+
+OLD_TITLE, NEW_TITLE = "The Example family", "The Sample family"
+
+
+@pytest.mark.parametrize("pid", ["I1", "I3"])
+def test_a_rename_reaches_the_card_and_every_copy(root, pid):
+    res = edit_side_note(root, pid, reason=REASON, card=OLD_TITLE, rename=f" {NEW_TITLE} ")
+    assert _titles(root) == [NEW_TITLE] * 3 and _texts(root) == [TEXT] * 3
+    assert _person(root, "I1")["side_notes"][1]["name"] == "Uncle"
+    assert (res["anchor_id"], res["card"], res["rename"], res["persons"]) == ("I1", OLD_TITLE, NEW_TITLE, ["I1", "I2", "I3"])
+    entry = next(e for _, e in current_logs(root) if e["id"] == res["log_id"])
+    assert entry["kind"] == "side_note_correction" and entry["record_ids"] == ["rec_1"]
+    assert [p["id"] for p in entry["persons"]] == ["I1", "I2", "I3"]
+    assert f"title '{OLD_TITLE}' -> '{NEW_TITLE}'" in entry["text"] and REASON in entry["text"]
+
+
+def test_text_and_title_change_in_one_edit(root):
+    """A copy that reads differently keeps its text, but not the old title: that would cut it off from its card."""
+    _put(root, "I3", side_text=[dict(_person(root, "I3")["side_text"][0], text="An older wording.")])
+    res = edit_side_note(root, "I1", "Millar (?) of", "Walker (?) of", REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    assert _titles(root) == [NEW_TITLE] * 3 and _texts(root) == [FIXED, FIXED, "An older wording."]
+    assert res["persons"] == ["I1", "I2", "I3"] and "I3" in res["warnings"][0]
+    assert len([e for _, e in current_logs(root) if e.get("kind") == "side_note_correction"]) == 1
+
+
+@pytest.mark.parametrize("fields,message", [
+    ({"card": OLD_TITLE, "rename": "Uncle "}, "already holds a card named 'Uncle'"),
+    ({"card": OLD_TITLE, "rename": OLD_TITLE}, "same"),
+    ({"card": OLD_TITLE, "rename": " "}, "title is required"),
+    ({"card": "Aunt", "rename": NEW_TITLE}, "No SIDE card of I1 is named 'Aunt'"),
+    ({"rename": NEW_TITLE}, "--card"),
+    ({"card": OLD_TITLE, "rename": NEW_TITLE, "old": "Millar (?) of"}, "new text"),
+    ({"card": OLD_TITLE}, "--rename"),
+    ({"old": "Example", "new": "Sample"}, "only in the title.*The Example family.*--rename"),
+    ({"old": "Example", "new": "Sample", "card": "Uncle"}, "No SIDE card of I1 holds that text"),
+])
+def test_bad_renames_change_nothing(root, fields, message):
+    with pytest.raises(ValueError, match=message):
+        edit_side_note(root, "I1", reason=REASON, **fields)
+    assert _titles(root) == [OLD_TITLE] * 3 and _texts(root) == [TEXT] * 3
+
+
+def test_a_rename_is_refused_when_the_holder_has_no_such_card(root):
+    """Somebody renamed the original by hand; the copies alone can't be renamed."""
+    _put(root, "I1", side_notes=[dict(_person(root, "I1")["side_notes"][0], name="By hand")])
+    with pytest.raises(ValueError, match="I1 holds no card named"):
+        edit_side_note(root, "I2", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    edit_side_note(root, "I1", reason=REASON, card="By hand", rename=OLD_TITLE)   # joins them again
+    edit_side_note(root, "I2", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    assert _titles(root) == [NEW_TITLE] * 3
+
+
+def test_a_copy_that_already_has_the_new_title_is_reported(root):
+    _put(root, "I3", side_text=[dict(_person(root, "I3")["side_text"][0], name=NEW_TITLE)])
+    res = edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    assert res["persons"] == ["I1", "I2"] and "I3" in res["warnings"][0]
+
+
+def test_cards_of_one_title_held_by_several_people(root):
+    """The person's own card comes first; for a copy, the message names the holders to choose from."""
+    copy = _person(root, "I2")["side_text"][0]
+    _put(root, "I4", side_notes=[dict(copy, text="Another family.", linked=["I1", "I2"])])
+    _put(root, "I1", side_text=[dict(copy, text="Another family.", anchor_id="I4")])
+    _put(root, "I2", side_text=[copy, dict(copy, text="Another family.", anchor_id="I4")])
+    with pytest.raises(ValueError, match="I1, I4"):
+        edit_side_note(root, "I2", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    assert _titles(root) == [NEW_TITLE] * 3
+    assert _person(root, "I4")["side_notes"][0]["name"] == _person(root, "I1")["side_text"][0]["name"] == OLD_TITLE
+
+
+def test_a_rename_keeps_a_card_behind_its_research_question(root):
+    """The site hides a card that a research item names in `extra.side_cards`, for the persons of that item."""
+    path = Path(root, "data", "research", "items.json")
+    other = dict(_person(root, "I1")["side_notes"][0], text="Another family.", linked=[])
+    _put(root, "I5", side_notes=[other])
+    items = {key: {"id": key, "title": key, "person_ids": people, "extra": {"side_cards": ["Uncle", OLD_TITLE]}}
+             for key, people in {"holder": ["I1"], "relative": ["I3"], "both": ["I2", "I5"], "stranger": ["I5"]}.items()}
+    items["plain"] = {"id": "plain", "title": "plain", "person_ids": ["I1"]}
+    write_json_atomic(str(path), items)
+    res = edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE, dry_run=True)
+    assert res["research_items"] == ["both", "holder", "relative"] and read_json(str(path), {}) == items
+    edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    after = read_json(str(path), {})
+    assert {key: item.get("extra", {}).get("side_cards") for key, item in after.items()} == {
+        "holder": ["Uncle", NEW_TITLE], "relative": ["Uncle", NEW_TITLE], "both": ["Uncle", OLD_TITLE, NEW_TITLE],
+        "stranger": ["Uncle", OLD_TITLE], "plain": None}
+
+
+def test_cli_rename_dry_run_then_write_then_batch(root, capsys):
+    argv = ["--root", root, "person", "side-note", "I2", "--card", OLD_TITLE, "--rename", NEW_TITLE, "--reason", REASON]
+    assert main(argv + ["--dry-run"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["dry_run"] is True and shown["persons"] == ["I1", "I2", "I3"]
+    assert _titles(root) == [OLD_TITLE] * 3
+    assert not [e for _, e in current_logs(root) if e.get("kind") == "side_note_correction"]
+    assert main(argv) == 0
+    assert _titles(root) == [NEW_TITLE] * 3
+    res = run_manifest(root, {"steps": [{"op": "person side-note", "person_id": "I3", "card": NEW_TITLE,
+                                         "rename": OLD_TITLE, "reason": "Back"}]})
+    assert res["ok"], res
+    assert _titles(root) == [OLD_TITLE] * 3

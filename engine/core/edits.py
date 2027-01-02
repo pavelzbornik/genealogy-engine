@@ -734,17 +734,34 @@ def set_person_note(root, person_id, text, append=False, db_path=None):
     return dict({"id": person_id, "notes": new, "previous": old}, **result)
 
 
-def edit_side_note(root, person_id, old, new, reason, card=None, dry_run=False, db_path=None):
+def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, dry_run=False, db_path=None, rename=None):
     """Replace the passage `old` with `new` in one SIDE card, on the person who holds it (`side_notes`) and in every
-    copy a relative shows (`side_text`). `person_id` is any of them; `card` names the card when several match."""
-    for name, value in (("old", old), ("new", new), ("reason", reason)):
+    copy a relative shows (`side_text`). `person_id` is any of them; `card` names the card when several match.
+    `rename` gives the card named `card` a new title, alone or together with the text."""
+    from .research import _paths, _registry
+
+    edits_text = old is not None or new is not None
+    if not edits_text and rename is None:
+        raise ValueError("Give --old and --new to correct the text, or --card and --rename to correct the title")
+    for name, value in ((("old", old), ("new", new)) if edits_text else ()) + (("reason", reason),):
         if not isinstance(value, str) or (name != "new" and not value.strip()):
             raise ValueError(f"The {name} text is required")
-    if old == new:
+    if edits_text and old == new:
         raise ValueError("The old and new text are the same")
+    if rename is not None:
+        if not isinstance(rename, str) or not rename.strip():
+            raise ValueError("The new title is required")
+        if not isinstance(card, str) or not card.strip():
+            raise ValueError("--rename needs --card with the present title of the card")
+        rename = rename.strip()
+        if rename == card.strip():
+            raise ValueError("The old and new title are the same")
 
     def title(entry):
         return str(entry.get("name") or "").strip()
+
+    def people(pid, entry):
+        return {pid, entry.get("anchor_id"), *(entry.get("linked") or [])}
 
     store = CanonicalStore(root)
     with workspace_lock(root):
@@ -755,10 +772,23 @@ def edit_side_note(root, person_id, old, new, reason, card=None, dry_run=False, 
         shown = persons[person_id][1]
         found = [(person_id, c) for c in shown.get("side_notes") or []]
         found += [(c.get("anchor_id"), c) for c in shown.get("side_text") or []]
-        found = [(anchor, c) for anchor, c in found
-                 if old in (c.get("text") or "") and (card is None or title(c) == card.strip())]
+        named = [(anchor, c) for anchor, c in found if card is None or title(c) == card.strip()]
+        found = [(anchor, c) for anchor, c in named if not edits_text or old in (c.get("text") or "")]
+        if not found and not edits_text:
+            raise ValueError(f"No SIDE card of {person_id} is named {card!r}")
         if not found:
+            titled = [title(c) for _, c in named if old in title(c)]
+            if titled:
+                raise ValueError(f"The old text stands only in the title of a SIDE card of {person_id}: {'; '.join(titled)}. "
+                                 "To correct a title, give --card with the present title and --rename with the new one")
             raise ValueError(f"No SIDE card of {person_id} holds that text" + (f" under the name {card!r}" if card else ""))
+        if rename is not None:
+            found = [(anchor, c) for anchor, c in found if anchor == person_id] or found
+            holders = sorted({str(anchor) for anchor, _ in found})
+            if len(holders) > 1:
+                raise ValueError(f"{person_id} shows cards named {card!r} of several people; give the ID of the one who "
+                                 "holds the card to rename: " + ", ".join(holders))
+            found = found[:1]   # two cards of one holder are refused below
         if len(found) > 1:
             raise ValueError(f"Several SIDE cards of {person_id} hold that text; choose one with --card: "
                              + "; ".join(title(c) for _, c in found))
@@ -767,31 +797,63 @@ def edit_side_note(root, person_id, old, new, reason, card=None, dry_run=False, 
         held = persons[anchor][1].get("side_notes") or [] if anchor in persons else []
         if sum(title(c) == name for c in held) > 1:   # a copy names its card only by holder and title
             raise ValueError(f"{anchor} holds two or more cards named {name!r}, so their copies can't be told apart")
+        if rename is not None and not any(title(c) == name for c in held):
+            raise ValueError(f"{anchor} holds no card named {name!r}, so its copies can't be renamed with it")
+        if rename is not None and any(title(c) == rename for c in held):
+            raise ValueError(f"{anchor} already holds a card named {rename!r}, so their copies could not be told apart")
         copies = [(pid, c) for pid, (_, p) in persons.items()
                   for c in ((p.get("side_notes") or []) if pid == anchor else [])
                   + [t for t in p.get("side_text") or [] if t.get("anchor_id") == anchor] if title(c) == name]
-        changed, warnings = [], []
+        changed, warnings, research = [], [], {}
+        if rename is not None:
+            warnings += [f"The copy on {pid} already had the new title; it now belongs to this card"
+                         for pid, (_, p) in sorted(persons.items()) for c in p.get("side_text") or []
+                         if c.get("anchor_id") == anchor and title(c) == rename]
+            # The site hides a card that a research item names, so the item has to follow the new title.
+            items_path = _paths(root)[0]
+            items = _registry(items_path)
+            reached = set().union(*(people(pid, c) for pid, c in copies))
+            for _, entry in copies:
+                entry["name"] = rename
+            others = set().union(*(people(pid, c) for pid, (_, p) in persons.items()
+                                   for c in (p.get("side_notes") or []) + (p.get("side_text") or []) if title(c) == name))
+            for key, item in items.items():
+                names, about = (item.get("extra") or {}).get("side_cards"), set(item.get("person_ids") or [])
+                if isinstance(names, list) and about & reached and name in (str(n).strip() for n in names):
+                    item["extra"]["side_cards"] = (names + [rename] if about & others else
+                                                   [rename if str(n).strip() == name else n for n in names])
+                    research[key] = item
         for pid, entry in sorted(copies, key=lambda item: (item[0] != anchor, item[0])):
+            if not edits_text:
+                changed.append(pid)
+                continue
             text = entry.get("text") or ""
             count = text.count(old)
             if count > 1:
                 raise ValueError(f"The old text occurs {count} times in the card {name!r}; quote a longer passage")
             if not count:
-                warnings.append(f"The card on {pid} reads differently and does not hold the old text; it was not changed")
+                warnings.append(f"The card on {pid} reads differently and does not hold the old text; its text was not changed")
+                if rename is not None:
+                    changed.append(pid)
                 continue
             entry["text"] = text.replace(old, new)
             if not entry["text"].strip():
                 raise ValueError("The edit would leave the card empty")
             changed.append(pid)
         result = {"anchor_id": anchor, "card": name, "persons": changed, "old": old, "new": new, "dry_run": dry_run}
+        if rename is not None:
+            result.update(rename=rename, research_items=sorted(research))
         if warnings:
             result["warnings"] = warnings
         if dry_run:
             return result
         for path in sorted({persons[pid][0] for pid in changed}):
             write_json_atomic(path, shards[path])
+        if research:
+            write_json_atomic(items_path, items)
         cited = {"evidence": [{"record_id": r} for r in chosen.get("records") or []]}
-        result["log_id"] = _participant_log(store, cited, changed, f"SIDE card '{name}': '{old}' -> '{new}'. {reason.strip()}",
+        edits = ([f"title '{name}' -> '{rename}'"] if rename is not None else []) + ([f"'{old}' -> '{new}'"] if edits_text else [])
+        result["log_id"] = _participant_log(store, cited, changed, f"SIDE card '{name}': {', '.join(edits)}. {reason.strip()}",
                                             kind="side_note_correction")
         return dict(result, **_sync_result(root, db_path))
 
