@@ -20,8 +20,9 @@ Pair 1 and Pair 3 bracket the gain: 34% less wall time (32% less worker sum) whe
 had a much busier machine during `main` and confirms case parity.
 
 In all three pairs `main` had 8681 passed tests and the branch 8712, with 41 skipped in both. No earlier case was
-missing and no outcome changed. The 31 new cases in `tests/test_chart_perf_parity.py` verify bit-exact equivalence and
-the reuse and shutdown invariants.
+missing and no outcome changed. `tests/test_chart_perf_parity.py` adds parity checks against plain reference
+implementations (curve sampling, visible runs, text widths, `Free.take_line`/`spots`, `branch_names.place`, and canopy
+`Room`/`Block`), a canopy golden-HTML digest, and reuse and `poll_interval` invariants.
 
 - **Organic name search and heading placement.** `branch_names.place` combines fixed and name occupancy into one grid
   during search, inlines hairline and segment checks, and stops an angle ring once a zero-penalty spot wins.

@@ -15,7 +15,7 @@ import os
 import re
 import sqlite3
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .book_themes import get_theme
 from .branch_tones import tones
@@ -180,12 +180,6 @@ class Block:
         h = abs(self.w * self.sin) + abs(self.h * self.cos)
         return self.x - w, self.y - h, self.x + w, self.y + h
 
-    def near(self, x: float, y: float, r: float) -> bool:
-        dx, dy = x - self.x, y - self.y
-        a = max(0.0, abs(dx * self.cos + dy * self.sin) - self.w)
-        b = max(0.0, abs(dy * self.cos - dx * self.sin) - self.h)
-        return a * a + b * b < r * r
-
     def meets(self, other: "Block") -> bool:
         ax0, ay0, ax1, ay1 = self.bounds()
         bx0, by0, bx1, by1 = other.bounds()
@@ -214,6 +208,29 @@ class Block:
         return True
 
 
+def _any_near(bucket: Sequence[Tuple[float, float, float]], bx: float, by: float, bw: float, bh: float,
+              bc: float, bs: float) -> bool:
+    for px, py, r in bucket:
+        dx, dy = px - bx, py - by
+        aa = dx * bc + dy * bs
+        if aa < 0.0:
+            aa = -aa
+        aa -= bw
+        if aa >= r:
+            continue
+        if aa < 0.0:
+            aa = 0.0
+        bb = dy * bc - dx * bs
+        if bb < 0.0:
+            bb = -bb
+        bb -= bh
+        if bb < 0.0:
+            bb = 0.0
+        if aa * aa + bb * bb < r * r:
+            return True
+    return False
+
+
 class Room:
     """What is taken on the sheet, in cells for a quick search."""
 
@@ -232,12 +249,6 @@ class Room:
         copy.blocks = {k: list(v) for k, v in self.blocks.items()}
         return copy
 
-    def _cells(self, x0: float, y0: float, x1: float, y1: float) -> Iterator[Tuple[int, int]]:
-        c = self.cell
-        for i in range(int(x0 // c), int(x1 // c) + 1):
-            for j in range(int(y0 // c), int(y1 // c) + 1):
-                yield i, j
-
     def take(self, block: Block) -> None:
         c, blocks = self.cell, self.blocks
         x0, y0, x1, y1 = block.bounds()
@@ -251,16 +262,15 @@ class Room:
                 else:
                     bucket.append(entry)
 
-    def take_point(self, x: float, y: float, r: float, dot: bool) -> None:
-        c = self.cell if dot else self._line_cell
-        target = self.dots if dot else self.lines
+    def take_point(self, x: float, y: float, r: float) -> None:
+        c, dots = self.cell, self.dots
         item = (x, y, r)
         for i in range(int((x - r) // c), int((x + r) // c) + 1):
             for j in range(int((y - r) // c), int((y + r) // c) + 1):
                 key = (i, j)
-                bucket = target.get(key)
+                bucket = dots.get(key)
                 if bucket is None:
-                    target[key] = [item]
+                    dots[key] = [item]
                 else:
                     bucket.append(item)
 
@@ -296,25 +306,8 @@ class Room:
             for j in range(j0, j1 + 1):
                 key = (i, j)
                 bucket = dots_map.get(key)
-                if bucket:
-                    for px, py, r in bucket:
-                        dx, dy = px - bx, py - by
-                        aa = dx * bc + dy * bs
-                        if aa < 0.0:
-                            aa = -aa
-                        aa -= bw
-                        if aa >= r:
-                            continue
-                        if aa < 0.0:
-                            aa = 0.0
-                        bb = dy * bc - dx * bs
-                        if bb < 0.0:
-                            bb = -bb
-                        bb -= bh
-                        if bb < 0.0:
-                            bb = 0.0
-                        if aa * aa + bb * bb < r * r:
-                            return False
+                if bucket and _any_near(bucket, bx, by, bw, bh, bc, bs):
+                    return False
                 bbucket = blocks_map.get(key)
                 if bbucket:
                     for b, ox0, oy0, ox1, oy1 in bbucket:
@@ -327,25 +320,8 @@ class Room:
             for i in range(int(x0 // lc), int(x1 // lc) + 1):
                 for j in range(int(y0 // lc), int(y1 // lc) + 1):
                     bucket = lines_map.get((i, j))
-                    if bucket:
-                        for px, py, r in bucket:
-                            dx, dy = px - bx, py - by
-                            aa = dx * bc + dy * bs
-                            if aa < 0.0:
-                                aa = -aa
-                            aa -= bw
-                            if aa >= r:
-                                continue
-                            if aa < 0.0:
-                                aa = 0.0
-                            bb = dy * bc - dx * bs
-                            if bb < 0.0:
-                                bb = -bb
-                            bb -= bh
-                            if bb < 0.0:
-                                bb = 0.0
-                            if aa * aa + bb * bb < r * r:
-                                return False
+                    if bucket and _any_near(bucket, bx, by, bw, bh, bc, bs):
+                        return False
         return True
 
     def on_a_branch(self, block: Block) -> bool:
@@ -355,25 +331,8 @@ class Room:
         for i in range(int(x0 // lc), int(x1 // lc) + 1):
             for j in range(int(y0 // lc), int(y1 // lc) + 1):
                 bucket = lines_map.get((i, j))
-                if bucket:
-                    for px, py, r in bucket:
-                        dx, dy = px - bx, py - by
-                        aa = dx * bc + dy * bs
-                        if aa < 0.0:
-                            aa = -aa
-                        aa -= bw
-                        if aa >= r:
-                            continue
-                        if aa < 0.0:
-                            aa = 0.0
-                        bb = dy * bc - dx * bs
-                        if bb < 0.0:
-                            bb = -bb
-                        bb -= bh
-                        if bb < 0.0:
-                            bb = 0.0
-                        if aa * aa + bb * bb < r * r:
-                            return True
+                if bucket and _any_near(bucket, bx, by, bw, bh, bc, bs):
+                    return True
         return False
 
 
@@ -446,7 +405,6 @@ class _Canvas:
         self.link_panel: Optional[bool] = None
         bottom = self.notes()
         self.note_texts = len(self.texts)
-        self.bottom = bottom
         self.area = Box(self.safe.x, self.safe.y, self.safe.w, bottom - self.safe.y)
         self.room = Room(Box(self.safe.x, self.safe.y, self.safe.w, bottom - self.safe.y), max(6.0, 14 * self.k))
         self.corners(link_panel)
@@ -517,19 +475,13 @@ class _Canvas:
 
     def _footer_texts(self) -> Tuple[List[Text], float]:
         """The footer text objects and where the drawing ends above them."""
-        size = max(self.floor, 11 * self.k)
-        lines: List[str] = []
-        numbers = [self.s["numbers"]] if self.repeated else []
-        for note in (self.family.caption, *numbers, *self.family.notes):
-            lines += wrap(note, self.sans, size, self.safe.w, max_lines=6) or [note]
-        lines = add_legend(lines, lambda text: self.measure(text, size) <= self.safe.w)
-        lh = line_height_mm(size)
-        y = top = self.safe.bottom - lh * len(lines)
+        lines, size, lh, y, bottom = _footer_layout(self.safe.w, self.safe.bottom, self.floor, self.k, self.sans,
+                                                    self.s, self.family, bool(self.repeated))
         out = []
         for line in lines:
             out.append(Text(line, self.safe.x, y, self.measure(line, size), lh, "sans", size, "ink-soft"))
             y += lh
-        return out, top - lh * .7
+        return out, bottom
 
     def notes(self) -> float:
         """The notes at the foot; returns where the drawing ends."""
@@ -702,7 +654,7 @@ class _Canvas:
                                                .3 * r0 / PT_MM))
                         self.room.take_line([(left, cy), (left, cy + step)], dot)
                     self.dots.append((left, cy, dot, _COLORS[group]))
-                    self.room.take_point(left, cy, dot, True)
+                    self.room.take_point(left, cy, dot)
                     h = line_height_mm(size, 1.0)
                     self.put(self.level([_Row(text, size, self.dark(group),
                                               "bold" if i + 1 == len(line) else "regular")], left + 1.1 * r0, cy - h / 2, 0))
@@ -715,7 +667,7 @@ class _Canvas:
         h = line_height_mm(self.floor, 1.0)
         w = self.measure(str(number), self.floor)
         self.texts.append(Text(str(number), x - w / 2, y - h / 2, w, h, "sans", self.floor, "ink"))
-        self.room.take_point(x, y, r, True)
+        self.room.take_point(x, y, r)
 
     # The drawing -------------------------------------------------------------------------------------------------
 
@@ -749,7 +701,7 @@ class _Canvas:
                 self.radius[node.id] = self.mark()
                 continue
             self.radius[node.id] = r
-            self.room.take_point(x, y, r + .3 * k, True)
+            self.room.take_point(x, y, r + .3 * k)
             kind = entry.kind if entry is not None else "person"
             self.dots.append((x, y, r + .45 * k, "paper"))
             color = _WITHHELD if kind == "withheld" else _UNKNOWN if kind == "unknown" else \
@@ -978,6 +930,16 @@ class _Canvas:
         while pt > self.floor:
             pt = max(self.floor, pt * .92)
             sizes.append(pt)
+        def commit(found: Sequence[Any], pt: float, branches: bool, dated: bool) -> bool:
+            if not all(room_free(b, branches) for _, b, *_ in found):
+                return False
+            if not optional:
+                self.least_pt = min(self.least_pt, pt)
+            for rtext, block, p, tone, style in found:
+                self.print(rtext, block, p, tone, style, halo=not branches and self.room.on_a_branch(block))
+            self.years_left_out += bool(years) and not dated
+            return True
+
         year_forms = tuple(dict.fromkeys((years, short_years(years)))) if years else ()
         room_free = self.room.free
         shorter = [(f"{short} {last}", short, last)] if last and short != first else []
@@ -998,19 +960,11 @@ class _Canvas:
                             *([[row(one, pt, above, color, bold), row(f"{two} {text}", pt, deep, color, bold)]]
                               if two else []),
                         ):
-                            if all(room_free(b, True) for _, b, *_ in found):
-                                if not optional:
-                                    self.least_pt = min(self.least_pt, pt)
-                                for rtext, block, p, tone, style in found:
-                                    self.print(rtext, block, p, tone, style, halo=False)
+                            if commit(found, pt, True, True):
                                 return True
                             dated_opts.append(found)
                     for found in dated_opts:
-                        if all(room_free(b, False) for _, b, *_ in found):
-                            if not optional:
-                                self.least_pt = min(self.least_pt, pt)
-                            for rtext, block, p, tone, style in found:
-                                self.print(rtext, block, p, tone, style, halo=self.room.on_a_branch(block))
+                        if commit(found, pt, False, True):
                             return True
                 bare_opts: List[List[Any]] = []
                 for found in (
@@ -1018,21 +972,11 @@ class _Canvas:
                     [row(whole, pt, deep, color, bold)],
                     *([[row(one, pt, above, color, bold), row(two, pt, deep, color, bold)]] if two else []),
                 ):
-                    if all(room_free(b, True) for _, b, *_ in found):
-                        if not optional:
-                            self.least_pt = min(self.least_pt, pt)
-                        for rtext, block, p, tone, style in found:
-                            self.print(rtext, block, p, tone, style, halo=False)
-                        self.years_left_out += bool(years)
+                    if commit(found, pt, True, False):
                         return True
                     bare_opts.append(found)
                 for found in bare_opts:
-                    if all(room_free(b, False) for _, b, *_ in found):
-                        if not optional:
-                            self.least_pt = min(self.least_pt, pt)
-                        for rtext, block, p, tone, style in found:
-                            self.print(rtext, block, p, tone, style, halo=self.room.on_a_branch(block))
-                        self.years_left_out += bool(years)
+                    if commit(found, pt, False, False):
                         return True
         return False
 
@@ -1104,23 +1048,29 @@ def _people(con: sqlite3.Connection, person: str, partner: Optional[str], genera
                    measure=descendants is not None, name_living=name_living)
 
 
+def _footer_layout(safe_w: float, safe_bottom: float, floor: float, k: float, sans: str, s: Mapping[str, str],
+                   family: _Family, has_repeated: bool) -> Tuple[List[str], float, float, float, float]:
+    """Wrapped footer lines, type size, line height, top y, and drawing bottom y."""
+    size = max(floor, 11 * k)
+    lines: List[str] = []
+    numbers = [s["numbers"]] if has_repeated else []
+    for note in (family.caption, *numbers, *family.notes):
+        lines += wrap(note, sans, size, safe_w, max_lines=6) or [note]
+    lines = add_legend(lines, lambda text: width_mm(text, sans, size) <= safe_w)
+    lh = line_height_mm(size)
+    top = safe_bottom - lh * len(lines)
+    return lines, size, lh, top, top - lh * .7
+
+
 def _footer_height(people: _People, family: _Family, cards: Sequence[Card], layout: str, theme: Optional[str]) -> float:
     """Where the drawing ends above the footer for the current sign notes."""
     width, height, floor = paper(layout)
     k = min(width / 1189, height / 841)
     margin = max(20 * k, 7.0)
-    safe_w, safe_bottom = width - 2 * margin, height - margin
     sans = family_for(_fonts(theme)["sans"])
-    size = max(floor, 11 * k)
-    s = strings(people.locale)
     repeated = repeated_ancestors(cards, lambda pid: is_withheld(people.tree.row(pid) or {}))
-    lines: List[str] = []
-    numbers = [s["numbers"]] if repeated else []
-    for note in (family.caption, *numbers, *family.notes):
-        lines += wrap(note, sans, size, safe_w, max_lines=6) or [note]
-    lines = add_legend(lines, lambda text: width_mm(text, sans, size) <= safe_w)
-    lh = line_height_mm(size)
-    return safe_bottom - lh * len(lines) - lh * .7
+    return _footer_layout(width - 2 * margin, height - margin, floor, k, sans, strings(people.locale), family,
+                          bool(repeated))[4]
 
 
 def layout_canopy(con: sqlite3.Connection, person: str, partner: Optional[str] = None, layout: str = "poster",

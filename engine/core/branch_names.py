@@ -622,22 +622,11 @@ _COUNTS_IS_FREE = _Counts.is_free
 _COUNTS_ADD = _Counts.add
 
 
-def _gap(x: float, y: float, w: float, h: float, a: float, b: float) -> float:
-    return math.hypot(max(x - a, 0, a - x - w), max(y - b, 0, b - y - h))
-
-
 def _cross(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float], d: Tuple[float, float]) -> bool:
     def turn(p: Tuple[float, float], q: Tuple[float, float], r: Tuple[float, float]) -> float:
         return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
 
     return turn(a, b, c) * turn(a, b, d) < 0 and turn(c, d, a) * turn(c, d, b) < 0
-
-
-def _from_line(x: float, y: float, a: float, b: float, c: float, d: float) -> float:
-    """The distance of a point from the line between two others."""
-    dx, dy = c - a, d - b
-    t = max(0.0, min(1.0, ((x - a) * dx + (y - b) * dy) / ((dx * dx + dy * dy) or 1)))
-    return math.hypot(x - a - t * dx, y - b - t * dy)
 
 
 # Who is who -------------------------------------------------------------------------------------------------------

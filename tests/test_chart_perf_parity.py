@@ -1,11 +1,13 @@
 """Bit-exact parity and invariant tests for chart layout and local server speedups. All people and places are invented."""
 from __future__ import annotations
 
+import hashlib
 import math
 import random
 import sys
-import time
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -17,11 +19,15 @@ for path in (ROOT, ROOT / "tests"):
 import couple_fixture as fx  # noqa: E402
 from engine.core import branch_chart, branch_layout, branch_names, canopy_chart, chart_text, organic_chart  # noqa: E402
 from engine.core.branch_layout import Curve  # noqa: E402
-from engine.core.branch_names import Ask, Free, _Counts  # noqa: E402
+from engine.core.branch_names import ANGLES, AT_DOT, LEADER, NEAREST, REACH, REACH_KEY, Ask, Free, Name, _Counts  # noqa: E402
 from engine.core.canopy_chart import Block, Room, layout_canopy  # noqa: E402
 from engine.core.chart_metrics import CHARS, WIDTHS  # noqa: E402
 from engine.core.couple_layout import Box  # noqa: E402
+from engine.core.couple_render import chart_html  # noqa: E402
 from engine.core.publication_mcp import _Picker  # noqa: E402
+from engine.core.publication_selection import SelectionScreen  # noqa: E402
+from engine.core.publication_server import start_proof_server  # noqa: E402
+from engine.core.publication_upload import HostClient, QuietServer  # noqa: E402
 from publication_test_host import LocalHost  # noqa: E402
 
 
@@ -172,7 +178,7 @@ def test_canopy_room_and_blocks_match_plain(seed):
     dots, lines, blocks = [], [], []
     for _ in range(12):
         d = (rng.uniform(12, 205), rng.uniform(12, 145), rng.uniform(0.5, 3.0))
-        room.take_point(*d, True)
+        room.take_point(*d)
         dots.append(d)
     for _ in range(8):
         pts = [(rng.uniform(15, 200), rng.uniform(15, 140)) for _ in range(4)]
@@ -277,17 +283,197 @@ def test_organic_attempts_reuse_free_grid_for_same_spread(fr, monkeypatch):
     assert len(built) == 5
 
 
-# Local HTTP server shutdown latency invariant --------------------------------------------------------------------
+# Independent plain reference for branch_names.place --------------------------------------------------------------
 
-def test_local_http_servers_shut_down_promptly(tmp_path):
-    host = LocalHost()
-    t0 = time.monotonic()
-    host.stop()
-    host_elapsed = time.monotonic() - t0
-    assert host_elapsed < 0.25, f"LocalHost.stop() waited {host_elapsed:.3f}s"
+def _plain_gap(x: float, y: float, w: float, h: float, a: float, b: float) -> float:
+    return math.hypot(max(x - a, 0, a - x - w), max(y - b, 0, b - y - h))
 
-    picker = _Picker(tmp_path)
-    t1 = time.monotonic()
-    picker.stop()
-    picker_elapsed = time.monotonic() - t1
-    assert picker_elapsed < 0.25, f"_Picker.stop() waited {picker_elapsed:.3f}s"
+
+def _plain_from_line(x: float, y: float, a: float, b: float, c: float, d: float) -> float:
+    dx, dy = c - a, d - b
+    t = max(0.0, min(1.0, ((x - a) * dx + (y - b) * dy) / ((dx * dx + dy * dy) or 1)))
+    return math.hypot(x - a - t * dx, y - b - t * dy)
+
+
+def _plain_place(wanted, fixed, dots, measure, leading, base, key, reach=REACH, retry=False, branches=(), reserved=()):
+    """Standalone reference copy of the original branch_names.place search."""
+    lh = leading(base)
+    margin, step = .08 * lh, fixed.cell * 2
+    names = _Counts(fixed.area, fixed.cell)
+    widest = max((measure(line, max(base, key), a.key) for a in wanted for t in a.texts for line in t), default=0)
+    around = {}
+    for a in wanted:
+        far = (REACH_KEY if a.key else reach) * lh + widest + 2 * leading(max(base, key))
+        around[a.id] = [d for d in dots if d[0] != a.id and abs(d[1] - a.x) < far and abs(d[2] - a.y) < far]
+    bounds = []
+    for line in branches if wanted else ():
+        xs, ys = zip(*line)
+        bounds.append((min(xs), max(xs), min(ys), max(ys), line))
+    near = {}
+    for a in wanted if branches else ():
+        far = ((REACH_KEY if a.key else reach) + 1) * lh + a.r
+        near[a.id] = [(p, q) for left, right, top, bottom, line in bounds
+                      if left < a.x + far and right > a.x - far and top < a.y + far and bottom > a.y - far
+                      if min(math.dist((a.x, a.y), line[0]), math.dist((a.x, a.y), line[-1])) > .01
+                      for p, q in zip(line, line[1:])
+                      if min(p[0], q[0]) < a.x + far and max(p[0], q[0]) > a.x - far
+                      and min(p[1], q[1]) < a.y + far and max(p[1], q[1]) > a.y - far]
+
+    def along(a, px, py):
+        n = max(1, math.ceil(math.hypot(px - a.x, py - a.y) / fixed.cell * 2))
+        return [(a.x + (px - a.x) * i / n, a.y + (py - a.y) * i / n) for i in range(n + 1)]
+
+    def clear(a, px, py):
+        return (all(_plain_from_line(d[1], d[2], a.x, a.y, px, py) > d[3] + margin for d in around[a.id])
+                and all(names.is_free(x, y, x, y) for x, y in along(a, px, py)))
+
+    def search(a, text, size, limit):
+        wide = [measure(line, size, a.key and n == 0) for n, line in enumerate(text)]
+        w, h = max(wide), leading(size) * len(text)
+        best = None
+        n = 1
+        while n * step <= limit and (best is None or best[0] > n * step):
+            dist = n * step
+            for ca, sa in ANGLES:
+                cost = dist + .23 * lh * abs(sa)
+                if best is not None and cost >= best[0]:
+                    continue
+                px, py = a.x + (a.r + dist) * ca, a.y + (a.r + dist) * sa
+                x, y = px - w / 2 + ca * w / 2, py - h / 2 + sa * h / 2
+                if not fixed.is_free(x, y, x + w, y + h) or not names.is_free(x, y, x + w, y + h):
+                    continue
+                if dist <= NEAREST * lh:
+                    mine = _plain_gap(x, y, w, h, a.x, a.y)
+                    if any(_plain_gap(x, y, w, h, d[1], d[2]) < mine for d in around[a.id]):
+                        continue
+                if dist > LEADER * lh and not clear(a, px, py):
+                    continue
+                if branches and dist > LEADER * lh and (
+                        any(_plain_gap(x, y, w, h, d[1], d[2]) < AT_DOT * lh for d in around[a.id])
+                        or any(branch_names._cross((a.x, a.y), (px, py), p, q) for p, q in near[a.id])):
+                    continue
+                best = (cost, x, y, px, py, dist)
+            n += 1
+        if best is None:
+            return None
+        _, x, y, px, py, dist = best
+        lean = (px - a.x) / (a.r + dist)
+        lines = [(line, x + (w - lw) * (0 if lean > .3 else 1 if lean < -.3 else .5), y + n * leading(size),
+                  a.key and n == 0) for n, (line, lw) in enumerate(zip(text, wide))]
+        return Name(a, Box(x, y, w, h), size, lines, (px, py) if dist > LEADER * lh else None, dist)
+
+    def mark(name, by):
+        b = name.box
+        names.add([(b.x - margin, b.y - margin, b.right + margin, b.bottom + margin)]
+                  + ([(x, y, x, y) for x, y in along(name.ask, *name.leader)] if name.leader else []), by)
+
+    for name in reserved:
+        mark(name, 1)
+    placed = {}
+    for a in wanted:
+        far = (REACH_KEY if a.key else reach) * lh
+        name = (search(a, a.texts[-1], key, far) if a.rank == 0 and key > base else None) or search(a, a.texts[-1], base, far)
+        if name:
+            placed[a.id] = name
+            mark(name, 1)
+    for a in wanted:
+        old = placed.get(a.id)
+        if old is None:
+            continue
+        options = [(t, s) for s in ((key, base) if a.key and key > base else (base,)) for t in a.texts]
+        options = options[:options.index((a.texts[-1], old.size))]
+        if not options:
+            continue
+        mark(old, -1)
+        new = next((x for x in (search(a, t, s, old.distance + lh) for t, s in options) if x), old)
+        placed[a.id] = new
+        mark(new, 1)
+    for a in wanted if retry else ():
+        if a.id not in placed:
+            far = (REACH_KEY if a.key else reach) * lh
+            name = next((x for x in (search(a, t, base, far) for t in a.texts) if x), None)
+            if name:
+                placed[a.id] = name
+                mark(name, 1)
+    return [placed[a.id] for a in wanted if a.id in placed]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_place_matches_plain_reference(seed):
+    rng = random.Random(seed)
+    area = Box(5.0, 5.0, 120.0, 80.0)
+    fixed = Free(area, 0.75)
+    branches = []
+    for _ in range(5):
+        pts = [(rng.uniform(12, 118), rng.uniform(12, 78)) for _ in range(4)]
+        fixed.take_line(pts, 0.6)
+        branches.append(pts)
+    dots = []
+    asks = []
+    for i in range(18):
+        x, y, r = rng.uniform(15, 115), rng.uniform(15, 75), rng.uniform(0.9, 1.8)
+        fixed.take(x - r - 0.3, y - r - 0.3, x + r + 0.3, y + r + 0.3)
+        dots.append((f"n{i}", x, y, r, "g0"))
+        rank = i % 4
+        texts = [(f"Anne-Marie Name{i}", "1840–1910"), (f"Anne Name{i}", "1840"), (f"N{i}",)]
+        asks.append(Ask(f"n{i}", x, y, r, "g0", rank, texts))
+    measure = lambda text, size, bold: len(text) * size * (0.19 if bold else 0.17)
+    leading = lambda size: size * 0.36
+    got = branch_names.place(asks, fixed, dots, measure, leading, 7.0, 9.0, reach=4.5, retry=True, branches=branches)
+    ref = _plain_place(asks, fixed, dots, measure, leading, 7.0, 9.0, reach=4.5, retry=True, branches=branches)
+    assert got == ref
+
+
+def test_organic_sheet_matches_plain_place(fr, monkeypatch):
+    _, con, person = fr
+    got = chart_html(organic_chart.layout_organic(con, "couple", person, "time", layout="page"))
+    monkeypatch.setattr(organic_chart.branch_names, "place", _plain_place)
+    ref = chart_html(organic_chart.layout_organic(con, "couple", person, "time", layout="page"))
+    assert got == ref
+
+
+def test_canopy_rough_sheet_matches_golden_hash(fr):
+    """Golden HTML digest recorded on origin/main before canopy layout and Room optimizations."""
+    _, con, person = fr
+    con.execute("UPDATE person_computed SET birth_precision='approx', death_precision='before'")
+    try:
+        sheet = layout_canopy(con, person, layout="page", descendants=2)
+    finally:
+        con.rollback()
+    assert hashlib.sha256(chart_html(sheet).encode()).hexdigest() == \
+        "8dba2c0db803563752e21fc0acdf3d6e52d44194f0bb1b6bdd0b0e75d4e8ee36"
+
+
+# Local HTTP server poll_interval invariant -----------------------------------------------------------------------
+
+def test_local_http_servers_use_short_poll_interval(tmp_path):
+    """All five local loopback servers pass a short poll_interval to serve_forever so shutdown does not stall."""
+    intervals = []
+    real_serve = ThreadingHTTPServer.serve_forever
+
+    def spy_serve(self, poll_interval=0.5):
+        intervals.append(poll_interval)
+        return real_serve(self, poll_interval=poll_interval)
+
+    with patch.object(ThreadingHTTPServer, "serve_forever", spy_serve):
+        host = LocalHost()
+        try:
+            picker = _Picker(tmp_path)
+            picker.stop()
+
+            source = {"kind": "gedcom", "root": tmp_path, "gedcom": "f.ged", "people": {}, "families": {},
+                      "chapters": [], "media": [], "manifest": {}, "focus": None}
+            screen = SelectionScreen(source, "127.0.0.1", "d_1", tmp_path / "screen")
+            screen.stop()
+
+            proof = start_proof_server(tmp_path)
+            proof.stop()
+
+            import urllib.request
+            client = HostClient(host.url(), store_dir=tmp_path / "tokens")
+            client.sign_in(open_url=lambda url: urllib.request.urlopen(url, timeout=10).read(), timeout=10)
+        finally:
+            host.stop()
+
+    assert len(intervals) == 5
+    assert all(0 < val <= 0.05 for val in intervals), intervals
