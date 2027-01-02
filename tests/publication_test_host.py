@@ -178,7 +178,7 @@ class LocalHost:
                 self._json(200, {"status": draft["status"]})
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     def url(self, path: str = "") -> str:
         return f"http://127.0.0.1:{self.httpd.server_address[1]}{path}"

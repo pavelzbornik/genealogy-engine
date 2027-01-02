@@ -175,7 +175,7 @@ class HostClient:
                 self.wfile.write(body)
 
         server = QuietServer(("127.0.0.1", 0), Callback)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         redirect = f"http://127.0.0.1:{server.server_address[1]}/callback"
         try:
             open_url(self.contract["authorize_url"] + ("&" if "?" in self.contract["authorize_url"] else "?")
