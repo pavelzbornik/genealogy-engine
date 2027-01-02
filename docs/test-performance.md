@@ -3,6 +3,42 @@
 How long the [full gate](../AGENTS.md#gate) takes, where the time goes and what made it shorter. To repeat a
 measurement, follow [Compare timings](testing.md#compare-timings).
 
+## Result on 2027-01-02
+
+The gate meets its target of 240 s. Each pair ran one right after the other on the same machine with 16 CPU threads,
+Python 3.13.18, pytest 9.2.0, pytest-xdist 3.9.0, four workers and the default scheduler. The load is the one-minute
+average when the run started. Other programs ran on the machine during every gate.
+
+| Pair | `main` at `9d51bf7d` | Load | With the changes | Load |
+| --- | --- | --- | --- | --- |
+| Changes first, `829f54a5` | 346.4 s | 3.7 | 189.5 s | 4.1 |
+| Changes first, `45ef5998` | 438.3 s | 4.2 | 219.0 s | 10.4 |
+| `main` first, `45ef5998` | 673.9 s | 31.7 | 358.0 s | 19.8 |
+
+The first two pairs give the gain, 45% and 50% less wall time. In the second, the changes ran under more load than
+`main`. The third pair ran while other programs loaded the machine much more during the first gate, so it confirms only
+the cases. `829f54a5` and `45ef5998` differ only in documentation.
+
+In every pair `main` had 8557 passed tests and the changes 8571, with 41 skipped in both. No earlier case was missing
+and no outcome changed. The 14 new cases belong to the changes.
+
+- **Temporary folders in memory.** Nearly every test builds databases, and SQLite waited for the disk about 20 ms for
+  each commit. The gate now keeps these folders in `/dev/shm` and deletes the folder of a passed test at once. They
+  took 113 MB at most in any of the three gates. [Compare timings](testing.md#compare-timings) says when the gate uses
+  the disk instead.
+- **Research commands.** `test_engine_research.py` and `test_research_requests.py` started a Python process for each
+  command. They now call the same entry point in the test process. In the first pair they went from 59.7 s of worker
+  time to 1.6 s.
+
+In the first pair the sum over the workers went from 1349 s to 725 s. Of these 725 s, 685 s are CPU time, so four
+workers need at least 171 s on this machine unless the tests compute less. The chart modules take 303 s. The workers
+ended within 9 s of each other, so another `--dist` mode could save about 5 s. None was timed. In
+`test_branch_tones.py` and `test_rough_years_charts.py` only 5 of 63 CPU seconds repeat an earlier layout, so keeping
+finished layouts would save little there. The two larger chart modules were not checked for this.
+
+A run on a busy machine shows how much the old gate depended on the disk. `main` took 628.5 s while other programs
+loaded the machine and its disk, with a load of 9.6 at the start and 15.5 at the end.
+
 ## Result on 2026-12-30
 
 Both runs used the same machine with 16 CPU threads, Python 3.15.3, four workers and the default scheduler, one right
@@ -36,8 +72,8 @@ Other programs loaded the machine much more during the first gate, with a mean l
 says nothing about the gain. It does confirm the cases. 7943 tests passed on `main` and 8061 with the changes, with the
 same 44 skips. No case was missing, no outcome changed and all 118 new cases passed.
 
-The target is 240 s on an idle machine. The best estimate misses it by 69 s and the final code by 105 s. Other programs
-were running, so no run was on an idle machine.
+The target is 240 s on an idle machine. These changes missed it, the best estimate by 69 s and the final code by 105 s.
+Other programs were running, so no run was on an idle machine.
 
 ## What changed
 
@@ -86,8 +122,8 @@ time in the second gate, so part of each drop is noise. The highest worker memor
 - **Uneven ends.** In the best pair the workers ended within 4 s of each other. In other runs the last worker ended up
   to 170 s after the others, because the slow chart modules stand together and can land in one block.
 - **Chart layouts.** The chart modules took 521 s of worker time in the best pair.
-- **Command line tests.** Each start of the CLI takes about 0.2 s. `test_engine_research.py` alone takes 65 to 89 s of
-  worker time.
+- **Command line tests.** Each start of the CLI takes about 0.2 s. The research tests no longer start it, other modules
+  still do.
 
 ## Skipped tests
 

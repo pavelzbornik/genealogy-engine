@@ -54,3 +54,7 @@ engine = [
     "skills/genealogy-web/SKILL.md", "skills/genealogy-web/writing.md",
     "web/src/data/geo/cz-orp.json", "web/src/data/geo/fr-departements.json",
 ]
+
+[tool.pytest.ini_options]
+# The gate keeps these folders in memory, see tests/conftest.py.
+tmp_path_retention_policy = "failed"

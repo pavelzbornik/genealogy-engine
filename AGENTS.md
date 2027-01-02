@@ -6,7 +6,7 @@ Write code, docs, tests, commit messages and PRs in English. This repository is 
 
 See [where to change an engine command](docs/architecture.md) and [which tests to run while editing](docs/testing.md).
 
-Run `uvx --from pytest --with pytest-xdist pytest -q -n 4` before you push. There is no CI. `-n 4` runs the tests in four processes, so keep every test independent of the others: its own temporary folder, a free port, no shared files. If `/tmp` runs out of quota, set `TMPDIR=~/.cache/<dir>` and add `--basetemp ~/.cache/<dir>/bt -p no:cacheprovider`.
+Run `uvx --from pytest --with pytest-xdist pytest -q -n 4` before you push. There is no CI. `-n 4` runs the tests in four processes, so keep every test independent of the others: its own temporary folder, a free port, no shared files. The gate keeps those folders in `/dev/shm` when it has 4 GB free. If it runs out of space, set `TMPDIR=~/.cache/<dir>` and add `--basetemp ~/.cache/<dir>/bt -p no:cacheprovider`.
 
 A change that touches only `README.md`, `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md` or files under `docs/` needs only the tests that read them: `uvx --from pytest pytest -q tests/test_docs_lint.py tests/test_cli_lifecycle.py tests/test_engine_extract.py`. Check its links and images too. Files under `engine/skills/` ship with the engine and need the full gate.
 
