@@ -224,6 +224,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg_merge.add_argument("--reason", default="", help="Why the entries are duplicates; written to the research log")
     p_reg_merge.add_argument("--dry-run", action="store_true", help="Show the plan without writing")
     p_reg_merge.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
+    p_prefix = registry_sub.add_parser(
+        "prefix-volumes", help="Add the missing prefix to outdated volume IDs where exactly one volume matches")
+    p_prefix.add_argument("--prefix", action="append", default=[], metavar="NAME",
+                          help="Match only volumes with this prefix (repeatable)")
+    p_prefix.add_argument("--dry-run", action="store_true", help="List the changes without writing")
+    p_prefix.add_argument("--allow-soft", action="store_true", help="Allow new soft reasoner violations")
     p_upsert = registry_sub.add_parser("upsert", help='Create or patch a registry entry and optionally unset fields')
     p_upsert.add_argument("kind", choices=REGISTRIES)
     p_upsert.add_argument("id")
@@ -1144,6 +1150,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
             if args.registry_cmd == "upsert":
                 res = upsert_registry(root, args.kind, args.id, _json_arg(args.entry), db_path=db_path,
                                       unset=args.unset, dry_run=args.dry_run)
+            elif args.registry_cmd == "prefix-volumes":
+                from .core.volume_prefixes import prefix_volumes
+                res = prefix_volumes(root, args.prefix, dry_run=args.dry_run, allow_soft=args.allow_soft,
+                                     db_path=db_path)
             else:
                 res = inspect_registry(root, args.kind, getattr(args, "id", None))
         except (ValueError, OSError) as exc:

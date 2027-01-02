@@ -150,6 +150,7 @@ EXCLUSIONS = {
     "merge undo": "The rehearsal leaves out the merge records. Run the undo with --dry-run instead.",
     "invites add": "Issues a one-time key that must not enter a batch report.",
     "invites renew": "Replaces a one-time key that cannot be replayed.",
+    "registry prefix-volumes": "Changes many entries at once. Review the matches with --dry-run first.",
 }
 BOOL_KEYS = {"allow_homonym", "relocate_events", "contrast", "remove", "append", "allow_soft",
              "cascade", "keep_media", "clear", "public", "refresh_slug", "force", "uncertain"}

@@ -76,10 +76,11 @@ def _kind_for_rel(rel_path: str) -> str:
 
 
 def check_changes(root, changes, write_file=write_json_atomic, person_aliases=None, db_path=None, allow_soft=False,
-                  known=()):
+                  known=(), new_soft=None):
     """Fast dry-run ontology check: clones existing engine.sqlite (never mutates root) and applies delta.
 
     Returns the findings the changes resolve, as [rule_id, entity_ids]; `known` takes such findings and lets them come back.
+    With `allow_soft`, a list passed as `new_soft` receives the soft findings the changes add.
     """
     if _DEFER_CHECKS.get():
         return []
@@ -118,12 +119,14 @@ def check_changes(root, changes, write_file=write_json_atomic, person_aliases=No
         new_hard = [f for f in after["hard"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
         if new_hard:
             raise ValueError("New hard violations: " + "; ".join(f["message"] for f in new_hard))
-        if not allow_soft:
-            new_soft = [f for f in after["soft"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
-            if new_soft:
+        if not allow_soft or new_soft is not None:
+            added = [f for f in after["soft"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
+            if new_soft is not None:
+                new_soft.extend(added)
+            if added and not allow_soft:
                 raise ValueError(
                     "New soft violations: "
-                    + "; ".join(f["message"] for f in new_soft)
+                    + "; ".join(f["message"] for f in added)
                     + " (pass --allow-soft or add a confirmed exception in data/exceptions.json)"
                 )
         left = {(f["rule_id"], tuple(f["entity_ids"])) for f in after["hard"] + after["soft"]}

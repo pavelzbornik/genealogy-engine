@@ -19,7 +19,7 @@ LIFECYCLE = {
     "Surname figures": ("surname import fr-insee,surname import cz-mvcr", "surname show",
                         "surname import fr-insee,surname import cz-mvcr", "surname clear-stats,surname remove"),
     "Record": ("record apply", "record show,report record", "record update", "record remove"),
-    "Registry entry": ("registry upsert", "registry list,registry show", "registry upsert --unset,registry merge", "registry remove"),
+    "Registry entry": ("registry upsert", "registry list,registry show", "registry upsert --unset,registry merge,registry prefix-volumes", "registry remove"),
     "Organization": ("organization add", "organization list,organization show", "organization edit,organization edit --unset,organization merge", "organization remove"),
     "Person": ("record apply,person add-participant", "person show", "person set-name,person merge,person rename-id,person sex", "person remove"),
     "Event": ("record apply", "event show", "event update,event supersede,event merge,person correct-event,person merge-events", "event remove"),
