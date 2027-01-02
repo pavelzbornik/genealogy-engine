@@ -20,9 +20,10 @@ def in_process_of_its_own(root, *argv):
                           capture_output=True, text=True, encoding="utf-8")
 
 
-@pytest.mark.parametrize("argv", [("init", "{root}", "--id", "fern", "--name", "Rod Řezníčků"), ("research", "list"),
-                                  ("research", "remove", "missing"), ("research", "no-such-command")])
-def test_the_answer_is_the_same(tmp_path, monkeypatch, argv):
+@pytest.mark.parametrize("argv,code", [(("init", "{root}", "--id", "fern", "--name", "Rod Řezníčků"), 0),
+                                       (("research", "item", "list"), 0), (("research", "item", "remove", "missing"), 2),
+                                       (("research", "no-such-command"), 2)])
+def test_the_answer_is_the_same(tmp_path, monkeypatch, argv, code):
     monkeypatch.setenv("COLUMNS", "80")
     monkeypatch.setattr(sys, "argv", [os.path.join(ROOT, "cli.py")])
     answers = []
@@ -32,7 +33,7 @@ def test_the_answer_is_the_same(tmp_path, monkeypatch, argv):
         args = [a.format(root=root) for a in argv]
         got = (in_process_of_its_own if name == "one" else cli_contract.cli_result)(root, *args)
         answers.append([got.returncode, *(text.replace(str(root), "ROOT") for text in (got.stdout, got.stderr))])
-    assert answers[0] == answers[1]
+    assert answers[0] == answers[1] and answers[0][0] == code
 
 
 def test_a_crash_is_exit_1_with_its_traceback(tmp_path, monkeypatch):

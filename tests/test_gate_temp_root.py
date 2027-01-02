@@ -78,6 +78,36 @@ def test_a_missing_folder_has_no_room(tmp_path):
     assert conftest._memory_room(str(tmp_path / "missing")) == 0
 
 
-def test_the_folder_of_a_passed_test_goes_at_once(pytestconfig):
-    """Three kept runs would fill the memory."""
-    assert pytestconfig.getini("tmp_path_retention_policy") == "failed"
+def test_the_folder_of_a_passed_test_goes_at_once():
+    """Three kept runs would fill the memory. `-o tmp_path_retention_policy=all` may still keep them."""
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pyproject.toml"),
+              encoding="utf-8") as f:
+        assert '\ntmp_path_retention_policy = "failed"\n' in f.read()
+
+
+class Factory:
+    def __init__(self):
+        self.seen = []
+
+    def getbasetemp(self):
+        self.seen.append(os.environ.get("PYTEST_DEBUG_TEMPROOT"))
+
+
+def test_only_the_first_folder_sees_the_memory_root(memory):
+    """Workers get their folders from the controller. A pytest that a test starts keeps its own choice."""
+    gate = config(_tmp_path_factory=Factory())
+    conftest.pytest_configure(gate)
+    assert gate._tmp_path_factory.seen == [memory] and "PYTEST_DEBUG_TEMPROOT" not in os.environ
+
+
+def test_the_root_is_chosen_after_pytest_made_its_factory():
+    assert conftest.pytest_configure.pytest_impl["trylast"]
+
+
+def test_a_failing_first_folder_leaves_no_memory_root(memory):
+    class Broken(Factory):
+        def getbasetemp(self):
+            raise OSError("full")
+    with pytest.raises(OSError):
+        conftest.pytest_configure(config(_tmp_path_factory=Broken()))
+    assert "PYTEST_DEBUG_TEMPROOT" not in os.environ

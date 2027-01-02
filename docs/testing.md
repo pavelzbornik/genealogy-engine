@@ -174,8 +174,10 @@ uses its normal folder. `--basetemp`, `TMPDIR`, `TEMP`, `TMP` or
 `PYTEST_DEBUG_TEMPROOT` also turns it off. Set the same ones for both runs of a
 comparison. pytest deletes the folder of a passed test when the test ends and
 keeps the folder of a failed one. To look at the files of a passed test, add
-`-o tmp_path_retention_policy=all`. After a run that was killed, delete what is
-left in `/dev/shm/pytest-of-<user>`.
+`-o tmp_path_retention_policy=all`. A run that was killed leaves its numbered
+`pytest-<n>` folder in `/dev/shm/pytest-of-<user>`. Once no pytest of yours runs
+any more, delete that folder. The others may belong to a running gate or hold
+the files of a failed test.
 
 Use pytest's final elapsed time for wall time. Sum the XML `time` values
 by test module to see where workers spent time, including setup and teardown.

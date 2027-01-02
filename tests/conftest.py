@@ -45,11 +45,18 @@ def _gate_temp_root(config):
     return _MEMORY_ROOT if _memory_room(_MEMORY_ROOT) >= _MEMORY_NEEDED else None
 
 
+@pytest.hookimpl(trylast=True)   # after pytest made its folder factory
 def pytest_configure(config):
     _clear_exported_db_env()
-    root = _gate_temp_root(config)
-    if root:
-        os.environ["PYTEST_DEBUG_TEMPROOT"] = root   # pytest reads it when it makes its first folder
+    root, factory = _gate_temp_root(config), getattr(config, "_tmp_path_factory", None)
+    if root and factory is not None:
+        # pytest reads the variable only for its first folder. Workers get theirs inside it from the controller, and a
+        # pytest that a test starts must not see it.
+        os.environ["PYTEST_DEBUG_TEMPROOT"] = root
+        try:
+            factory.getbasetemp()
+        finally:
+            del os.environ["PYTEST_DEBUG_TEMPROOT"]
 
 
 def pytest_collection_finish(session):
