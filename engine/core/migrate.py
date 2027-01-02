@@ -185,21 +185,21 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
     if os.path.isfile(news_old) and os.path.isfile(news_new) and not _heading_only(news_new):
         raise ValueError("data/news.md and data/novinky.md both have entries; merge them into data/news.md by hand first")
 
-    old_work = os.path.join(root, "pracovni")
-    had_old_work = os.path.isdir(old_work)   # the lock below creates pracovni/ if it is missing
+    pracovni = os.path.join(root, "pracovni")
+    had_pracovni = os.path.isdir(pracovni)   # the lock below creates pracovni/ if it is missing
     lock = contextlib.ExitStack()
     if not dry_run:   # plan and the data steps under the lock, so no engine write lands in between
         try:
             lock.enter_context(workspace_lock(root, timeout_s=LOCK_WAIT_S))
         except TimeoutError:
-            _drop_empty(old_work, had_old_work)
+            _drop_empty(pracovni, had_pracovni)
             raise ValueError("another engine process is writing (it holds the workspace lock); stop every engine "
                              "process and the web server, then run migrate again") from None
     try:
-        return _migrate_locked(root, res, git, dry_run, had_old_work, lock, news_new, news_old)
+        return _migrate_locked(root, res, git, dry_run, had_pracovni, lock, news_new, news_old)
     finally:
         lock.close()
-        _drop_empty(old_work, had_old_work)
+        _drop_empty(pracovni, had_pracovni)
 
 
 def _drop_empty(path: str, existed: bool) -> None:
@@ -208,7 +208,7 @@ def _drop_empty(path: str, existed: bool) -> None:
         os.rmdir(path)
 
 
-def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, had_old_work: bool,
+def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, had_pracovni: bool,
                     lock: contextlib.ExitStack, news_new: str, news_old: str) -> Dict[str, Any]:
     # --- plan: read and check everything first; nothing is written until the whole plan is known -----------------
     locked: List[Tuple[str, Callable[[], None]]] = []   # run while holding the workspace lock (in pracovni/)
@@ -269,21 +269,21 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
                 stage("data/news.md")
         locked.append(("data/novinky.md -> data/news.md", move_news))
 
-    parishes_old = os.path.join(root, "data", "fary.json")
-    had_parishes = os.path.isfile(parishes_old)
-    parishes_tracked = had_parishes and git and _tracked(root, "data/fary.json")
-    if had_parishes:
+    fary = os.path.join(root, "data", "fary.json")
+    had_fary = os.path.isfile(fary)
+    fary_tracked = had_fary and git and _tracked(root, "data/fary.json")
+    if had_fary:
         require_unused("data/parishes.json")
-        if not parishes_tracked:
+        if not fary_tracked:
             require_unused("data/fary.json.before-migrate")
-        parishes_text = _json_text({v: _english_parish(r) for v, r in _read_json(parishes_old, {}, "data/fary.json").items()})
+        parishes_text = _json_text({v: _english_parish(r) for v, r in _read_json(fary, {}, "data/fary.json").items()})
 
         def convert_parishes():
             put("data/parishes.json", parishes_text)()
-            if parishes_tracked:
+            if fary_tracked:
                 _git_ok(root, "rm", "-q", "data/fary.json")
             else:   # no copy in Git: keep the original next to the new file
-                os.replace(parishes_old, parishes_old + ".before-migrate")
+                os.replace(fary, fary + ".before-migrate")
         locked.append(("data/fary.json -> data/parishes.json (English keys, B/M/D codes)", convert_parishes))
 
     volumes = _read_json(os.path.join(root, "data", "volumes.json"), {}, "data/volumes.json")
@@ -331,7 +331,7 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         sep = "" if not ignore_text or ignore_text.endswith("\n") else "\n"
         locked.append((".gitignore: work/", put(".gitignore", ignore_text + sep + "work/\n")))
 
-    if had_old_work:
+    if had_pracovni:
         after.append(("pracovni/ -> work/", move_folder("pracovni", "work")))
     project = _read_json(os.path.join(root, "project.json"), {}, "project.json")
     after.append(('project.json: "layout": "english"', put("project.json", _json_text(dict(project, layout="english")))))
@@ -348,10 +348,10 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         notes.append("Stop every engine process and the web server before the real run, and back the workspace up.")
     notes.append("Review the staged changes with `git status`, then `git commit` them.")
     notes.append("Restart a running web server (astro dev, start:ssr): it keeps the folder layout it read at start.")
-    if had_parishes:
+    if had_fary:
         notes.append("Workspace scripts and tests that read data/fary.json or its Czech keys (fara, knihy, druhy, N/O/Z) "
                      "must move to data/parishes.json (parish, books, kinds, B/M/D).")
-        if not parishes_tracked:
+        if not fary_tracked:
             notes.append("data/fary.json was not in Git, so the original stays as data/fary.json.before-migrate.")
     if had_news and not news_tracked:
         notes.append("data/novinky.md was not in Git, so the original stays as data/novinky.md.before-migrate.")
