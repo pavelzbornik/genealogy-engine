@@ -712,3 +712,92 @@ def test_a_workspace_outside_git_is_told_to_use_its_backup(tmp_path, monkeypatch
         migrate_workspace(str(ws))
     text = str(exc.value)
     assert "backup" in text and "git restore" not in text and "data/invites.json" in text
+
+
+# --- escalation ruling: every ignored path, old and new, fail closed ------------------------------------------------
+def commit_all(ws, message):
+    git(ws, "add", "-A")
+    git(ws, "commit", "-q", "-m", message)
+
+
+def test_a_file_shown_by_an_exception_inside_the_new_folder_is_refused(czech_ws):
+    write(czech_ws / "data" / ".gitignore", "pribehy/\nstories/*\n!stories/private.md\n")
+    commit_all(czech_ws, "folder rules")
+    write(czech_ws / "data" / "pribehy" / "private.md", "# Private\n")
+    assert staged_or_visible(czech_ws) == ""
+    before = snapshot(czech_ws)
+    with pytest.raises(ValueError, match=r"would no longer be ignored.*data/stories/private\.md"):
+        migrate_workspace(str(czech_ws), dry_run=True)
+    assert snapshot(czech_ws) == before
+
+
+def test_a_copied_exception_that_shows_an_old_file_is_refused(czech_ws):
+    write(czech_ws / ".gitignore", "pracovni/\n!pribeh.md\nzdroje/story.md\n")
+    commit_all(czech_ws, "rules")
+    write(czech_ws / "zdroje" / "story.md", "private")
+    assert staged_or_visible(czech_ws) == ""
+    with pytest.raises(ValueError, match=r"would no longer be ignored.*zdroje/story\.md"):
+        migrate_workspace(str(czech_ws), dry_run=True)
+
+
+def test_a_copied_exception_that_shows_an_unrelated_file_is_refused(czech_ws):
+    write(czech_ws / ".gitignore", "pracovni/\n*.json\n!pozvanky.json\n")
+    commit_all(czech_ws, "rules")
+    write(czech_ws / "archive" / "invites.json", "[]")
+    assert staged_or_visible(czech_ws) == ""
+    with pytest.raises(ValueError, match=r"would no longer be ignored.*archive/invites\.json"):
+        migrate_workspace(str(czech_ws), dry_run=True)
+
+
+def test_the_check_uses_the_workspace_ignore_case_setting(czech_ws):
+    private_invites(czech_ws)
+    git(czech_ws, "config", "core.ignoreCase", "true")
+    write(czech_ws / "data" / ".gitignore", "!INVITES.JSON\n")
+    commit_all(czech_ws, "nested")
+    with pytest.raises(ValueError, match="would no longer be ignored"):
+        migrate_workspace(str(czech_ws), dry_run=True)
+
+
+def test_a_symlinked_gitignore_does_not_count_as_protection(czech_ws, tmp_path):
+    add_texts(czech_ws)
+    excludes = tmp_path / "excludes"
+    excludes.write_text("pozvanky.json\n", encoding="utf-8")
+    git(czech_ws, "config", "core.excludesFile", str(excludes))   # protected only by a rule migrate cannot copy
+    git(czech_ws, "rm", "-q", "--cached", "data/pozvanky.json")
+    git(czech_ws, "commit", "-q", "-m", "private invites")
+    (tmp_path / "rules").write_text("invites.json\n", encoding="utf-8")
+    os.symlink(tmp_path / "rules", czech_ws / "data" / ".gitignore")
+    assert "pozvanky" not in staged_or_visible(czech_ws)
+    with pytest.raises(ValueError, match=r"would no longer be ignored.*data/invites\.json"):
+        migrate_workspace(str(czech_ws), dry_run=True)
+
+
+def test_a_failed_git_listing_stops_migrate(czech_ws, monkeypatch):
+    import engine.core.migrate as m
+    private_invites(czech_ws)
+    real = m._git
+    monkeypatch.setattr(m, "_git", lambda root, *a, **k: subprocess.CompletedProcess(a, 128, "", "boom")
+                        if "ls-files" in a and "--ignored" in a else real(root, *a, **k))
+    with pytest.raises(ValueError, match="could not list the files Git ignores"):
+        migrate_workspace(str(czech_ws), dry_run=True)
+
+
+def test_copied_rules_keep_their_order_after_an_existing_exception(czech_ws):
+    write(czech_ws / ".gitignore", "pracovni/\nzdroje/*\n!zdroje/keep.jpg\n!sources/keep.jpg\n")
+    commit_all(czech_ws, "rules")
+    write(czech_ws / "zdroje" / "keep.jpg", "visible on purpose")
+    assert "zdroje/keep.jpg" in staged_or_visible(czech_ws)
+    migrate_workspace(str(czech_ws))
+    assert (czech_ws / ".gitignore").read_text(encoding="utf-8").splitlines()[-2:] == ["sources/*", "!sources/keep.jpg"]
+    assert "sources/keep.jpg" in staged_or_visible(czech_ws)
+
+
+def test_a_large_ignored_work_folder_is_not_listed_file_by_file(czech_ws, monkeypatch):
+    import engine.core.migrate as m
+    for i in range(50):
+        write(czech_ws / "pracovni" / "cache" / f"{i}.html", "x")
+    seen = []
+    real = m._still_ignored
+    monkeypatch.setattr(m, "_still_ignored", lambda root, g, e, units, extra: seen.append(units) or real(root, g, e, units, extra))
+    migrate_workspace(str(czech_ws), dry_run=True)
+    assert ("pracovni/", True) in seen[0] and not any(rel.startswith("pracovni/cache/") for rel, _ in seen[0])

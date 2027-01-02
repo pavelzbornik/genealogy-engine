@@ -90,24 +90,32 @@ def _tracked(root: str, rel: str) -> bool:
 
 
 def _ignored(root: str, rel: str) -> bool:
-    """Whether Git ignores `rel`, by whichever rule (a tracked file counts as not ignored)."""
+    """Whether Git ignores `rel` or a folder above it (a tracked file counts as not ignored). Stops on a git error."""
     r = _git(root, "check-ignore", "-q", "--", rel, literal=False)
-    return bool(r and r.returncode == 0)
+    if r is None or r.returncode not in (0, 1):
+        raise ValueError(f"could not list the files Git ignores (git check-ignore {rel}: "
+                         f"{r.stderr.strip() if r else 'git not found'}); fix that, then run migrate again")
+    return r.returncode == 0
 
 
-def _ignored_under(root: str, folders: List[str]) -> List[str]:
-    """The ignored files, and ignored folders (with a slash at the end), inside these paths as Git sees them now. A
-    folder that Git lists although a rule ignores only some files in it gives those files instead."""
+def _ignored_units(root: str) -> List[Tuple[str, bool]]:
+    """Every path Git ignores in the workspace, as (path, is_folder): a folder that Git ignores as a whole, or a file.
+    A folder Git lists although it ignores only some of the files in it gives those files. Stops on a git error."""
     def listing(*args: str) -> List[str]:
         r = _git(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", *args)
-        return [rel for rel in (r.stdout.split("\0") if r and r.returncode == 0 else []) if rel]
-    found: List[str] = []
-    for rel in listing("--directory", "--", *folders):
-        if rel.endswith("/") and not _ignored(root, rel):
-            found += listing("--", rel)
+        if r is None or r.returncode != 0:
+            raise ValueError("could not list the files Git ignores (git ls-files: "
+                             f"{r.stderr.strip() if r else 'git not found'}); fix that, then run migrate again")
+        return [rel for rel in r.stdout.split("\0") if rel]
+    units: Dict[str, bool] = {}
+    for rel in listing("--directory", "--", "."):
+        if not rel.endswith("/"):
+            units[rel] = False
+        elif _ignored(root, rel.rstrip("/")):
+            units[rel] = True
         else:
-            found.append(rel)
-    return list(dict.fromkeys(found))
+            units.update((inner, False) for inner in listing("--", rel) if not inner.endswith("/"))
+    return list(units.items())
 
 
 def _read_json(path: str, default: Any, rel: str) -> Any:
@@ -208,47 +216,80 @@ def _translated_rule(line: str) -> Optional[str]:
 
 
 def _with_translations(text: str, extra: Tuple[str, ...] = ()) -> str:
-    """The rules as they are, then a copy of each rule that names an old path, under its new name. The old rules stay,
+    """The rules as they are, then a copy of each rule that names an old path, under its new name and in the same order
+    (also when the same line is already earlier in the file, so the copies keep their precedence). The old rules stay,
     so a file keeps its protection at every step and after a failed run."""
     lines = text.splitlines()
-    added = [t for t in (_translated_rule(line) for line in lines) if t] + list(extra)
-    new = [line for line in dict.fromkeys(added) if line not in lines]
-    return "\n".join(lines + new) + "\n" if new else text
+    added = [t for t in (_translated_rule(line) for line in lines) if t]
+    added += [line for line in extra if line not in lines and line not in added]
+    return "\n".join(lines + added) + "\n" if added else text
 
 
-def _still_ignored(root: str, gitignore: str, exclude: str, paths: List[str]) -> List[str]:
-    """Which of these new paths Git would not ignore with the planned rules. A scratch repository gets the planned root
-    .gitignore, every other .gitignore of the workspace at its new place, the planned local exclusions, the workspace's
-    excludesFile, and an empty file at each path."""
-    if not paths:
-        return []
-    config = _git(root, "config", "--get", "core.excludesFile")
-    excludes_file = config.stdout.strip() if config and config.returncode == 0 else ""
+def _still_ignored(root: str, gitignore: str, exclude: str, units: List[Tuple[str, bool]], extra: List[str]) -> List[str]:
+    """Which paths Git would not ignore under the planned rules, before or after the moves: every ignored file and
+    ignored folder (`units`, as (path, is_folder)) at its old and at its new place, and `extra` paths where they are.
+
+    A scratch repository gets the planned root .gitignore and local exclusions, each other .gitignore of the workspace
+    (not a symlinked one, which Git does not read) at its old and new place, and the workspace's excludesFile and
+    ignoreCase. A folder counts as ignored only when Git ignores the folder itself; otherwise each real file in it is
+    checked."""
+    def setting(key: str) -> str:
+        r = _git(root, "config", "--get", key)
+        return r.stdout.strip() if r and r.returncode == 0 else ""
+    config = ["-c", f"core.ignoreCase={setting('core.ignoreCase') or 'false'}"]
+    if setting("core.excludesFile"):
+        config += ["-c", f"core.excludesFile={setting('core.excludesFile')}"]
+    unit_folders = {rel.rstrip("/") for rel, folder in units if folder}
     with tempfile.TemporaryDirectory(prefix="migrate-check-") as scratch:
         def make(rel: str, text: str = "") -> None:
             path = os.path.join(scratch, *rel.split("/"))
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
+
+        def scratch_git(*args: str, stdin: str = "") -> subprocess.CompletedProcess:
+            return subprocess.run(["git", "-C", scratch, *config, *args], input=stdin, capture_output=True, text=True)
         subprocess.run(["git", "init", "-q", scratch], check=True, capture_output=True)
         make(".gitignore", gitignore)
         make(".git/info/exclude", exclude)
         for dirpath, dirnames, names in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d != ".git"]
             rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
-            if ".gitignore" in names and rel_dir != ".":
-                with open(os.path.join(dirpath, ".gitignore"), encoding="utf-8") as f:
-                    make(_new_path(rel_dir + "/") + ".gitignore", f.read())
-        wanted = {}
-        for rel in paths:
-            probe = rel + "migrate-probe" if rel.endswith("/") else rel
-            make(probe)
-            wanted[probe] = rel
-        args = ["git", "-C", scratch, "--literal-pathspecs"] + (["-c", f"core.excludesFile={excludes_file}"]
-                                                                if excludes_file else [])
-        out = subprocess.run(args + ["ls-files", "-z", "--others", "--exclude-standard"], capture_output=True, text=True,
-                             check=True).stdout
-        return sorted(wanted[rel] for rel in out.split("\0") if rel in wanted)
+            dirnames[:] = [d for d in dirnames if d != ".git"
+                           and (d if rel_dir == "." else f"{rel_dir}/{d}") not in unit_folders]   # Git does not look inside
+            path = os.path.join(dirpath, ".gitignore")
+            if rel_dir != "." and ".gitignore" in names and not os.path.islink(path):
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+                for place in {rel_dir + "/", _new_path(rel_dir + "/")}:
+                    make(place + ".gitignore", text)
+        files: Dict[str, str] = {}    # scratch path -> path to report
+        folders: Dict[str, str] = {}  # scratch folder -> workspace folder it holds
+        for rel, folder in units:
+            for place in dict.fromkeys((rel, _new_path(rel))):
+                if folder:
+                    make(place + "migrate-probe")
+                    folders[place.rstrip("/")] = rel.rstrip("/")
+                else:
+                    make(place)
+                    files[place] = place
+        for rel in extra:
+            make(rel)
+            files[rel] = rel
+        if folders:
+            r = scratch_git("check-ignore", "-z", "--stdin", stdin="\0".join(folders) + "\0")
+            if r.returncode not in (0, 1):
+                raise ValueError(f"could not check the ignore rules (git check-ignore: {r.stderr.strip()})")
+            for place in set(folders) - set(filter(None, r.stdout.split("\0"))):   # not ignored as a whole
+                source = os.path.join(root, *folders[place].split("/"))
+                for dirpath, _, names in os.walk(source):
+                    for name in names:
+                        inner = os.path.relpath(os.path.join(dirpath, name), source).replace(os.sep, "/")
+                        make(f"{place}/{inner}")
+                        files[f"{place}/{inner}"] = f"{place}/{inner}"
+        r = scratch_git("--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard")
+        if r.returncode != 0:
+            raise ValueError(f"could not check the ignore rules (git ls-files: {r.stderr.strip()})")
+        return sorted(files[rel] for rel in r.stdout.split("\0") if rel in files)
 
 
 def _data_files(root: str, suffixes: Tuple[str, ...] = (".json", ".jsonl")):
@@ -525,13 +566,13 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         exclude_text = open(exclude_path, encoding="utf-8").read() if exclude_path and os.path.isfile(exclude_path) else ""
         # local exclusions stay local; recovery copies of private files are never visible
         new_exclude = _with_translations(exclude_text, ("*.before-migrate",) if hidden else ())
-        # Git decides: every path it ignores now must stay ignored under its new name, with the planned rules
-        sources = [rel for rel in [*(FOLDERS[kind][1] for kind in ("work",) + MEDIA_KINDS), STORIES[0],
-                                   *(old for old, _ in TEXTS + (INVITES, PARISHES))]
-                   if os.path.exists(os.path.join(root, rel))]
-        planned = [_new_path(rel) for rel in (_ignored_under(root, sources) if sources else [])]
-        planned += [rel for rel in hidden if rel.endswith(".before-migrate")]
-        exposed = _still_ignored(root, new_ignore, new_exclude, planned)
+        # Git decides: every path it ignores now must stay ignored, at its old and its new place, under the planned rules
+        if os.path.islink(ignore):
+            raise ValueError(".gitignore is a symbolic link; replace it with the file itself, then run migrate again")
+        units = _ignored_units(root)
+        known = {rel for rel, _ in units}
+        extra = [rel for rel in hidden if rel.endswith(".before-migrate") or rel not in known]
+        exposed = _still_ignored(root, new_ignore, new_exclude, units, extra)
         if exposed:
             raise ValueError("these paths are ignored now but would no longer be ignored under their new names: "
                              + ", ".join(exposed) + ". A later rule (!...) or another .gitignore shows them; add rules "
