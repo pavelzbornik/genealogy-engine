@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,6 +14,21 @@ import { copyInUse } from '../src/lib/restricted.ts';
 
 const LIBS = ['branchTree', 'db', 'familyMapData', 'familyTreeGraph', 'fanChart', 'insights', 'lineages', 'metroTimeline', 'mvcrCoverage', 'inseeCoverage', 'pedigreeSteps', 'scanMarks', 'personSearches', 'photoPage', 'views'];
 const lib = Object.fromEntries(await Promise.all(LIBS.map(async (name) => [name, await import(`../src/lib/${name}.ts`)])));
+
+// Made-up ids and addresses are random hex, which can hold a year by chance. Here they always do, so no check rests on luck:
+// every `private-` id of this process holds 1947 and 1999, and `yearKey` does the same for the `person-` ids.
+const randomBytes = crypto.randomBytes;
+let madeUpCount = 0;
+crypto.randomBytes = (size, ...rest) => (size === 6 ? Buffer.from([0x19, 0x47, 0x19, 0x99, madeUpCount >> 8, madeUpCount++ & 255]) : randomBytes(size, ...rest));
+syncBuiltinESMExports();
+
+/** A workspace key under which the new ids of quill_jon_1947 and quill_jon_1947-son both hold 1947. */
+const yearKey = (file) => fs.writeFileSync(path.join(path.dirname(file), '.person-url-key'), 'made-up key 00000000000000364588', { mode: 0o600 });
+
+// The hex of a made-up id or address says nothing about anyone. Its prefix and all the text around it are still checked.
+const MADE_UP_HEX = /(private-)[0-9a-f]{12}(?![0-9a-z])|((?:person|family|b)-)[0-9a-f]{24}(?![0-9a-z])/g;
+const withoutMadeUp = (text) => text.replace(MADE_UP_HEX, '$1$2');
+const assertNoTrace = (text, pattern, message) => assert.doesNotMatch(withoutMadeUp(text), pattern, message);
 
 // g8 in the log only looks similar and has to stay.
 const plain = (value) => (JSON.stringify(value, (key, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)) ?? '').replaceAll('Zorkville and I770', '');
@@ -74,6 +91,14 @@ const TABLES = ['_meta', 'persons', 'person_computed', 'person_legacy_ids', 'rel
   'organizations', 'organization_names', 'research_items', 'research_item_persons', 'research_events', 'search_log', 'search_log_persons', 'documents', 'document_persons'];
 const dump = (file, open = withDb) => open((db) => Object.fromEntries(TABLES.map((t) => [t, db.prepare(`SELECT * FROM ${t}`).all().map((r) => ({ ...r }))])), file);
 
+test('year checks skip the random hex of a made-up id or address, and nothing else', () => {
+  const hex = '19471999abcd19471999abcd';
+  for (const made of [`private-${hex.slice(0, 12)}`, `/osoba/person-${hex}/`, `family-${hex}`, `b-${hex}-2`, `b-private-${hex.slice(0, 12)}`]) assertNoTrace(made, /1947|1999/, made);
+  for (const leak of ['zork-quill-1947', 'b-quill-jon-1947', '1947-07-07', 'person-1947', 'private-1947', `person-${hex}1947`, `person-${hex} born 1947`]) {
+    assert.throws(() => assertNoTrace(leak, /1947/), { name: 'AssertionError' }, leak);
+  }
+});
+
 test('without a mark every table reads as it is, from the database itself', (t) => {
   const file = makeDb(t, null);
   assert.deepEqual(dump(file), dump(file, withUnfilteredDb));
@@ -83,7 +108,7 @@ test('without a mark every table reads as it is, from the database itself', (t) 
 test('no table shows the id, name, page name, old id or dates of a marked person', (t) => {
   const file = makeDb(t);
   for (const [table, rows] of Object.entries(dump(file))) {
-    assert.doesNotMatch(JSON.stringify(rows).replace('Zorkville and I770', ''), /zork|1947|p7|I77|1999/i, table);
+    assertNoTrace(JSON.stringify(rows).replace('Zorkville and I770', ''), /zork|1947|p7|I77|1999/i, table);
   }
 });
 
@@ -261,9 +286,9 @@ test('year texts and proofs of the parents hold no restricted birth or death', (
     UPDATE relationships SET proof_json='{"summary":"Born 1947"}', notes='born 1947' WHERE id='r2'; UPDATE relationships SET proof_json='{"summary":"kept"}' WHERE id='r3';
     INSERT INTO relationship_evidence(relationship_id,record_id,note) VALUES ('r2','rec_c','born 1947')`);
   const now = dump(file);
-  for (const table of ['persons', 'relationships', 'relationship_evidence', 'person_computed']) assert.doesNotMatch(JSON.stringify(now[table]), /1947|1999/, table);
+  for (const table of ['persons', 'relationships', 'relationship_evidence', 'person_computed']) assertNoTrace(JSON.stringify(now[table]), /1947|1999/, table);
   assert.match(now.relationships.find((r) => r.id === 'r3').proof_json, /kept/);
-  assert.doesNotMatch(plain([getPersonProfile('zork-quill', file), lib.familyTreeGraph.buildFullFamilyGraph(file), lib.fanChart.renderFanChartSvg('web', file)]), /1947|1999/);
+  assertNoTrace(plain([getPersonProfile('zork-quill', file), lib.familyTreeGraph.buildFullFamilyGraph(file), lib.fanChart.renderFanChartSvg('web', file)]), /1947|1999/);
 });
 
 test('a private record counts as naming the person for organisations, the log and the search', (t) => {
@@ -304,11 +329,11 @@ test('cards, old trees and lines of an older workspace tell nothing about the pe
   assert.deepEqual(branch.member_slugs, ['carl']);
   assert.equal(branch.tree[0].name, 'Carl Quill');
   assert.equal(branch.tree[0].children[0].name, 'Private person');
-  assert.doesNotMatch(JSON.stringify([now.branches, now.persons, now._meta]), /zork|1947|1999|I77/i);
+  assertNoTrace(JSON.stringify([now.branches, now.persons, now._meta]), /zork|1947|1999|I77/i);
   assert.deepEqual(JSON.parse(now._meta[0].value).lineages[0].surname_line, ['carl', 'anna']);
   const birthOnly = JSON.stringify([dump(set(`extra_json='{"restricted_events":["birth"]}', slug='zork-quill-1947'`)).branches]);
   assert.match(birthOnly, /Zork Quill/);
-  assert.doesNotMatch(birthOnly, /1947/);
+  assertNoTrace(birthOnly, /1947/);
 });
 
 test('time windows worked out from the person are gone from undated relatives', (t) => {
@@ -327,11 +352,12 @@ test('an id that holds the restricted year of birth is replaced everywhere, and 
     INSERT INTO event_participants(event_id,person_id,role) VALUES ('birth_c','quill_jon_1947','witness'); UPDATE persons SET notes='Born in 1947' WHERE id='quill_jon_1947'; UPDATE person_computed SET birth_year=1947 WHERE person_id='quill_jon_1947';
     INSERT INTO visitor_fts VALUES ('person','quill_jon_1947','Jon Quill','jon quill born in 1947','Jon Quill Born in 1947','jon quill');
     INSERT INTO stories(path,title,body) VALUES ('data/j.md','J','[Jon](/osoba/jon-1947/) and [again](/osoba/quill_jon_1947/)')`);
+  yearKey(file);
   assert.doesNotMatch(JSON.stringify(dump(file)), /quill_jon|jon-1947/);
   const id = dump(file).persons.find((p) => p.full_name === 'Jon Quill').id;
   assert.equal(getPersonProfile(id, file).person.full_name, 'Jon Quill');
   assert.match(plain(searchFts('jon', undefined, 5, file)), new RegExp(id));
-  assert.doesNotMatch(plain(searchFts('jon', undefined, 5, file)), /1947/);
+  assertNoTrace(plain(searchFts('jon', undefined, 5, file)), /1947/);
   assert.equal(withDb((db) => db.prepare("SELECT body FROM stories WHERE path = 'data/j.md'").get().body, file), 'Jon and again');
 });
 
@@ -350,7 +376,7 @@ test('a public page and branch with a restricted year survive another worker and
   const first = worker();
   assert.equal(first.name, 'Jon Quill');
   assert.equal(first.branch, 'b-' + first.slug);
-  assert.doesNotMatch(first.slug, /quill|1947/);
+  assertNoTrace(first.slug, /quill|1947/);
   const key = fs.statSync(path.join(path.dirname(file), '.person-url-key'));
   if (process.platform !== 'win32') assert.equal(key.mode & 0o077, 0);
   assert.equal(getPersonProfile(first.slug, file)?.person.full_name, first.name);
@@ -627,12 +653,13 @@ test('the branch of someone whose id holds a restricted year keeps working under
     UPDATE derived_branches SET root_person_id='quill_jon_1947', slug='b-quill-jon-1947', auto_slug='b-quill-jon-1947', name='Jon' WHERE slug='b-zork'; INSERT INTO derived_branch_members(line_slug,person_id,part,branch_slug) VALUES ('l','quill_jon_1947','side','b-quill-jon-1947');
     UPDATE branch_drawings SET data_json='${JSON.stringify({ wide: drawing('quill_jon_1947'), narrow: null, trees: [], clusters: [], groups: [{ key: 'b-quill-jon-1947', color: '#111', people: 1, branches: ['b-quill-jon-1947'] }], families: [{ key: 'b-quill-jon-1947', color: '#111', people: 1 }] })}';
     UPDATE stories SET body='[his branch](/rod/l/b-quill-jon-1947/)'`);
+  yearKey(file);
   const now = dump(file);
-  assert.doesNotMatch(JSON.stringify([now.derived_branches, now.derived_branch_members, now.branch_drawings]), /1947/);
-  assert.doesNotMatch(withDb((db) => db.prepare('SELECT body FROM stories').get().body, file), /1947/);
+  assertNoTrace(JSON.stringify([now.derived_branches, now.derived_branch_members, now.branch_drawings]), /1947/);
+  assertNoTrace(withDb((db) => db.prepare('SELECT body FROM stories').get().body, file), /1947/);
   const slug = now.derived_branches.find((b) => b.name === 'Jon').slug;
   assert.ok(JSON.stringify(now.branch_drawings).includes(slug), 'the drawing and the branch agree');
-  assert.doesNotMatch(plain(CALLS.branchTree.branchTree(file)), /1947/);
+  assertNoTrace(plain(CALLS.branchTree.branchTree(file)), /1947/);
   const son = now.persons.find((p) => p.full_name === 'Jon Son');
   assert.doesNotMatch(son.id, /quill_jon_1947/);
   assert.notEqual(son.id, now.persons.find((p) => p.full_name === 'Jon Quill').id);
@@ -671,7 +698,7 @@ test('notes with the restricted year and events known only from the hidden recor
   const lagging = new DatabaseSync(indexed); lagging.exec("INSERT INTO visitor_fts VALUES ('person','zork','Zork Quill','zork quill died in 1999 at home','Zork Quill Died in 1999 at home','zork quill')"); lagging.close();
   assert.equal(found(indexed, '1999'), '[]');
   assert.match(found(indexed, 'zork'), /Zork Quill/);
-  assert.doesNotMatch(found(indexed, 'zork'), /1999/);
+  assertNoTrace(found(indexed, 'zork'), /1999/);
   const married = dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["marriage"]}', notes='Married in 1975' WHERE id='zork'`));
   assert.equal(married.persons.find((p) => p.id === 'zork').notes, '');
   const ids = now.events.map((e) => e.id);
@@ -701,7 +728,7 @@ test('taking a link out of a list in a JSON field leaves the field readable, and
 
 test('small remains: stored address, undated restricted death, namesakes in old trees', (t) => {
   const stored = dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["birth"]}', slug='zork-quill-1947' WHERE id='zork'; UPDATE person_computed SET profile_url='/osoba/zork-quill-1947/' WHERE person_id='zork'`));
-  assert.doesNotMatch(JSON.stringify(stored.person_computed), /1947/);
+  assertNoTrace(JSON.stringify(stored.person_computed), /1947/);
   const undated = (living) => dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["death"]}' WHERE id='zork'; UPDATE person_computed SET is_living=0, birth_year=NULL, est_birth_max=NULL WHERE person_id='zork'; UPDATE person_computed SET is_living=${living} WHERE person_id='I1'`)).person_computed.find((r) => r.person_id === 'zork').is_living;
   assert.deepEqual([undated(1), undated(0)], [1, 0], 'with and without a living child');
   const tree = [{ id: '@N1@', name: 'Zork Quill', slug: 'zork-quill-1820', href: '/osoba/zork-quill-1820/', years: '1820', spouses: [], children: [{ name: 'Zork Quill', slug: 'zork-quill-1947', href: '', years: '1947', spouses: [], children: [] }] }];
@@ -710,7 +737,7 @@ test('small remains: stored address, undated restricted death, namesakes in old 
   const old = JSON.parse(dump(makeDb(t, `UPDATE persons SET privacy='restricted' WHERE id='zork'; INSERT INTO persons(id,slug,full_name) VALUES ('N1','zork-quill-1820','Zork Quill'); UPDATE branches SET extra_json='${JSON.stringify({ tree })}'`)).branches[0].extra_json).tree;
   assert.deepEqual([old[0].name, old[0].children[0].name], ['Zork Quill', 'Private person']);
   const kept = JSON.stringify(dump(makeDb(t, `UPDATE persons SET extra_json='{"restricted_events":["birth"]}' WHERE id='zork'; UPDATE branches SET extra_json='${JSON.stringify({ tree: tree[0].children })}'`)).branches);
-  assert.doesNotMatch(kept, /1947/);
+  assertNoTrace(kept, /1947/);
 });
 
 test('a link to the branch of the person goes, and lineage pages do not link to them', (t) => {
@@ -824,7 +851,7 @@ for (const [who, label, change] of [
     assert.deepEqual([pedigree[4].full_name, pedigree[4].step, pedigree[4].uncertain], ['Carl Quill', 'hidden', true]);
     // Bea and Carl. Carl stands behind the hidden step, the hidden parent is not counted at all.
     assert.deepEqual(pedigreeSummary, { ancestors: 2, uncertain: 1, weakest: null });
-    assert.doesNotMatch(plain({ pedigree, pedigreeSummary }), /zork|1947|I77|prob|weak"/i);
+    assertNoTrace(plain({ pedigree, pedigreeSummary }), /zork|1947|I77|prob|weak"/i);
   });
 }
 
@@ -851,7 +878,7 @@ for (const [name, functions] of Object.entries(CALLS)) {
     let told = 0;
     for (const [fn, call] of Object.entries(functions)) {
       if (!call) continue;
-      const text = plain(call(marked));
+      const text = withoutMadeUp(plain(call(marked)));
       assert.doesNotMatch(text, TELLS, `${name}.${fn}: ${text.match(new RegExp(`.{0,120}(?:${TELLS.source}).{0,60}`, 'i'))?.[0]}`);
       if (TELLS.test(plain(call(unmarked)))) told += 1;
     }
@@ -891,7 +918,7 @@ test('a restriction on someone already hidden as living ends the kept poster', a
 test('the marked person as the start person of the site gives a neutral tree, no error and no name', (t) => {
   const file = makeDb(t, "UPDATE persons SET privacy='restricted' WHERE id='I1'");
   for (const [name, functions] of Object.entries(CALLS)) {
-    for (const [fn, call] of Object.entries(functions)) if (call) assert.doesNotMatch(plain(call(file)), /\bAnna\b|"I1"|1980/, `${name}.${fn}`);
+    for (const [fn, call] of Object.entries(functions)) if (call) assertNoTrace(plain(call(file)), /\bAnna\b|"I1"|1980/, `${name}.${fn}`);
   }
   assert.match(lib.fanChart.renderFanChartSvg('web', file).svg, /Private person/);
 });
@@ -967,7 +994,7 @@ test('restricted ranges and rough years disappear from the profile and stored ye
   for (const kind of ['birth', 'death']) {
     for (const field of ['year', 'year_end', 'precision']) assert.equal(row[`${kind}_${field}`], null);
   }
-  assert.doesNotMatch(plain(getPersonProfile('zork', file)), /1947|1951|1999|2003/);
+  assertNoTrace(plain(getPersonProfile('zork', file)), /1947|1951|1999|2003/);
 });
 
 test('the end of a restricted range stays out of notes and a rough birth can still mean living', (t) => {
@@ -1003,7 +1030,7 @@ test('a lineage drawing from before the setting counted, with real years, is not
 test('with living people off no table shows a living person, and their place stays under "Living person"', (t) => {
   const file = makeDb(t, LIVING_OFF);
   const data = dump(file);
-  for (const [table, rows] of Object.entries(data)) assert.doesNotMatch(JSON.stringify(rows).replace('Zorkville and I770', ''), /zork|1947|p7|I77|1999/i, table);
+  for (const [table, rows] of Object.entries(data)) assertNoTrace(JSON.stringify(rows).replace('Zorkville and I770', ''), /zork|1947|p7|I77|1999/i, table);
   const hidden = data.persons.find((p) => p.full_name === 'Living person');
   assert.deepEqual([data.persons.length, hidden.slug, hidden.surname, hidden.sex, hidden.notes], [4, null, '', 'U', '']);
   assert.equal(data.person_computed.find((c) => c.person_id === hidden.id).primary_kekule, 2);
@@ -1017,7 +1044,7 @@ test('with living people off no table shows a living person, and their place sta
 for (const [name, functions] of Object.entries(CALLS)) {
   test(`${name}: no output tells anything about a living person while the setting is off`, (t) => {
     const file = makeDb(t, LIVING_OFF);
-    for (const [fn, call] of Object.entries(functions)) if (call) assert.doesNotMatch(plain(call(file)), TELLS, `${name}.${fn}`);
+    for (const [fn, call] of Object.entries(functions)) if (call) assertNoTrace(plain(call(file)), TELLS, `${name}.${fn}`);
   });
 }
 
@@ -1247,7 +1274,7 @@ test('an old tree finds a marked person by name however it is spelled', (t) => {
 test('the living start person gives a neutral tree, no page and no first name on the buttons', (t) => {
   const file = makeDb(t, setPolicy({ show_on_web: false }));
   for (const [name, functions] of Object.entries(CALLS)) {
-    for (const [fn, call] of Object.entries(functions)) if (call) assert.doesNotMatch(plain(call(file)), /\bAnna\b|"I1"|1980|zork-|Zork Quill/, `${name}.${fn}`);
+    for (const [fn, call] of Object.entries(functions)) if (call) assertNoTrace(plain(call(file)), /\bAnna\b|"I1"|1980|zork-|Zork Quill/, `${name}.${fn}`);
   }
   assert.match(lib.fanChart.renderFanChartSvg('web', file).svg, /Living person/);
   assert.equal(getPersonProfile('anna', file), null);
