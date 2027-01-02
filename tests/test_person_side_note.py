@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
 from engine.__main__ import main
 from engine.core import edits
 from engine.core.batch import run_manifest
-from engine.core.db import connect_db, default_db_path
+from engine.core.db import connect_db, default_db_path, sync_db
 from engine.core.edits import edit_side_note
 from engine.core.history import current_logs
 from engine.core.scaffold import init_workspace
@@ -223,9 +223,13 @@ def test_a_rename_keeps_a_card_behind_its_research_question(root):
     assert _claims(path) == dict(before, holder=["Uncle", OLD_TITLE, NEW_TITLE], relative=[OLD_TITLE, NEW_TITLE])
 
 
+@pytest.mark.parametrize("earlier_log", [True, False])
 @pytest.mark.parametrize("failing", ["items.json", "persons", "log"])
-def test_a_failed_write_puts_every_file_back(root, monkeypatch, failing):
+def test_a_failed_write_puts_every_file_back(root, monkeypatch, failing, earlier_log):
     path = _claim(root, holder=(["I1"], [OLD_TITLE]))
+    if earlier_log:
+        edit_side_note(root, "I1", "again", "twice", REASON)
+    logged = [entry for _, entry in current_logs(root)]
     write, calls = edits.write_json_atomic, []
 
     def broken(target, data):
@@ -235,16 +239,18 @@ def test_a_failed_write_puts_every_file_back(root, monkeypatch, failing):
             raise OSError("disk full")
         write(target, data)
 
-    def no_log(*_args):
+    def half_a_line(target, _row):
+        with open(target, "a", encoding="utf-8") as log:
+            log.write('{"id": "log_half')
         raise OSError("disk full")
 
     monkeypatch.setattr(edits, "write_json_atomic", broken)
     if failing == "log":
-        monkeypatch.setattr(edits, "append_jsonl", no_log)
+        monkeypatch.setattr(edits, "append_jsonl", half_a_line)
     with pytest.raises(OSError, match="disk full"):
         edit_side_note(root, "I1", "Millar (?) of", "Walker (?) of", REASON, card=OLD_TITLE, rename=NEW_TITLE)
     assert _titles(root) == [OLD_TITLE] * 3 and _texts(root) == [TEXT] * 3
-    assert _claims(path) == {"holder": [OLD_TITLE]}
+    assert _claims(path) == {"holder": [OLD_TITLE]} and [entry for _, entry in current_logs(root)] == logged
     assert calls[0] == path   # the claim on the new title comes before any card shows it
 
 
@@ -255,7 +261,15 @@ def test_a_correction_is_logged_for_the_family_only(root):
         assert con.execute("SELECT kind FROM search_log WHERE id = ?", (res["log_id"],)).fetchone()[0] in INTERNAL_LOG_KINDS
         found = {table: con.execute(f"SELECT count(*) FROM {table} WHERE entity_type = 'log' AND body LIKE '%Quillfeather%'")
                  .fetchone()[0] for table in ("search_fts", "visitor_fts")}
-    assert found == {"search_fts": 1, "visitor_fts": 0}
+        assert found == {"search_fts": 1, "visitor_fts": 0}
+        # A database from before this rule has the line in the visitors' search; the next sync takes it out.
+        con.execute("INSERT INTO visitor_fts SELECT entity_type, entity_id, title, body, original, title_terms "
+                    "FROM search_fts WHERE entity_type = 'log' AND body LIKE '%Quillfeather%'")
+        con.execute("UPDATE _meta SET value = '1.3.44' WHERE key = 'schema_version'")
+        con.commit()
+    sync_db(root)
+    with contextlib.closing(connect_db(default_db_path(root))) as con:
+        assert con.execute("SELECT count(*) FROM visitor_fts WHERE body LIKE '%Quillfeather%'").fetchone()[0] == 0
 
 
 def test_cli_rename_dry_run_then_write_then_batch(root, capsys):

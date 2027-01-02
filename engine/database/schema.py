@@ -4,8 +4,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Dict, Optional, Tuple
 
-# Rebuild clean manifests that may retain a stillbirth contradicted by a later death.
-SCHEMA_VERSION = "1.3.44"
+# Rebuild clean manifests whose visitor search may retain the corrections of SIDE cards.
+SCHEMA_VERSION = "1.3.45"
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS _meta (

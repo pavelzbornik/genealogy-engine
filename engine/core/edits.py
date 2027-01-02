@@ -852,6 +852,8 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
         changes = {items_path: items} if research else {}   # first, so no card shows a title before it is claimed
         changes.update((path, shards[path]) for path in sorted({persons[pid][0] for pid in changed}))
         originals = {path: read_json(path, {}) for path in changes}
+        log_path = store.log_month_path(datetime.date.today().isoformat()[:7])
+        log_size = os.path.getsize(log_path) if os.path.isfile(log_path) else None
         cited = {"evidence": [{"record_id": r} for r in chosen.get("records") or []]}
         edits = ([f"title '{name}' -> '{rename}'"] if rename is not None else []) + ([f"'{old}' -> '{new}'"] if edits_text else [])
         try:
@@ -861,11 +863,16 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
                                                 kind="side_note_correction")
         except BaseException as error:
             stuck = False
-            for path in reversed(changes):
+            for path in (log_path, *reversed(changes)):
                 if stuck and research and path == items_path:
                     break   # a card may still have the new title, so its claim stays
                 try:
-                    write_json_atomic(path, originals[path])
+                    if path != log_path:
+                        write_json_atomic(path, originals[path])
+                    elif log_size is not None:
+                        os.truncate(path, log_size)
+                    elif os.path.isfile(path):
+                        os.remove(path)
                 except OSError as restore_error:
                     stuck = True
                     if hasattr(error, "add_note"):
