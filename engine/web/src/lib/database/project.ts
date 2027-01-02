@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { normalizeSiteConfig, readHistoricalEvent } from '../vocab.js';
 
 export interface ProjectConfig {
   schema_version: number;
@@ -43,10 +44,16 @@ export interface ProjectConfig {
     records?: string[];
   }>;
   historical_events?: Array<{
-    nazev: string;
-    od: number;
-    do: number;
-    druh: string;
+    title?: string;
+    from?: number;
+    to?: number;
+    kind?: string;
+    sentence?: string;
+    families?: string[];
+    nazev?: string;
+    od?: number;
+    do?: number;
+    druh?: string;
     veta?: string;
     rody?: string[];
   }>;
@@ -58,11 +65,11 @@ export interface ProjectConfig {
     glossary?: Record<string, string>;
     url?: string;
     auth_mode?: string;
-    contact?: { who?: string; dative?: string; email?: string; kdo?: string; jmeno?: string };
-    intro?: { nadpis?: string; odstavce?: string[]; foto?: string; foto_popis?: string };
+    contact?: { who?: string; name?: string; to_whom?: string; dative?: string; email?: string; kdo?: string; jmeno?: string };
+    intro?: { heading?: string; paragraphs?: string[]; photo?: string; photo_caption?: string; nadpis?: string; odstavce?: string[]; foto?: string; foto_popis?: string };
     footer_note?: string;
-    story?: { menu?: string; rod?: number; tlacitko?: string };
-    curiosities_cards?: Array<{ nadpis: string; text: string }>;
+    story?: { menu?: string; family?: number; button?: string; rod?: number; tlacitko?: string };
+    curiosities_cards?: Array<{ heading?: string; nadpis?: string; text: string }>;
     features?: { organizations?: boolean; organizations_menu?: boolean };
   };
 }
@@ -98,8 +105,8 @@ export function getProjectConfigFromDb(db: DatabaseSync): ProjectConfig {
     living_policy: raw.living_policy ?? { show_on_web: false, presumed_dead_after_years: 100 },
     lineages: raw.lineages ?? [],
     hypotheses: raw.hypotheses ?? [],
-    historical_events: raw.historical_events ?? [],
+    historical_events: (raw.historical_events ?? []).map((e) => readHistoricalEvent(e)),
     branch_redirects: raw.branch_redirects ?? { branches: {}, persons: {} },
-    site: raw.site ?? {},
+    site: normalizeSiteConfig(raw.site ?? {}),
   };
 }

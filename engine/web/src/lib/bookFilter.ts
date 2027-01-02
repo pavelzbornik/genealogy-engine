@@ -11,6 +11,7 @@ export interface BookProjectConfig {
   lineages?: BookLineage[];
   site?: {
     story?: {
+      family?: number;
       rod?: number;
     };
   };
@@ -48,7 +49,7 @@ export function lineageForStory(storySlug: string, cfg: BookProjectConfig): stri
   const lineages = cfg.lineages ?? [];
   if (!lineages.length) return null;
   if (storySlug === 'story' || storySlug === 'pribeh') {
-    const rod = Number(cfg.site?.story?.rod ?? 8);
+    const rod = Number(cfg.site?.story?.family ?? cfg.site?.story?.rod ?? 8);
     const main = lineages.find((l) => Number(l.legacy_k) === rod);
     return main ? main.slug : null;
   }

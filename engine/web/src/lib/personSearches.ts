@@ -172,7 +172,7 @@ function openRequests(db: DatabaseSync, personId: string, living: (link: string)
   if (!has(db, 'research_events', 'request_id') || !has(db, 'research_requests', 'source_id')) return [];
   const allowed = new Map<string, Set<string>>();
   for (const item of db.prepare(`SELECT i.id, i.extra_json FROM research_items i JOIN research_item_persons ip ON ip.item_id = i.id
-    WHERE ip.person_id = ? AND i.public_flag = 1 AND trim(coalesce(i.public_title, '')) <> '' AND i.status <> 'uzavreno'
+    WHERE ip.person_id = ? AND i.public_flag = 1 AND trim(coalesce(i.public_title, '')) <> '' AND coalesce(i.status, '') NOT IN ('uzavreno', 'closed')
       AND NOT ${living('research_item_persons o WHERE o.item_id = i.id')}`).all(personId)) {
     const sources = parse(item.extra_json)?.sources;
     allowed.set(String(item.id), new Set((Array.isArray(sources) ? sources : []).map((s) => String(s?.id ?? ''))));
@@ -181,9 +181,9 @@ function openRequests(db: DatabaseSync, personId: string, living: (link: string)
   const sent = new Map<string, { source: string; asked: string }>();
   for (const ev of db.prepare(`SELECT e.kind, e.event_date, e.item_ids_json, e.request_id, r.source_id, s.name FROM research_events e
     JOIN research_requests r ON r.id = e.request_id JOIN research_sources s ON s.id = r.source_id
-    WHERE e.kind IN ('odeslani', 'odpoved', 'konec_zadosti') ORDER BY coalesce(e.event_date, ''), coalesce(e.recorded_at, ''), e.id`).all()) {
+    WHERE e.kind IN ('odeslani', 'odpoved', 'konec_zadosti', 'sent', 'reply', 'request_closed') ORDER BY coalesce(e.event_date, ''), coalesce(e.recorded_at, ''), e.id`).all()) {
     const request = String(ev.request_id);
-    if (ev.kind !== 'odeslani') { sent.delete(request); continue; }
+    if (ev.kind !== 'odeslani' && ev.kind !== 'sent') { sent.delete(request); continue; }
     const items = parse(ev.item_ids_json);
     if (Array.isArray(items) && items.some((id) => allowed.get(String(id))?.has(String(ev.source_id))) && text(ev.name)) sent.set(request, { source: text(ev.name), asked: text(ev.event_date) });
   }

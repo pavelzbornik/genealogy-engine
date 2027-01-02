@@ -20,7 +20,7 @@ export function getStats(dbPath?: string) {
       places: count('SELECT COUNT(*) AS c FROM places'),
       addresses: count('SELECT COUNT(*) AS c FROM addresses'),
       inferredWindows: count('SELECT COUNT(*) AS c FROM person_computed WHERE in_main_component=1 AND birth_year IS NULL AND est_birth_min IS NOT NULL AND est_birth_max IS NOT NULL'),
-      openResearch: db.prepare("SELECT public_flag, public_title FROM research_items WHERE public_flag = 1 AND status IS NOT 'uzavreno'")
+      openResearch: db.prepare("SELECT public_flag, public_title FROM research_items WHERE public_flag = 1 AND COALESCE(status, '') NOT IN ('uzavreno', 'closed')")
         .all().filter((row) => publicResearchFields(row, {})).length,
     };
   }, dbPath);

@@ -77,7 +77,7 @@ export function renderLogin(project) {
   const site = project.site || {};
   const contact = site.contact || {};
   const who = contact.who || contact.kdo || t.who;
-  const whom = contact.to_whom || contact.jmeno || who;
+  const whom = contact.to_whom || contact.name || contact.jmeno || who;
   const email = contact.email ? ` (<a href="mailto:${esc(contact.email)}">${esc(contact.email)}</a>)` : '';
   const values = {
     LANG: lang,

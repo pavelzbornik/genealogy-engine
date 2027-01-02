@@ -2,6 +2,7 @@
 import LineTimelineTips from './LineTimelineTips.astro';
 import { getProjectConfig } from '../lib/db.ts';
 import { getDictionary } from '../i18n/index.ts';
+import { isStateHistoricalEvent, readHistoricalEvent } from '../lib/vocab.js';
 
 const cfg = getProjectConfig();
 const dict = getDictionary(cfg.locale);
@@ -17,13 +18,15 @@ const ROW = 50;
 const BAR = 16;
 const FADE = 15;
 const x = (y: number) => X0 + ((y - from) / Math.max(1, to - from)) * (X1 - X0);
-const events = (timeline?.events ?? []).filter((e: any) => e.do >= from && e.od <= to);
-const isStat = (e: any) => e.druh === 'stat';
+const events = (timeline?.events ?? [])
+  .map((e: any) => readHistoricalEvent(e))
+  .filter((e: any) => e.to >= from && e.from <= to);
+const isStat = (e: any) => isStateHistoricalEvent(e);
 
 const place = (list: any[], ends: number[]) =>
   list.map((e) => {
-    const text = e.od === e.do ? `${e.nazev} ${e.od}` : e.nazev;
-    const cx = isStat(e) ? x(e.od + 0.5) : (x(e.od) + x(e.do + 1)) / 2;
+    const text = e.from === e.to ? `${e.title} ${e.from}` : e.title;
+    const cx = isStat(e) ? x(e.from + 0.5) : (x(e.from) + x(e.to + 1)) / 2;
     const w = text.length * 6;
     const tx = Math.min(1000 - w / 2, Math.max(w / 2, cx));
     let lane = ends.findIndex((end) => end < tx - w / 2 - 6);
@@ -71,7 +74,7 @@ const aria = `${dict.person.timelineHeading} ${from}–${to}: ` + dead.map(lifeT
         </defs>
         <g class="lt-ev">
           {events.filter((e: any) => !isStat(e)).map((e: any) => (
-            <rect x={x(e.od)} y={top - 20} width={Math.max(3, x(e.do + 1) - x(e.od))} height={bottom - top + 30} />
+            <rect x={x(e.from)} y={top - 20} width={Math.max(3, x(e.to + 1) - x(e.from))} height={bottom - top + 30} />
           ))}
         </g>
         <g class="lt-stat">

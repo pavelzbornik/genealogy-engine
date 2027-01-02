@@ -16,6 +16,13 @@ import { getDictionary } from '../i18n/index.ts';
 import { photoRows, storedFaces } from './photoPage.ts';
 import { getRoutes } from '../i18n/routes.ts';
 import { MARRIAGE_ROLES, sqlRoleList } from './roles.ts';
+import {
+  isClosedResearchStatus,
+  normalizeResearchFilterStatus,
+  normalizeResearchStatus,
+  readBranchExtra,
+  readPublicStepDate,
+} from './vocab.js';
 
 function parseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -350,6 +357,7 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
         });
     }
 
+    const extraInfo = readBranchExtra(extra);
     return {
       branch: {
         id: String(bRow.id),
@@ -358,7 +366,7 @@ export function getBranchDetail(lineSlug: string, branchSlug: string, dbPath?: s
         name: String(bRow.name),
         relation_type: String(extra.rel_text || bRow.relation_type || ''),
         description: String(bRow.description || ''),
-        souvislost: String(extra.souvislost || ''),
+        souvislost: extraInfo.relation,
         person_map: (extra.person_map ?? {}) as Record<string, string>,
       },
       members,
@@ -865,7 +873,7 @@ export function getResearchPageData(dbPath?: string) {
       const steps = Array.isArray(extra.public_steps)
         ? extra.public_steps
           .filter((step) => typeof step?.text === 'string' && step.text.trim())
-          .map((step) => ({ date: typeof step.datum === 'string' ? step.datum : '', text: step.text }))
+          .map((step) => ({ date: readPublicStepDate(step), text: step.text }))
         : itemEvents.get(id) ?? [];
 
       return {
@@ -882,7 +890,7 @@ export function getResearchPageData(dbPath?: string) {
     return {
       sources,
       items: questions,
-      openCount: questions.filter((p) => p.status !== 'uzavreno').length,
+      openCount: questions.filter((p) => !isClosedResearchStatus(p.status)).length,
     };
   }, dbPath);
 }
@@ -934,7 +942,7 @@ export function getResearchTracker(statusFilter = 'open', q = '', dbPath?: strin
     const enriched = items.map((it) => {
       const st = String(it.status || 'k_provereni');
       statusCounts[st] = (statusCounts[st] || 0) + 1;
-      if (st !== 'uzavreno') statusCounts.open += 1;
+      if (!isClosedResearchStatus(st)) statusCounts.open += 1;
       const people = itemPersons.get(String(it.id)) ?? [];
       const events = itemEvents.get(String(it.id)) ?? [];
       const primarySourceKind = events.find((e) => e.source_kind)?.source_kind || 'neurceno';
@@ -950,9 +958,10 @@ export function getResearchTracker(statusFilter = 'open', q = '', dbPath?: strin
       };
     });
 
+    const normFilter = statusFilter ? normalizeResearchFilterStatus(statusFilter) : '';
     const filtered = enriched.filter((it) => {
-      if (statusFilter === 'open' && it.status === 'uzavreno') return false;
-      if (statusFilter && statusFilter !== 'open' && statusFilter !== 'all' && it.status !== statusFilter) return false;
+      if (normFilter === 'otevrene' && isClosedResearchStatus(it.status)) return false;
+      if (normFilter && normFilter !== 'otevrene' && normFilter !== 'vse' && normalizeResearchStatus(it.status) !== normFilter) return false;
       if (qFold) {
         const hay = foldAscii(`${it.title} ${it.next_step || ''} ${it.people.map((p) => p.full_name).join(' ')}`);
         if (!hay.includes(qFold)) return false;

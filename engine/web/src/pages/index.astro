@@ -21,7 +21,7 @@ const newsSummary = getStructuredNews();
 const { svg: fan } = renderFanChartSvg('web');
 
 const intro = cfg.site?.intro ?? {};
-const introParagraphs: string[] = intro.odstavce ?? [];
+const introParagraphs: string[] = intro.paragraphs ?? intro.odstavce ?? [];
 const cards = cfg.site?.curiosities_cards ?? [];
 
 const lineageStories = lineages
@@ -137,7 +137,7 @@ const explore = [
       <div class="grid2">
         {cards.map((c) => (
           <a class="card card-link" href={routes.highlights}>
-            <h3>{c.nadpis}</h3>
+            <h3>{c.heading ?? c.nadpis}</h3>
             <p class="small muted" style="margin:0">{c.text}</p>
           </a>
         ))}

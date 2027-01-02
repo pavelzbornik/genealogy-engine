@@ -13,6 +13,7 @@ import { mvcrCoverage } from './mvcrCoverage.ts';
 import { inseeCoverage } from './inseeCoverage.ts';
 import { surnameView, type SurnameGeo } from './surname.ts';
 import { YEAR_COLUMNS, personYears, yearWord } from './yearText.ts';
+import { readBranchExtra, readHistoricalEvent } from './vocab.js';
 import frGeo from '../data/geo/fr-departements.json' with { type: 'json' };
 import czGeo from '../data/geo/cz-orp.json' with { type: 'json' };
 
@@ -213,6 +214,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       if (b.kind === 'part') continue;
       const entry = b.entry ? entryById.get(b.entry) : undefined;
       const rel = b.kind === 'unlinked' ? 'none' : b.probable ? 'prob' : 'side';
+      const entryExtra = readBranchExtra(parseJson<Record<string, any>>(entry?.extra_json, {}));
       branchesForSection.push({
         slug: b.slug,
         name: b.name,
@@ -220,7 +222,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         relText: relationLabel(rel, locale),
         desc: String(entry?.description || ''),
         href: `${linePrefix}${lineSlug}/${b.slug}/`,
-        place: parseJson<Record<string, any>>(entry?.extra_json, {}).misto || null,
+        place: entryExtra.place,
         from: b.from,
         to: b.to,
         people: b.people,
@@ -228,6 +230,7 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     }
     for (const b of tree ? [] : dbBranches) {
       const ex = parseJson<Record<string, any>>(b.extra_json, {});
+      const exInfo = readBranchExtra(ex);
       const rel = relationCode(b.relation_type, ex.rel);
       const relText = String(ex.rel_text || '') || relationLabel(rel, locale);
       branchesForSection.push({
@@ -238,8 +241,8 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
         desc: String(b.description || ''),
         href: `${linePrefix}${lineSlug}/${b.slug}/`,
         attach: ex.attach || null,
-        region: ex.kraj || null,
-        place: ex.misto || null,
+        region: exInfo.region,
+        place: exInfo.place,
         from: ex.from_year != null ? Number(ex.from_year) : null,
         to: ex.to_year != null ? Number(ex.to_year) : null,
         people: Number(ex.people_count || (Array.isArray(ex.member_slugs) ? ex.member_slugs.length : 1) || 1),
@@ -274,9 +277,9 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
     const coverage = Array.from(covByGen.values()).sort((a, b) => a.gen - b.gen);
 
     // LineTimeline over surnameLine
-    const histEvents = (cfg.historical_events ?? []).filter(
-      (e) => !Array.isArray(e.rody) || e.rody.length === 0 || e.rody.includes(lineSlug)
-    );
+    const histEvents = (cfg.historical_events ?? [])
+      .map((e) => readHistoricalEvent(e))
+      .filter((e) => !Array.isArray(e.families) || e.families.length === 0 || e.families.includes(lineSlug));
     const tlRows: Array<Record<string, any>> = [];
     for (const s of surnameLine) {
       const r = bySlug.get(s);
@@ -300,10 +303,10 @@ export function getLineagePageData(lineSlug: string, dbPath?: string) {
       const what = [bp, occ ? occ.split(',')[0] : ''].filter(Boolean).join(' · ');
       const hover: string[] = [];
       for (const he of histEvents) {
-        if (he.od <= dy && he.do >= by + 6) {
-          const age = Math.max(0, he.od - by);
-          if (he.veta) hover.push(`${age} let ${he.veta}`);
-          else hover.push(`${he.nazev} (${he.od === he.do ? he.od : `${he.od}–${he.do}`})`);
+        if (he.from <= dy && he.to >= by + 6) {
+          const age = Math.max(0, he.from - by);
+          if (he.sentence) hover.push(`${age} let ${he.sentence}`);
+          else hover.push(`${he.title} (${he.from === he.to ? he.from : `${he.from}–${he.to}`})`);
         }
       }
       tlRows.push({
@@ -604,7 +607,7 @@ export function getBranchPageData(lineSlug: string, branchSlug: string, dbPath?:
       rel,
       relText,
       desc: String(bRow?.description || ''),
-      souvislost: String(ex.souvislost || ''),
+      souvislost: readBranchExtra(ex).relation,
       people: own ? own.people : Number(ex.people_count || 0),
       gens: own ? depthOf(roots) : Number(ex.gens_count || 0),
       from: own ? own.from : ex.from_year != null ? Number(ex.from_year) : null,

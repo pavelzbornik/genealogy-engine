@@ -4,6 +4,7 @@
 import 'leaflet/dist/leaflet.css';
 import { getProjectConfig } from '../lib/db.ts';
 import { getDictionary } from '../i18n/index.ts';
+import { normalizeAddressPrecision } from '../lib/vocab.js';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
@@ -31,7 +32,7 @@ const payload = JSON.stringify(
       h.lon,
       h.label,
       h.url,
-      h.precision || 'obec',
+      normalizeAddressPrecision(h.precision),
       h.place_name || '',
     ]),
 );
@@ -46,6 +47,7 @@ const i18nPayload = JSON.stringify({
 
 <script>
   import L from 'leaflet';
+  import { normalizeAddressPrecision } from '../lib/vocab.js';
 
   const esc = (v: unknown) =>
     String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -63,9 +65,10 @@ const i18nPayload = JSON.stringify({
     }).addTo(map);
 
     const villages = new Map<string, { at: [number, number]; items: string[] }>();
-    for (const [la, lo, label, url, prec, place] of rows) {
+    for (const [la, lo, label, url, rawPrec, place] of rows) {
+      const prec = normalizeAddressPrecision(rawPrec);
       const link = `<a href="${esc(url)}">${esc(label)}</a>`;
-      if (!prec || prec === 'obec') {
+      if (prec === 'obec') {
         const key = place || `${la.toFixed(4)},${lo.toFixed(4)}`;
         const v = villages.get(key) ?? { at: [la, lo], items: [] };
         v.items.push(link);

@@ -264,7 +264,7 @@ export function getLineageHistoricalMaps(lineK: number | null, dbPath?: string):
     const out: LineageHistoricalMap[] = [];
     for (const r of rows) {
       if (lineRootOf(Number(r.primary_kekule)) !== lineK) continue;
-      let maps: Array<{ img?: string; popis?: string; dum?: string }> = [];
+      let maps: Array<{ img?: string; caption?: string; house?: string; popis?: string; dum?: string }> = [];
       try { maps = JSON.parse(String(r.maps_json || '[]')); } catch { maps = []; }
       for (const m of maps) {
         if (!m?.img) continue;
@@ -275,8 +275,8 @@ export function getLineageHistoricalMaps(lineK: number | null, dbPath?: string):
           place_id: String(r.id),
           place_name: String(r.name),
           img: String(m.img),
-          popis: String(m.popis || ''),
-          dum: String(m.dum || ''),
+          popis: String(m.caption || m.popis || ''),
+          dum: String(m.house || m.dum || ''),
           anchor: `map-${String(m.img).replace(/[^a-zA-Z0-9_-]/g, '-')}`,
         });
       }

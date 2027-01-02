@@ -179,9 +179,25 @@ const researchStatusCls: Record<string, string> = {
   cekame: 'st-fam',
   uzavreno: 'st-doc',
   vycerpano: 'st-doc',
+  to_verify: 'st-unk',
+  open: 'st-unk',
+  in_progress: 'st-prob',
+  waiting: 'st-fam',
+  closed: 'st-doc',
+  exhausted: 'st-doc',
 };
-const fmtResearchStatus = (st: string) =>
-  (researchStatusLabels[t.locale] ?? researchStatusLabels.en)[st] ?? st;
+const researchStatusCanon: Record<string, string> = {
+  open: 'otevreno',
+  to_verify: 'k_provereni',
+  in_progress: 'probiha',
+  waiting: 'cekame',
+  closed: 'uzavreno',
+  exhausted: 'vycerpano',
+};
+const fmtResearchStatus = (st: string) => {
+  const key = researchStatusCanon[st] ?? st;
+  return (researchStatusLabels[t.locale] ?? researchStatusLabels.en)[key] ?? st;
+};
 const occupations: string[] = Array.isArray(data.occupations) ? data.occupations : [];
 function fmtAge(ageText: string | null | undefined): string {
   const s = String(ageText || '').trim();

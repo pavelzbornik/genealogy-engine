@@ -4,6 +4,7 @@ import HouseMap from '../../components/HouseMap.astro';
 import { getAddressPage, getProjectConfig, listStaticSlugs } from '../../lib/db.ts';
 import { eventDateText, yearWord } from '../../lib/yearText.ts';
 import { formatIsoDate, getDictionary, getRoutes, tpl } from '../../i18n/index.ts';
+import { isVerifiedPrecision, isVillageOnlyPrecision, normalizeAddressPrecision } from '../../lib/vocab.js';
 
 export function getStaticPaths() {
   return listStaticSlugs().addresses.map((id) => ({ params: { id } }));
@@ -17,6 +18,7 @@ if (!data) {
   return new Response('Address not found', { status: 404 });
 }
 const a = data.address;
+const prec = normalizeAddressPrecision(a.precision);
 const PREC: Record<string, string> = {
   katastr: t.houses.precCadastre,
   ruian: t.houses.precRuian,
@@ -25,13 +27,13 @@ const PREC: Record<string, string> = {
   presne: t.houses.precExact,
   obec: t.houses.precVillage,
 };
-const verified = ['katastr', 'ruian', 'presne'].includes(a.precision);
+const verified = isVerifiedPrecision(prec);
 const precChip =
-  a.precision === 'obec' || !a.precision
+  isVillageOnlyPrecision(prec)
     ? t.houses.chipVillage
-    : a.precision === 'priblizne'
+    : prec === 'priblizne'
       ? t.houses.chipApprox
-      : a.precision === 'adresa'
+      : prec === 'adresa'
         ? t.houses.chipAddress
         : t.houses.chipVerified;
 const numbers =
@@ -65,7 +67,7 @@ const mapHouse = {
   lon: a.lon,
   label: a.full_label,
   url: `${cfg.url_policy.house_prefix}${a.slug}/`,
-  precision: a.precision || 'obec',
+  precision: prec,
   place_name: a.place_name,
 };
 ---
@@ -84,7 +86,7 @@ const mapHouse = {
   <div class="chips">
     {a.kind_label && <span class="chip">{a.kind_label}</span>}
     {a.settlement && <span class="chip">{t.houses.settlementPrefix} {a.settlement}</span>}
-    <span class={`chip ${verified ? 'st-doc' : a.precision === 'obec' || !a.precision ? 'st-unk' : 'st-fam'}`}>{precChip}</span>
+    <span class={`chip ${verified ? 'st-doc' : isVillageOnlyPrecision(prec) ? 'st-unk' : 'st-fam'}`}>{precChip}</span>
     {data.events.length > 0 && <span class="chip st-doc">{t.houses.chipDoc}</span>}
   </div>
 
@@ -152,9 +154,9 @@ const mapHouse = {
 
   <h2>{t.houses.whereStandsHeading}</h2>
   {a.lat != null && a.lon != null && (
-    <HouseMap houses={[mapHouse]} height="320px" zoom={!a.precision || a.precision === 'obec' ? 13 : 17} />
+    <HouseMap houses={[mapHouse]} height="320px" zoom={isVillageOnlyPrecision(prec) ? 13 : 17} />
   )}
-  <p class="small muted">{PREC[a.precision] || PREC.obec}{a.source ? ` ${a.source}` : ''}</p>
+  <p class="small muted">{PREC[prec] || PREC.obec}{a.source ? ` ${a.source}` : ''}</p>
 
   {a.village_map && (
     <figure class="oldmap">
@@ -162,8 +164,8 @@ const mapHouse = {
         <img src={`/img/${a.village_map.img}.jpg`} alt={`${t.houses.oldMapAlt} ${a.place_name}`} loading="lazy" />
       </a>
       <figcaption class="small muted">
-        {a.village_map.popis}{' '}
-        {a.village_map.dum ?? (a.house_number ? tpl(t.houses.oldMapNumberHint, { num: a.house_number }) : '')}{' '}
+        {a.village_map.caption ?? a.village_map.popis}{' '}
+        {a.village_map.house ?? a.village_map.dum ?? (a.house_number ? tpl(t.houses.oldMapNumberHint, { num: a.house_number }) : '')}{' '}
         {t.houses.oldMapClick}
       </figcaption>
     </figure>
@@ -172,9 +174,9 @@ const mapHouse = {
   {a.images.map((pic: any) => (
     <figure class="oldmap">
       <a href={`/sources/${pic.img}.jpg`} target="_blank" rel="noopener">
-        <img src={`/img/${pic.img}.jpg`} alt={pic.alt ?? `${a.full_label}: ${pic.popis ?? ''}`} loading="lazy" />
+        <img src={`/img/${pic.img}.jpg`} alt={pic.alt ?? `${a.full_label}: ${pic.caption ?? pic.popis ?? ''}`} loading="lazy" />
       </a>
-      <figcaption class="small muted">{pic.popis} {t.houses.imgClick}</figcaption>
+      <figcaption class="small muted">{pic.caption ?? pic.popis} {t.houses.imgClick}</figcaption>
     </figure>
   ))}
 
