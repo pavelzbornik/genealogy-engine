@@ -76,10 +76,12 @@ def _kind_for_rel(rel_path: str) -> str:
 
 
 def check_changes(root, changes, write_file=write_json_atomic, person_aliases=None, db_path=None, allow_soft=False,
-                  known=()):
+                  known=(), diff=None):
     """Fast dry-run ontology check: clones existing engine.sqlite (never mutates root) and applies delta.
 
     Returns the findings the changes resolve, as [rule_id, entity_ids]; `known` takes such findings and lets them come back.
+    A dict passed as `diff` receives the soft and info findings the changes add under "added", and the findings of
+    every severity they settle under "resolved".
     """
     if _DEFER_CHECKS.get():
         return []
@@ -118,6 +120,12 @@ def check_changes(root, changes, write_file=write_json_atomic, person_aliases=No
         new_hard = [f for f in after["hard"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
         if new_hard:
             raise ValueError("New hard violations: " + "; ".join(f["message"] for f in new_hard))
+        if diff is not None:
+            had = base | {(f["rule_id"], tuple(f["entity_ids"])) for f in before["info"]}
+            now = {(f["rule_id"], tuple(f["entity_ids"])) for f in after["hard"] + after["soft"] + after["info"]}
+            diff["added"] = [f for f in after["soft"] + after["info"] if (f["rule_id"], tuple(f["entity_ids"])) not in had]
+            diff["resolved"] = sorted([rule_id, list(ids)] for rule_id, ids in {
+                (f["rule_id"], tuple(f["entity_ids"])) for f in before["hard"] + before["soft"] + before["info"]} - now)
         if not allow_soft:
             new_soft = [f for f in after["soft"] if (f["rule_id"], tuple(f["entity_ids"])) not in base]
             if new_soft:

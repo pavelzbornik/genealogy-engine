@@ -69,6 +69,8 @@ CONTRACTS = {
     "registry list": ("inspect_registry", "[id]"),
     "registry show": ("inspect_registry", "id"),
     "registry upsert": ("upsert_registry", "id file changed"),
+    "registry prefix-volumes": ("volume_prefixes.prefix_volumes",
+                                "files prefixes changed left resolved_findings new_findings"),
     "registry remove": ("remove_registry", "id files dry_run log_id"),
     "registry merge": ("place_merge.merge_place", "keep_id drop_id files log_id"),
     "organization add": ("organizations.add_organization", "id file dry_run"),
@@ -326,6 +328,7 @@ def test_registry_and_organizations(tmp_path):
     assert check(root, "registry show", "places", "pl_y") in check(root, "registry list", "places")
     check(root, "registry merge", "places", "pl_x", "pl_y", "--reason", "Same", "--dry-run")
     check(root, "registry remove", "places", "pl_y", "--dry-run")
+    check(root, "registry prefix-volumes", "--dry-run")
     for key in ("mill", "works"):
         check(root, "organization add", key, json.dumps({"name": "Hill " + key, "kind": "factory"}))
     check(root, "organization edit", "mill", '{"name":"Hill Mill Company"}')

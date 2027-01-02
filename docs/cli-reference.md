@@ -247,6 +247,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `record verify` | `<id>` `--clear` | 0 JSON id extraction_verified. 2 on refusal. |
 | `registry list` | `<kind>{addresses,branches,documents,organizations,places,volumes}` | 0 JSON [id]. 2 on refusal. |
 | `registry merge` | `<kind>{addresses,places}` `<keep_id>` `<drop_id>` `--allow-soft` `--dry-run` `--reason str=""` | 0 JSON keep_id drop_id reason files, also merge_id after writing. 2 on refusal. |
+| `registry prefix-volumes` | `--allow-soft` `--dry-run` `--prefix str…=[]` | 0 JSON files prefixes changed left resolved_findings new_findings. 2 on refusal. |
 | `registry remove` | `<kind>{addresses,branches,documents,organizations,places,volumes}` `<id>` `--dry-run` `--reason str` | 0 JSON id log_id, also files dry_run for previews. 2 on refusal. |
 | `registry show` | `<kind>{addresses,branches,documents,organizations,places,volumes}` `<id>` | 0 JSON id. 2 on refusal. |
 | `registry upsert` | `<kind>{addresses,branches,documents,organizations,places,volumes}` `<id>` `<entry>` `--dry-run` `--unset str…=[]` | 0 JSON id file changed. 2 on refusal. |
