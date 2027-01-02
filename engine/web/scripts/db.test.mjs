@@ -1942,7 +1942,8 @@ test('listResearchLog excludes internal removal and merge entries', async (t) =>
       INSERT INTO search_log (id, log_date, volume_id, scans, result, text, kind) VALUES
         ('log_1', '2026-01-01', 'vol_1', '1-5', 'found', 'Checked parish register.', ''),
         ('log_2', '2026-01-02', NULL, '', '', 'Removed organization org_hidden_clinic.', 'removal'),
-        ('log_3', '2026-01-03', NULL, '', '', 'Merged place pl_b into pl_a. Asked by Zdenka Testova', 'merge');
+        ('log_3', '2026-01-03', NULL, '', '', 'Merged place pl_b into pl_a. Asked by Zdenka Testova', 'merge'),
+        ('log_4', '2026-01-04', NULL, '', '', 'SIDE card ''Zdenka'': title ''Zdenka'' -> ''Testova''.', 'side_note_correction');
     `);
   } finally {
     db.close();

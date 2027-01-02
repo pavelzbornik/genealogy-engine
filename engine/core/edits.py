@@ -773,6 +773,12 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
         found = [(person_id, c) for c in shown.get("side_notes") or []]
         found += [(c.get("anchor_id"), c) for c in shown.get("side_text") or []]
         named = [(anchor, c) for anchor, c in found if card is None or title(c) == card.strip()]
+        if rename is not None:   # the title picks the card before the passage does; the person's own card comes first
+            named = [(anchor, c) for anchor, c in named if anchor == person_id] or named
+            holders = sorted({str(anchor) for anchor, _ in named})
+            if len(holders) > 1:
+                raise ValueError(f"{person_id} shows cards named {card!r} of several people; give the ID of the one who "
+                                 "holds the card to rename: " + ", ".join(holders))
         found = [(anchor, c) for anchor, c in named if not edits_text or old in (c.get("text") or "")]
         if not found and not edits_text:
             raise ValueError(f"No SIDE card of {person_id} is named {card!r}")
@@ -783,11 +789,6 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
                                  "To correct a title, give --card with the present title and --rename with the new one")
             raise ValueError(f"No SIDE card of {person_id} holds that text" + (f" under the name {card!r}" if card else ""))
         if rename is not None:
-            found = [(anchor, c) for anchor, c in found if anchor == person_id] or found
-            holders = sorted({str(anchor) for anchor, _ in found})
-            if len(holders) > 1:
-                raise ValueError(f"{person_id} shows cards named {card!r} of several people; give the ID of the one who "
-                                 "holds the card to rename: " + ", ".join(holders))
             found = found[:1]   # two cards of one holder are refused below
         if len(found) > 1:
             raise ValueError(f"Several SIDE cards of {person_id} hold that text; choose one with --card: "
@@ -809,19 +810,20 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
             warnings += [f"The copy on {pid} already had the new title; it now belongs to this card"
                          for pid, (_, p) in sorted(persons.items()) for c in p.get("side_text") or []
                          if c.get("anchor_id") == anchor and title(c) == rename]
-            # The site hides a card that a research item names, so the item has to follow the new title.
+            # The site hides a card that a research item names, so the item has to claim the new title as well. It keeps
+            # the old one, so that the card is hidden at every moment of the write.
             items_path = _paths(root)[0]
             items = _registry(items_path)
             reached = set().union(*(people(pid, c) for pid, c in copies))
             for _, entry in copies:
                 entry["name"] = rename
-            others = set().union(*(people(pid, c) for pid, (_, p) in persons.items()
-                                   for c in (p.get("side_notes") or []) + (p.get("side_text") or []) if title(c) == name))
             for key, item in items.items():
-                names, about = (item.get("extra") or {}).get("side_cards"), set(item.get("person_ids") or [])
-                if isinstance(names, list) and about & reached and name in (str(n).strip() for n in names):
-                    item["extra"]["side_cards"] = (names + [rename] if about & others else
-                                                   [rename if str(n).strip() == name else n for n in names])
+                names = (item.get("extra") or {}).get("side_cards")
+                if not isinstance(names, list) or not reached & set(item.get("person_ids") or []):
+                    continue
+                claimed = [str(n).strip() for n in names]
+                if name in claimed and rename not in claimed:
+                    item["extra"]["side_cards"] = names + [rename]
                     research.append(key)
         for pid, entry in sorted(copies, key=lambda item: (item[0] != anchor, item[0])):
             if not edits_text:
@@ -847,14 +849,28 @@ def edit_side_note(root, person_id, old=None, new=None, reason=None, card=None, 
             result["warnings"] = warnings
         if dry_run:
             return result
-        for path in sorted({persons[pid][0] for pid in changed}):
-            write_json_atomic(path, shards[path])
-        if research:
-            write_json_atomic(items_path, items)
+        changes = {items_path: items} if research else {}   # first, so no card shows a title before it is claimed
+        changes.update((path, shards[path]) for path in sorted({persons[pid][0] for pid in changed}))
+        originals = {path: read_json(path, {}) for path in changes}
         cited = {"evidence": [{"record_id": r} for r in chosen.get("records") or []]}
         edits = ([f"title '{name}' -> '{rename}'"] if rename is not None else []) + ([f"'{old}' -> '{new}'"] if edits_text else [])
-        result["log_id"] = _participant_log(store, cited, changed, f"SIDE card '{name}': {', '.join(edits)}. {reason.strip()}",
-                                            kind="side_note_correction")
+        try:
+            for path, data in changes.items():
+                write_json_atomic(path, data)
+            result["log_id"] = _participant_log(store, cited, changed, f"SIDE card '{name}': {', '.join(edits)}. {reason.strip()}",
+                                                kind="side_note_correction")
+        except BaseException as error:
+            stuck = False
+            for path in reversed(changes):
+                if stuck and research and path == items_path:
+                    break   # a card may still have the new title, so its claim stays
+                try:
+                    write_json_atomic(path, originals[path])
+                except OSError as restore_error:
+                    stuck = True
+                    if hasattr(error, "add_note"):
+                        error.add_note(f"Could not restore {path}: {restore_error}")
+            raise
         return dict(result, **_sync_result(root, db_path))
 
 

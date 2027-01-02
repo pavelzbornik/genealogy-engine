@@ -4,9 +4,10 @@ import { sqlRoleList, OWN_ROLES } from '../roles.ts';
 import { extractElectionParty, formatElectionPartySummary, formatElectionPartyTitle } from '../personLabels.ts';
 import { type ProjectConfig, parseJson } from './project.ts';
 
-/** SQL for the research log lines that visitors may see. Removals and merges carry a reason typed for the family.
+/** SQL for the research log lines that visitors may see. Removals and merges carry a reason typed for the family,
+ *  and the correction of a SIDE card quotes a card that the site may hide.
  *  Same kinds as _INTERNAL_LOG_KINDS in the Python projection. */
-export const PUBLIC_LOG_KINDS = "COALESCE(kind, '') NOT IN ('removal', 'merge', 'privacy')";
+export const PUBLIC_LOG_KINDS = "COALESCE(kind, '') NOT IN ('removal', 'merge', 'privacy', 'side_note_correction')";
 
 export function hasOrganizationsTable(db: DatabaseSync): boolean {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='organizations'").get());

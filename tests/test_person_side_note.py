@@ -1,6 +1,7 @@
 """Correct the text of a SIDE card (`side_notes`) and its copies on relatives (`side_text`) in one logged edit."""
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -12,11 +13,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.__main__ import main
+from engine.core import edits
 from engine.core.batch import run_manifest
+from engine.core.db import connect_db, default_db_path
 from engine.core.edits import edit_side_note
 from engine.core.history import current_logs
 from engine.core.scaffold import init_workspace
 from engine.core.storage import CanonicalStore, read_json, write_json_atomic
+from engine.database.logs import INTERNAL_LOG_KINDS
 
 TEXT = "Dorothy married the son of Thomas Millar (?) of Oakham."
 FIXED = "Dorothy married the son of Thomas Walker (?) of Oakham."
@@ -188,27 +192,70 @@ def test_cards_of_one_title_held_by_several_people(root):
     _put(root, "I2", side_text=[copy, dict(copy, text="Another family.", anchor_id="I4")])
     with pytest.raises(ValueError, match="I1, I4"):
         edit_side_note(root, "I2", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    with pytest.raises(ValueError, match="No SIDE card of I1 holds that text"):   # only the copy from I4 does
+        edit_side_note(root, "I1", "Another", "One", REASON, card=OLD_TITLE, rename=NEW_TITLE)
     edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
     assert _titles(root) == [NEW_TITLE] * 3
     assert _person(root, "I4")["side_notes"][0]["name"] == _person(root, "I1")["side_text"][0]["name"] == OLD_TITLE
 
 
+def _claim(root, **items):
+    """Research items whose `extra.side_cards` keep cards off the site; each value is (person IDs, titles)."""
+    path = str(Path(root, "data", "research", "items.json"))
+    write_json_atomic(path, {key: {"id": key, "title": key, "person_ids": people, "extra": {"side_cards": titles}}
+                             for key, (people, titles) in items.items()})
+    return path
+
+
+def _claims(path):
+    return {key: item["extra"]["side_cards"] for key, item in read_json(path, {}).items()}
+
+
 def test_a_rename_keeps_a_card_behind_its_research_question(root):
-    """The site hides a card that a research item names in `extra.side_cards`, for the persons of that item."""
-    path = Path(root, "data", "research", "items.json")
-    other = dict(_person(root, "I1")["side_notes"][0], text="Another family.", linked=[])
-    _put(root, "I5", side_notes=[other])
-    items = {key: {"id": key, "title": key, "person_ids": people, "extra": {"side_cards": ["Uncle", OLD_TITLE]}}
-             for key, people in {"holder": ["I1"], "relative": ["I3"], "both": ["I2", "I5"], "stranger": ["I5"]}.items()}
-    items["plain"] = {"id": "plain", "title": "plain", "person_ids": ["I1"]}
-    write_json_atomic(str(path), items)
+    """The site hides a card that a research item names, for the persons of that item. The old title stays claimed, so
+    the card is hidden at every moment of the write."""
+    path = _claim(root, holder=(["I1"], ["Uncle", OLD_TITLE]), relative=(["I3"], [OLD_TITLE]),
+                  stranger=(["I5"], [OLD_TITLE]), done=(["I1"], [NEW_TITLE, OLD_TITLE]), other=(["I1"], ["Uncle"]))
+    before = _claims(path)
     res = edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE, dry_run=True)
-    assert res["research_items"] == ["both", "holder", "relative"] and read_json(str(path), {}) == items
+    assert res["research_items"] == ["holder", "relative"] and _claims(path) == before
     edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename=NEW_TITLE)
-    after = read_json(str(path), {})
-    assert {key: item.get("extra", {}).get("side_cards") for key, item in after.items()} == {
-        "holder": ["Uncle", NEW_TITLE], "relative": ["Uncle", NEW_TITLE], "both": ["Uncle", OLD_TITLE, NEW_TITLE],
-        "stranger": ["Uncle", OLD_TITLE], "plain": None}
+    assert _claims(path) == dict(before, holder=["Uncle", OLD_TITLE, NEW_TITLE], relative=[OLD_TITLE, NEW_TITLE])
+
+
+@pytest.mark.parametrize("failing", ["items.json", "persons", "log"])
+def test_a_failed_write_puts_every_file_back(root, monkeypatch, failing):
+    path = _claim(root, holder=(["I1"], [OLD_TITLE]))
+    write, calls = edits.write_json_atomic, []
+
+    def broken(target, data):
+        calls.append(target)
+        shards = [c for c in calls if "persons" in Path(c).parts]
+        if (failing == "items.json" and target == path) or (failing == "persons" and len(shards) == 2 and target == shards[1]):
+            raise OSError("disk full")
+        write(target, data)
+
+    def no_log(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(edits, "write_json_atomic", broken)
+    if failing == "log":
+        monkeypatch.setattr(edits, "append_jsonl", no_log)
+    with pytest.raises(OSError, match="disk full"):
+        edit_side_note(root, "I1", "Millar (?) of", "Walker (?) of", REASON, card=OLD_TITLE, rename=NEW_TITLE)
+    assert _titles(root) == [OLD_TITLE] * 3 and _texts(root) == [TEXT] * 3
+    assert _claims(path) == {"holder": [OLD_TITLE]}
+    assert calls[0] == path   # the claim on the new title comes before any card shows it
+
+
+def test_a_correction_is_logged_for_the_family_only(root):
+    """Its line quotes the card, and the card may be one that the site hides."""
+    res = edit_side_note(root, "I1", reason=REASON, card=OLD_TITLE, rename="The Quillfeather family")
+    with contextlib.closing(connect_db(default_db_path(root))) as con:
+        assert con.execute("SELECT kind FROM search_log WHERE id = ?", (res["log_id"],)).fetchone()[0] in INTERNAL_LOG_KINDS
+        found = {table: con.execute(f"SELECT count(*) FROM {table} WHERE entity_type = 'log' AND body LIKE '%Quillfeather%'")
+                 .fetchone()[0] for table in ("search_fts", "visitor_fts")}
+    assert found == {"search_fts": 1, "visitor_fts": 0}
 
 
 def test_cli_rename_dry_run_then_write_then_batch(root, capsys):
