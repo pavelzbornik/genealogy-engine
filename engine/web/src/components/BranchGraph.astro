@@ -10,7 +10,7 @@ const { roots = [], color = '#efb45f' } = Astro.props;
 const g = treeGrid(roots);
 const list = treeList(roots);
 const range = (x: any) => (!x.from ? '' : x.from === x.to ? `${x.from}` : `${x.from}–${x.to}`);
-const deti = (n: number) =>
+const childCount = (n: number) =>
   dict.locale === 'fr'
     ? `${n} ${n === 1 ? 'enfant' : 'enfants'}`
     : dict.locale === 'en'
@@ -41,7 +41,7 @@ const moreRecLbl = (n: number) => dict.locale === 'fr' ? `autres actes : ${n}` :
           <div class="cell" style={`grid-row:${2 * c.gen - 1};grid-column:${c.col + 1} / span ${c.span}`}>
             {c.more ? (
               <details class="box more">
-                <summary>+ {deti(c.more.length)}</summary>
+                <summary>+ {childCount(c.more.length)}</summary>
                 <ul>{c.more.map((n: any) => <li>{n.href ? <a href={n.href}>{n.name}</a> : n.name} <span>{n.years}</span></li>)}</ul>
               </details>
             ) : (
@@ -66,7 +66,7 @@ const moreRecLbl = (n: number) => dict.locale === 'fr' ? `autres actes : ${n}` :
         <li style={`--g:${Math.min(r.gen - 1, 6)}`}>
           {r.more ? (
             <details class="box more">
-              <summary>{r.roman} · + {deti(r.more.length)}</summary>
+              <summary>{r.roman} · + {childCount(r.more.length)}</summary>
               <ul>{r.more.map((n: any) => <li>{n.href ? <a href={n.href}>{n.name}</a> : n.name} <span>{n.years}</span></li>)}</ul>
             </details>
           ) : (

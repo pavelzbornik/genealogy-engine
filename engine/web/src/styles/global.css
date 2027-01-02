@@ -304,49 +304,49 @@ a.steps-card:hover { border-color: var(--accent); color: var(--ink); }
 .leaflet-tooltip.year-label { background: var(--paper); color: var(--ink); border: 1px solid var(--line); box-shadow: none; padding: 1px 5px; font-size: 0.75rem; }
 .leaflet-tooltip.year-label.leaflet-tooltip-right::before { border-right-color: var(--line); }
 
-/* Co hledáme: evidence bádání (hledame.astro + lib/badani.js) */
+/* Research page (research.astro + lib/researchUi.js) */
 .bd-bar { display: grid; gap: 0.6rem; margin: 1rem 0 0.4rem; }
-.bd-bar input, .bd-bar button, .bd-vice, .bd-prazdne button { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; min-height: 40px; padding: 0 0.65rem; cursor: pointer; }
+.bd-bar input, .bd-bar button, .bd-more, .bd-empty button { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; min-height: 40px; padding: 0 0.65rem; cursor: pointer; }
 .bd-bar input { width: 100%; cursor: text; background: var(--bg); }
-.bd-stavy { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.bd-stavy button { min-height: 34px; font-size: 0.85rem; font-weight: 600; border-radius: 999px; }
-.bd-stavy button[aria-pressed='true'] { background: #5a4632; color: #fff; border-color: transparent; }
-.bd-pohledy { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.bd-statuses { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.bd-statuses button { min-height: 34px; font-size: 0.85rem; font-weight: 600; border-radius: 999px; }
+.bd-statuses button[aria-pressed='true'] { background: #5a4632; color: #fff; border-color: transparent; }
+.bd-views { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .bd-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .bd-bar .bd-seg button { border: 0; border-radius: 0; min-height: 34px; font-size: 0.85rem; }
 .bd-bar .bd-seg button[aria-pressed='true'] { background: var(--accent-soft); font-weight: 600; }
 .bd :is(input, button, summary, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .bd details > summary { cursor: pointer; list-style: none; }
 .bd details > summary::-webkit-details-marker { display: none; }
-.bd-druh { font-size: 1.35rem; margin: 1.4rem 0 0.2rem; padding-bottom: 0.2rem; border-bottom: 0; }
-.bd-zdroj { border-top: 1px solid var(--line); }
-.bd-zdroj > summary { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; padding: 0.6rem 0; font-weight: 600; }
-.bd-zdroj > summary::before { content: '▸'; color: var(--muted); margin-right: 0.4rem; }
-.bd-zdroj[open] > summary::before { content: '▾'; }
-.bd-zdroj > summary .bd-nazev { flex: 1; }
-.bd-zdroj > summary .small { font-weight: 400; }
-.bd-zdroj > .bd-item, .bd-zdroj > .bd-vice { margin-left: 1rem; }
-.bd-zdroj > .bd-vice { width: calc(100% - 1rem); }
+.bd-kind { font-size: 1.35rem; margin: 1.4rem 0 0.2rem; padding-bottom: 0.2rem; border-bottom: 0; }
+.bd-source { border-top: 1px solid var(--line); }
+.bd-source > summary { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; padding: 0.6rem 0; font-weight: 600; }
+.bd-source > summary::before { content: '▸'; color: var(--muted); margin-right: 0.4rem; }
+.bd-source[open] > summary::before { content: '▾'; }
+.bd-source > summary .bd-title { flex: 1; }
+.bd-source > summary .small { font-weight: 400; }
+.bd-source > .bd-item, .bd-source > .bd-more { margin-left: 1rem; }
+.bd-source > .bd-more { width: calc(100% - 1rem); }
 .bd-item { border-top: 1px solid var(--line); padding: 0.55rem 0; overflow-wrap: anywhere; scroll-margin-top: 5rem; }
 .bd-row { display: flex; justify-content: space-between; align-items: start; gap: 0.5rem; }
 .bd-row h3 { margin: 0; font-size: 1.08rem; font-weight: 400; }
 .bd-item > details > summary h3::before { content: '▸ '; color: var(--muted); font-size: 0.82rem; }
 .bd-item > details[open] > summary h3::before { content: '▾ '; }
-.bd-stav { white-space: nowrap; font-weight: 600; font-size: 0.78rem; }
+.bd-status { white-space: nowrap; font-weight: 600; font-size: 0.78rem; }
 .bd-meta { margin: 0.15rem 0 0; }
 .bd-detail { margin: 0.5rem 0 0.1rem; padding: 0.6rem 0.75rem; background: var(--bg); border-radius: 8px; font-size: 0.92rem; }
 .bd-detail p { margin: 0.4rem 0 0; }
-.bd-kroky { margin: 0; padding: 0; list-style: none; }
-.bd-kroky li { display: grid; grid-template-columns: 8.5em 1fr; gap: 0.5rem; padding: 0.2rem 0; }
-.bd-d { color: var(--muted); font-size: 0.85rem; }
-.bd-vice { display: block; width: 100%; margin: 0.5rem 0 0.3rem; }
-.bd-prazdne { padding: 0.9rem 0; border-top: 1px solid var(--line); }
-.bd-prazdne button { margin-left: 0.5rem; }
+.bd-steps { margin: 0; padding: 0; list-style: none; }
+.bd-steps li { display: grid; grid-template-columns: 8.5em 1fr; gap: 0.5rem; padding: 0.2rem 0; }
+.bd-date { color: var(--muted); font-size: 0.85rem; }
+.bd-more { display: block; width: 100%; margin: 0.5rem 0 0.3rem; }
+.bd-empty { padding: 0.9rem 0; border-top: 1px solid var(--line); }
+.bd-empty button { margin-left: 0.5rem; }
 
 /* Branch relation pill (BranchSection, branch page) */
 .rel { display: inline-block; font-size: 0.75rem; padding: 0.05rem 0.5rem; border-radius: 99px; border: 1px solid; }
-.rel-linie { color: #2f6a3a; border-color: var(--doc); background: #eaf4ec; }
-.rel-bocni { color: #2f6a3a; border-color: var(--doc); background: var(--paper); }
+.rel-line { color: #2f6a3a; border-color: var(--doc); background: #eaf4ec; }
+.rel-side { color: #2f6a3a; border-color: var(--doc); background: var(--paper); }
 .rel-prob { color: #7a5210; border-color: var(--prob); background: #fbf1df; }
 .rel-none { color: #57504a; border-color: var(--unk); background: #f2f0ed; }
 
@@ -407,7 +407,7 @@ mark { background: #ffea9f; padding: 0 2px; border-radius: 2px; }
   .cov-row { grid-template-columns: 1fr; gap: 0.2rem; }
 }
 @media (max-width: 520px) {
-  .bd-kroky li { grid-template-columns: 1fr; gap: 0; }
+  .bd-steps li { grid-template-columns: 1fr; gap: 0; }
 }
 @media print {
   /* With "Background graphics" off, Chrome prints a see-through fill as solid white, over the marked entry. */

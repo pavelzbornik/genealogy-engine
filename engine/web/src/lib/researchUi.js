@@ -1,4 +1,4 @@
-// Pure rendering & filtering helpers for Research / Co hledáme / Recherches (i18n cs/fr/en)
+// Pure rendering & filtering helpers for the research page (Czech, French and English)
 import { foldSearchLetters } from './searchLetters.js';
 
 const I18N = {
@@ -160,103 +160,103 @@ export function getResearchViews(locale = 'cs') {
   return getLang(locale).views;
 }
 
-export const STAVY = I18N.cs.statuses;
-export const POHLEDY = I18N.cs.views;
-const TRIDA = { k_provereni: 'st-unk', uzavreno: 'st-doc', vycerpano: 'st-doc' };
-const VYCHOZI = { q: '', stav: 'otevrene', pohled: 'zdroj' };
-export const NA_ZDROJ = 8;
-export const DAVKA = 20;
-export const NEURCENO = '_neurceno';
+export const STATUSES = I18N.cs.statuses;
+export const VIEWS = I18N.cs.views;
+const STATUS_CLASS = { k_provereni: 'st-unk', uzavreno: 'st-doc', vycerpano: 'st-doc' };
+const DEFAULTS = { q: '', status: 'otevrene', view: 'zdroj' };
+export const PER_SOURCE = 8;
+export const PAGE_SIZE = 20;
+export const UNASSIGNED = '_unassigned';
 
-export function slozit(text) {
+export function foldText(text) {
   return foldSearchLetters(String(text ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, ''));
 }
 
-const otevrena = (p) => p.stav !== 'uzavreno';
-const sediStav = (p, stav) => stav === 'vse' || (stav === 'otevrene' ? otevrena(p) : p.stav === stav);
+const isOpen = (p) => p.status !== 'uzavreno';
+const matchesStatus = (p, status) => status === 'vse' || (status === 'otevrene' ? isOpen(p) : p.status === status);
 
-export function textHledani(p, zdroje = {}) {
-  return slozit([p.nazev, p.zbyva, ...p.osoby.map((o) => o.name),
-    ...p.zdroje.map((z) => zdroje[z.id]?.nazev)].filter(Boolean).join(' '));
+export function searchText(p, sources = {}) {
+  return foldText([p.title, p.remaining, ...p.people.map((o) => o.name),
+    ...p.sources.map((z) => sources[z.id]?.title)].filter(Boolean).join(' '));
 }
 
-function sediText(p, q, zdroje) {
-  const slova = slozit(q).split(/\s+/).filter(Boolean);
-  if (!slova.length) return true;
-  const text = textHledani(p, zdroje);
-  return slova.every((s) => text.includes(s));
+function matchesText(p, q, sources) {
+  const words = foldText(q).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = searchText(p, sources);
+  return words.every((s) => text.includes(s));
 }
 
-export function vyber(polozky, { q = '', stav = 'otevrene' } = {}, zdroje = {}) {
-  return polozky.filter((p) => sediStav(p, stav) && sediText(p, q, zdroje));
+export function selectItems(items, { q = '', status = 'otevrene' } = {}, sources = {}) {
+  return items.filter((p) => matchesStatus(p, status) && matchesText(p, q, sources));
 }
 
-export function pocty(polozky, q = '', zdroje = {}) {
-  const najite = vyber(polozky, { q, stav: 'vse' }, zdroje);
-  return Object.fromEntries(STAVY.map(([k]) => [k, najite.filter((p) => sediStav(p, k)).length]));
+export function countByStatus(items, q = '', sources = {}) {
+  const found = selectItems(items, { q, status: 'vse' }, sources);
+  return Object.fromEntries(STATUSES.map(([k]) => [k, found.filter((p) => matchesStatus(p, k)).length]));
 }
 
-const posledni = (p) => p.kroky[p.kroky.length - 1] ?? null;
+const lastStep = (p) => p.steps[p.steps.length - 1] ?? null;
 
-export function serad(polozky) {
-  return [...polozky].sort((a, b) => {
-    const da = posledni(a)?.datum || '';
-    const db = posledni(b)?.datum || '';
-    return (Number(otevrena(b)) - Number(otevrena(a))) || db.localeCompare(da) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+export function sortItems(items) {
+  return [...items].sort((a, b) => {
+    const da = lastStep(a)?.date || '';
+    const db = lastStep(b)?.date || '';
+    return (Number(isOpen(b)) - Number(isOpen(a))) || db.localeCompare(da) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   });
 }
 
-export function podleZdroje(polozky, zdroje, locale = 'cs') {
+export function groupBySource(items, sources, locale = 'cs') {
   const L = getLang(locale);
-  const podleId = new Map();
-  const neurceno = [];
-  for (const p of serad(polozky)) {
-    const vlastni = p.zdroje.filter((z) => zdroje[z.id]);
-    if (!vlastni.length) neurceno.push(p);
-    for (const z of vlastni) {
-      if (!podleId.has(z.id)) podleId.set(z.id, []);
-      podleId.get(z.id).push(p);
+  const byId = new Map();
+  const unassigned = [];
+  for (const p of sortItems(items)) {
+    const known = p.sources.filter((z) => sources[z.id]);
+    if (!known.length) unassigned.push(p);
+    for (const z of known) {
+      if (!byId.has(z.id)) byId.set(z.id, []);
+      byId.get(z.id).push(p);
     }
   }
-  const znamy = new Set(L.kinds.map(([d]) => d));
-  const skupiny = L.kinds.map(([druh, nadpis]) => ({
-    druh,
-    nadpis,
-    zdroje: [...podleId]
-      .filter(([id]) => (znamy.has(zdroje[id].druh) ? zdroje[id].druh : 'ostatni') === druh)
+  const knownKinds = new Set(L.kinds.map(([d]) => d));
+  const groups = L.kinds.map(([kind, heading]) => ({
+    kind,
+    heading,
+    sources: [...byId]
+      .filter(([id]) => (knownKinds.has(sources[id].kind) ? sources[id].kind : 'ostatni') === kind)
       .map(([id, ps]) => ({
         id,
-        nazev: zdroje[id].nazev || id,
-        polozky: ps,
-        otevrenych: ps.filter(otevrena).length,
-        uzavrenych: ps.filter((p) => !otevrena(p)).length,
+        title: sources[id].title || id,
+        items: ps,
+        openCount: ps.filter(isOpen).length,
+        closedCount: ps.filter((p) => !isOpen(p)).length,
       }))
-      .sort((a, b) => a.nazev.localeCompare(b.nazev, L.localeTag)),
-  })).filter((s) => s.zdroje.length);
-  return { skupiny, neurceno };
+      .sort((a, b) => a.title.localeCompare(b.title, L.localeTag)),
+  })).filter((s) => s.sources.length);
+  return { groups, unassigned };
 }
 
-export function ctiAdresu(search) {
+export function readSearch(search) {
   const p = new URLSearchParams(search);
-  const stav = p.get('stav');
-  const pohled = p.get('pohled');
+  const status = p.get('stav');
+  const view = p.get('pohled');
   return {
     q: p.get('q') ?? '',
-    stav: STAVY.some(([k]) => k === stav) ? stav : VYCHOZI.stav,
-    pohled: POHLEDY.some(([k]) => k === pohled) ? pohled : VYCHOZI.pohled,
+    status: STATUSES.some(([k]) => k === status) ? status : DEFAULTS.status,
+    view: VIEWS.some(([k]) => k === view) ? view : DEFAULTS.view,
   };
 }
 
-export function zapisAdresu({ q = '', stav = VYCHOZI.stav, pohled = VYCHOZI.pohled } = {}) {
+export function writeSearch({ q = '', status = DEFAULTS.status, view = DEFAULTS.view } = {}) {
   const p = new URLSearchParams();
   if (q) p.set('q', q);
-  if (stav !== VYCHOZI.stav) p.set('stav', stav);
-  if (pohled !== VYCHOZI.pohled) p.set('pohled', pohled);
+  if (status !== DEFAULTS.status) p.set('stav', status);
+  if (view !== DEFAULTS.view) p.set('pohled', view);
   const s = p.toString();
   return s ? `?${s}` : '';
 }
 
-export function kotvaZAdresy(hash) {
+export function readHash(hash) {
   try {
     return decodeURIComponent(String(hash ?? '').replace(/^#/, ''));
   } catch {
@@ -264,121 +264,121 @@ export function kotvaZAdresy(hash) {
   }
 }
 
-export function adresaStranky(cesta, st) {
-  return cesta + zapisAdresu(st) + (st.kotva ? `#${encodeURIComponent(st.kotva)}` : '');
+export function pageUrl(path, st) {
+  return path + writeSearch(st) + (st.anchor ? `#${encodeURIComponent(st.anchor)}` : '');
 }
 
-export function zmenit(st, zmena) {
-  return { ...st, ...zmena, kotva: '' };
+export function change(st, changes) {
+  return { ...st, ...changes, anchor: '' };
 }
 
-export function ukazatPolozku(st, data, id) {
-  const p = data.polozky.find((x) => x.id === id);
+export function showItem(st, data, id) {
+  const p = data.items.find((x) => x.id === id);
   if (!p) return null;
-  const novy = { ...st, pohled: 'zdroj', kotva: id, vice: new Set(st.vice), otevrene: new Set(st.otevrene) };
-  if (!vyber([p], novy, data.zdroje).length) {
-    novy.stav = 'vse';
-    if (!vyber([p], novy, data.zdroje).length) novy.q = '';
+  const next = { ...st, view: 'zdroj', anchor: id, expanded: new Set(st.expanded), opened: new Set(st.opened) };
+  if (!selectItems([p], next, data.sources).length) {
+    next.status = 'vse';
+    if (!selectItems([p], next, data.sources).length) next.q = '';
   }
-  const klice = p.zdroje.filter((z) => data.zdroje[z.id]).map((z) => z.id);
-  for (const k of klice.length ? klice : [NEURCENO]) {
-    novy.vice.add(k);
-    novy.otevrene.add(k);
+  const keys = p.sources.filter((z) => data.sources[z.id]).map((z) => z.id);
+  for (const k of keys.length ? keys : [UNASSIGNED]) {
+    next.expanded.add(k);
+    next.opened.add(k);
   }
-  return novy;
+  return next;
 }
 
-export function poZmeneKotvy(st, data, id) {
-  return ukazatPolozku(st, data, id) ?? { ...st, kotva: '' };
+export function afterHashChange(st, data, id) {
+  return showItem(st, data, id) ?? { ...st, anchor: '' };
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 
-export function datum(d, locale = 'cs') {
+export function date(d, locale = 'cs') {
   return getLang(locale).fmtDate(d);
 }
 
-function stitek(stav, duvod, L) {
-  const lbl = L.badges[stav] || stav;
-  const text = lbl + (stav === 'uzavreno' && L.reasons[duvod] ? ` · ${L.reasons[duvod]}` : '');
-  return `<span class="chip bd-stav ${TRIDA[stav] ?? ''}">${esc(text)}</span>`;
+function badge(status, reason, L) {
+  const lbl = L.badges[status] || status;
+  const text = lbl + (status === 'uzavreno' && L.reasons[reason] ? ` · ${L.reasons[reason]}` : '');
+  return `<span class="chip bd-status ${STATUS_CLASS[status] ?? ''}">${esc(text)}</span>`;
 }
 
-function polozka(p, data, zdroj, vypsane, L) {
-  const id = vypsane.has(p.id) ? '' : ` id="${esc(p.id)}"`;
-  vypsane.add(p.id);
-  const krok = posledni(p);
-  const osoby = p.osoby.map((o) => (o.href ? `<a href="${esc(o.href)}">${esc(o.name)}</a>` : esc(o.name))).join(', ');
-  const tady = zdroj && zdroj.stav !== p.stav
-    ? `<p class="bd-meta muted">${esc(L.atSource)} ${stitek(zdroj.stav, null, L)}</p>` : '';
-  const kroky = p.kroky.map((k) => `<li><span class="bd-d">${esc(L.fmtDate(k.datum))}</span><span>${esc(k.text)}</span></li>`).join('');
-  const zdroje = p.zdroje.filter((z) => data.zdroje[z.id])
-    .map((z) => `${esc(data.zdroje[z.id].nazev)} (${esc((L.badges[z.stav] || z.stav).toLowerCase())})`).join(', ');
-  return `<article class="bd-item"${id} data-id="${esc(p.id)}" data-stav="${esc(p.stav)}" data-hledat="${esc(textHledani(p, data.zdroje))}">`
+function itemHtml(p, data, source, printed, L) {
+  const id = printed.has(p.id) ? '' : ` id="${esc(p.id)}"`;
+  printed.add(p.id);
+  const last = lastStep(p);
+  const people = p.people.map((o) => (o.href ? `<a href="${esc(o.href)}">${esc(o.name)}</a>` : esc(o.name))).join(', ');
+  const atSource = source && source.status !== p.status
+    ? `<p class="bd-meta muted">${esc(L.atSource)} ${badge(source.status, null, L)}</p>` : '';
+  const steps = p.steps.map((k) => `<li><span class="bd-date">${esc(L.fmtDate(k.date))}</span><span>${esc(k.text)}</span></li>`).join('');
+  const sources = p.sources.filter((z) => data.sources[z.id])
+    .map((z) => `${esc(data.sources[z.id].title)} (${esc((L.badges[z.status] || z.status).toLowerCase())})`).join(', ');
+  return `<article class="bd-item"${id} data-id="${esc(p.id)}" data-status="${esc(p.status)}" data-search="${esc(searchText(p, data.sources))}">`
     + '<details><summary>'
-    + `<div class="bd-row"><h3>${esc(p.nazev)}</h3>${stitek(p.stav, p.duvod, L)}</div>`
-    + (osoby ? `<p class="bd-meta">${osoby}</p>` : '')
-    + tady
-    + `<p class="bd-meta muted small">${esc(L.fmtDate(krok?.datum))}${krok?.text ? ` · ${esc(krok.text)}` : ''}</p>`
+    + `<div class="bd-row"><h3>${esc(p.title)}</h3>${badge(p.status, p.reason, L)}</div>`
+    + (people ? `<p class="bd-meta">${people}</p>` : '')
+    + atSource
+    + `<p class="bd-meta muted small">${esc(L.fmtDate(last?.date))}${last?.text ? ` · ${esc(last.text)}` : ''}</p>`
     + '</summary><div class="bd-detail">'
-    + (kroky ? `<ol class="bd-kroky">${kroky}</ol>` : '')
-    + (zdroje ? `<p>${esc(L.sourcesLabel)} ${zdroje}</p>` : '')
-    + (p.zbyva ? `<p><strong>${esc(L.remainingLabel)}</strong> ${esc(p.zbyva)}</p>` : '')
+    + (steps ? `<ol class="bd-steps">${steps}</ol>` : '')
+    + (sources ? `<p>${esc(L.sourcesLabel)} ${sources}</p>` : '')
+    + (p.remaining ? `<p><strong>${esc(L.remainingLabel)}</strong> ${esc(p.remaining)}</p>` : '')
     + '</div></details></article>';
 }
 
-function dalsi(klic, zbyva, L) {
-  return `<button type="button" class="bd-vice" data-vice="${esc(klic)}">${esc(L.showMore(zbyva))}</button>`;
+function moreButton(key, remaining, L) {
+  return `<button type="button" class="bd-more" data-more="${esc(key)}">${esc(L.showMore(remaining))}</button>`;
 }
 
-export function vykresli(data, vyb, ui = {}) {
-  const { omezit = true, davka = DAVKA, vice = new Set(), otevrene = new Set(), locale = 'cs' } = ui;
+export function renderResearch(data, selection, ui = {}) {
+  const { limit = true, pageSize = PAGE_SIZE, expanded = new Set(), opened = new Set(), locale = 'cs' } = ui;
   const L = getLang(locale);
-  const q = vyb.q ?? '';
-  const stav = vyb.stav ?? VYCHOZI.stav;
-  const vybrane = vyber(data.polozky, { q, stav }, data.zdroje);
-  const n = pocty(data.polozky, q, data.zdroje);
-  const tlacitka = L.statuses.map(([k, nazev]) =>
-    `<button type="button" data-stav="${k}" aria-pressed="${stav === k}">${esc(nazev)} ${n[k]}</button>`).join('');
-  const vypsane = new Set();
+  const q = selection.q ?? '';
+  const status = selection.status ?? DEFAULTS.status;
+  const selected = selectItems(data.items, { q, status }, data.sources);
+  const n = countByStatus(data.items, q, data.sources);
+  const buttons = L.statuses.map(([k, title]) =>
+    `<button type="button" data-status="${k}" aria-pressed="${status === k}">${esc(title)} ${n[k]}</button>`).join('');
+  const printed = new Set();
   let html = '';
-  let pocet;
-  if (vyb.pohled === 'seznam') {
-    const vse = serad(vybrane);
-    const kolik = omezit ? Math.min(davka, vse.length) : vse.length;
-    html = vse.slice(0, kolik).map((p) => polozka(p, data, null, vypsane, L)).join('');
-    if (kolik < vse.length) {
-      html += `<button type="button" class="bd-vice" data-vice="seznam">${esc(L.showMoreLeft(Math.min(DAVKA, vse.length - kolik), vse.length - kolik))}</button>`;
+  let summary;
+  if (selection.view === 'seznam') {
+    const all = sortItems(selected);
+    const shown = limit ? Math.min(pageSize, all.length) : all.length;
+    html = all.slice(0, shown).map((p) => itemHtml(p, data, null, printed, L)).join('');
+    if (shown < all.length) {
+      html += `<button type="button" class="bd-more" data-more="seznam">${esc(L.showMoreLeft(Math.min(PAGE_SIZE, all.length - shown), all.length - shown))}</button>`;
     }
-    pocet = L.listCount(kolik, vse.length);
+    summary = L.listCount(shown, all.length);
   } else {
-    const { skupiny, neurceno } = podleZdroje(vybrane, data.zdroje, locale);
-    for (const s of skupiny) {
-      html += `<h2 class="bd-druh">${esc(s.nadpis)}</h2>`;
-      for (const z of s.zdroje) {
-        const lim = omezit && !vice.has(z.id) ? NA_ZDROJ : z.polozky.length;
-        const poctyTxt = [
-          z.otevrenych && L.openCount(z.otevrenych),
-          z.uzavrenych && L.closedCount(z.uzavrenych),
+    const { groups, unassigned } = groupBySource(selected, data.sources, locale);
+    for (const s of groups) {
+      html += `<h2 class="bd-kind">${esc(s.heading)}</h2>`;
+      for (const z of s.sources) {
+        const max = limit && !expanded.has(z.id) ? PER_SOURCE : z.items.length;
+        const countText = [
+          z.openCount && L.openCount(z.openCount),
+          z.closedCount && L.closedCount(z.closedCount),
         ].filter(Boolean).join(' · ');
-        const rozbalit = q || s.zdroje.length === 1 || otevrene.has(z.id);
-        html += `<details class="bd-zdroj" data-zdroj="${esc(z.id)}"${rozbalit ? ' open' : ''}>`
-          + `<summary><span class="bd-nazev">${esc(z.nazev)}</span><span class="muted small">${esc(poctyTxt)}</span></summary>`
-          + z.polozky.slice(0, lim).map((p) => polozka(p, data, p.zdroje.find((x) => x.id === z.id), vypsane, L)).join('')
-          + (z.polozky.length > lim ? dalsi(z.id, z.polozky.length - lim, L) : '')
+        const expand = q || s.sources.length === 1 || opened.has(z.id);
+        html += `<details class="bd-source" data-source="${esc(z.id)}"${expand ? ' open' : ''}>`
+          + `<summary><span class="bd-title">${esc(z.title)}</span><span class="muted small">${esc(countText)}</span></summary>`
+          + z.items.slice(0, max).map((p) => itemHtml(p, data, p.sources.find((x) => x.id === z.id), printed, L)).join('')
+          + (z.items.length > max ? moreButton(z.id, z.items.length - max, L) : '')
           + '</details>';
       }
     }
-    if (neurceno.length) {
-      const lim = omezit && !vice.has(NEURCENO) ? NA_ZDROJ : neurceno.length;
-      html += `<h2 class="bd-druh">${esc(L.unassignedSource)}</h2>`
-        + neurceno.slice(0, lim).map((p) => polozka(p, data, null, vypsane, L)).join('')
-        + (neurceno.length > lim ? dalsi(NEURCENO, neurceno.length - lim, L) : '');
+    if (unassigned.length) {
+      const max = limit && !expanded.has(UNASSIGNED) ? PER_SOURCE : unassigned.length;
+      html += `<h2 class="bd-kind">${esc(L.unassignedSource)}</h2>`
+        + unassigned.slice(0, max).map((p) => itemHtml(p, data, null, printed, L)).join('')
+        + (unassigned.length > max ? moreButton(UNASSIGNED, unassigned.length - max, L) : '');
     }
-    const zdroju = skupiny.reduce((a, s) => a + s.zdroje.length, 0);
-    pocet = L.groupedCount(vybrane.length, zdroju);
+    const sourceCount = groups.reduce((a, s) => a + s.sources.length, 0);
+    summary = L.groupedCount(selected.length, sourceCount);
   }
-  return { html, tlacitka, pocet, prazdne: vybrane.length === 0 };
+  return { html, buttons, summary, empty: selected.length === 0 };
 }

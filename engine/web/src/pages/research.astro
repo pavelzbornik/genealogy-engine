@@ -1,38 +1,38 @@
 ---
 import Base from '../layouts/Base.astro';
 import { getProjectConfig } from '../lib/db.ts';
-import { getResearchBadaniData } from '../lib/views.ts';
-import { getResearchViews, vykresli } from '../lib/researchUi.js';
+import { getResearchPageData } from '../lib/views.ts';
+import { getResearchViews, renderResearch } from '../lib/researchUi.js';
 import { getDictionary, getRoutes } from '../i18n/index.ts';
 
 const cfg = getProjectConfig();
 const t = getDictionary(cfg.locale);
 const routes = getRoutes(cfg.locale);
 const views = getResearchViews(t.locale);
-const badani = getResearchBadaniData();
-const uvodni = vykresli(badani, { q: '', stav: 'otevrene', pohled: 'zdroj' }, { omezit: true, locale: t.locale });
-const json = JSON.stringify(badani).replace(/</g, '\\u003c');
+const data = getResearchPageData();
+const initial = renderResearch(data, { q: '', status: 'otevrene', view: 'zdroj' }, { limit: true, locale: t.locale });
+const json = JSON.stringify(data).replace(/</g, '\\u003c');
 const email = cfg.site?.contact?.email;
 ---
 <Base title={t.researchPage.title}>
   <h1>{t.researchPage.heading}</h1>
   <p class="lead">{t.researchPage.leadBefore}{email ? <>{t.researchPage.leadEmailPrefix}<a href={`mailto:${email}`}>{email}</a></> : t.researchPage.leadFallback}.</p>
-  {badani.polozky.length === 0 ? (
+  {data.items.length === 0 ? (
     <p>{t.researchPage.empty}</p>
   ) : (
-    <section class="bd" id="badani" data-locale={t.locale} aria-label={t.researchPage.heading}>
+    <section class="bd" id="research" data-locale={t.locale} aria-label={t.researchPage.heading}>
       <div class="bd-bar">
         <input id="bd-q" type="search" placeholder={t.researchPage.searchPlaceholder} aria-label={t.search.title} />
-        <div class="bd-stavy" id="bd-stavy" role="group" aria-label={t.ancestors.colStatus} set:html={uvodni.tlacitka} />
-        <div class="bd-pohledy">
-          <span class="muted small" id="bd-pocet" aria-live="polite">{uvodni.pocet}</span>
+        <div class="bd-statuses" id="bd-statuses" role="group" aria-label={t.ancestors.colStatus} set:html={initial.buttons} />
+        <div class="bd-views">
+          <span class="muted small" id="bd-count" aria-live="polite">{initial.summary}</span>
           <span class="bd-seg" role="group" aria-label={t.bigFamily.viewAria}>
-            {views.map(([k, nazev]) => <button type="button" data-pohled={k} aria-pressed={String(k === 'zdroj')}>{nazev}</button>)}
+            {views.map(([k, title]) => <button type="button" data-view={k} aria-pressed={String(k === 'zdroj')}>{title}</button>)}
           </span>
         </div>
       </div>
-      <div id="bd-vysledky" set:html={uvodni.html} />
-      <p class="bd-prazdne" id="bd-prazdne" hidden>{t.researchPage.noMatches} <button type="button" id="bd-zrusit">{t.researchPage.resetFilters}</button></p>
+      <div id="bd-results" set:html={initial.html} />
+      <p class="bd-empty" id="bd-empty" hidden>{t.researchPage.noMatches} <button type="button" id="bd-reset">{t.researchPage.resetFilters}</button></p>
       <script type="application/json" id="bd-data" set:html={json} />
     </section>
   )}
@@ -40,81 +40,81 @@ const email = cfg.site?.contact?.email;
 </Base>
 
 <script>
-  import { adresaStranky, ctiAdresu, kotvaZAdresy, poZmeneKotvy, vykresli, zmenit } from '../lib/researchUi.js';
+  import { pageUrl, readSearch, readHash, afterHashChange, renderResearch, change } from '../lib/researchUi.js';
 
-  const koren = document.querySelector<HTMLElement>('#badani');
-  if (koren) {
+  const root = document.querySelector<HTMLElement>('#research');
+  if (root) {
     const data = JSON.parse(document.querySelector('#bd-data')!.textContent!);
-    const pole = document.querySelector<HTMLInputElement>('#bd-q')!;
-    const vysledky = document.querySelector<HTMLElement>('#bd-vysledky')!;
-    const stavy = document.querySelector<HTMLElement>('#bd-stavy')!;
-    const pocet = document.querySelector<HTMLElement>('#bd-pocet')!;
-    const prazdne = document.querySelector<HTMLElement>('#bd-prazdne')!;
+    const input = document.querySelector<HTMLInputElement>('#bd-q')!;
+    const results = document.querySelector<HTMLElement>('#bd-results')!;
+    const statuses = document.querySelector<HTMLElement>('#bd-statuses')!;
+    const count = document.querySelector<HTMLElement>('#bd-count')!;
+    const empty = document.querySelector<HTMLElement>('#bd-empty')!;
     let st = {
-      ...ctiAdresu(location.search),
-      davka: 20,
-      vice: new Set<string>(),
-      otevrene: new Set<string>(),
-      kotva: kotvaZAdresy(location.hash),
-      locale: koren.dataset.locale || 'cs',
+      ...readSearch(location.search),
+      pageSize: 20,
+      expanded: new Set<string>(),
+      opened: new Set<string>(),
+      anchor: readHash(location.hash),
+      locale: root.dataset.locale || 'cs',
     };
-    pole.value = st.q;
-    const zmena = (z: Record<string, string>) => {
-      st = zmenit(st, z);
+    input.value = st.q;
+    const update = (z: Record<string, string>) => {
+      st = change(st, z);
     };
 
-    function vykreslit() {
-      const v = vykresli(data, st, st);
-      vysledky.innerHTML = v.html;
-      stavy.innerHTML = v.tlacitka;
-      pocet.textContent = v.pocet;
-      prazdne.hidden = !v.prazdne;
-      for (const b of koren!.querySelectorAll<HTMLElement>('[data-pohled]')) {
-        b.setAttribute('aria-pressed', String(b.dataset.pohled === st.pohled));
+    function render() {
+      const v = renderResearch(data, st, st);
+      results.innerHTML = v.html;
+      statuses.innerHTML = v.buttons;
+      count.textContent = v.summary;
+      empty.hidden = !v.empty;
+      for (const b of root!.querySelectorAll<HTMLElement>('[data-view]')) {
+        b.setAttribute('aria-pressed', String(b.dataset.view === st.view));
       }
-      history.replaceState(null, '', adresaStranky(location.pathname, st));
+      history.replaceState(null, '', pageUrl(location.pathname, st));
     }
 
-    function ukazat() {
-      const id = kotvaZAdresy(location.hash);
-      st = poZmeneKotvy(st, data, id);
-      if (!st.kotva) return;
-      pole.value = st.q;
-      vykreslit();
-      const el = vysledky.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+    function showLinked() {
+      const id = readHash(location.hash);
+      st = afterHashChange(st, data, id);
+      if (!st.anchor) return;
+      input.value = st.q;
+      render();
+      const el = results.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
       if (!el) return;
       el.querySelector('details')!.open = true;
       el.scrollIntoView({ block: 'start' });
     }
 
-    koren.addEventListener('click', (e) => {
-      const souhrn = (e.target as HTMLElement).closest('summary');
-      const zdroj = souhrn?.parentElement as HTMLDetailsElement | undefined;
-      if (zdroj?.classList.contains('bd-zdroj') && !(e.target as HTMLElement).closest('a')) {
-        if (zdroj.open) st.otevrene.delete(zdroj.dataset.zdroj!);
-        else st.otevrene.add(zdroj.dataset.zdroj!);
+    root.addEventListener('click', (e) => {
+      const summary = (e.target as HTMLElement).closest('summary');
+      const source = summary?.parentElement as HTMLDetailsElement | undefined;
+      if (source?.classList.contains('bd-source') && !(e.target as HTMLElement).closest('a')) {
+        if (source.open) st.opened.delete(source.dataset.source!);
+        else st.opened.add(source.dataset.source!);
         return;
       }
       const b = (e.target as HTMLElement).closest<HTMLElement>('button');
       if (!b) return;
-      if (b.dataset.stav) zmena({ stav: b.dataset.stav });
-      else if (b.dataset.pohled) zmena({ pohled: b.dataset.pohled });
-      else if (b.dataset.vice === 'seznam') st.davka += 20;
-      else if (b.dataset.vice) {
-        st.vice.add(b.dataset.vice);
-        st.otevrene.add(b.dataset.vice);
-      } else if (b.id === 'bd-zrusit') {
-        pole.value = '';
-        zmena({ q: '', stav: 'otevrene' });
+      if (b.dataset.status) update({ status: b.dataset.status });
+      else if (b.dataset.view) update({ view: b.dataset.view });
+      else if (b.dataset.more === 'seznam') st.pageSize += 20;
+      else if (b.dataset.more) {
+        st.expanded.add(b.dataset.more);
+        st.opened.add(b.dataset.more);
+      } else if (b.id === 'bd-reset') {
+        input.value = '';
+        update({ q: '', status: 'otevrene' });
       } else return;
-      vykreslit();
+      render();
     });
-    pole.addEventListener('input', () => {
-      zmena({ q: pole.value.trim() });
-      vykreslit();
+    input.addEventListener('input', () => {
+      update({ q: input.value.trim() });
+      render();
     });
-    addEventListener('hashchange', ukazat);
-    vykreslit();
-    ukazat();
+    addEventListener('hashchange', showLinked);
+    render();
+    showLinked();
   }
 </script>

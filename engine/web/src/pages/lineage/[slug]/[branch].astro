@@ -8,7 +8,7 @@ import { listStaticBranchPaths } from '../../../lib/views.ts';
 import { getDictionary, getRoutes, pluralize } from '../../../i18n/index.ts';
 
 export function getStaticPaths() {
-  return listStaticBranchPaths().branches.map(({ slug, vetev }) => ({ params: { slug, branch: vetev } }));
+  return listStaticBranchPaths().branches.map(({ slug, branch }) => ({ params: { slug, branch } }));
 }
 
 const cfg = getProjectConfig();

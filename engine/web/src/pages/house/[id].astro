@@ -18,21 +18,21 @@ if (!data) {
 }
 const a = data.address;
 const PREC: Record<string, string> = {
-  katastr: t.houses.precKatastr,
+  katastr: t.houses.precCadastre,
   ruian: t.houses.precRuian,
-  adresa: t.houses.precAdresa,
-  priblizne: t.houses.precPriblizne,
-  presne: t.houses.precPresne,
-  obec: t.houses.precObec,
+  adresa: t.houses.precAddress,
+  priblizne: t.houses.precApproximate,
+  presne: t.houses.precExact,
+  obec: t.houses.precVillage,
 };
 const verified = ['katastr', 'ruian', 'presne'].includes(a.precision);
 const precChip =
   a.precision === 'obec' || !a.precision
-    ? t.houses.chipObec
+    ? t.houses.chipVillage
     : a.precision === 'priblizne'
       ? t.houses.chipApprox
       : a.precision === 'adresa'
-        ? t.houses.chipAdresa
+        ? t.houses.chipAddress
         : t.houses.chipVerified;
 const numbers =
   a.history.length > 0

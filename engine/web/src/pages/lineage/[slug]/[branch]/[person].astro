@@ -4,8 +4,8 @@ import { getPersonProfile, getProjectConfig } from '../../../../lib/db.ts';
 import { getBranchDetail, listStaticBranchPaths } from '../../../../lib/views.ts';
 
 export function getStaticPaths() {
-  return listStaticBranchPaths().branchPersons.map(({ slug, vetev, osoba }) => ({
-    params: { slug, branch: vetev, person: osoba },
+  return listStaticBranchPaths().branchPersons.map(({ slug, branch, person }) => ({
+    params: { slug, branch, person },
   }));
 }
 

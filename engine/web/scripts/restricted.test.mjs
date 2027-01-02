@@ -435,14 +435,14 @@ test('a branch with a hidden founder has the same address in a static build and 
   const built = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code, file],
     { encoding: 'utf8', env: { ...process.env, GENEALOGY_MODE: 'static' } }));
   assert.deepEqual(built, listStaticBranchPaths(file));
-  const [branch] = built.branches.filter(b => b.vetev.startsWith('b-'));
-  assert.match(branch.vetev, /^b-[0-9a-f]{24}$/);
-  assert.ok(lib.lineages.getBranchPageData('l', branch.vetev, file));
+  const [branch] = built.branches.filter(b => b.branch.startsWith('b-'));
+  assert.match(branch.branch, /^b-[0-9a-f]{24}$/);
+  assert.ok(lib.lineages.getBranchPageData('l', branch.branch, file));
   assert.equal(lib.lineages.getBranchPageData('l', 'b-zork', file), null);
   const { alias } = withDb(db => db.prepare("SELECT alias FROM temp.hidden_person WHERE id = 'zork'").get(), file);
-  assert.ok(!branch.vetev.includes(alias.replace('private-', '')));
-  const other = lib.views.listStaticBranchPaths(makeDb(t)).branches.find(b => b.vetev.startsWith('b-'));
-  assert.notEqual(other.vetev, branch.vetev, 'each workspace has its own key');
+  assert.ok(!branch.branch.includes(alias.replace('private-', '')));
+  const other = lib.views.listStaticBranchPaths(makeDb(t)).branches.find(b => b.branch.startsWith('b-'));
+  assert.notEqual(other.branch, branch.branch, 'each workspace has its own key');
 });
 
 test('every place that names the branch of a hidden founder agrees on its address', t => {
@@ -499,8 +499,8 @@ test('a read-only site without an address key keeps running when a hidden person
     listStaticBranchPaths(process.argv[1]);`;
   fs.chmodSync(path.dirname(file), 0o500);
   try {
-    const [branch] = lib.views.listStaticBranchPaths(file).branches.filter(b => b.vetev.startsWith('b-'));
-    assert.match(branch.vetev, /^b-private-/);
+    const [branch] = lib.views.listStaticBranchPaths(file).branches.filter(b => b.branch.startsWith('b-'));
+    assert.match(branch.branch, /^b-private-/);
     assert.equal(warn.mock.callCount(), 1);
     assert.throws(() => execFileSync(process.execPath, ['--input-type=module', '-e', code, file],
       { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GENEALOGY_MODE: 'static' } }), /build once with write access/i);
@@ -786,7 +786,7 @@ const CALLS = {
     getMapData: (f) => { const m = lib.views.getMapData(f); return { ...m, places: 0 }; }, getFanChartNodes: (f) => lib.views.getFanChartNodes(6, f), getLineagesAndBranches: (f) => lib.views.getLineagesAndBranches(f),
     getBranchDetail: (f) => ['old', 'b-zork', 'main'].map((b) => lib.views.getBranchDetail('l', b, f)), getFullFamilyList: (f) => [lib.views.getFullFamilyList('', '', 200, f), lib.views.getFullFamilyList('zork', '', 200, f)],
     listStories: null, getLineageStoryGroups: null, getMainStory: null, getStoryBySlug: null, getNews: null, getStructuredNews: null, getCuriosities: null, // free text, listed by `person privacy`
-    getResearchBadaniData: (f) => lib.views.getResearchBadaniData(f), getResearchTracker: (f) => lib.views.getResearchTracker('open', '', f), getGenerationCoverage: (f) => lib.views.getGenerationCoverage(f),
+    getResearchPageData: (f) => lib.views.getResearchPageData(f), getResearchTracker: (f) => lib.views.getResearchTracker('open', '', f), getGenerationCoverage: (f) => lib.views.getGenerationCoverage(f),
     listAncestorsByGeneration: (f) => lib.views.listAncestorsByGeneration(f), getRecordsByIds: (f) => lib.views.getRecordsByIds(['rec_a', 'rec_b', 'rec_z'], f),
     getFamilyPage: (f) => lib.views.listStaticFamilyIds(f).map((id) => lib.views.getFamilyPage(id, f)), listResearchLog: (f) => lib.views.listResearchLog(50, f), listAllDocuments: (f) => lib.views.listAllDocuments(f),
     exportGedcom551: (f) => lib.views.exportGedcom551(f), listStaticFamilyIds: (f) => lib.views.listStaticFamilyIds(f), listStaticBranchPaths: (f) => lib.views.listStaticBranchPaths(f),

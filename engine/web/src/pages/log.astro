@@ -28,31 +28,31 @@ const logI18n = JSON.stringify({
   <h1>{t.logPage.heading}</h1>
   <p class="lead">{t.logPage.leadBefore} ({totalCount.toLocaleString(localeTag(t.locale))} {t.logPage.leadUnit}).</p>
 
-  <div id="denik-filtry">
+  <div id="log-filters">
     <form>
-      <label>{t.logPage.labelPerson}<input name="osoba" type="search" placeholder={t.logPage.placeholderPerson} /></label>
-      <label>{t.logPage.labelLine}<select name="rod"><option value="">{t.logPage.allLines}</option></select></label>
-      <label>{t.logPage.labelBook}<input name="kniha" type="search" placeholder={t.logPage.placeholderBook} /></label>
+      <label>{t.logPage.labelPerson}<input name="person" type="search" placeholder={t.logPage.placeholderPerson} /></label>
+      <label>{t.logPage.labelLine}<select name="line"><option value="">{t.logPage.allLines}</option></select></label>
+      <label>{t.logPage.labelBook}<input name="book" type="search" placeholder={t.logPage.placeholderBook} /></label>
       <fieldset>
         <legend>{t.logPage.legendDate}</legend>
         <div class="period">
-          <label>{t.logPage.labelFrom} <input name="od" type="date" /></label>
-          <label>{t.logPage.labelTo} <input name="do" type="date" /></label>
+          <label>{t.logPage.labelFrom} <input name="from" type="date" /></label>
+          <label>{t.logPage.labelTo} <input name="to" type="date" /></label>
         </div>
       </fieldset>
-      <label>{t.logPage.labelOutcome}<select name="vysledek"><option value="">{t.logPage.allOutcomes}</option></select></label>
+      <label>{t.logPage.labelOutcome}<select name="outcome"><option value="">{t.logPage.allOutcomes}</option></select></label>
       <div class="actions">
         <button type="submit" class="apply">{t.logPage.btnApply}</button>
         <button type="reset">{t.logPage.btnReset}</button>
       </div>
     </form>
     <div class="status">
-      <span id="denik-pocet" role="status">{t.logPage.loading}</span>
+      <span id="log-count" role="status">{t.logPage.loading}</span>
     </div>
-    <section id="denik-vysledky" aria-label={t.logPage.btnApply}></section>
-    <p id="denik-prazdny" hidden>{t.logPage.empty} <button type="button">{t.logPage.btnReset}</button></p>
-    <button id="denik-dalsi" type="button" hidden>{t.logPage.showMore}</button>
-    <template id="denik-polozka">
+    <section id="log-results" aria-label={t.logPage.btnApply}></section>
+    <p id="log-empty" hidden>{t.logPage.empty} <button type="button">{t.logPage.btnReset}</button></p>
+    <button id="log-more" type="button" hidden>{t.logPage.showMore}</button>
+    <template id="log-item">
       <article tabindex="-1">
         <div class="meta"><time></time><span class="undated">{t.logPage.undated}</span><span class="chip"></span><span class="groups"></span></div>
         <h2></h2>
@@ -63,23 +63,23 @@ const logI18n = JSON.stringify({
       </article>
     </template>
   </div>
-  <p id="denik-chyba" role="status" hidden>{t.logPage.loadError}</p>
-  <script type="application/json" id="denik-i18n" set:html={logI18n} />
+  <p id="log-error" role="status" hidden>{t.logPage.loadError}</p>
+  <script type="application/json" id="log-i18n" set:html={logI18n} />
 </Base>
 
 <script>
   import { filterEntries, prepareEntries } from '../lib/logFilters.js';
 
-  const L = JSON.parse(document.querySelector('#denik-i18n')!.textContent!);
-  const filters = document.querySelector<HTMLElement>('#denik-filtry')!;
+  const L = JSON.parse(document.querySelector('#log-i18n')!.textContent!);
+  const filters = document.querySelector<HTMLElement>('#log-filters')!;
   const form = filters.querySelector('form')!;
-  const familyField = form.querySelector<HTMLSelectElement>('[name="rod"]')!;
-  const outcomeField = form.querySelector<HTMLSelectElement>('[name="vysledek"]')!;
-  const results = document.querySelector<HTMLElement>('#denik-vysledky')!;
-  const count = document.querySelector<HTMLElement>('#denik-pocet')!;
-  const empty = document.querySelector<HTMLElement>('#denik-prazdny')!;
-  const more = document.querySelector<HTMLButtonElement>('#denik-dalsi')!;
-  const template = document.querySelector<HTMLTemplateElement>('#denik-polozka')!;
+  const familyField = form.querySelector<HTMLSelectElement>('[name="line"]')!;
+  const outcomeField = form.querySelector<HTMLSelectElement>('[name="outcome"]')!;
+  const results = document.querySelector<HTMLElement>('#log-results')!;
+  const count = document.querySelector<HTMLElement>('#log-count')!;
+  const empty = document.querySelector<HTMLElement>('#log-empty')!;
+  const more = document.querySelector<HTMLButtonElement>('#log-more')!;
+  const template = document.querySelector<HTMLTemplateElement>('#log-item')!;
   const dateFormat = new Intl.DateTimeFormat(L.locale, { dateStyle: 'medium', timeZone: 'UTC' });
   const numberFormat = new Intl.NumberFormat(L.localeTag);
   const pageSize = 30;
@@ -166,12 +166,12 @@ const logI18n = JSON.stringify({
     more.addEventListener('click', () => showMore(true));
     // A profile links here with the person and the searches it counts. Any use of the filters shows the whole log again.
     const link = new URLSearchParams(location.hash.slice(1));
-    form.querySelector<HTMLInputElement>('[name="osoba"]')!.value = link.get('osoba') ?? '';
+    form.querySelector<HTMLInputElement>('[name="person"]')!.value = link.get('osoba') ?? '';
     apply(new Set((link.get('zapisy') ?? '').split(',').filter(Boolean)));
   }
 
   init().catch(() => {
-    document.querySelector<HTMLElement>('#denik-chyba')!.hidden = false;
+    document.querySelector<HTMLElement>('#log-error')!.hidden = false;
   });
 </script>
 
@@ -216,8 +216,8 @@ const logI18n = JSON.stringify({
   .note-body { white-space: pre-wrap; font-size: .9rem; line-height: 1.5; margin-top: 6px; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; max-width: 82ch; }
   .meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); font-size: .88rem; margin-bottom: 5px; }
   .range { color: var(--muted); font-size: .9rem; }
-  #denik-dalsi { margin-top: 12px; }
-  #denik-prazdny { padding: 15px 0; border-block: 1px solid var(--line); }
+  #log-more { margin-top: 12px; }
+  #log-empty { padding: 15px 0; border-block: 1px solid var(--line); }
   @media (max-width: 830px) { form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 560px) { form { grid-template-columns: minmax(0, 1fr); padding: 12px; } }
 </style>

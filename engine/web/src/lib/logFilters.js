@@ -14,14 +14,14 @@ export function prepareEntries(entries) {
   })).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 }
 
-export function filterEntries(entries, { osoba = '', rod, kniha = '', od, do: end, vysledek } = {}) {
-  const person = words(osoba);
-  const book = fold(kniha);
+export function filterEntries(entries, { person: name = '', line, book: title = '', from, to, outcome } = {}) {
+  const person = words(name);
+  const book = fold(title);
   return entries.filter((entry) =>
-    (!rod || (entry.families || []).includes(rod)) &&
-    (!vysledek || entry.outcome === vysledek) &&
-    (!od || (entry.date && entry.date >= od)) &&
-    (!end || (entry.date && entry.date <= end)) &&
+    (!line || (entry.families || []).includes(line)) &&
+    (!outcome || entry.outcome === outcome) &&
+    (!from || (entry.date && entry.date >= from)) &&
+    (!to || (entry.date && entry.date <= to)) &&
     (!book || entry.bookText.includes(book)) &&
     person.every((word) => entry.personWords.some((candidate) => candidate.startsWith(word))),
   );
