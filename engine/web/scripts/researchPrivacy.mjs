@@ -36,9 +36,9 @@ function checkPages(pages, published) {
   if (published) {
     assert.ok(pages['/'].includes('2 open research questions'));
     const data = JSON.parse(embedded[1]);
-    assert.equal(data.otevrenych, 2);
-    assert.deepEqual(data.polozky.map(item => item.id).sort(), ['moveitem', 'shopitem']);
-    assert.equal(data.polozky.find(item => item.id === 'shopitem').zbyva, null);
+    assert.equal(data.openCount, 2);
+    assert.deepEqual(data.items.map(item => item.id).sort(), ['moveitem', 'shopitem']);
+    assert.equal(data.items.find(item => item.id === 'shopitem').remaining, null);
     assert.ok(embedded[1].includes('The 1891 register lists Mara at Brookford School.'));
     const cards = research.slice(0, embedded.index);
     for (const title of questions) assert.ok(cards.includes(title));

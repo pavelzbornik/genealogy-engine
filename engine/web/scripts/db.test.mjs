@@ -33,8 +33,8 @@ import {
   personRelationLabel,
   personStatusBadge,
 } from '../src/lib/personLabels.ts';
-import { exportGedcom551, getResearchBadaniData, getFamilyPage, getLineageStoryGroups, getMainStory, getRecordsByIds, getStructuredNews, listAllDocuments, listStories } from '../src/lib/views.ts';
-import { vykresli, vyber } from '../src/lib/researchUi.js';
+import { exportGedcom551, getResearchPageData, getFamilyPage, getLineageStoryGroups, getMainStory, getRecordsByIds, getStructuredNews, listAllDocuments, listStories } from '../src/lib/views.ts';
+import { renderResearch, selectItems } from '../src/lib/researchUi.js';
 import { buildFullFamilyGraph } from '../src/lib/familyTreeGraph.ts';
 import { getFamilyMapPayload } from '../src/lib/familyMapData.ts';
 import { getLineagePageData } from '../src/lib/lineages.ts';
@@ -348,7 +348,7 @@ test('homepage and research totals count only eligible open questions', (t) => {
   const db = new DatabaseSync(dbPath);
   db.exec("UPDATE research_items SET status='uzavreno' WHERE id='shop'");
   db.close();
-  assert.equal(getResearchBadaniData(dbPath).otevrenych, 1);
+  assert.equal(getResearchPageData(dbPath).openCount, 1);
   assert.equal(getStats(dbPath).openResearch, 1);
 });
 
@@ -428,8 +428,8 @@ sync_db(store.root)
 });
 
 test('research page filter folds ł, ø and ß in both directions', () => {
-  const items = ['Łódź Søren Straße', 'Lodz Soren Strasse'].map(nazev => ({ nazev, osoby: [], zdroje: [] }));
-  for (const item of items) assert.deepEqual(vyber(items, { q: item.nazev }), items);
+  const items = ['Łódź Søren Straße', 'Lodz Soren Strasse'].map(title => ({ title, people: [], sources: [] }));
+  for (const item of items) assert.deepEqual(selectItems(items, { q: item.title }), items);
 });
 
 test('visitor search ranks and limits public text while CLI keeps working text', (t) => {
@@ -480,19 +480,19 @@ write_json_atomic(store.research_dir()+"/items.json", [{"id":"Q", "title":"priva
     "public_title":"Where was the family bakery?", "person_ids":["A"], "extra":{"sources":[{"id":"X","stav":"cekame"}]}}])
 sync_db(store.root)
 `, dir);
-  assert.equal(getResearchBadaniData(dbPath).polozky[0].zdroje[0].stav, 'cekame');
+  assert.equal(getResearchPageData(dbPath).items[0].sources[0].status, 'cekame');
   const cli = (...args) => python('cli.py', '--root', dir, 'research', ...args);
   for (const [action, label] of [['archive', 'Closed'], ['reopen', 'In progress']]) {
     cli('item', action, 'Q');
     const item = JSON.parse(cli('status')).items.Q;
     const profile = getPersonProfile('mara', dbPath);
-    const data = getResearchBadaniData(dbPath);
+    const data = getResearchPageData(dbPath);
     assert.equal(profile.researchItems[0].status, item.status);
-    assert.equal(data.polozky[0].stav, item.status);
-    assert.equal(data.otevrenych, action === 'archive' ? 0 : 1);
-    assert.equal(getStats(dbPath).openResearch, data.otevrenych);
-    assert.equal(data.polozky[0].zdroje[0].stav, item.sources.X.status);
-    const { html } = vykresli(data, { q: '', stav: item.status, pohled: 'zdroj' }, { locale: 'en' });
+    assert.equal(data.items[0].status, item.status);
+    assert.equal(data.openCount, action === 'archive' ? 0 : 1);
+    assert.equal(getStats(dbPath).openResearch, data.openCount);
+    assert.equal(data.items[0].sources[0].status, item.sources.X.status);
+    const { html } = renderResearch(data, { q: '', status: item.status, view: 'zdroj' }, { locale: 'en' });
     assert.match(html, new RegExp(label));
     assert.doesNotMatch(JSON.stringify([profile, data, html]), /private|odlozeno/);
   }
@@ -509,15 +509,15 @@ test('published questions replace raw profile cards and copies with public wordi
 });
 
 test('research page and embedded data use only approved wording and keep links', (t) => {
-  const data = getResearchBadaniData(publicResearchFixture(t));
+  const data = getResearchPageData(publicResearchFixture(t));
   assert.doesNotMatch(JSON.stringify(data), /private/);
-  assert.deepEqual(data.polozky.map((p) => p.id), ['move', 'shop']);
-  const [move, shop] = data.polozky;
-  assert.equal(move.zbyva, 'Check the Brookford school register for 1891.');
-  assert.equal(shop.zbyva, null);
-  assert.deepEqual(move.kroky, [{ datum: '1891-01-01', text: 'School register' }]);
-  assert.deepEqual(shop.kroky, [{ datum: '', text: 'The archive replied.' }]);
-  const { html } = vykresli(data, { q: '', stav: 'otevrene', pohled: 'zdroj' }, { locale: 'en' });
+  assert.deepEqual(data.items.map((p) => p.id), ['move', 'shop']);
+  const [move, shop] = data.items;
+  assert.equal(move.remaining, 'Check the Brookford school register for 1891.');
+  assert.equal(shop.remaining, null);
+  assert.deepEqual(move.steps, [{ date: '1891-01-01', text: 'School register' }]);
+  assert.deepEqual(shop.steps, [{ date: '', text: 'The archive replied.' }]);
+  const { html } = renderResearch(data, { q: '', status: 'otevrene', view: 'zdroj' }, { locale: 'en' });
   assert.match(html, /Brookford Archive/);
   assert.match(html, /href="\/person\/mara\/"/);
   assert.match(html, /id="move"/);

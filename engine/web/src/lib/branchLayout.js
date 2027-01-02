@@ -1,7 +1,7 @@
 // Pure layout algorithms for lineage branch spine, timeline, and generation tree (ported from web/src/lib/branchLayout.js)
 
 const byFrom = (a, b) => (a.from ?? 9999) - (b.from ?? 9999);
-const RANK = { bocni: 0, prob: 1 };
+const RANK = { side: 0, prob: 1 };
 
 export function spine(line, branches, people) {
   const anc = line.surnameLine ?? [];
@@ -11,7 +11,7 @@ export function spine(line, branches, people) {
   const marriages = [];
   const shelfItems = [];
   for (const b of branches) {
-    if (b.rel === 'linie') continue;
+    if (b.rel === 'line') continue;
     if (b.rel === 'by_marriage') marriages.push(b);
     else if (b.rel === 'none') shelfItems.push(b);
     else if (b.attach && onSpine.has(b.attach)) (at[b.attach] ??= []).push(b);
@@ -33,10 +33,10 @@ export function spine(line, branches, people) {
   });
   flush(true);
   const groups = {};
-  for (const b of shelfItems) (groups[b.kraj ?? ''] ??= []).push(b);
+  for (const b of shelfItems) (groups[b.region ?? ''] ??= []).push(b);
   const shelf = Object.entries(groups)
     .sort(([a, x], [b, y]) => Number(a === '') - Number(b === '') || y.length - x.length || a.localeCompare(b, 'cs'))
-    .map(([k, items]) => ({ kraj: k || null, items: items.sort(byFrom) }));
+    .map(([k, items]) => ({ region: k || null, items: items.sort(byFrom) }));
   return { rows, marriages: marriages.sort(byFrom), probTop: probTop.sort(byFrom), shelf, shelfCount: shelfItems.length };
 }
 
@@ -66,13 +66,13 @@ export function timeline(branches, now) {
   for (let y = start; y <= end; y += 100) ticks.push({ year: y, at: pct(y) });
   const row = (b) => {
     const left = pct(b.from);
-    const to = b.rel === 'linie' || b.to == null ? end : b.to;
-    return { b, left, width: Math.max(pct(to) - left, 0.6), weight: weight(b.people), hook: b.rel === 'bocni' ? left : null };
+    const to = b.rel === 'line' || b.to == null ? end : b.to;
+    return { b, left, width: Math.max(pct(to) - left, 0.6), weight: weight(b.people), hook: b.rel === 'side' ? left : null };
   };
-  const pick = (f) => items.filter(f).sort((a, b) => (a.rel === 'linie' ? -1 : b.rel === 'linie' ? 1 : byFrom(a, b))).map(row);
+  const pick = (f) => items.filter(f).sort((a, b) => (a.rel === 'line' ? -1 : b.rel === 'line' ? 1 : byFrom(a, b))).map(row);
   const none = pick((b) => b.rel === 'none');
   const groups = [
-    { key: 'linie', rows: pick((b) => b.rel === 'linie' || b.rel === 'bocni'), more: [] },
+    { key: 'line', rows: pick((b) => b.rel === 'line' || b.rel === 'side'), more: [] },
     { key: 'by_marriage', rows: pick((b) => b.rel === 'by_marriage'), more: [] },
     { key: 'prob', rows: pick((b) => b.rel === 'prob'), more: [] },
     { key: 'none', rows: none.filter((r) => r.b.people > 7), more: none.filter((r) => r.b.people <= 7) },

@@ -806,13 +806,13 @@ export function getStructuredNews(dbPath?: string): StructuredNewsResult | null 
   }, dbPath);
 }
 
-export function getResearchBadaniData(dbPath?: string) {
+export function getResearchPageData(dbPath?: string) {
   const cfg = getProjectConfig(dbPath);
   return withDb((db) => {
     const items = db.prepare('SELECT id, public_flag, public_title, status, source_status_json, extra_json FROM research_items WHERE public_flag = 1 ORDER BY id').all() as Array<Record<string, any>>;
-    const allSources = new Map<string, { nazev: string; druh: string }>();
+    const allSources = new Map<string, { title: string; kind: string }>();
     for (const s of db.prepare('SELECT id, name, kind FROM research_sources').all() as Array<Record<string, any>>) {
-      allSources.set(String(s.id), { nazev: String(s.name || s.id), druh: String(s.kind || 'ostatni') });
+      allSources.set(String(s.id), { title: String(s.name || s.id), kind: String(s.kind || 'ostatni') });
     }
 
     const itemPersons = new Map<string, Array<{ name: string; href: string }>>();
@@ -831,7 +831,7 @@ export function getResearchBadaniData(dbPath?: string) {
     }
 
     // Older items have precomputed public steps. Otherwise use only approved event text.
-    const itemEvents = new Map<string, Array<{ datum: string; text: string }>>();
+    const itemEvents = new Map<string, Array<{ date: string; text: string }>>();
     for (const ev of db.prepare(`
       SELECT event_date, public_text, item_ids_json FROM research_events
       WHERE public_text IS NOT NULL ORDER BY COALESCE(event_date, ''), id
@@ -839,13 +839,13 @@ export function getResearchBadaniData(dbPath?: string) {
       if (typeof ev.public_text !== 'string' || !ev.public_text.trim()) continue;
       for (const iid of parseJson<string[]>(ev.item_ids_json, [])) {
         const list = itemEvents.get(iid) ?? [];
-        list.push({ datum: String(ev.event_date || ''), text: ev.public_text });
+        list.push({ date: String(ev.event_date || ''), text: ev.public_text });
         itemEvents.set(iid, list);
       }
     }
 
-    const zdroje: Record<string, { nazev: string; druh: string }> = {};
-    const polozky = items.flatMap((it) => {
+    const sources: Record<string, { title: string; kind: string }> = {};
+    const questions = items.flatMap((it) => {
       const extra = parseJson<Record<string, any>>(it.extra_json, {}) ?? {};
       const fields = publicResearchFields(it, extra);
       if (!fields) return [];
@@ -858,31 +858,31 @@ export function getResearchBadaniData(dbPath?: string) {
         .filter((z) => z?.id && allSources.has(String(z.id)))
         .map((z) => {
           const zid = String(z.id);
-          zdroje[zid] = allSources.get(zid)!;
-          return { id: zid, stav: String(statuses.get(zid) || z.status || z.stav || 'k_provereni') };
+          sources[zid] = allSources.get(zid)!;
+          return { id: zid, status: String(statuses.get(zid) || z.status || z.stav || 'k_provereni') };
         });
 
       const steps = Array.isArray(extra.public_steps)
         ? extra.public_steps
           .filter((step) => typeof step?.text === 'string' && step.text.trim())
-          .map((step) => ({ datum: typeof step.datum === 'string' ? step.datum : '', text: step.text }))
+          .map((step) => ({ date: typeof step.datum === 'string' ? step.datum : '', text: step.text }))
         : itemEvents.get(id) ?? [];
 
       return {
         id,
-        nazev: fields.title,
-        zbyva: fields.next_step,
-        stav: fields.status,
-        osoby: itemPersons.get(id) ?? [],
-        zdroje: itemSrcs,
-        kroky: steps,
+        title: fields.title,
+        remaining: fields.next_step,
+        status: fields.status,
+        people: itemPersons.get(id) ?? [],
+        sources: itemSrcs,
+        steps,
       };
     });
 
     return {
-      zdroje,
-      polozky,
-      otevrenych: polozky.filter((p) => p.stav !== 'uzavreno').length,
+      sources,
+      items: questions,
+      openCount: questions.filter((p) => p.status !== 'uzavreno').length,
     };
   }, dbPath);
 }
@@ -1531,13 +1531,13 @@ export function listStaticFamilyIds(dbPath?: string): string[] {
 
 export function listStaticBranchPaths(dbPath?: string): {
   lineages: string[];
-  branches: Array<{ slug: string; vetev: string }>;
-  branchPersons: Array<{ slug: string; vetev: string; osoba: string }>;
+  branches: Array<{ slug: string; branch: string }>;
+  branchPersons: Array<{ slug: string; branch: string; person: string }>;
 } {
   const cfg = getProjectConfig(dbPath);
   const lineages = (cfg.lineages ?? []).map((l) => String(l.slug)).filter(Boolean);
-  const branchSet = new Map<string, { slug: string; vetev: string }>();
-  const personSet = new Map<string, { slug: string; vetev: string; osoba: string }>();
+  const branchSet = new Map<string, { slug: string; branch: string }>();
+  const personSet = new Map<string, { slug: string; branch: string; person: string }>();
 
   const rows = withDb(
     (db) => db.prepare('SELECT id, slug, line_slug, extra_json FROM branches').all() as Array<Record<string, any>>,
@@ -1545,27 +1545,27 @@ export function listStaticBranchPaths(dbPath?: string): {
   );
   for (const r of rows) {
     const lineSlug = String(r.line_slug || '');
-    const vetev = String(r.slug || '');
-    if (!lineSlug || !vetev) continue;
-    branchSet.set(`${lineSlug}/${vetev}`, { slug: lineSlug, vetev });
+    const branch = String(r.slug || '');
+    if (!lineSlug || !branch) continue;
+    branchSet.set(`${lineSlug}/${branch}`, { slug: lineSlug, branch });
     const extra = parseJson<Record<string, any>>(r.extra_json, {});
     const pmap = (extra.person_map ?? {}) as Record<string, string>;
-    for (const osoba of Object.keys(pmap)) {
-      if (!osoba) continue;
-      personSet.set(`${lineSlug}/${vetev}/${osoba}`, { slug: lineSlug, vetev, osoba });
+    for (const person of Object.keys(pmap)) {
+      if (!person) continue;
+      personSet.set(`${lineSlug}/${branch}/${person}`, { slug: lineSlug, branch, person });
     }
   }
   // A page for every branch of the tree, and for the address it had before an entry named it.
   for (const b of withDb((db) => derivedBranches(db), dbPath)) {
-    for (const vetev of [b.slug, b.autoSlug]) {
-      const key = `${b.line}/${vetev}`;
-      if (vetev && !branchSet.has(key)) branchSet.set(key, { slug: b.line, vetev });
+    for (const branch of [b.slug, b.autoSlug]) {
+      const key = `${b.line}/${branch}`;
+      if (branch && !branchSet.has(key)) branchSet.set(key, { slug: b.line, branch });
     }
   }
   for (const key of Object.keys(cfg.branch_redirects?.branches ?? {})) {
     const parts = key.split('/').filter(Boolean);
     if (parts.length === 2 && !branchSet.has(key)) {
-      branchSet.set(key, { slug: parts[0], vetev: parts[1] });
+      branchSet.set(key, { slug: parts[0], branch: parts[1] });
     }
   }
   for (const fullPath of Object.keys(cfg.branch_redirects?.persons ?? {})) {
@@ -1573,7 +1573,7 @@ export function listStaticBranchPaths(dbPath?: string): {
     if (parts.length === 4 && parts[0] === 'rod') {
       const k = `${parts[1]}/${parts[2]}/${parts[3]}`;
       if (!personSet.has(k)) {
-        personSet.set(k, { slug: parts[1], vetev: parts[2], osoba: parts[3] });
+        personSet.set(k, { slug: parts[1], branch: parts[2], person: parts[3] });
       }
     }
   }

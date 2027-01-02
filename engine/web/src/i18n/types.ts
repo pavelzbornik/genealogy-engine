@@ -394,15 +394,15 @@ export interface Dictionary {
     leadTemplate: string;
     legend: string;
     unknownPlace: string;
-    precKatastr: string;
+    precCadastre: string;
     precRuian: string;
-    precPriblizne: string;
-    precAdresa: string;
-    precPresne: string;
-    precObec: string;
-    chipObec: string;
+    precApproximate: string;
+    precAddress: string;
+    precExact: string;
+    precVillage: string;
+    chipVillage: string;
     chipApprox: string;
-    chipAdresa: string;
+    chipAddress: string;
     chipVerified: string;
     chipDoc: string;
     settlementPrefix: string;
@@ -426,7 +426,7 @@ export interface Dictionary {
     locSome: string;
     locVillageOnly: string;
     mapPopupApprox: string;
-    mapPopupAdresa: string;
+    mapPopupAddress: string;
     mapPopupHouse: string;
     mapPopupVillageOnly: string;
     words: {

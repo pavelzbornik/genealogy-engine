@@ -111,7 +111,7 @@ test('an address the engine gave a branch moves to the one its entry names', (t)
 
 test('the lists count and build the branches of the tree', (t) => {
   const file = workspace(t);
-  const slugs = listStaticBranchPaths(file).branches.map((b) => b.vetev).sort();
+  const slugs = listStaticBranchPaths(file).branches.map((b) => b.branch).sort();
   assert.deepEqual(slugs, ['g1', 'inner', 'koc', 'lost', 'pavel', 's1']);
   assert.equal(getLineagesAndBranches(file)[0].branch_count, 2);
 });
@@ -121,6 +121,6 @@ test('a database without derived branches keeps the old pages and counts', (t) =
   const b = getBranchPageData('rybnicek', 'pavel', file);
   assert.deepEqual([b.people, b.relText, b.roots[0].name], [99, 'typed in long ago', 'Frozen']);
   assert.equal(retiredBranchPath('rybnicek', 'g1', file), null);
-  assert.deepEqual(listStaticBranchPaths(file).branches.map((x) => x.vetev).sort(), ['koc', 'lost', 'pavel']);
+  assert.deepEqual(listStaticBranchPaths(file).branches.map((x) => x.branch).sort(), ['koc', 'lost', 'pavel']);
   assert.equal(getLineagesAndBranches(file)[0].branch_count, 3);
 });

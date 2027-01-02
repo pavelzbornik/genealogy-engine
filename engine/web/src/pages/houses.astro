@@ -22,11 +22,11 @@ const groups = Array.from(byPlace.values()).sort(
 );
 const located = addresses.filter((h) => h.precision && h.precision !== 'obec').length;
 const PREC: Record<string, string> = {
-  katastr: t.houses.precKatastr,
+  katastr: t.houses.precCadastre,
   ruian: t.houses.precRuian,
-  priblizne: t.houses.precPriblizne,
-  adresa: t.houses.precAdresa,
-  presne: t.houses.precPresne,
+  priblizne: t.houses.precApproximate,
+  adresa: t.houses.precAddress,
+  presne: t.houses.precExact,
 };
 
 const mapHouses = addresses.map((h) => ({
