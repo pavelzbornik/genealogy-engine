@@ -231,7 +231,7 @@ Put global options before the command. `--db str` `--root str="."` `--version`
 | `person set-role` | `<event_id>` `<id>` `<role>` `--allow-soft` `--from-role str` `--reason str` | 0 JSON id person_id role previous. 2 on refusal. |
 | `person sex` | `<id>` `<sex>{F,M,U}` | 0 JSON id sex previous. 2 on refusal. |
 | `person show` | `<query>` `--json` `--no-sync` | 0, --json [id full_name sex external_ids legacy_ids recorded_forms]. 2 on error. |
-| `person side-note` | `<id>` `!--new str` `!--old str` `!--reason str` `--card str` `--dry-run` | 0 JSON anchor_id card persons old new dry_run. 2 on refusal. |
+| `person side-note` | `<id>` `!--reason str` `--card str` `--dry-run` `--new str` `--old str` `--rename str` | 0 JSON anchor_id card persons old new dry_run. 2 on refusal. |
 | `person unlink-record` | `<id>` `<record_id>` | 0 JSON id record_id removed. 2 on refusal. |
 | `person unnamed-parent` | `<id>` `<role>{father,mother}` `--clear` `--note str` `--public` `--record str` | 0 JSON id role unnamed_parent previous. 2 on refusal. |
 | `publish` | `<input>` `<folder>?` `--choice str` `--decision str` `--dest str` `--edition str{general,personal}="general"` `--focus str` `--generations int` `--host str` `--json` `--language str{cs,en,fr}` `--no-browser` `--profile str{local,publication}="publication"` `--title str` | 0 --json proof report (format, version, verdict, files, decisions, refusals), 1 refused. Answer, approve and package print text (0 success, 1 answer refused, 2 blocked). MCP uses JSON-RPC. |

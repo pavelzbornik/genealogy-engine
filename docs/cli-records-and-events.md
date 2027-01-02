@@ -232,13 +232,21 @@ It writes the years as digits, never overwrites an age, and skips a record that 
 
 ### SIDE cards
 
-A SIDE card is a migrated note on relatives outside the direct line. The person it hangs on holds the original (`side_notes`), and each linked relative shows a copy (`side_text`). `person side-note` corrects a passage in the original and all its copies at once, and logs the old text, the new text and the reason. Give the ID of any person who shows the card.
+A SIDE card is a migrated note on relatives outside the direct line. The person it hangs on holds the original (`side_notes`), and each linked relative shows a copy (`side_text`). `person side-note` corrects a passage or the title in the original and all its copies at once, and logs the old wording, the new wording and the reason. The site does not show that log line, because it may quote a hidden card. Give the ID of any person who shows the card.
 
 ```bash
 genealogy-engine person side-note P1 --old "Thomas Millar (?)" --new "Thomas Walker (?)" --reason "Reread the marriage record" --dry-run
 ```
 
-The passage must occur exactly once in the card. When several of the person's cards hold it, choose one with `--card "<card name>"`. A copy that no longer holds the passage stays as it is and is listed under `warnings`. Omit `--dry-run` to write.
+The passage must occur exactly once in the card. When several of the person's cards hold it, choose one with `--card "<card name>"`. A copy that no longer holds the passage keeps its text and is listed under `warnings`. Omit `--dry-run` to write.
+
+To correct the title, give the present one with `--card` and the new one with `--rename`. Add `--old` and `--new` to correct the text in the same edit.
+
+```bash
+genealogy-engine person side-note P1 --card "The Millar family" --rename "The Walker family" --reason "Reread the marriage record" --dry-run
+```
+
+Use this command instead of editing the title by hand, because a copy finds its original by the holder and the title. The command refuses a title that another card of the same holder already has. When the person shows cards of that title from several holders, their own card is renamed; for a copy, give the ID of its holder. A research item that lists the card in `extra.side_cards` keeps the card off the site. It gets the new title beside the old one and is listed under `research_items`. In a `batch` manifest the step takes the same fields: `card`, `rename`, `old`, `new` and `reason`.
 
 ### A person whose name is missing
 

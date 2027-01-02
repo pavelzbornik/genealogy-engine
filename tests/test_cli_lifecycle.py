@@ -45,7 +45,7 @@ LIFECYCLE = {
     "Legacy link": ("person link-record", "report person --json", "person unlink-record,person link-record", "person unlink-record"),
     "Name variant": ("person name-variant", "person show", "person name-variant", "person name-variant --remove"),
 }
-# The legacy migration creates the cards; the engine only corrects their text.
+# The legacy migration creates the cards; the engine only corrects their text and title.
 LIFECYCLE["SIDE card text"] = ("person side-note", "person show", "person side-note", "person side-note")
 for setter in ("reading", "cause", "verify"):
     route = "record " + setter

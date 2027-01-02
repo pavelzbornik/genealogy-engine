@@ -434,13 +434,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_person_note.add_argument("--append", action="store_true", help="Add the text as a new paragraph")
     p_person_note.add_argument("--clear", action="store_true", help="Remove the notes")
     p_person_side = person_sub.add_parser(
-        "side-note", help="Correct a passage in a SIDE card (a note on relatives outside the direct line), on the "
+        "side-note", help="Correct a passage or the title of a SIDE card (a note on relatives outside the direct line), on the "
                           "person who holds it and in every copy its relatives show")
     p_person_side.add_argument("id", help="The person who holds the card, or a relative who shows it")
-    p_person_side.add_argument("--old", required=True, help="Passage to replace, exactly as it reads now; must occur once")
-    p_person_side.add_argument("--new", required=True, help="Text to put in its place")
+    p_person_side.add_argument("--old", help="Passage to replace, exactly as it reads now; must occur once")
+    p_person_side.add_argument("--new", help="Text to put in its place")
     p_person_side.add_argument("--reason", required=True, help="Why, for the research log")
-    p_person_side.add_argument("--card", help="Name of the card, when several of the person's cards hold the passage")
+    p_person_side.add_argument("--card", help="Present title of the card; needed when several of the person's cards hold "
+                                                     "the passage, and with --rename")
+    p_person_side.add_argument("--rename", metavar="TITLE", help="New title for the card named by --card, with or without "
+                                                                 "--old and --new")
     p_person_side.add_argument("--dry-run", action="store_true", help="List the persons whose card would change")
     p_person_sex = person_sub.add_parser("sex", help="Correct a person's recorded sex (M, F or U)")
     p_person_sex.add_argument("id")
@@ -1282,7 +1285,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
                                       db_path=db_path)
             elif args.person_cmd == "side-note":
                 res = edit_side_note(root, args.id, args.old, args.new, args.reason, card=args.card,
-                                     dry_run=args.dry_run, db_path=db_path)
+                                     rename=args.rename, dry_run=args.dry_run, db_path=db_path)
             elif args.person_cmd == "sex":
                 res = set_person_sex(root, args.id, args.sex, db_path=db_path)
             elif args.person_cmd == "living":

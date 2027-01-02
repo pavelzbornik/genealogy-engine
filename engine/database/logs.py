@@ -34,9 +34,10 @@ def _log_values(rel_path, row):
     )
 
 
-# Lines about the upkeep of the data. Their reasons are typed for the family, not for visitors.
+# Lines about the upkeep of the data. Their reasons are typed for the family, not for visitors, and the correction of a
+# SIDE card quotes a card that the site may hide.
 # The site leaves out the same kinds in engine/web/src/lib/database/visibility.ts (PUBLIC_LOG_KINDS).
-INTERNAL_LOG_KINDS = ("removal", "merge", "privacy")
+INTERNAL_LOG_KINDS = ("removal", "merge", "privacy", "side_note_correction")
 
 
 def _insert_log(con, values):
