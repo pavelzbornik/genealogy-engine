@@ -308,7 +308,7 @@ class SelectionScreen:
                 self.send_error(404)
 
         self.httpd = QuietServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     def _discard(self) -> None:
         if self.prepared:

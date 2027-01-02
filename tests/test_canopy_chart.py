@@ -44,6 +44,13 @@ def fr(tmp_path_factory):
     con.close()
 
 
+@pytest.fixture(scope="module")
+def full(tmp_path_factory):
+    root, con, person = organic_fixture.build_workspace(tmp_path_factory.mktemp("full"))
+    yield root, con, person
+    con.close()
+
+
 def words(sheet):
     return " ".join(t.text for t in sheet.pages[0].texts)
 
@@ -150,10 +157,9 @@ def test_partners_give_way_before_the_names_of_the_descendants_shrink(tmp_path):
 
 
 @pytest.mark.parametrize("layout", ("page", "a0"))
-def test_type_never_grows_outwards(tmp_path_factory, layout):
-    _, con, person = organic_fixture.build_workspace(tmp_path_factory.mktemp("full"))
+def test_type_never_grows_outwards(full, layout):
+    _, con, person = full
     sheet = layout_canopy(con, person, layout=layout, name_living=True)
-    con.close()
     along = [t.size_pt for t in sheet.pages[0].texts if t.rotate]
     assert max(along) <= max(sheet.canvas.parents_pt, sheet.canvas.floor) + 1e-6
 
@@ -182,10 +188,9 @@ def test_every_size_is_legible(fr, layout, audience):
 
 
 @pytest.mark.parametrize("layout,least", [("page", 4), ("a3", 5), ("a2", 5), ("poster", 5), ("a1", 6), ("a0", 6)])
-def test_a_tree_without_gaps(tmp_path_factory, layout, least):
-    root, con, person = organic_fixture.build_workspace(tmp_path_factory.mktemp("full"))
+def test_a_tree_without_gaps(full, layout, least):
+    _, con, person = full
     sheet = layout_canopy(con, person, layout=layout, descendants=3, name_living=True)
-    con.close()
     assert_clean(sheet, PAPER[layout][1])
     assert sheet.generations >= least and sheet.descendant_generations >= 1
 

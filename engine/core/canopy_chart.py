@@ -15,7 +15,7 @@ import os
 import re
 import sqlite3
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .book_themes import get_theme
 from .branch_tones import tones
@@ -180,20 +180,55 @@ class Block:
         h = abs(self.w * self.sin) + abs(self.h * self.cos)
         return self.x - w, self.y - h, self.x + w, self.y + h
 
-    def near(self, x: float, y: float, r: float) -> bool:
-        dx, dy = x - self.x, y - self.y
-        a = max(0.0, abs(dx * self.cos + dy * self.sin) - self.w)
-        b = max(0.0, abs(dy * self.cos - dx * self.sin) - self.h)
-        return a * a + b * b < r * r
-
     def meets(self, other: "Block") -> bool:
+        ax0, ay0, ax1, ay1 = self.bounds()
+        bx0, by0, bx1, by1 = other.bounds()
+        if ax1 < bx0 - 1e-12 or bx1 < ax0 - 1e-12 or ay1 < by0 - 1e-12 or by1 < ay0 - 1e-12:
+            return False
         for one, two in ((self, other), (other, self)):
-            points = [((x - one.x) * one.cos + (y - one.y) * one.sin, (y - one.y) * one.cos - (x - one.x) * one.sin)
-                      for x, y in two.corners()]
-            if min(p[0] for p in points) >= one.w or max(p[0] for p in points) <= -one.w or \
-                    min(p[1] for p in points) >= one.h or max(p[1] for p in points) <= -one.h:
+            ox, oy, ow, oh, oc, os_ = one.x, one.y, one.w, one.h, one.cos, one.sin
+            min_p = math.inf
+            max_p = -math.inf
+            min_q = math.inf
+            max_q = -math.inf
+            for x, y in two.corners():
+                dx, dy = x - ox, y - oy
+                p = dx * oc + dy * os_
+                q = dy * oc - dx * os_
+                if p < min_p:
+                    min_p = p
+                if p > max_p:
+                    max_p = p
+                if q < min_q:
+                    min_q = q
+                if q > max_q:
+                    max_q = q
+            if min_p >= ow or max_p <= -ow or min_q >= oh or max_q <= -oh:
                 return False
         return True
+
+
+def _any_near(bucket: Sequence[Tuple[float, float, float]], bx: float, by: float, bw: float, bh: float,
+              bc: float, bs: float) -> bool:
+    for px, py, r in bucket:
+        dx, dy = px - bx, py - by
+        aa = dx * bc + dy * bs
+        if aa < 0.0:
+            aa = -aa
+        aa -= bw
+        if aa >= r:
+            continue
+        if aa < 0.0:
+            aa = 0.0
+        bb = dy * bc - dx * bs
+        if bb < 0.0:
+            bb = -bb
+        bb -= bh
+        if bb < 0.0:
+            bb = 0.0
+        if aa * aa + bb * bb < r * r:
+            return True
+    return False
 
 
 class Room:
@@ -201,29 +236,61 @@ class Room:
 
     def __init__(self, area: Box, cell: float):
         self.area, self.cell = area, cell
-        self.blocks: Dict[Tuple[int, int], List[Block]] = {}
+        self._line_cell = max(2.0, cell / 3.0)
+        self.blocks: Dict[Tuple[int, int], List[Tuple[Block, float, float, float, float]]] = {}
         self.dots: Dict[Tuple[int, int], List[Tuple[float, float, float]]] = {}
         self.lines: Dict[Tuple[int, int], List[Tuple[float, float, float]]] = {}
 
-    def _cells(self, x0: float, y0: float, x1: float, y1: float) -> Iterator[Tuple[int, int]]:
-        c = self.cell
-        for i in range(int(x0 // c), int(x1 // c) + 1):
-            for j in range(int(y0 // c), int(y1 // c) + 1):
-                yield i, j
+    def clone_for_ancestors(self) -> "Room":
+        """Share immutable dots and branch samples; copy only placed text blocks."""
+        copy = Room.__new__(Room)
+        copy.area, copy.cell, copy._line_cell = self.area, self.cell, self._line_cell
+        copy.dots, copy.lines = self.dots, self.lines
+        copy.blocks = {k: list(v) for k, v in self.blocks.items()}
+        return copy
 
     def take(self, block: Block) -> None:
-        for key in self._cells(*block.bounds()):
-            self.blocks.setdefault(key, []).append(block)
+        c, blocks = self.cell, self.blocks
+        x0, y0, x1, y1 = block.bounds()
+        entry = (block, x0, y0, x1, y1)
+        for i in range(int(x0 // c), int(x1 // c) + 1):
+            for j in range(int(y0 // c), int(y1 // c) + 1):
+                key = (i, j)
+                bucket = blocks.get(key)
+                if bucket is None:
+                    blocks[key] = [entry]
+                else:
+                    bucket.append(entry)
 
-    def take_point(self, x: float, y: float, r: float, dot: bool) -> None:
-        for key in self._cells(x - r, y - r, x + r, y + r):
-            (self.dots if dot else self.lines).setdefault(key, []).append((x, y, r))
+    def take_point(self, x: float, y: float, r: float) -> None:
+        c, dots = self.cell, self.dots
+        item = (x, y, r)
+        for i in range(int((x - r) // c), int((x + r) // c) + 1):
+            for j in range(int((y - r) // c), int((y + r) // c) + 1):
+                key = (i, j)
+                bucket = dots.get(key)
+                if bucket is None:
+                    dots[key] = [item]
+                else:
+                    bucket.append(item)
 
     def take_line(self, points: Sequence[Tuple[float, float]], half: float) -> None:
+        c, lines, step = self._line_cell, self.lines, max(.4, half)
+        hypot, ceil = math.hypot, math.ceil
         for (x0, y0), (x1, y1) in zip(points, points[1:]):
-            n = max(1, math.ceil(math.hypot(x1 - x0, y1 - y0) / max(.4, half)))
-            for i in range(n):
-                self.take_point(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, half, False)
+            dx, dy = x1 - x0, y1 - y0
+            n = max(1, ceil(hypot(dx, dy) / step))
+            for k in range(n):
+                x, y = x0 + dx * k / n, y0 + dy * k / n
+                item = (x, y, half)
+                for i in range(int((x - half) // c), int((x + half) // c) + 1):
+                    for j in range(int((y - half) // c), int((y + half) // c) + 1):
+                        key = (i, j)
+                        bucket = lines.get(key)
+                        if bucket is None:
+                            lines[key] = [item]
+                        else:
+                            bucket.append(item)
 
     def free(self, block: Block, branches: bool) -> bool:
         """Whether nothing stands there. With `branches` the text keeps off the branches as well."""
@@ -231,15 +298,42 @@ class Room:
         a, slack = self.area, 1e-6
         if x0 < a.x - slack or y0 < a.y - slack or x1 > a.right + slack or y1 > a.bottom + slack:
             return False
-        for key in self._cells(x0, y0, x1, y1):
-            if any(block.near(*d) for d in self.dots.get(key, ())) or \
-                    branches and any(block.near(*d) for d in self.lines.get(key, ())) or \
-                    any(block.meets(b) for b in self.blocks.get(key, ())):
-                return False
+        bx, by, bw, bh, bc, bs = block.x, block.y, block.w, block.h, block.cos, block.sin
+        c, dots_map, blocks_map = self.cell, self.dots, self.blocks
+        i0, i1 = int(x0 // c), int(x1 // c)
+        j0, j1 = int(y0 // c), int(y1 // c)
+        for i in range(i0, i1 + 1):
+            for j in range(j0, j1 + 1):
+                key = (i, j)
+                bucket = dots_map.get(key)
+                if bucket and _any_near(bucket, bx, by, bw, bh, bc, bs):
+                    return False
+                bbucket = blocks_map.get(key)
+                if bbucket:
+                    for b, ox0, oy0, ox1, oy1 in bbucket:
+                        if x1 < ox0 - 1e-12 or ox1 < x0 - 1e-12 or y1 < oy0 - 1e-12 or oy1 < y0 - 1e-12:
+                            continue
+                        if block.meets(b):
+                            return False
+        if branches:
+            lc, lines_map = self._line_cell, self.lines
+            for i in range(int(x0 // lc), int(x1 // lc) + 1):
+                for j in range(int(y0 // lc), int(y1 // lc) + 1):
+                    bucket = lines_map.get((i, j))
+                    if bucket and _any_near(bucket, bx, by, bw, bh, bc, bs):
+                        return False
         return True
 
     def on_a_branch(self, block: Block) -> bool:
-        return any(block.near(*d) for key in self._cells(*block.bounds()) for d in self.lines.get(key, ()))
+        x0, y0, x1, y1 = block.bounds()
+        bx, by, bw, bh, bc, bs = block.x, block.y, block.w, block.h, block.cos, block.sin
+        lc, lines_map = self._line_cell, self.lines
+        for i in range(int(x0 // lc), int(x1 // lc) + 1):
+            for j in range(int(y0 // lc), int(y1 // lc) + 1):
+                bucket = lines_map.get((i, j))
+                if bucket and _any_near(bucket, bx, by, bw, bh, bc, bs):
+                    return True
+        return False
 
 
 # The sheet -------------------------------------------------------------------------------------------------------
@@ -283,7 +377,8 @@ class _Canvas:
     """One try to draw the couple at a depth. Raises _DoesNotFit."""
 
     def __init__(self, people: _People, family: _Family, cards: Sequence[Card], up: int, layout: str,
-                 theme: Optional[str], shrink: float, link_panel: bool, signs: bool = False):
+                 theme: Optional[str], shrink: float, link_panel: bool, signs: bool = False,
+                 _run_ancestors: bool = True):
         self.signs = signs
         self.people, self.family, self.up, self.shrink = people, family, up, shrink
         self.s = strings(people.locale)
@@ -309,6 +404,7 @@ class _Canvas:
         self.least_pt = max(self.floor, 15.5 * self.k ** .6)     # of the ancestors' names
         self.link_panel: Optional[bool] = None
         bottom = self.notes()
+        self.note_texts = len(self.texts)
         self.area = Box(self.safe.x, self.safe.y, self.safe.w, bottom - self.safe.y)
         self.room = Room(Box(self.safe.x, self.safe.y, self.safe.w, bottom - self.safe.y), max(6.0, 14 * self.k))
         self.corners(link_panel)
@@ -318,7 +414,22 @@ class _Canvas:
         if family.down is not None:
             self.descendants(family.down)
         self.parents()
-        self.ancestors()
+        if _run_ancestors:
+            self.ancestors()
+
+    def _with_shrink(self, shrink: float) -> "_Canvas":
+        """Clone the pre-ancestors canvas and lay out the ancestor names at `shrink`."""
+        clone = _Canvas.__new__(_Canvas)
+        clone.__dict__.update(self.__dict__)
+        clone.shrink = shrink
+        clone.texts = list(self.texts)
+        clone.dots = list(self.dots)
+        clone.lines = list(self.lines)
+        clone.halos = list(self.halos)
+        clone.warnings = list(self.warnings)
+        clone.room = self.room.clone_for_ancestors()
+        clone.ancestors()
+        return clone
 
     def hidden(self, pid: Optional[str]) -> bool:
         return is_withheld(self.people.tree.row(pid) or {})
@@ -362,20 +473,21 @@ class _Canvas:
 
     # Frame -------------------------------------------------------------------------------------------------------
 
+    def _footer_texts(self) -> Tuple[List[Text], float]:
+        """The footer text objects and where the drawing ends above them."""
+        lines, size, lh, y, bottom = _footer_layout(self.safe.w, self.safe.bottom, self.floor, self.k, self.sans,
+                                                    self.s, self.family, bool(self.repeated))
+        out = []
+        for line in lines:
+            out.append(Text(line, self.safe.x, y, self.measure(line, size), lh, "sans", size, "ink-soft"))
+            y += lh
+        return out, bottom
+
     def notes(self) -> float:
         """The notes at the foot; returns where the drawing ends."""
-        size = max(self.floor, 11 * self.k)
-        lines: List[str] = []
-        numbers = [self.s["numbers"]] if self.repeated else []
-        for note in (self.family.caption, *numbers, *self.family.notes):
-            lines += wrap(note, self.sans, size, self.safe.w, max_lines=6) or [note]
-        lines = add_legend(lines, lambda text: self.measure(text, size) <= self.safe.w)
-        lh = line_height_mm(size)
-        y = top = self.safe.bottom - lh * len(lines)
-        for line in lines:
-            self.texts.append(Text(line, self.safe.x, y, self.measure(line, size), lh, "sans", size, "ink-soft"))
-            y += lh
-        return top - lh * .7
+        out, bottom = self._footer_texts()
+        self.texts.extend(out)
+        return bottom
 
     def title(self) -> None:
         """The couple's names in the free corner at the top left, as large as the corner allows."""
@@ -542,7 +654,7 @@ class _Canvas:
                                                .3 * r0 / PT_MM))
                         self.room.take_line([(left, cy), (left, cy + step)], dot)
                     self.dots.append((left, cy, dot, _COLORS[group]))
-                    self.room.take_point(left, cy, dot, True)
+                    self.room.take_point(left, cy, dot)
                     h = line_height_mm(size, 1.0)
                     self.put(self.level([_Row(text, size, self.dark(group),
                                               "bold" if i + 1 == len(line) else "regular")], left + 1.1 * r0, cy - h / 2, 0))
@@ -555,7 +667,7 @@ class _Canvas:
         h = line_height_mm(self.floor, 1.0)
         w = self.measure(str(number), self.floor)
         self.texts.append(Text(str(number), x - w / 2, y - h / 2, w, h, "sans", self.floor, "ink"))
-        self.room.take_point(x, y, r, True)
+        self.room.take_point(x, y, r)
 
     # The drawing -------------------------------------------------------------------------------------------------
 
@@ -589,7 +701,7 @@ class _Canvas:
                 self.radius[node.id] = self.mark()
                 continue
             self.radius[node.id] = r
-            self.room.take_point(x, y, r + .3 * k, True)
+            self.room.take_point(x, y, r + .3 * k)
             kind = entry.kind if entry is not None else "person"
             self.dots.append((x, y, r + .45 * k, "paper"))
             color = _WITHHELD if kind == "withheld" else _UNKNOWN if kind == "unknown" else \
@@ -818,6 +930,18 @@ class _Canvas:
         while pt > self.floor:
             pt = max(self.floor, pt * .92)
             sizes.append(pt)
+        def commit(found: Sequence[Any], pt: float, branches: bool, dated: bool) -> bool:
+            if not all(room_free(b, branches) for _, b, *_ in found):
+                return False
+            if not optional:
+                self.least_pt = min(self.least_pt, pt)
+            for rtext, block, p, tone, style in found:
+                self.print(rtext, block, p, tone, style, halo=not branches and self.room.on_a_branch(block))
+            self.years_left_out += bool(years) and not dated
+            return True
+
+        year_forms = tuple(dict.fromkeys((years, short_years(years)))) if years else ()
+        room_free = self.room.free
         shorter = [(f"{short} {last}", short, last)] if last and short != first else []
         for names in [(card.name, first, last), *shorter]:
             whole, one, two = names
@@ -826,29 +950,34 @@ class _Canvas:
                 above = half + line_height_mm(pt, .86) / 2 + .12 * pt * PT_MM
                 below = -(half + line_height_mm(small, .86) / 2 + .12 * pt * PT_MM)
                 deep = -(half + line_height_mm(pt, .86) / 2 + .12 * pt * PT_MM)
-                kinds: List[Tuple[bool, List[Any]]] = []
-                for text in dict.fromkeys((years, short_years(years))) if years else ():
-                    kinds += [(True, [row(whole, pt, above, color, bold), row(text, small, below, "ink-soft")]),
-                              (True, [row(f"{whole} {text}", pt, above, color, bold)]),
-                              (True, [row(f"{whole} {text}", pt, deep, color, bold)])]
-                    if two:
-                        kinds.append((True, [row(one, pt, above, color, bold),
-                                             row(f"{two} {text}", pt, deep, color, bold)]))
-                bare = [[row(whole, pt, above, color, bold)], [row(whole, pt, deep, color, bold)]]
-                if two:
-                    bare.append([row(one, pt, above, color, bold), row(two, pt, deep, color, bold)])
-                kinds += [(False, b) for b in bare]
-                for dated in ((True, False) if years else (False,)):
-                    for branches in (True, False):
-                        for with_years, found in kinds:
-                            if with_years == dated and all(self.room.free(b, branches) for _, b, *_ in found):
-                                if not optional:
-                                    self.least_pt = min(self.least_pt, pt)
-                                for text, block, p, tone, style in found:
-                                    self.print(text, block, p, tone, style,
-                                               halo=not branches and self.room.on_a_branch(block))
-                                self.years_left_out += bool(years) and not dated
+                if year_forms:
+                    dated_opts: List[List[Any]] = []
+                    for text in year_forms:
+                        for found in (
+                            [row(whole, pt, above, color, bold), row(text, small, below, "ink-soft")],
+                            [row(f"{whole} {text}", pt, above, color, bold)],
+                            [row(f"{whole} {text}", pt, deep, color, bold)],
+                            *([[row(one, pt, above, color, bold), row(f"{two} {text}", pt, deep, color, bold)]]
+                              if two else []),
+                        ):
+                            if commit(found, pt, True, True):
                                 return True
+                            dated_opts.append(found)
+                    for found in dated_opts:
+                        if commit(found, pt, False, True):
+                            return True
+                bare_opts: List[List[Any]] = []
+                for found in (
+                    [row(whole, pt, above, color, bold)],
+                    [row(whole, pt, deep, color, bold)],
+                    *([[row(one, pt, above, color, bold), row(two, pt, deep, color, bold)]] if two else []),
+                ):
+                    if commit(found, pt, True, False):
+                        return True
+                    bare_opts.append(found)
+                for found in bare_opts:
+                    if commit(found, pt, False, False):
+                        return True
         return False
 
     def page(self) -> Page:
@@ -871,12 +1000,24 @@ def _draw(people: _People, up: int, down: int, layout: str, theme: Optional[str]
     rough = [*people.chart.limited(up).ancestors, people.couple.partner_a, people.couple.partner_b,
              *(people.select(down).cards() if down else ())]
     tries = (False, True) if any(short_years(card.years) != card.years for card in rough) else (False,)
+    # Branches, frame, couple, descendants and parents do not depend on `shrink`; build once per `signs` mode.
+    bases: Dict[bool, Optional[Tuple[_Canvas, Dict[str, Any]]]] = {}
+    cards = people.chart.limited(up).ancestors
     for shrink in (1.0, .9, .8, .7):
         for signs in tries:   # words where they cost no name and no year at this size
-            family, facts = people.family(up, down)             # anew: a try fills in what it prints
-            cards = people.chart.limited(up).ancestors
+            if signs not in bases:
+                family, facts = people.family(up, down)         # anew: a try fills in what it prints
+                try:
+                    bases[signs] = (_Canvas(people, family, cards, up, layout, theme, shrink, link_panel, signs,
+                                            _run_ancestors=False), facts)
+                except _DoesNotFit:
+                    bases[signs] = None
+            built = bases[signs]
+            if built is None:
+                continue
+            base, facts = built
             try:
-                canvas = _Canvas(people, family, cards, up, layout, theme, shrink, link_panel, signs)
+                canvas = base._with_shrink(shrink)
             except _DoesNotFit:
                 continue
             if best is None or canvas.years_left_out < best[0]:
@@ -907,7 +1048,31 @@ def _people(con: sqlite3.Connection, person: str, partner: Optional[str], genera
                    measure=descendants is not None, name_living=name_living)
 
 
-@explains_signs
+def _footer_layout(safe_w: float, safe_bottom: float, floor: float, k: float, sans: str, s: Mapping[str, str],
+                   family: _Family, has_repeated: bool) -> Tuple[List[str], float, float, float, float]:
+    """Wrapped footer lines, type size, line height, top y, and drawing bottom y."""
+    size = max(floor, 11 * k)
+    lines: List[str] = []
+    numbers = [s["numbers"]] if has_repeated else []
+    for note in (family.caption, *numbers, *family.notes):
+        lines += wrap(note, sans, size, safe_w, max_lines=6) or [note]
+    lines = add_legend(lines, lambda text: width_mm(text, sans, size) <= safe_w)
+    lh = line_height_mm(size)
+    top = safe_bottom - lh * len(lines)
+    return lines, size, lh, top, top - lh * .7
+
+
+def _footer_height(people: _People, family: _Family, cards: Sequence[Card], layout: str, theme: Optional[str]) -> float:
+    """Where the drawing ends above the footer for the current sign notes."""
+    width, height, floor = paper(layout)
+    k = min(width / 1189, height / 841)
+    margin = max(20 * k, 7.0)
+    sans = family_for(_fonts(theme)["sans"])
+    repeated = repeated_ancestors(cards, lambda pid: is_withheld(people.tree.row(pid) or {}))
+    return _footer_layout(width - 2 * margin, height - margin, floor, k, sans, strings(people.locale), family,
+                          bool(repeated))[4]
+
+
 def layout_canopy(con: sqlite3.Connection, person: str, partner: Optional[str] = None, layout: str = "poster",
                   generations: Optional[int] = None, descendants: Optional[int] = None, theme: Optional[str] = None,
                   locale: Optional[str] = None, audience: str = "private", name_living: bool = False,
@@ -917,19 +1082,41 @@ def layout_canopy(con: sqlite3.Connection, person: str, partner: Optional[str] =
     if want > MOST:
         raise ChartDoesNotFit(f"The canopy draws at most {MOST} ancestor generations.")
     people = people or _people(con, person, partner, want, descendants, locale, audience, name_living)
+    return _lay_out_canopy(people, layout, generations is not None, want, descendants or 1, theme, link_panel, {})
+
+
+@explains_signs
+def _lay_out_canopy(people: _People, layout: str, exact: bool, want: int, want_down: int, theme: Optional[str],
+                    link_panel: bool,
+                    drawn: Dict[Tuple[int, int, float], Optional[Tuple[_Canvas, Dict[str, Any]]]]) -> Sheet:
+    """Share draw results between footer passes when the legend fits on the existing footer lines."""
     up, down = min(want, people.depth_up), people.depth_down
-    for u, d in _depths(up, down, generations is not None):
-        made = _draw(people, u, d, layout, theme, link_panel)
+    for u, d in _depths(up, down, exact):
+        family, _ = people.family(u, d)
+        cards = people.chart.limited(u).ancestors
+        bottom = _footer_height(people, family, cards, layout, theme)
+        key = (u, d, bottom)
+        if key not in drawn:
+            drawn[key] = _draw(people, u, d, layout, theme, link_panel)
+        made = drawn[key]
         if made is None:
             continue
         canvas, facts = made
-        warnings = [f"Showing {drawn} of the {asked} {what} so that everyone has a name of at least {canvas.floor:g} pt."
-                    for drawn, asked, what in ((u, up, "ancestor generations"), (d, down, "generations of descendants"))
-                    if drawn < asked]
+        # Equal footer heights leave the drawing area unchanged, so only the footer texts need refreshing.
+        footer_texts, _ = canvas._footer_texts()
+        if footer_texts != canvas.texts[:canvas.note_texts]:
+            refreshed = _Canvas.__new__(_Canvas)
+            refreshed.__dict__.update(canvas.__dict__)
+            refreshed.texts = footer_texts + canvas.texts[canvas.note_texts:]
+            refreshed.note_texts = len(footer_texts)
+            canvas = refreshed
+        warnings = [f"Showing {d_drawn} of the {asked} {what} so that everyone has a name of at least {canvas.floor:g} pt."
+                    for d_drawn, asked, what in ((u, up, "ancestor generations"), (d, down, "generations of descendants"))
+                    if d_drawn < asked]
         if canvas.years_left_out:
             n = canvas.years_left_out
             warnings.append(f"{n} {'person has' if n == 1 else 'people have'} a name without years, for lack of room.")
-        return _sheet(people, canvas, facts, u, d, layout, theme, (want, descendants or 1), warnings)
+        return _sheet(people, canvas, facts, u, d, layout, theme, (want, want_down), warnings)
     raise ChartDoesNotFit(f"{up} ancestor generations do not fit the {layout} couple (canopy) with a name of at least "
                           f"{paper(layout)[2]:g} pt for everyone. Use fewer --generations or a larger --layout.")
 

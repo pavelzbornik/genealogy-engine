@@ -6,6 +6,7 @@ branches from, then everyone else for whom a free place remains near the dot.
 """
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass, field
 from typing import AbstractSet, Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
@@ -34,54 +35,122 @@ class Free:
         self.nx, self.ny = int(area.w / cell), int(area.h / cell)
         self.taken = [bytearray(self.nx) for _ in range(self.ny)]
         self.sums: List[List[int]] = []
+        self._ones = b"\x01" * self.nx
+
+    def clone(self) -> "Free":
+        """An independent copy of this occupancy grid."""
+        copy = Free.__new__(Free)
+        copy.area, copy.cell = self.area, self.cell
+        copy.nx, copy.ny = self.nx, self.ny
+        copy.taken = [bytearray(row) for row in self.taken]
+        copy.sums = []
+        copy._ones = self._ones
+        return copy
 
     def _cells(self, x0: float, y0: float, x1: float, y1: float) -> Tuple[int, int, int, int]:
         a, c = self.area, self.cell
         return int((x0 - a.x) // c), int((y0 - a.y) // c), int((x1 - a.x) // c), int((y1 - a.y) // c)
 
     def take(self, x0: float, y0: float, x1: float, y1: float) -> None:
-        i0, j0, i1, j1 = self._cells(x0, y0, x1, y1)
-        i0, i1 = max(0, i0), min(self.nx - 1, i1)
+        a, c = self.area, self.cell
+        ax, ay = a.x, a.y
+        i0 = int((x0 - ax) // c)
+        j0 = int((y0 - ay) // c)
+        i1 = int((x1 - ax) // c)
+        j1 = int((y1 - ay) // c)
+        if i0 < 0:
+            i0 = 0
+        if i1 >= self.nx:
+            i1 = self.nx - 1
         if i1 >= i0:
-            full = b"\x01" * (i1 - i0 + 1)
-            for j in range(max(0, j0), min(self.ny - 1, j1) + 1):
-                self.taken[j][i0:i1 + 1] = full
+            if j0 < 0:
+                j0 = 0
+            if j1 >= self.ny:
+                j1 = self.ny - 1
+            if j1 >= j0:
+                i1p = i1 + 1
+                full = self._ones[:i1p - i0]
+                taken = self.taken
+                for j in range(j0, j1 + 1):
+                    taken[j][i0:i1p] = full
         self.sums = []
 
     def is_free(self, x0: float, y0: float, x1: float, y1: float) -> bool:
-        i0, j0, i1, j1 = self._cells(x0, y0, x1, y1)
+        a, c = self.area, self.cell
+        ax, ay = a.x, a.y
+        i0 = int((x0 - ax) // c)
+        j0 = int((y0 - ay) // c)
+        i1 = int((x1 - ax) // c)
+        j1 = int((y1 - ay) // c)
         if i0 < 0 or j0 < 0 or i1 >= self.nx or j1 >= self.ny:
             return False
+        taken = self.taken
+        i1p = i1 + 1
         for j in range(j0, j1 + 1):
-            if self.taken[j].find(1, i0, i1 + 1) >= 0:
+            if taken[j].find(1, i0, i1p) >= 0:
                 return False
         return True
 
     def _sum(self) -> None:
-        self.sums = [[0] * (self.nx + 1)]
+        acc, add = itertools.accumulate, int.__add__
+        prev = [0] * (self.nx + 1)
+        sums = [prev]
         for row in self.taken:
-            run, above, out = 0, self.sums[-1], [0]
-            for i, v in enumerate(row):
-                run += v
-                out.append(above[i + 1] + run)
-            self.sums.append(out)
+            prev = list(map(add, prev, (0, *acc(row))))
+            sums.append(prev)
+        self.sums = sums
 
     def spots(self, w: float, h: float) -> List[Tuple[float, float]]:
         """The top left corners of every free rectangle of this size."""
         if not self.sums:
             self._sum()
-        di, dj, s = math.ceil(w / self.cell), math.ceil(h / self.cell), self.sums
-        return [(self.area.x + i * self.cell, self.area.y + j * self.cell)
-                for j in range(self.ny - dj + 1) for i in range(self.nx - di + 1)
-                if s[j + dj][i + di] - s[j][i + di] - s[j + dj][i] + s[j][i] == 0]
+        c, ax, ay = self.cell, self.area.x, self.area.y
+        di, dj, s = math.ceil(w / c), math.ceil(h / c), self.sums
+        xs = [ax + i * c for i in range(self.nx - di + 1)]
+        out: List[Tuple[float, float]] = []
+        for j in range(self.ny - dj + 1):
+            s0, s1, y = s[j], s[j + dj], ay + j * c
+            for i, x in enumerate(xs):
+                if s1[i + di] - s0[i + di] - s1[i] + s0[i] == 0:
+                    out.append((x, y))
+        return out
 
     def take_line(self, points: Sequence[Tuple[float, float]], half: float) -> None:
         """Everything within `half` of a line through these points."""
-        for (a, b), (c, d) in zip(points, points[1:]):
-            n = max(1, math.ceil(math.hypot(c - a, d - b) / self.cell))
+        c, ax, ay = self.cell, self.area.x, self.area.y
+        nx1, ny1, taken, ones = self.nx - 1, self.ny - 1, self.taken, self._ones
+        hypot, ceil = math.hypot, math.ceil
+        prev = None
+        for (a, b), (cc, d) in zip(points, points[1:]):
+            dx, dy = cc - a, d - b
+            n = max(1, ceil(hypot(dx, dy) / c))
             for i in range(n + 1):
-                x, y = a + (c - a) * i / n, b + (d - b) * i / n
-                self.take(x - half, y - half, x + half, y + half)
+                x, y = a + dx * i / n, b + dy * i / n
+                i0 = int((x - half - ax) // c)
+                j0 = int((y - half - ay) // c)
+                i1 = int((x + half - ax) // c)
+                j1 = int((y + half - ay) // c)
+                if i0 < 0:
+                    i0 = 0
+                if i1 > nx1:
+                    i1 = nx1
+                if i1 < i0:
+                    continue
+                if j0 < 0:
+                    j0 = 0
+                if j1 > ny1:
+                    j1 = ny1
+                if j1 < j0:
+                    continue
+                rect = (i0, j0, i1, j1)
+                if rect == prev:
+                    continue
+                prev = rect
+                i1p = i1 + 1
+                full = ones[:i1p - i0]
+                for j in range(j0, j1 + 1):
+                    taken[j][i0:i1p] = full
+        self.sums = []
 
 
 # What a name says -------------------------------------------------------------------------------------------------
@@ -199,75 +268,226 @@ def place(wanted: Sequence[Ask], fixed: Free, dots: Sequence[DotAt], measure: Me
     lh = leading(base)
     margin, step = .08 * lh, fixed.cell * 2
     names = _Counts(fixed.area, fixed.cell)
-    widest = max((measure(line, max(base, key), a.key) for a in wanted for t in a.texts for line in t), default=0)
-    around: Dict[str, List[DotAt]] = {}
+    mcache: Dict[Tuple[str, float, bool], float] = {}
+
+    def measure_cached(line: str, size: float, bold: bool) -> float:
+        mkey = (line, size, bold)
+        val = mcache.get(mkey)
+        if val is None:
+            val = measure(line, size, bold)
+            mcache[mkey] = val
+        return val
+
+    widest = max((measure_cached(line, max(base, key), a.key) for a in wanted for t in a.texts for line in t), default=0)
+    around: Dict[str, List[Tuple[float, float, float]]] = {}
     for a in wanted:
         far = (REACH_KEY if a.key else reach) * lh + widest + 2 * leading(max(base, key))
-        around[a.id] = [d for d in dots if d[0] != a.id and abs(d[1] - a.x) < far and abs(d[2] - a.y) < far]
+        around[a.id] = [(d[1], d[2], d[3] + margin) for d in dots
+                        if d[0] != a.id and abs(d[1] - a.x) < far and abs(d[2] - a.y) < far]
 
     # Bound each sampled curve once so a distant branch costs no segment checks per name.
     bounds = []
     for line in branches if wanted else ():
         xs, ys = zip(*line)
         bounds.append((min(xs), max(xs), min(ys), max(ys), line))
-    near: Dict[str, List[Tuple[Tuple[float, float], Tuple[float, float]]]] = {}
+    near: Dict[str, List[Tuple[float, float, float, float, float, float, float, float]]] = {}
     for a in wanted if branches else ():
         far = ((REACH_KEY if a.key else reach) + 1) * lh + a.r      # a longer text may stand one line further out
-        near[a.id] = [(p, q) for left, right, top, bottom, line in bounds
-                      if left < a.x + far and right > a.x - far and top < a.y + far and bottom > a.y - far
-                      if min(math.dist((a.x, a.y), line[0]), math.dist((a.x, a.y), line[-1])) > .01
-                      for p, q in zip(line, line[1:])
-                      if min(p[0], q[0]) < a.x + far and max(p[0], q[0]) > a.x - far
-                      and min(p[1], q[1]) < a.y + far and max(p[1], q[1]) > a.y - far]
+        segs = []
+        for left, right, top, bottom, line in bounds:
+            if left < a.x + far and right > a.x - far and top < a.y + far and bottom > a.y - far:
+                if min(math.dist((a.x, a.y), line[0]), math.dist((a.x, a.y), line[-1])) > .01:
+                    for p, q in zip(line, line[1:]):
+                        p0, p1 = p
+                        q0, q1 = q
+                        bminx, bmaxx = (p0, q0) if p0 < q0 else (q0, p0)
+                        if bminx < a.x + far and bmaxx > a.x - far:
+                            bminy, bmaxy = (p1, q1) if p1 < q1 else (q1, p1)
+                            if bminy < a.y + far and bmaxy > a.y - far:
+                                segs.append((p0, p1, q0, q1, bminx, bmaxx, bminy, bmaxy))
+        near[a.id] = segs
+
+    # Use the combined fixed+names occupancy grid when neither grid's methods are monkeypatched.
+    fast_grid = (type(fixed).is_free is _FREE_IS_FREE
+                 and type(names).is_free is _COUNTS_IS_FREE
+                 and type(names).add is _COUNTS_ADD)
+    area_x, area_y, cell = fixed.area.x, fixed.area.y, fixed.cell
+    nx, ny = fixed.nx, fixed.ny
+    fixed_taken, names_taken = fixed.taken, names.taken
+    ones = fixed._ones
+    busy = [bytearray(row) for row in fixed_taken] if fast_grid else []
+    angles_pen = [(ca, sa, .23 * lh * abs(sa)) for ca, sa in ANGLES]
+    near_limit, leader_limit, at_dot_limit = NEAREST * lh, LEADER * lh, AT_DOT * lh
+    hypot, ceil = math.hypot, math.ceil
 
     def search(a: Ask, text: Tuple[str, ...], size: float, limit: float) -> Optional[Name]:
-        wide = [measure(line, size, a.key and n == 0) for n, line in enumerate(text)]
+        wide = [measure_cached(line, size, a.key and n == 0) for n, line in enumerate(text)]
         w, h = max(wide), leading(size) * len(text)
+        half_w, half_h = w / 2, h / 2
+        ax_a, ay_a, ar_a = a.x, a.y, a.r
+        around_a = around[a.id]
+        near_a = near[a.id] if branches else ()
         best: Optional[Tuple[float, float, float, float, float, float]] = None
+        best_cost = math.inf
         n = 1
-        while n * step <= limit and (best is None or best[0] > n * step):
+        while n * step <= limit and best_cost > n * step:
             dist = n * step
-            for ca, sa in ANGLES:
-                cost = dist + .23 * lh * abs(sa)
-                if best is not None and cost >= best[0]:
+            r_dist = ar_a + dist
+            check_near = dist <= near_limit
+            check_leader = dist > leader_limit
+            for ca, sa, pen in angles_pen:
+                cost = dist + pen
+                if cost >= best_cost:
                     continue
-                px, py = a.x + (a.r + dist) * ca, a.y + (a.r + dist) * sa
-                x, y = px - w / 2 + ca * w / 2, py - h / 2 + sa * h / 2
-                if not fixed.is_free(x, y, x + w, y + h) or not names.is_free(x, y, x + w, y + h):
-                    continue
-                if dist <= NEAREST * lh:
-                    mine = _gap(x, y, w, h, a.x, a.y)
-                    if any(_gap(x, y, w, h, d[1], d[2]) < mine for d in around[a.id]):
+                px, py = ax_a + r_dist * ca, ay_a + r_dist * sa
+                x, y = px - half_w + ca * half_w, py - half_h + sa * half_h
+                if fast_grid:
+                    i0 = int((x - area_x) // cell)
+                    j0 = int((y - area_y) // cell)
+                    i1 = int((x + w - area_x) // cell)
+                    j1 = int((y + h - area_y) // cell)
+                    if i0 < 0 or j0 < 0 or i1 >= nx or j1 >= ny:
                         continue
-                if dist > LEADER * lh and not clear(a, px, py):
+                    i1p = i1 + 1
+                    if busy[j0].find(1, i0, i1p) >= 0:
+                        continue
+                    blocked = False
+                    for j in range(j0 + 1, j1 + 1):
+                        if busy[j].find(1, i0, i1p) >= 0:
+                            blocked = True
+                            break
+                    if blocked:
+                        continue
+                elif not fixed.is_free(x, y, x + w, y + h) or not names.is_free(x, y, x + w, y + h):
                     continue
-                if branches and dist > LEADER * lh and (
-                        any(_gap(x, y, w, h, d[1], d[2]) < AT_DOT * lh for d in around[a.id])
-                        or any(_cross((a.x, a.y), (px, py), p, q) for p, q in near[a.id])):
-                    continue
+                if check_near:
+                    mine = hypot(max(x - ax_a, 0, ax_a - x - w), max(y - ay_a, 0, ay_a - y - h))
+                    too_close = False
+                    for dx0, dy0, _ in around_a:
+                        gx = x - dx0 if dx0 < x else (dx0 - x - w if dx0 - x - w > 0 else 0.0)
+                        if gx >= mine:
+                            continue
+                        gy = y - dy0 if dy0 < y else (dy0 - y - h if dy0 - y - h > 0 else 0.0)
+                        if gy >= mine:
+                            continue
+                        if hypot(gx, gy) < mine:
+                            too_close = True
+                            break
+                    if too_close:
+                        continue
+                if check_leader:
+                    if branches:
+                        too_close = False
+                        for dx0, dy0, _ in around_a:
+                            gx = x - dx0 if dx0 < x else (dx0 - x - w if dx0 - x - w > 0 else 0.0)
+                            if gx >= at_dot_limit:
+                                continue
+                            gy = y - dy0 if dy0 < y else (dy0 - y - h if dy0 - y - h > 0 else 0.0)
+                            if gy >= at_dot_limit:
+                                continue
+                            if hypot(gx, gy) < at_dot_limit:
+                                too_close = True
+                                break
+                        if too_close:
+                            continue
+                    ldx, ldy = px - ax_a, py - ay_a
+                    sminx, smaxx = (ax_a, px) if ax_a < px else (px, ax_a)
+                    sminy, smaxy = (ay_a, py) if ay_a < py else (py, ay_a)
+                    denom = (ldx * ldx + ldy * ldy) or 1
+                    hit = False
+                    for dx0, dy0, rad_m in around_a:
+                        if dx0 < sminx - rad_m or dx0 > smaxx + rad_m or dy0 < sminy - rad_m or dy0 > smaxy + rad_m:
+                            continue
+                        t = ((dx0 - ax_a) * ldx + (dy0 - ay_a) * ldy) / denom
+                        if t < 0.0:
+                            t = 0.0
+                        elif t > 1.0:
+                            t = 1.0
+                        if not (hypot(dx0 - ax_a - t * ldx, dy0 - ay_a - t * ldy) > rad_m):
+                            hit = True
+                            break
+                    if hit:
+                        continue
+                    steps = max(1, ceil(hypot(ldx, ldy) / cell * 2))
+                    if fast_grid:
+                        for si in range(steps + 1):
+                            ci = int((ax_a + ldx * si / steps - area_x) // cell)
+                            cj = int((ay_a + ldy * si / steps - area_y) // cell)
+                            if ci < 0 or cj < 0 or ci >= nx or cj >= ny or names_taken[cj][ci]:
+                                hit = True
+                                break
+                    else:
+                        for si in range(steps + 1):
+                            lx, ly = ax_a + ldx * si / steps, ay_a + ldy * si / steps
+                            if not names.is_free(lx, ly, lx, ly):
+                                hit = True
+                                break
+                    if hit:
+                        continue
+                    if branches:
+                        for p0, p1, q0, q1, bminx, bmaxx, bminy, bmaxy in near_a:
+                            if bmaxx < sminx or bminx > smaxx or bmaxy < sminy or bminy > smaxy:
+                                continue
+                            t1 = ldx * (p1 - ay_a) - ldy * (p0 - ax_a)
+                            t2 = ldx * (q1 - ay_a) - ldy * (q0 - ax_a)
+                            if t1 * t2 < 0:
+                                qdx, qdy = q0 - p0, q1 - p1
+                                t3 = qdx * (ay_a - p1) - qdy * (ax_a - p0)
+                                t4 = qdx * (py - p1) - qdy * (px - p0)
+                                if t3 * t4 < 0:
+                                    hit = True
+                                    break
+                        if hit:
+                            continue
                 best = (cost, x, y, px, py, dist)
+                best_cost = cost
+                if best_cost <= dist:
+                    break
             n += 1
         if best is None:
             return None
         _, x, y, px, py, dist = best
-        lean = (px - a.x) / (a.r + dist)
+        lean = (px - ax_a) / (ar_a + dist)
         lines = [(line, x + (w - lw) * (0 if lean > .3 else 1 if lean < -.3 else .5), y + n * leading(size),
                   a.key and n == 0) for n, (line, lw) in enumerate(zip(text, wide))]
-        return Name(a, Box(x, y, w, h), size, lines, (px, py) if dist > LEADER * lh else None, dist)
-
-    def clear(a: Ask, px: float, py: float) -> bool:
-        """True when a hairline to this point touches no name, no other hairline and no other dot."""
-        return (all(_from_line(d[1], d[2], a.x, a.y, px, py) > d[3] + margin for d in around[a.id])
-                and all(names.is_free(x, y, x, y) for x, y in along(a, px, py)))
+        return Name(a, Box(x, y, w, h), size, lines, (px, py) if dist > leader_limit else None, dist)
 
     def along(a: Ask, px: float, py: float) -> List[Tuple[float, float]]:
-        n = max(1, math.ceil(math.hypot(px - a.x, py - a.y) / fixed.cell * 2))
+        n = max(1, ceil(hypot(px - a.x, py - a.y) / cell * 2))
         return [(a.x + (px - a.x) * i / n, a.y + (py - a.y) * i / n) for i in range(n + 1)]
 
     def mark(name: Name, by: int) -> None:
         b = name.box
-        names.add([(b.x - margin, b.y - margin, b.right + margin, b.bottom + margin)]
-                  + ([(x, y, x, y) for x, y in along(name.ask, *name.leader)] if name.leader else []), by)
+        boxes = [(b.x - margin, b.y - margin, b.right + margin, b.bottom + margin)]
+        if name.leader:
+            boxes += [(x, y, x, y) for x, y in along(name.ask, *name.leader)]
+        names.add(boxes, by)
+        if fast_grid:
+            i0, j0, i1, j1 = names._inside(boxes[0])
+            if by > 0:
+                if i1 >= i0:
+                    i1p = i1 + 1
+                    full = ones[:i1p - i0]
+                    for j in range(j0, j1 + 1):
+                        busy[j][i0:i1p] = full
+                for lx, ly, _, _ in boxes[1:]:
+                    ci = int((lx - area_x) // cell)
+                    cj = int((ly - area_y) // cell)
+                    if 0 <= ci < nx and 0 <= cj < ny:
+                        busy[cj][ci] = 1
+            else:
+                if i1 >= i0:
+                    i1p = i1 + 1
+                    for j in range(j0, j1 + 1):
+                        nt, ft, bt = names_taken[j], fixed_taken[j], busy[j]
+                        for i in range(i0, i1p):
+                            if not nt[i]:
+                                bt[i] = ft[i]
+                for lx, ly, _, _ in boxes[1:]:
+                    ci = int((lx - area_x) // cell)
+                    cj = int((ly - area_y) // cell)
+                    if 0 <= ci < nx and 0 <= cj < ny and not names_taken[cj][ci]:
+                        busy[cj][ci] = fixed_taken[cj][ci]
 
     # A second pass must keep both labels and hairlines clear of the first pass.
     for name in reserved:
@@ -351,35 +571,55 @@ class _Counts(Free):
         table, last = (_ONE_MORE, 255) if by > 0 else (_ONE_LESS, 0)
         i0, j0, i1, j1 = self._inside(boxes[0])
         if i1 >= i0:
+            i1p = i1 + 1
+            taken = self.taken
             for j in range(j0, j1 + 1):             # empty for a name above the sheet, where a slice would wrap
-                row = self.taken[j]
-                if row.find(last, i0, i1 + 1) >= 0:
+                row = taken[j]
+                if row.find(last, i0, i1p) >= 0:
                     raise ValueError("a cell counts from 0 to 255 names")
-                row[i0:i1 + 1] = row[i0:i1 + 1].translate(table)
-        cells: Set[Tuple[int, int]] = set()
-        for box in boxes[1:]:
-            a0, b0, a1, b1 = self._inside(box)
-            cells.update((j, i) for j in range(b0, b1 + 1) for i in range(a0, a1 + 1)
-                         if not (i0 <= i <= i1 and j0 <= j <= j1))
-        for j, i in cells:
-            self.taken[j][i] += by
+                row[i0:i1p] = row[i0:i1p].translate(table)
+        if len(boxes) > 1:
+            a, c, nx1, ny1 = self.area, self.cell, self.nx - 1, self.ny - 1
+            ax, ay = a.x, a.y
+            cells: Set[Tuple[int, int]] = set()
+            for box in boxes[1:]:
+                x0, y0, x1, y1 = box
+                if x0 == x1 and y0 == y1:
+                    ci = int((x0 - ax) // c)
+                    cj = int((y0 - ay) // c)
+                    if 0 <= ci <= nx1 and 0 <= cj <= ny1 and not (i0 <= ci <= i1 and j0 <= cj <= j1):
+                        cells.add((cj, ci))
+                else:
+                    a0, b0, a1, b1 = self._inside(box)
+                    cells.update((j, i) for j in range(b0, b1 + 1) for i in range(a0, a1 + 1)
+                                 if not (i0 <= i <= i1 and j0 <= j <= j1))
+            taken = self.taken
+            for j, i in cells:
+                taken[j][i] += by
 
     def _inside(self, box: Tuple[float, float, float, float]) -> Tuple[int, int, int, int]:
         i0, j0, i1, j1 = self._cells(*box)
         return max(0, i0), max(0, j0), min(self.nx - 1, i1), min(self.ny - 1, j1)
 
     def is_free(self, x0: float, y0: float, x1: float, y1: float) -> bool:
-        i0, j0, i1, j1 = self._cells(x0, y0, x1, y1)
+        a, c = self.area, self.cell
+        i0 = int((x0 - a.x) // c)
+        j0 = int((y0 - a.y) // c)
+        i1 = int((x1 - a.x) // c)
+        j1 = int((y1 - a.y) // c)
         if i0 < 0 or j0 < 0 or i1 >= self.nx or j1 >= self.ny:
             return False
-        for row in self.taken[j0:j1 + 1]:
-            if row[i0:i1 + 1].strip(b"\0"):
+        taken = self.taken
+        i1p = i1 + 1
+        for j in range(j0, j1 + 1):
+            if taken[j][i0:i1p].strip(b"\0"):
                 return False
         return True
 
 
-def _gap(x: float, y: float, w: float, h: float, a: float, b: float) -> float:
-    return math.hypot(max(x - a, 0, a - x - w), max(y - b, 0, b - y - h))
+_FREE_IS_FREE = Free.is_free
+_COUNTS_IS_FREE = _Counts.is_free
+_COUNTS_ADD = _Counts.add
 
 
 def _cross(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float], d: Tuple[float, float]) -> bool:
@@ -387,13 +627,6 @@ def _cross(a: Tuple[float, float], b: Tuple[float, float], c: Tuple[float, float
         return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
 
     return turn(a, b, c) * turn(a, b, d) < 0 and turn(c, d, a) * turn(c, d, b) < 0
-
-
-def _from_line(x: float, y: float, a: float, b: float, c: float, d: float) -> float:
-    """The distance of a point from the line between two others."""
-    dx, dy = c - a, d - b
-    t = max(0.0, min(1.0, ((x - a) * dx + (y - b) * dy) / ((dx * dx + dy * dy) or 1)))
-    return math.hypot(x - a - t * dx, y - b - t * dy)
 
 
 # Who is who -------------------------------------------------------------------------------------------------------
