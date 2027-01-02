@@ -67,8 +67,6 @@ def _hazard_years(project: Dict[str, Any]) -> Dict[int, Tuple[str, str]]:
     years = {y: (label, "nemoc") for y, label in DEFAULT_EPIDEMICS.items()}
     for item in project.get("historical_events") or []:
         kind = canonical_historical_event_kind(read_field(item, "kind", "druh"))
-        if kind == "mor":
-            kind = "nemoc"
         if kind not in ("nemoc", "valka"):
             continue
         start = read_field(item, "from", "od")

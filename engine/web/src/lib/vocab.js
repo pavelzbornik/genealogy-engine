@@ -130,22 +130,44 @@ export function isStateHistoricalEvent(ev) {
   return kind === 'stat' || kind === 'state';
 }
 
+function pickNonEmptyText(enVal, csVal) {
+  if (typeof enVal === 'string' && enVal) return enVal;
+  if (typeof csVal === 'string' && csVal) return csVal;
+  return undefined;
+}
+
 export function readMapItem(m) {
-  const caption = m?.caption ?? m?.popis;
-  const house = m?.house ?? m?.dum;
-  return {
-    ...m,
-    ...(caption !== undefined ? { caption: String(caption), popis: String(caption) } : {}),
-    ...(house !== undefined ? { house: String(house), dum: String(house) } : {}),
-  };
+  const out = { ...m };
+  const caption = pickNonEmptyText(m?.caption, m?.popis);
+  const house = pickNonEmptyText(m?.house, m?.dum);
+  if (caption !== undefined) {
+    out.caption = caption;
+    out.popis = caption;
+  } else {
+    delete out.caption;
+    delete out.popis;
+  }
+  if (house !== undefined) {
+    out.house = house;
+    out.dum = house;
+  } else {
+    delete out.house;
+    delete out.dum;
+  }
+  return out;
 }
 
 export function readPictureItem(pic) {
-  const caption = pic?.caption ?? pic?.popis;
-  return {
-    ...pic,
-    ...(caption !== undefined ? { caption: String(caption), popis: String(caption) } : {}),
-  };
+  const out = { ...pic };
+  const caption = pickNonEmptyText(pic?.caption, pic?.popis);
+  if (caption !== undefined) {
+    out.caption = caption;
+    out.popis = caption;
+  } else {
+    delete out.caption;
+    delete out.popis;
+  }
+  return out;
 }
 
 export function readPublicStepDate(step) {

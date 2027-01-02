@@ -131,15 +131,20 @@ def census_year(key):
 
 
 def record_census_year(key, year, volume):
-    """Census year of a census record: the "_scitani_" key rule first (unchanged for keys that have it), then the
-    record's date year, then its census volume's `year`. None when none of them gives a year."""
-    if census_year(key):
-        return census_year(key)
+    """Census year of a census record: `_scitani_` keys (unchanged) and explicit `_census_<YYYY>` keys first, then
+    the record's date year, then its census volume's `year`, then the loose `_census_` trailing-year fallback."""
+    text = key or ""
+    if "_scitani_" in text or CENSUS_KEY_RE.search(text):
+        cy = census_year(text)
+        if cy:
+            return cy
     if isinstance(year, int) and not isinstance(year, bool):
         return year
     volume = volume if isinstance(volume, dict) else {}
     vy = volume.get("year")
-    return vy if isinstance(vy, int) and not isinstance(vy, bool) else None
+    if isinstance(vy, int) and not isinstance(vy, bool):
+        return vy
+    return census_year(text)
 
 
 def _census_volumes(con):

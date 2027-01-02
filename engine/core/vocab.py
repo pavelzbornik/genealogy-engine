@@ -71,14 +71,6 @@ REQUEST_STATUS_TO_CS = {
     "reply": "odpoved",
 }
 
-SOURCE_KIND_TO_CS = {
-    "archive": "archiv",
-    "register": "matrika",
-    "foreign": "zahranicni",
-    "researcher": "badatel",
-    "other": "ostatni",
-}
-
 # ---- project.json historical_events ----
 
 HISTORICAL_EVENT_KIND_TO_CS = {
@@ -97,16 +89,6 @@ HISTORICAL_EVENT_KIND_TO_CS = {
     "general": "obecne",
 }
 
-# ---- Address precision ----
-
-ADDRESS_PRECISION_TO_CS = {
-    "municipality": "obec",
-    "address": "adresa",
-    "approximate": "priblizne",
-    "exact": "presne",
-    "cadastre": "katastr",
-}
-
 # ---- Side cards & record IDs ----
 
 SIDE_MATCH_TO_CS = {
@@ -119,7 +101,6 @@ CENSUS_KEY_RE = re.compile(r"_(?:scitani|census)_(\d{4})(?:_|$)")
 CENSUS_MARKER_RE = re.compile(r"_(?:scitani|census)_")
 DEATH_RECORD_TOKENS = frozenset({"umrti", "death", "burial"})
 MARRIAGE_RECORD_TOKENS = frozenset({"snatek", "marriage"})
-BAPTISM_RECORD_TOKENS = frozenset({"krest", "baptism"})
 
 
 def canonical_research_status(value: Any) -> Any:
@@ -156,21 +137,9 @@ def canonical_request_status(value: Any) -> Any:
     return value
 
 
-def canonical_source_kind(value: Any) -> Any:
-    if isinstance(value, str):
-        return SOURCE_KIND_TO_CS.get(value, value)
-    return value
-
-
 def canonical_historical_event_kind(value: Any) -> Any:
     if isinstance(value, str):
         return HISTORICAL_EVENT_KIND_TO_CS.get(value, value)
-    return value
-
-
-def canonical_address_precision(value: Any) -> Any:
-    if isinstance(value, str):
-        return ADDRESS_PRECISION_TO_CS.get(value, value)
     return value
 
 

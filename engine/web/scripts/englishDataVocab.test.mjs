@@ -19,6 +19,8 @@ import {
   isVerifiedPrecision,
   isVillageOnlyPrecision,
   normalizeAddressPrecision,
+  readMapItem,
+  readPictureItem,
 } from '../src/lib/vocab.js';
 import { renderLogin } from './gate.mjs';
 
@@ -104,8 +106,13 @@ test('research tracker reads English and Czech statuses, reasons, source kinds, 
   assert.equal(q1.sources[0].status, 'waiting');
   assert.equal(q1.sources[1].status, 'cekame');
 
-  // getResearchTracker filters open, closed, and English/Czech statuses identically
-  assert.equal(getResearchTracker('open', '', file).items.length, 4);
+  // getResearchTracker filters open, closed, and English/Czech statuses identically, and statusCounts merges them
+  const openTracker = getResearchTracker('open', '', file);
+  assert.equal(openTracker.items.length, 4);
+  assert.equal(openTracker.statusCounts.open, 4);
+  assert.equal(openTracker.statusCounts.uzavreno, 2);
+  assert.equal(openTracker.statusCounts.otevreno, 1);
+  assert.equal(openTracker.statusCounts.cekame, 1);
   assert.equal(getResearchTracker('waiting', '', file).items.map((i) => i.id).join(','), 'Q1');
   assert.equal(getResearchTracker('cekame', '', file).items.map((i) => i.id).join(','), 'Q1');
   assert.equal(getResearchTracker('closed', '', file).items.length, 2);
@@ -346,6 +353,24 @@ test('branches, maps/pictures, and address precision read English and Czech keys
   const lineageMaps = getLineageHistoricalMaps(8, file);
   assert.equal(lineageMaps[0].popis, 'Cadastre 1838');
   assert.equal(lineageMaps[0].dum, 'House #12');
+
+  // Null and empty captions/house fields never turn into "null" and fall back consistently
+  const nullMap = readMapItem({ img: 'm0', popis: null, dum: null });
+  assert.equal(nullMap.caption, undefined);
+  assert.equal(nullMap.popis, undefined);
+  assert.equal(nullMap.house, undefined);
+  assert.equal(nullMap.dum, undefined);
+  const emptyEnMap = readMapItem({ img: 'm1', caption: '', popis: 'Czech caption', house: '', dum: 'House 5' });
+  assert.equal(emptyEnMap.caption, 'Czech caption');
+  assert.equal(emptyEnMap.popis, 'Czech caption');
+  assert.equal(emptyEnMap.house, 'House 5');
+  assert.equal(emptyEnMap.dum, 'House 5');
+  const nullPic = readPictureItem({ img: 'p0', popis: null });
+  assert.equal(nullPic.caption, undefined);
+  assert.equal(nullPic.popis, undefined);
+  const emptyEnPic = readPictureItem({ img: 'p1', caption: '', popis: 'Old photo' });
+  assert.equal(emptyEnPic.caption, 'Old photo');
+  assert.equal(emptyEnPic.popis, 'Old photo');
 
   // Address precision helpers cover all English and Czech values
   assert.equal(normalizeAddressPrecision('municipality'), 'obec');

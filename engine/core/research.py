@@ -284,7 +284,7 @@ def _check_item_sources(root, item, sources, *, old=None, new_links=True):
     if not isinstance(item.get("source_id") or "", str):
         raise ValueError("Expected text for source_id")
     for link in links:
-        if new_links and (set(link) - {"id", "next_step", "status", "stav"} or any(
+        if new_links and (set(link) - {"id", "next_step", "status"} or any(
                 v is not None and not isinstance(v, str) for v in link.values())):
             raise ValueError("Invalid source fields")
     unknown = [uid for uid in _item_sources(item) if uid not in sources]

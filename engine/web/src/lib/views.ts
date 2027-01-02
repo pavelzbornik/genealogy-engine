@@ -941,7 +941,8 @@ export function getResearchTracker(statusFilter = 'open', q = '', dbPath?: strin
     const statusCounts: Record<string, number> = { open: 0, all: items.length };
     const enriched = items.map((it) => {
       const st = String(it.status || 'k_provereni');
-      statusCounts[st] = (statusCounts[st] || 0) + 1;
+      const normSt = normalizeResearchStatus(st);
+      statusCounts[normSt] = (statusCounts[normSt] || 0) + 1;
       if (!isClosedResearchStatus(st)) statusCounts.open += 1;
       const people = itemPersons.get(String(it.id)) ?? [];
       const events = itemEvents.get(String(it.id)) ?? [];

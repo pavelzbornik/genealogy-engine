@@ -18,6 +18,7 @@ import { readingBadge } from '../lib/readingBadge.ts';
 import { eventTimelineYear, formatPersonEventDate, formatRecordDate, isDatabaseVolume, isUsefulBirthWindow, personRelationLabel, personStatusBadge, recordGroups, recordKindLabel, repeatsDate } from '../lib/personLabels.ts';
 import { formatIsoDate, getDictionary, getRoutes } from '../i18n/index.ts';
 import { withYearWord, yearText } from '../lib/yearText.ts';
+import { normalizeResearchStatus } from '../lib/vocab.js';
 
 const { data } = Astro.props;
 const cfg = getProjectConfig();
@@ -179,25 +180,12 @@ const researchStatusCls: Record<string, string> = {
   cekame: 'st-fam',
   uzavreno: 'st-doc',
   vycerpano: 'st-doc',
-  to_verify: 'st-unk',
-  open: 'st-unk',
-  in_progress: 'st-prob',
-  waiting: 'st-fam',
-  closed: 'st-doc',
-  exhausted: 'st-doc',
-};
-const researchStatusCanon: Record<string, string> = {
-  open: 'otevreno',
-  to_verify: 'k_provereni',
-  in_progress: 'probiha',
-  waiting: 'cekame',
-  closed: 'uzavreno',
-  exhausted: 'vycerpano',
 };
 const fmtResearchStatus = (st: string) => {
-  const key = researchStatusCanon[st] ?? st;
+  const key = normalizeResearchStatus(st);
   return (researchStatusLabels[t.locale] ?? researchStatusLabels.en)[key] ?? st;
 };
+const researchStatusClass = (st: string) => researchStatusCls[normalizeResearchStatus(st)] ?? '';
 const occupations: string[] = Array.isArray(data.occupations) ? data.occupations : [];
 function fmtAge(ageText: string | null | undefined): string {
   const s = String(ageText || '').trim();
@@ -659,7 +647,7 @@ function fmtAge(ageText: string | null | undefined): string {
       <div class="recs">
         {data.researchItems.map((it: any) => (
           <div class="rec">
-            <div class="meta"><span class={`chip ${researchStatusCls[it.status] ?? 'st-unk'}`}>{fmtResearchStatus(it.status)}</span></div>
+            <div class="meta"><span class={`chip ${researchStatusClass(it.status) || 'st-unk'}`}>{fmtResearchStatus(it.status)}</span></div>
             <div><b>{it.title}</b></div>
             {it.next_step && <div class="small muted">{it.next_step}</div>}
           </div>

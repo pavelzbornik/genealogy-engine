@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 from .ancestry_visibility import hidden_events, unnamed_visible
 from .publication_privacy import is_restricted
 from .query_values import _json, _log_date_key, _rows
+from .vocab import canonical_closure_reason, canonical_research_status, is_closed_research_status
 
 
 _LINK_STRENGTH = {'doc': 0, 'prob': 1, 'fam': 2, 'mh': 3, 'none': 4}
@@ -140,8 +141,6 @@ def line_ends_report(con: sqlite3.Connection, root: str) -> Dict[str, Any]:
     return line_ends_for_items(con, research_status(root)['items'])
 
 
-from .vocab import canonical_closure_reason, canonical_research_status, is_closed_research_status
-
 def line_ends_for_items(con, questions):
     """Use the same line-end definitions for canonical and projected questions."""
     line = DirectLine(con)
@@ -266,7 +265,7 @@ def line_end_reasons(con: sqlite3.Connection, root: str, quiet_logs: Any = (), q
             years = _years_read(_json(con.execute('SELECT coverage_json FROM search_log WHERE id=?', (latest['id'],)).fetchone()[0], []))
         elif latest:
             code = LineEndCode.SEARCHED
-        elif 'k_provereni' in states or 'otevreno' in states:
+        elif 'k_provereni' in states:
             code = LineEndCode.TO_CHECK
         elif not searches['possible'] and not silent:
             code = LineEndCode.NO_SEARCH

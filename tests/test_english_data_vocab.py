@@ -89,6 +89,10 @@ def test_research_accepts_english_events_reasons_and_results(tmp_path):
     for req_id, res in (("R2", "rejected"), ("R3", "cancelled")):
         research.write_event(store.root, {"kind": "request_closed", "item_ids": ["Q2"], "request_id": req_id, "result": res, "date": "2026-02-20"})
 
+    # Write contract stays unchanged: extra.sources still refuses legacy Czech 'stav'
+    with pytest.raises(ValueError, match="Invalid source fields"):
+        research.add_item(store.root, {"id": "Q_BAD", "title": "Bad", "extra": {"sources": [{"id": "S_ARCH", "stav": "cekame"}]}})
+
 
 def test_research_mixed_sequence_validation(tmp_path):
     store = _research_workspace(tmp_path)
@@ -129,6 +133,8 @@ def test_research_english_statuses_in_audit_ancestry_reports_and_desk(tmp_path):
         reasons = ancestry_query.line_end_reasons(db, store.root)
         assert reasons["P3"]["code"] == "in_progress"
         assert reasons["P4"]["code"] == "exhausted"
+        # Existing behavior preserved: open/otevreno items without searches stay no_search
+        assert reasons["P5"]["code"] == "no_search"
 
         # reports.handoff_report and _end_lines
         handoff = reports.handoff_report(db, store.root, today="2026-02-01")
@@ -162,6 +168,7 @@ def test_historical_events_english_czech_and_precedence(tmp_path):
             {"title": "Typhus outbreak", "from": 1847, "to": 1848, "kind": "disease"},
             {"title": "Border conflict", "from": 1866, "to": 1866, "kind": "war"},
             {"title": "English Name", "nazev": "Czech Name", "from": 1871, "od": 1870, "to": 1871, "do": 1870, "kind": "war", "druh": "valka"},
+            {"nazev": "Plague", "od": 1831, "do": 1833, "druh": "mor"},
         ]
     }
     hazards = ideas._hazard_years(proj_en)
@@ -170,6 +177,8 @@ def test_historical_events_english_czech_and_precedence(tmp_path):
     assert hazards[1866] == ("Border conflict", "valka")
     assert hazards[1871] == ("English Name", "valka")
     assert 1870 not in hazards
+    assert hazards[1832] == ("cholera", "nemoc")
+    assert 1831 not in hazards
 
     # audit accepts English keys in historical events file and validates them cleanly
     con = _memory_db()
@@ -282,6 +291,11 @@ def test_record_id_rules_english_and_czech():
     assert coverage.census_year("northfield_baptism_1900") is None
     assert coverage.CENSUS_KEY_RE.search("northfield_census_1890").group(1) == "1890"
     assert coverage.CENSUS_KEY_RE.search("northfield_scitani_1890").group(1) == "1890"
+    # Loose trailing year on _census_ never overrides an explicit record date
+    assert coverage.record_census_year("northfield_census_anna_1820", 1906, {}) == 1906
+    assert coverage.record_census_year("northfield_census_1900_cp13", 1906, {}) == 1900
+    assert coverage.record_census_year("northfield_census_family_1910", None, {}) == 1910
+    assert coverage.record_census_year("northfield_scitani_family_1900", 1906, {}) == 1900
 
     # side_records.record_of with Czech and English record ID parts
     person = {"name": "Anna Miller", "by": 1820, "death": ["1885"]}
