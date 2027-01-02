@@ -621,6 +621,16 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         note="Mapped Czech municipal cemeteries (death_sources.py graves): at most 15 names per search.",
     ),
     Source(
+        name="prazskehrbitovy",
+        hosts=("mapy.hrbitovy.cz",),
+        request_gap=4.0,
+        image_gap=4.0,
+        note=(
+            "Prague grave register (death_sources.py prague): one name at a time, no bulk listing. It also lists living "
+            "holders of graves."
+        ),
+    ),
+    Source(
         name="pohrebniradce",
         hosts=("pohrebniradce.cz",),
         request_gap=10.0,
@@ -638,7 +648,7 @@ _SOURCE_LIST: Tuple[Source, ...] = (
         ban_message=(
             "Ticha vzpominka's terms (section 10) forbid repeated automated download, single records included, and its "
             "robots.txt disallows the name search. Have the user search in a normal browser, or explain this and ask before "
-            "using each tool (genealogy-core, graves-and-notices.md). Do not work around this."
+            "using each tool (archives-cz, deaths.md). Do not work around this."
         ),
         note="Tichá vzpomínka (Czech death notices since 2026): no scripts, terms forbid automated download.",
     ),

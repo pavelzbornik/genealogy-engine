@@ -34,6 +34,8 @@ TESTS = [
     ("war-dead", ["death_sources.py", "war-dead", "Novák Josef"], "People/Detail", False),
     ("graves", ["death_sources.py", "graves", "Novák Josef"], "grave_id=", False),
     ("notices", ["death_sources.py", "notices", "Novák"], "/parte/oznameni/", False),
+    # a made-up name: the command checks a known grave itself, so no one's entries are read for this check
+    ("prague", ["death_sources.py", "prague", "Vzorny", "Jan"], "Found 0", False),
     ("brno", ["brno_encyklopedie.py", "search", "Bakala dirigent"], "Bakala", False),
     ("mauthausen", ["mauthausen.py", "search", "Novak", "--pages", "1"], "Novak", False),
     ("holocaust", ["holocaust.py", "search", "--surname", "Neumannová", "--given", "Anna", "--pages", "1"], "Neumann", False),

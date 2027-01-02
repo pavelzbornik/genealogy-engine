@@ -5,14 +5,17 @@
   python -I -X utf8 tools/death_sources.py graves "Nováková Anna"
   python -I -X utf8 tools/death_sources.py grave 12345
   python -I -X utf8 tools/death_sources.py notices "Novák"
+  python -I -X utf8 tools/death_sources.py prague "Novák" "Josef"
 
 war-dead  Ministry of Defence register of war graves (evidencevh.mo.gov.cz): birth and death with places.
 graves    Municipal cemeteries mapped on ceskehrbitovy.cz. The site answers with at most 15 names.
 grave     Everyone in one grave, with the dates the municipality entered.
 notices   Death notices (parte) on pohrebniradce.cz, mostly from autumn 2026 on.
+prague    Prague grave register (mapy.hrbitovy.cz), one surname and given name. It also lists living holders of graves:
+          only a burial date proves a death.
 
 Every command accepts --json. None of these is a register entry: use `prob`, never `doc`, and accept a match only on
-more than the name (genealogy-core, graves-and-notices.md). Requests go through the shared brake.
+more than the name (archives-cz, deaths.md). Requests go through the shared brake.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,6 +33,9 @@ import urllib.request
 WAR = "https://evidencevh.mo.gov.cz/Evidence"
 GRAVES = "https://www.ceskehrbitovy.cz/scripts"
 NOTICES = "https://pohrebniradce.cz"
+PRAGUE = "https://mapy.hrbitovy.cz"
+PRAGUE_CONTROL = ("Palach", "Jan")   # a long-known public grave at Olšany: a search that can't find it is broken
+_STROKED = str.maketrans({"ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "đ": "d", "Đ": "D", "ß": "ss"})   # NFKD keeps these
 GRAVES_LIMIT = 15        # ceskehrbitovy.cz sends no more names and does not say that there are more
 WAR_PAGE = 80            # the page size of the register's own web page
 _WAR_INDEXES = ("LastGraveIndex", "LastForeignGraveIndex", "LastPersonIndex", "LastForeignPersonIndex")
@@ -156,6 +163,59 @@ def notices(name: str) -> dict:
     return {"total": total, "complete": len(results) >= total, "results": results}
 
 
+def _plain(name: str, least: int, part: str) -> str:
+    """The name without diacritics, which the Prague search needs. No wildcards: one lookup is for one person's name."""
+    text = unicodedata.normalize("NFKD", " ".join(name.translate(_STROKED).split()))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    if not re.fullmatch(r"[A-Za-z .'-]+", text) or sum(c.isalpha() for c in text) < least:
+        raise ValueError(f"Enter at least {least} letters of the {part}, in Latin letters and without wildcards.")
+    return text
+
+
+def _prague_search(surname: str, given: str) -> list | None:
+    """(name, grave, date, kind of date) entries for a name; None when the map finds too many and lists none."""
+    query = urllib.parse.urlencode({"OP": 400, "prijmeni": surname, "jmeno": given, "hrb": "*"}, safe="*")
+    text = _fetch(f"{PRAGUE}/MACRO/MPOEHS?{query}").strip("\ufeff \r\n\t")
+    answer = _json(text.removeprefix("(").removesuffix(";").removesuffix(")"), "mapy.hrbitovy.cz")   # "({...});"
+    unreadable = ValueError("Unexpected answer from mapy.hrbitovy.cz: the entries cannot be read.")
+    if not isinstance(answer, dict) or answer.get("status") != "OK":
+        raise unreadable
+    items, message = answer.get("items"), str(answer.get("msg", ""))
+    if items is None and "Nenalezen" in message:
+        return []
+    if items is None and "příliš mnoho" in message:
+        return None
+    try:
+        rows = [(_text(i["jmeno"]), str(i["id"]), _text(i["datum"]), str(i["typdatum"])) for i in items]
+    except (KeyError, TypeError) as e:
+        raise unreadable from e
+    if not all(grave_id.isdecimal() for _, grave_id, _, _ in rows):
+        raise unreadable
+    return rows
+
+
+def prague(surname: str, given: str) -> dict:
+    """Entries of the Prague grave register for one name. A known grave is looked up first, so that a broken search
+    is not taken for a missing person."""
+    surname, given = _plain(surname, 2, "surname"), _plain(given, 3, "given name")
+    broken = f"The search does not work: the known grave ({' '.join(PRAGUE_CONTROL)}) could not be found"
+    try:
+        control = _prague_search(*PRAGUE_CONTROL)
+    except (OSError, ValueError) as e:
+        raise ValueError(f"{broken}. {e}") from e
+    if control == []:
+        raise ValueError(f"{broken}. Do not log this as a miss.")
+    rows = _prague_search(surname, given)
+    if rows is None:
+        raise ValueError("The map found too many entries for this name and lists none. This is not a miss.")
+    results = []
+    for name, grave_id, date, kind in rows:
+        date = date if re.fullmatch(r"\d{1,2}\.\d{1,2}\.(?!0000)\d{4}", date) else ""
+        results.append({"name": name, "born": date if kind == "n" else "", "buried": date if kind == "l" else "",
+                        "grave_id": grave_id, "url": f"{PRAGUE}/basproxy/sph/mpo_sph/sphm.do?id_hrobu={grave_id}"})
+    return {"total": len(results), "complete": True, "results": results}
+
+
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -173,12 +233,18 @@ def main(argv=None) -> int:
             p.add_argument("--pages", type=int, choices=range(1, 6), default=1, metavar="1-5",
                            help=f"pages of {WAR_PAGE} results to read (default 1)")
         p.add_argument("--json", action="store_true", help="output as JSON")
+    p = sub.add_parser("prague", help="one name in the Prague grave register")
+    p.add_argument("surname")
+    p.add_argument("given", help="given name")
+    p.add_argument("--json", action="store_true", help="output as JSON")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "grave":
             found = grave(a.grave_id)
         elif a.cmd == "war-dead":
             found = war_dead(a.name, a.pages)
+        elif a.cmd == "prague":
+            found = prague(a.surname, a.given)
         else:
             found = (graves if a.cmd == "graves" else notices)(a.name)
     except urllib.error.HTTPError as e:
@@ -194,6 +260,12 @@ def main(argv=None) -> int:
         for person in found["people"]:
             print(f"- {person['name']} | * {person['born'] or '?'} | † {person['died'] or '?'}")
         print(found["url"])
+    elif a.cmd == "prague":
+        print(f"Found {found['total']} entries.")
+        for row in found["results"]:
+            proof = f"buried {row['buried']}" if row["buried"] else "no proof of death, may be living"
+            born = f"born {row['born']}" if row["born"] else ""
+            print("- " + " | ".join(v for v in (row["name"], f"grave {row['grave_id']}", born, proof, row["url"]) if v))
     else:
         print(f"Found {found['total']}, listed {len(found['results'])}.")
         for row in found["results"]:
