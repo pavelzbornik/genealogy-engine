@@ -49,6 +49,25 @@ function checkPages(pages, published) {
   }
 }
 
+/** The filters, the view switch and the reset button work in the browser and keep the page's shared address. */
+async function checkFilters(browser, base) {
+  const page = await browser.newPage();
+  const titles = () => page.locator('#bd-results .bd-item h3').allTextContents();
+  await page.goto(base + '/research/');
+  await page.click('[data-status="cekame"]');
+  assert.deepEqual(await titles(), [questions[1]]);
+  assert.match(page.url(), /\?stav=cekame$/);
+  await page.click('[data-view="seznam"]');
+  assert.match(page.url(), /stav=cekame&pohled=seznam$/);
+  assert.equal(await page.locator('.bd-source').count(), 0);
+  await page.fill('#bd-q', 'zzz');
+  await page.click('#bd-reset');
+  assert.deepEqual((await titles()).sort(), questions.toSorted());
+  await page.goto(base + '/research/?stav=probiha');
+  assert.deepEqual(await titles(), [questions[0]]);
+  await page.close();
+}
+
 test('visitor research across SSR, static pages and Pagefind before and after withdrawal', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'visitor-research-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
@@ -72,6 +91,7 @@ test('visitor research across SSR, static pages and Pagefind before and after wi
     const pages = {};
     for (const route of routes) pages[route] = await get(route);
     checkPages(pages, published);
+    if (published) await checkFilters(browser, base);
     for (const term of [...privateTerms, ...publishedTerms]) {
       for (const filter of ['', '&type=research']) {
         const html = await get('/search/?q=' + term + filter);
