@@ -3,7 +3,59 @@
 How long the [full gate](../AGENTS.md#gate) takes, where the time goes and what made it shorter. To repeat a
 measurement, follow [Compare timings](testing.md#compare-timings).
 
-## Result on 2027-01-02
+## Result on 2027-01-02 (charts and local servers)
+
+Each pair ran one right after the other on the same machine with 16 CPU threads, Python 3.13.18, pytest 9.2.0,
+pytest-xdist 3.9.0, four workers and the default scheduler. Load is the one-minute average when the run started. The
+last column is the median time ratio of untouched tests taking at least 0.3 s (branch divided by `main`).
+
+| Pair | `main` at `88784c96` | Load | Branch `a46d0187` | Load | Untouched ratio |
+| --- | --- | --- | --- | --- | --- |
+| Branch first | 217.8 s (771.9 s workers) | 3.7 | 143.7 s (523.3 s workers) | 0.9 | 0.963 |
+| `main` first | 314.5 s (1149.8 s workers) | 11.8 | 146.1 s (534.8 s workers) | 9.6 | 0.608 |
+| `main` first | 222.2 s (832.8 s workers) | 4.1 | 182.3 s (687.7 s workers) | 7.8 | 1.157 |
+
+Pair 1 and Pair 3 bracket the gain: 34% less wall time (32% less worker sum) when untouched tests ran 4% faster, and
+18% less wall time (17% less worker sum) when untouched tests ran 16% slower on the branch under heavier load. Pair 2
+had a much busier machine during `main` and confirms case parity.
+
+In all three pairs `main` had 8681 passed tests and the branch 8712, with 41 skipped in both. No earlier case was
+missing and no outcome changed. The 31 new cases in `tests/test_chart_perf_parity.py` verify bit-exact equivalence and
+the reuse and shutdown invariants.
+
+- **Organic name search and heading placement.** `branch_names.place` combines fixed and name occupancy into one grid
+  during search, inlines hairline and segment checks, and stops an angle ring once a zero-penalty spot wins.
+  `branch_chart.nearest_spot` expands a 1D lower-bound window outward from the branch dots instead of scanning and
+  heapifying every free cell on the sheet. `organic_chart._Attempt` reuses the base `Free` grid across tunes that share
+  the same spread, and clones the coarse grid for `airy` in `labels`. `Curve.sample`, `visible_runs`, and
+  `chart_text.text_width` remove per-point and per-character overhead with identical output.
+- **Canopy canvas reuse and spatial checks.** `canopy_chart._draw` builds the branches, frame, couple, descendants, and
+  parents once per `signs` mode and clones that state across the four `shrink` steps. `_lay_out_canopy` reuses the
+  layout across `@explains_signs` passes when the legend fits on the existing footer lines. `Room` stores branch
+  samples on a finer cell grid, checks dots and text blocks before branch samples, and caches block bounds.
+  `test_canopy_chart.py` shares a module-scoped read-only `full` fixture across the eight tests that previously rebuilt
+  it.
+- **Local HTTP server shutdown.** `LocalHost` in `tests/publication_test_host.py` and the loopback `QuietServer` and
+  proof servers in `publication_upload.py`, `publication_mcp.py`, `publication_selection.py`, and
+  `publication_server.py` pass a shorter `poll_interval` (0.01 s or 0.02 s instead of 0.5 s) to `serve_forever`.
+
+In Pair 1, worker sums dropped as follows:
+
+| Module | `main` (`88784c96`) | Branch (`a46d0187`) | Change |
+| --- | --- | --- | --- |
+| `test_organic_chart.py` | 98.0 s | 38.2 s | -59.9 s |
+| `test_organic_sizes.py` | 79.6 s | 28.4 s | -51.3 s |
+| `test_canopy_chart.py` | 53.6 s | 20.5 s | -33.1 s |
+| `test_publication_upload.py` | 16.1 s | 0.6 s | -15.5 s |
+| `test_rough_years_charts.py` | 23.2 s | 8.8 s | -14.3 s |
+| `test_publication_mcp.py` | 16.3 s | 2.7 s | -13.7 s |
+| `test_branch_tones.py` | 24.1 s | 12.7 s | -11.4 s |
+| `test_couple_name_living.py` | 9.9 s | 3.5 s | -6.5 s |
+| `test_publication_selection.py` | 5.0 s | 1.3 s | -3.8 s |
+| `test_publication_server.py` | 4.6 s | 1.3 s | -3.3 s |
+| `test_branch_chart.py` | 6.8 s | 4.7 s | -2.2 s |
+
+## Result on 2027-01-02 (memory temp root and in-process research)
 
 The gate meets its target of 240 s. Each pair ran one right after the other on the same machine with 16 CPU threads,
 Python 3.13.18, pytest 9.2.0, pytest-xdist 3.9.0, four workers and the default scheduler. The load is the one-minute
