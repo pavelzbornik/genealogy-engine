@@ -41,6 +41,7 @@ TEXTS = (("data/novinky.md", "data/news.md"), ("data/pribeh.md", "data/story.md"
          ("data/zajimavosti.md", "data/curiosities.md"))
 STORIES = ("data/pribehy", "data/stories")
 INVITES = ("data/pozvanky.json", "data/invites.json")
+PARISHES = ("data/fary.json", "data/parishes.json")
 INVITE_KEYS = {"jmeno": "name", "otisk": "hash", "vytvoreno": "created"}   # as in core/invites.py
 MENTION = re.compile(r"(?<![\w/.-])(pracovni|zdroje|vyrezy|dokumenty)/|data/(?:pribehy/|(?:novinky|pribeh|zajimavosti)\.md|"
                      r"(?:fary|pozvanky)\.json)")
@@ -84,6 +85,18 @@ def _tracked(root: str, rel: str) -> bool:
     return bool(r and r.returncode == 0 and r.stdout.strip())
 
 
+def _ignored(root: str, rel: str) -> bool:
+    """Whether Git ignores `rel`, by whichever rule (a tracked file counts as not ignored)."""
+    r = _git(root, "check-ignore", "-q", "--", rel)
+    return bool(r and r.returncode == 0)
+
+
+def _ignored_under(root: str, folders: List[str]) -> List[str]:
+    """The ignored files and folders (with a slash at the end) inside these folders, as Git sees them now."""
+    r = _git(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", *folders)
+    return [rel for rel in (r.stdout.split("\0") if r and r.returncode == 0 else []) if rel]
+
+
 def _read_json(path: str, default: Any, rel: str) -> Any:
     try:
         with open(path, encoding="utf-8-sig") as f:
@@ -121,7 +134,7 @@ def _english_parish(record: Dict[str, Any]) -> Dict[str, Any]:
 
 def _moved_text(value: str) -> str:
     """The new path of a moved story, news, highlights or invite file, when `value` is exactly such a path."""
-    if value.startswith(STORIES[0] + "/"):
+    if re.fullmatch(re.escape(STORIES[0]) + r"(/\S*)?", value):
         return STORIES[1] + value[len(STORIES[0]):]
     return dict(TEXTS + (INVITES,)).get(value, value)
 
@@ -135,16 +148,40 @@ def _rewrite_paths(value: Any) -> Any:
     if isinstance(value, list):
         return [_rewrite_paths(v) for v in value]
     if isinstance(value, dict):
-        return {_moved_text(k): _rewrite_paths(v) for k, v in value.items()}
+        out: Dict[str, Any] = {}
+        came_from: Dict[str, str] = {}
+        for k, v in value.items():
+            new = _moved_text(k)
+            if new in out:
+                raise ValueError(f"settings exist for both {came_from[new]} and {k}, which become one file; "
+                                 "merge them by hand first")
+            out[new], came_from[new] = _rewrite_paths(v), k
+        return out
     return value
 
 
+def _new_path(rel: str) -> str:
+    """Where migrate puts a file or folder of the workspace."""
+    m = OLD_PREFIX.match(rel)
+    if m:
+        return NEW_NAME[m.group(1)] + "/" + rel[m.end():]
+    for old, new in TEXTS + (STORIES, INVITES, PARISHES):
+        if rel == old or rel.startswith(old + "/"):
+            return new + rel[len(old):]
+    return rel
+
+
 def _ignore_rules(text: str) -> str:
-    """.gitignore rules for a renamed folder or file, under its new name: what Git ignored must stay ignored."""
+    """.gitignore rules that name a renamed folder or file by its path, under its new name."""
     text = re.sub(r"(?m)^(!?/?)(vyrezy|zdroje|dokumenty)(?=/|\s*$)", lambda m: m.group(1) + NEW_NAME[m.group(2)], text)
-    for old, new in TEXTS + (STORIES, INVITES, ("data/fary.json", "data/parishes.json")):
+    for old, new in TEXTS + (STORIES, INVITES, PARISHES):
         text = re.sub(rf"(?m)^(!?/?){re.escape(old)}(?=/|\s*$)", lambda m: m.group(1) + new, text)
     return text
+
+
+def _escape_rule(rel: str) -> str:
+    """A path as a literal .gitignore rule."""
+    return re.sub(r" $", r"\\ ", re.sub(r"([\\*?\[\]])", r"\\\1", rel))
 
 
 def _data_files(root: str, suffixes: Tuple[str, ...] = (".json", ".jsonl")):
@@ -155,9 +192,11 @@ def _data_files(root: str, suffixes: Tuple[str, ...] = (".json", ".jsonl")):
                 yield os.path.relpath(path, root).replace(os.sep, "/"), path
 
 
-def _heading_only(path: str) -> bool:
+def _placeholder(path: str, heading: bool) -> bool:
+    """Whether a file holds nothing to keep: it is empty or, for the news page that init creates, has one heading."""
     with open(path, encoding="utf-8-sig") as f:
-        return all(not line.strip() or line.startswith("# ") for line in f)
+        lines = [line for line in f if line.strip()]
+    return not lines or (heading and len(lines) == 1 and lines[0].startswith("# "))
 
 
 def _merge_move(src: str, dst: str) -> None:
@@ -206,29 +245,30 @@ def migrate_workspace(root: str, dry_run: bool = False, force: bool = False) -> 
             raise ValueError(f"{new}/ already has files and {old}/ exists too; merge them by hand first")
     for old, new in TEXTS:
         new_path = os.path.join(root, new)
-        if os.path.isfile(os.path.join(root, old)) and os.path.isfile(new_path) and not _heading_only(new_path):
-            raise ValueError(f"{new} and {old} both have entries; merge them into {new} by hand first")
+        if os.path.isfile(os.path.join(root, old)) and os.path.isfile(new_path) \
+                and not _placeholder(new_path, heading=new == "data/news.md"):
+            raise ValueError(f"{new} and {old} both have text; merge them into {new} by hand first")
     old_stories, new_stories = (os.path.join(root, rel) for rel in STORIES)
     if os.path.isdir(old_stories) and os.path.isdir(new_stories) and os.listdir(new_stories):
         raise ValueError("data/stories/ already has files and data/pribehy/ exists too; merge them by hand first")
     if os.path.isfile(os.path.join(root, INVITES[0])) and _read_json(os.path.join(root, INVITES[1]), [], INVITES[1]):
         raise ValueError(f"{INVITES[1]} and {INVITES[0]} both list invites; merge them into {INVITES[1]} by hand first")
 
-    pracovni = os.path.join(root, "pracovni")
-    had_pracovni = os.path.isdir(pracovni)   # the lock below creates pracovni/ if it is missing
+    old_work = os.path.join(root, "pracovni")
+    had_old_work = os.path.isdir(old_work)   # the lock below creates pracovni/ if it is missing
     lock = contextlib.ExitStack()
     if not dry_run:   # plan and the data steps under the lock, so no engine write lands in between
         try:
             lock.enter_context(workspace_lock(root, timeout_s=LOCK_WAIT_S))
         except TimeoutError:
-            _drop_empty(pracovni, had_pracovni)
+            _drop_empty(old_work, had_old_work)
             raise ValueError("another engine process is writing (it holds the workspace lock); stop every engine "
                              "process and the web server, then run migrate again") from None
     try:
-        return _migrate_locked(root, res, git, dry_run, had_pracovni, lock)
+        return _migrate_locked(root, res, git, dry_run, had_old_work, lock)
     finally:
         lock.close()
-        _drop_empty(pracovni, had_pracovni)
+        _drop_empty(old_work, had_old_work)
 
 
 def _drop_empty(path: str, existed: bool) -> None:
@@ -237,7 +277,7 @@ def _drop_empty(path: str, existed: bool) -> None:
         os.rmdir(path)
 
 
-def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, had_pracovni: bool,
+def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, had_old_work: bool,
                     lock: contextlib.ExitStack) -> Dict[str, Any]:
     # --- plan: read and check everything first; nothing is written until the whole plan is known -----------------
     locked: List[Tuple[str, Callable[[], None]]] = []   # run while holding the workspace lock (in pracovni/)
@@ -278,75 +318,95 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         if os.path.lexists(os.path.join(root, rel)):
             raise ValueError(f"{rel} already exists; save it outside the workspace and resolve the conflict before retrying")
 
-    def move_text(old: str, new: str, tracked: bool) -> Callable[[], None]:
+    # Files that Git does not hold stay out of the next commit under their new names too.
+    hidden: List[str] = []                # ignored files and folders that get a new name, and ignored recovery copies
+    put_back: List[Tuple[str, str]] = []  # (new name, old name) of ignored files that were only renamed
+
+    def keep_private(old: str, new: str) -> None:
+        if _tracked(root, new):
+            raise ValueError(f"{old} is not in Git but {new} is, so its text would reach the next commit; "
+                             f"decide which it should be and remove {new} by hand first")
+
+    def move_text(old: str, new: str, tracked: bool, ignored: bool) -> Callable[[], None]:
         def act():
             src, dst = os.path.join(root, old), os.path.join(root, new)
             if os.path.isfile(dst):
                 if git and _tracked(root, new):
-                    _git_ok(root, "rm", "-q", new)   # only init's heading (checked above)
+                    _git_ok(root, "rm", "-q", new)   # only a placeholder (checked above)
                 else:
                     os.remove(dst)
             if tracked:
                 _git_ok(root, "mv", old, new)
+            elif ignored:
+                os.rename(src, dst)
             else:   # no copy in Git: keep the original aside, so the undo recipe cannot delete the only copy
                 shutil.copy2(src, dst)
                 os.replace(src, src + ".before-migrate")
                 stage(new)
         return act
 
+    def convert(old: str, new: str, text: str, tracked: bool, private: bool) -> Callable[[], None]:
+        def act():
+            if private:
+                _write_text(os.path.join(root, new), text)
+            else:
+                put(new, text)()
+            if tracked:
+                _git_ok(root, "rm", "-q", old)
+            else:   # no copy in Git: keep the original next to the new file
+                os.replace(os.path.join(root, old), os.path.join(root, old + ".before-migrate"))
+        return act
+
     kept_aside: List[str] = []   # originals that were not in Git
     for old, new in TEXTS:
         if os.path.isfile(os.path.join(root, old)):
             tracked = bool(git and _tracked(root, old))
-            if not tracked:
+            ignored = bool(git and not tracked and _ignored(root, old))
+            if ignored:
+                keep_private(old, new)
+                hidden.append(old)
+                put_back.append((new, old))
+            elif not tracked:
                 require_unused(old + ".before-migrate")
                 kept_aside.append(old)
-            locked.append((f"{old} -> {new}", move_text(old, new, tracked)))
+            locked.append((f"{old} -> {new}", move_text(old, new, tracked, ignored)))
     if os.path.isdir(os.path.join(root, STORIES[0])):
         locked.append((f"{STORIES[0]}/ -> {STORIES[1]}/", move_folder(*STORIES)))
 
-    invites_old = os.path.join(root, INVITES[0])
-    invites_private = False
-    if os.path.isfile(invites_old):
-        invites_private = not (git and _tracked(root, INVITES[0]))
-        if invites_private:
-            require_unused(INVITES[0] + ".before-migrate")
-            if git and _tracked(root, INVITES[1]):
-                raise ValueError(f"{INVITES[0]} is not in Git but the empty {INVITES[1]} is, so the names would reach the "
-                                 f"next commit; decide which it should be and remove {INVITES[1]} by hand first")
-        invites_text = _json_text([{INVITE_KEYS.get(k, k): v for k, v in row.items()}
-                                   for row in _read_json(invites_old, [], INVITES[0])])
+    had_parishes = os.path.isfile(os.path.join(root, PARISHES[0]))
+    unstaged: List[Tuple[str, str]] = []   # converted files that are not staged
+    for (old, new), step in ((INVITES, "English keys"), (PARISHES, "English keys, B/M/D codes")):
+        if not os.path.isfile(os.path.join(root, old)):
+            continue
+        tracked = bool(git and _tracked(root, old))
+        ignored = bool(git and not tracked and _ignored(root, old))
+        private = ignored or bool(git and not tracked and old == INVITES[0])   # the invite list names people
+        if old == PARISHES[0]:
+            require_unused(new)
+        if not tracked:
+            require_unused(old + ".before-migrate")
+        if private:
+            keep_private(old, new)
+            unstaged.append((old, new))
+        elif not tracked:
+            kept_aside.append(old)
+        if ignored:
+            hidden += [old, old + ".before-migrate"]
+        content = _read_json(os.path.join(root, old), {}, old)
+        text = _json_text([{INVITE_KEYS.get(k, k): v for k, v in row.items()} for row in content] if old == INVITES[0]
+                          else {v: _english_parish(r) for v, r in content.items()})
+        locked.append((f"{old} -> {new} ({step})", convert(old, new, text, tracked, private)))
 
-        def convert_invites():
-            if invites_private:   # the list names people: what was kept out of Git is not staged under its new name
-                _write_text(os.path.join(root, INVITES[1]), invites_text)
-                os.replace(invites_old, invites_old + ".before-migrate")
-            else:
-                put(INVITES[1], invites_text)()
-                _git_ok(root, "rm", "-q", INVITES[0])
-        locked.append((f"{INVITES[0]} -> {INVITES[1]} (English keys)", convert_invites))
-
-    fary = os.path.join(root, "data", "fary.json")
-    had_fary = os.path.isfile(fary)
-    fary_tracked = had_fary and git and _tracked(root, "data/fary.json")
-    if had_fary:
-        require_unused("data/parishes.json")
-        if not fary_tracked:
-            require_unused("data/fary.json.before-migrate")
-        parishes_text = _json_text({v: _english_parish(r) for v, r in _read_json(fary, {}, "data/fary.json").items()})
-
-        def convert_parishes():
-            put("data/parishes.json", parishes_text)()
-            if fary_tracked:
-                _git_ok(root, "rm", "-q", "data/fary.json")
-            else:   # no copy in Git: keep the original next to the new file
-                os.replace(fary, fary + ".before-migrate")
-        locked.append(("data/fary.json -> data/parishes.json (English keys, B/M/D codes)", convert_parishes))
+    def require_in_git(rel: str) -> None:
+        if git and not _tracked(root, rel):
+            raise ValueError(f"{rel} is not in Git and names a renamed path, so a failed run could not restore it; commit "
+                             "it, or move it out of the workspace until migrate is done")
 
     volumes = _read_json(os.path.join(root, "data", "volumes.json"), {}, "data/volumes.json")
     renamed = _rewrite_paths({k: ({("scans" if f == "snimku" else f): x for f, x in v.items()} if isinstance(v, dict) else v)
                               for k, v in volumes.items()})
     if renamed != volumes:
+        require_in_git("data/volumes.json")
         locked.append(("data/volumes.json: snimku -> scans, path values -> English folders",
                        put("data/volumes.json", _json_text(renamed, sort_keys=True))))
 
@@ -371,6 +431,7 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         except ValueError as exc:
             raise ValueError(f"{rel} is not valid JSON ({exc}); fix it, then run migrate again") from None
         if new_text is not None:
+            require_in_git(rel)
             rewritten[rel] = new_text
             locked.append((f"{rel}: path values -> English folders", put(rel, new_text)))
 
@@ -385,13 +446,20 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
     ignore = os.path.join(root, ".gitignore")
     ignore_text = open(ignore, encoding="utf-8").read() if os.path.isfile(ignore) else ""
     new_ignore = _ignore_rules(ignore_text)
-    ignore_step = ".gitignore: " + ("ignore rules for the renamed paths, " if new_ignore != ignore_text else "") + "work/"
-    if "work/" not in ignore_text.split():
-        new_ignore += ("" if not new_ignore or new_ignore.endswith("\n") else "\n") + "work/\n"
-    if new_ignore != ignore_text:
-        locked.append((ignore_step, put(".gitignore", new_ignore)))
+    # A rule can name a file in other ways (pozvanky.json, **/private/, a nested .gitignore), so ask Git what it ignores
+    # and give every such path a rule of its own unless one covers its new name already.
+    folders = [rel for rel in (*(FOLDERS[kind][1] for kind in MEDIA_KINDS), STORIES[0]) if os.path.isdir(os.path.join(root, rel))]
+    rules = new_ignore.splitlines() + ([] if "work/" in ignore_text.split() else ["work/"])
+    for rel in hidden + (_ignored_under(root, folders) if git and folders else []):
+        new = _new_path(rel)
+        if new not in {line.strip().lstrip("/") for line in rules} and not _ignored(root, new):
+            rules.append("/" + _escape_rule(new))
+    if rules != ignore_text.splitlines():
+        renames = "" if rules == ignore_text.splitlines() + ["work/"] else "ignore rules for the renamed paths, "
+        locked.insert(0, (f".gitignore: {renames}work/",       # first, so no private file is ever visible
+                          put(".gitignore", "\n".join(rules) + "\n")))
 
-    if had_pracovni:
+    if had_old_work:
         after.append(("pracovni/ -> work/", move_folder("pracovni", "work")))
     project = _read_json(os.path.join(root, "project.json"), {}, "project.json")
     moved = _rewrite_paths(project)
@@ -410,16 +478,16 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         notes.append("Stop every engine process and the web server before the real run, and back the workspace up.")
     notes.append("Review the staged changes with `git status`, then `git commit` them.")
     notes.append("Restart a running web server (astro dev, start:ssr): it keeps the folder layout it read at start.")
-    if had_fary:
+    if had_parishes:
         notes.append("Workspace scripts and tests that read data/fary.json or its Czech keys (fara, knihy, druhy, N/O/Z) "
                      "must move to data/parishes.json (parish, books, kinds, B/M/D).")
-        if not fary_tracked:
-            notes.append("data/fary.json was not in Git, so the original stays as data/fary.json.before-migrate.")
     for old in kept_aside:
         notes.append(f"{old} was not in Git, so the original stays as {old}.before-migrate.")
-    if invites_private:
-        notes.append(f"{INVITES[0]} was not in Git, so {INVITES[1]} is not staged and the original stays as "
-                     f"{INVITES[0]}.before-migrate. To undo, delete {INVITES[1]} and rename the original back.")
+    for old, new in unstaged:
+        notes.append(f"{old} was not in Git, so {new} is not staged and the original stays as {old}.before-migrate. "
+                     f"To undo, delete {new} and rename the original back.")
+    for new, old in put_back:
+        notes.append(f"Git ignored {old}, so {new} is not staged and stays ignored.")
     notes.append("mentions_left lists files that still name the old folders in free text; look at them by hand.")
 
     # what still names the old folders in free text, after the path rewrites (also in a dry run)
@@ -432,7 +500,7 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
             with open(path, encoding="utf-8-sig") as f:
                 count = len(MENTION.findall(f.read()))
         if count:
-            res["mentions_left"][rel] = count
+            res["mentions_left"][_new_path(rel) if rel.startswith("data/") else rel] = count
     if dry_run:
         return res
 
@@ -453,6 +521,7 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         if not done and not written and " -> " not in failed:   # a single atomic write that did not happen
             raise ValueError(f"migrate stopped at its first step ({failed}) before changing anything: {exc}") from None
         ran = "; ".join(done) or "none"
-        undo = UNDO + (f" Delete {INVITES[1]} if this run wrote it." if invites_private else "")
+        undo = UNDO + "".join(f" If this run moved it, rename {new} back to {old}." for new, old in put_back) \
+            + "".join(f" Delete {new} if this run wrote it." for _, new in unstaged)
         raise ValueError(f"migrate stopped at {failed}: {exc}. Steps that ran: {ran}.{created} {undo}") from None
     return res
