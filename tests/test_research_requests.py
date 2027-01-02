@@ -3,19 +3,18 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 import urllib.parse
 
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+for path in (ROOT, os.path.join(ROOT, "tests")):
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
+from cli_contract import cli_result
 from engine.core.storage import CanonicalStore, append_jsonl, read_json, write_json_atomic
-
-CLI = os.path.join(ROOT, "cli.py")
 
 
 @pytest.fixture
@@ -35,8 +34,7 @@ def ws(tmp_path):
 
 
 def cli(store, *args, ok=True):
-    result = subprocess.run([sys.executable, "-I", "-X", "utf8", CLI, "--root", store.root, "research", *args],
-                            capture_output=True, text=True, encoding="utf-8")
+    result = cli_result(store.root, "research", *args)
     assert (result.returncode == 0) == ok, result.stderr
     return json.loads(result.stdout) if ok else result.stderr
 

@@ -1,10 +1,12 @@
 """Call the public entry point and read exactly what a stdout consumer gets."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from functools import lru_cache
 from io import StringIO
 import json
 from pathlib import Path
+import subprocess
 import sys
+import traceback
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -30,3 +32,21 @@ def run_cli(root, argv, code=0):
 
 def json_cli(root, argv, code=0):
     return json.loads(run_cli(root, argv, code))
+
+
+def cli_result(root, *argv):
+    """The exit code, stdout and stderr that the command gives in a process of its own."""
+    out, err = StringIO(), StringIO()
+    args = ["--root", str(root), *argv]
+    with redirect_stdout(out), redirect_stderr(err), patch.object(cli, "build_parser", _parser):
+        try:
+            code = cli.main(args)
+        except SystemExit as exc:
+            code = exc.code
+            if isinstance(code, str):
+                print(code, file=err)
+                code = 1
+        except Exception:
+            traceback.print_exc()
+            code = 1
+    return subprocess.CompletedProcess(args, code or 0, out.getvalue(), err.getvalue())
