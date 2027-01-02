@@ -486,8 +486,8 @@ def test_ignore_rules_follow_the_renamed_folders_and_files(czech_ws):
     assert any("ignore rules" in s for s in migrate_workspace(str(czech_ws), dry_run=True)["steps"])
     migrate_workspace(str(czech_ws))
     assert (czech_ws / ".gitignore").read_text(encoding="utf-8").splitlines() == [
-        "pracovni/", "documents/Velké skeny/", "!/sources/keep.jpg", "web/public/zdroje/", "data/invites.json", "work/",
-        "/data/pozvanky.json.before-migrate"]
+        "pracovni/", "dokumenty/Velké skeny/", "!/zdroje/keep.jpg", "web/public/zdroje/", "data/pozvanky.json",
+        "work/", "documents/Velké skeny/", "!/sources/keep.jpg", "data/invites.json"]   # old rules stay until committed
     assert (czech_ws / "documents" / "Velké skeny" / "s1.tif").is_file()
     status = git(czech_ws, "status", "--porcelain", "--untracked-files=all")
     assert "s1.tif" not in status and "data/invites.json" not in status and "before-migrate" not in status
@@ -594,6 +594,7 @@ def test_a_data_file_outside_git_that_needs_a_new_path_is_refused(czech_ws):
 
 
 def test_prose_that_starts_with_an_old_path_is_left_alone(czech_ws):
+    add_texts(czech_ws)
     text = "data/pribehy/novakovi.md was reviewed yesterday"
     write(czech_ws / "data" / "exceptions.json", json.dumps({"e1": {"note": text, "entity": "data/pribehy/novakovi.md"}}))
     write(czech_ws / "data" / "zajimavosti.md", "See data/pribeh.md.\n")
@@ -603,3 +604,111 @@ def test_prose_that_starts_with_an_old_path_is_left_alone(czech_ws):
     assert json.loads((czech_ws / "data" / "exceptions.json").read_text())["e1"] == {
         "note": text, "entity": "data/stories/novakovi.md"}
     assert res["mentions_left"]["data/curiosities.md"] == 1 and "data/zajimavosti.md" not in res["mentions_left"]
+
+
+# --- round 2: Git decides what stays ignored ---------------------------------------------------------------------
+def private_invites(ws, rules="pracovni/\ndata/pozvanky.json\n"):
+    add_texts(ws)
+    git(ws, "rm", "-q", "--cached", "data/pozvanky.json")
+    write(ws / ".gitignore", rules)
+    git(ws, "add", ".gitignore")
+    git(ws, "commit", "-q", "-m", "private invites")
+    assert "pozvanky" not in staged_or_visible(ws)
+
+
+def test_a_failure_before_the_invites_move_leaves_them_ignored(czech_ws, monkeypatch):
+    import engine.core.migrate as m
+    private_invites(czech_ws)
+    real = m._git_ok
+
+    def fail_on_mv(root, *args):
+        if args[0] == "mv":
+            raise OSError("disk full")
+        real(root, *args)
+    monkeypatch.setattr(m, "_git_ok", fail_on_mv)
+    with pytest.raises(ValueError, match="disk full"):
+        migrate_workspace(str(czech_ws))
+    assert (czech_ws / "data" / "pozvanky.json").is_file() and "pozvanky" not in staged_or_visible(czech_ws)
+
+
+def test_a_root_rule_that_shows_the_new_name_does_not_win(czech_ws):
+    """The copied rules come last, so an earlier !rule in the same file cannot show the renamed file."""
+    private_invites(czech_ws, "pracovni/\ndata/pozvanky.json\n!data/invites.json\n")
+    migrate_workspace(str(czech_ws))
+    assert (czech_ws / "data" / "invites.json").is_file() and "invites" not in staged_or_visible(czech_ws)
+
+
+def test_a_nested_gitignore_that_shows_the_new_name_is_refused(czech_ws):
+    private_invites(czech_ws)
+    write(czech_ws / "data" / ".gitignore", "!invites.json\n")
+    git(czech_ws, "add", "data/.gitignore")
+    git(czech_ws, "commit", "-q", "-m", "nested")
+    before = snapshot(czech_ws)
+    with pytest.raises(ValueError, match=r"would no longer be ignored.*data/invites\.json"):
+        migrate_workspace(str(czech_ws), dry_run=True)
+    with pytest.raises(ValueError, match="would no longer be ignored"):
+        migrate_workspace(str(czech_ws))
+    assert snapshot(czech_ws) == before
+
+
+def test_local_exclusions_stay_local_and_no_file_name_reaches_gitignore(czech_ws):
+    write(czech_ws / "zdroje" / "Private Name 1901.jpg", "scan")
+    exclude = Path(git(czech_ws, "rev-parse", "--git-path", "info/exclude").strip())
+    exclude = exclude if exclude.is_absolute() else czech_ws / exclude
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_text("zdroje/Private Name 1901.jpg\n", encoding="utf-8")
+    assert staged_or_visible(czech_ws) == ""
+    migrate_workspace(str(czech_ws))
+    assert "Private" not in (czech_ws / ".gitignore").read_text(encoding="utf-8")
+    assert "Private" not in git(czech_ws, "diff", "--cached")
+    assert (czech_ws / "sources" / "Private Name 1901.jpg").is_file()
+    assert "Private" not in staged_or_visible(czech_ws)
+    assert "sources/Private Name 1901.jpg" in exclude.read_text(encoding="utf-8")
+
+
+def test_settings_with_spaces_follow_a_moved_story(czech_ws):
+    add_texts(czech_ws)
+    write(czech_ws / "data" / "pribehy" / "Family history.md", "# History\n")
+    project = json.loads((czech_ws / "project.json").read_text(encoding="utf-8"))
+    project["book"] = {"omit_stories": ["data/pribehy/Family history.md", "data/pribehy/novakovi.md was read"]}
+    write(czech_ws / "project.json", json.dumps(project))
+    git(czech_ws, "add", "-A")
+    git(czech_ws, "commit", "-q", "-m", "spaces")
+    migrate_workspace(str(czech_ws))
+    book = json.loads((czech_ws / "project.json").read_text(encoding="utf-8"))["book"]
+    assert book["omit_stories"] == ["data/stories/Family history.md", "data/pribehy/novakovi.md was read"]
+
+
+def test_a_file_name_with_brackets_is_not_taken_for_a_tracked_one(czech_ws):
+    write(czech_ws / "data" / "record1.json", "{}")
+    git(czech_ws, "add", "data/record1.json")
+    git(czech_ws, "commit", "-q", "-m", "tracked")
+    write(czech_ws / "data" / "record[1].json", json.dumps({"scan": "zdroje/r1.jpg"}))
+    before = snapshot(czech_ws)
+    with pytest.raises(ValueError, match=r"record\[1\]\.json is not in Git"):
+        migrate_workspace(str(czech_ws))
+    assert snapshot(czech_ws) == before
+
+
+def test_a_tracked_parish_file_under_an_ignore_rule_is_converted_and_staged(czech_ws):
+    write(czech_ws / ".gitignore", "pracovni/\ndata/fary.json\n")
+    git(czech_ws, "commit", "-qam", "rule for a tracked file")
+    assert migrate_workspace(str(czech_ws), dry_run=True)["steps"]
+    migrate_workspace(str(czech_ws))
+    assert "data/parishes.json" in git(czech_ws, "diff", "--cached", "--name-only")
+
+
+def test_a_workspace_outside_git_is_told_to_use_its_backup(tmp_path, monkeypatch):
+    import engine.core.migrate as m
+    ws = tmp_path / "plain"
+    write(ws / "project.json", json.dumps({"schema_version": 1, "id": "rodina"}))
+    write(ws / "zdroje" / "r1.jpg", "scan")
+    write(ws / "data" / "pozvanky.json", json.dumps([{"id": "p1", "jmeno": "Teta Jana", "otisk": "ab", "vytvoreno": "x"}]))
+    write(ws / "pracovni" / "engine.sqlite", "db")
+    real = os.rename
+    monkeypatch.setattr(m.os, "rename", lambda s, d: (_ for _ in ()).throw(PermissionError("busy"))
+                        if str(s).endswith("pracovni") else real(s, d))
+    with pytest.raises(ValueError) as exc:
+        migrate_workspace(str(ws))
+    text = str(exc.value)
+    assert "backup" in text and "git restore" not in text and "data/invites.json" in text

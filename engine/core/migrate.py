@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .layout import FOLDERS, is_unmigrated
@@ -57,9 +58,12 @@ UNDO = ("To put the workspace back, run `git restore --source=HEAD --staged --wo
 LOCK_WAIT_S = 2.0   # an engine process holding the lock longer than this is busy: refuse rather than wait
 
 
-def _git(root: str, *args: str) -> Optional[subprocess.CompletedProcess]:
+def _git(root: str, *args: str, literal: bool = True) -> Optional[subprocess.CompletedProcess]:
+    """Run git in the workspace. Paths are literal (a file named "a[1].json" is not a pattern), except for commands
+    such as check-ignore that take plain paths and refuse that option."""
     try:
-        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+        return subprocess.run(["git", "-C", root, *(["--literal-pathspecs"] if literal else []), *args],
+                              capture_output=True, text=True)
     except OSError:
         return None
 
@@ -87,14 +91,23 @@ def _tracked(root: str, rel: str) -> bool:
 
 def _ignored(root: str, rel: str) -> bool:
     """Whether Git ignores `rel`, by whichever rule (a tracked file counts as not ignored)."""
-    r = _git(root, "check-ignore", "-q", "--", rel)
+    r = _git(root, "check-ignore", "-q", "--", rel, literal=False)
     return bool(r and r.returncode == 0)
 
 
 def _ignored_under(root: str, folders: List[str]) -> List[str]:
-    """The ignored files and folders (with a slash at the end) inside these folders, as Git sees them now."""
-    r = _git(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", *folders)
-    return [rel for rel in (r.stdout.split("\0") if r and r.returncode == 0 else []) if rel]
+    """The ignored files, and ignored folders (with a slash at the end), inside these paths as Git sees them now. A
+    folder that Git lists although a rule ignores only some files in it gives those files instead."""
+    def listing(*args: str) -> List[str]:
+        r = _git(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", *args)
+        return [rel for rel in (r.stdout.split("\0") if r and r.returncode == 0 else []) if rel]
+    found: List[str] = []
+    for rel in listing("--directory", "--", *folders):
+        if rel.endswith("/") and not _ignored(root, rel):
+            found += listing("--", rel)
+        else:
+            found.append(rel)
+    return list(dict.fromkeys(found))
 
 
 def _read_json(path: str, default: Any, rel: str) -> Any:
@@ -132,30 +145,31 @@ def _english_parish(record: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _moved_text(value: str) -> str:
-    """The new path of a moved story, news, highlights or invite file, when `value` is exactly such a path."""
-    if re.fullmatch(re.escape(STORIES[0]) + r"(/\S*)?", value):
+def _moved_text(value: str, stories: frozenset = frozenset()) -> str:
+    """The new path of a moved story, news, highlights or invite file, when `value` is exactly such a path. A story
+    path counts only when it names a file or folder that moves, so prose that starts with one stays as written."""
+    if value.rstrip("/") in stories:
         return STORIES[1] + value[len(STORIES[0]):]
     return dict(TEXTS + (INVITES,)).get(value, value)
 
 
-def _rewrite_paths(value: Any) -> Any:
+def _rewrite_paths(value: Any, stories: frozenset = frozenset()) -> Any:
     """Path values that start with an old folder or name a moved file get the new path, and so do keys that name a moved
     file (book settings); everything else is left as it is."""
     if isinstance(value, str):
         m = OLD_PREFIX.match(value)
-        return NEW_NAME[m.group(1)] + "/" + value[m.end():] if m else _moved_text(value)
+        return NEW_NAME[m.group(1)] + "/" + value[m.end():] if m else _moved_text(value, stories)
     if isinstance(value, list):
-        return [_rewrite_paths(v) for v in value]
+        return [_rewrite_paths(v, stories) for v in value]
     if isinstance(value, dict):
         out: Dict[str, Any] = {}
         came_from: Dict[str, str] = {}
         for k, v in value.items():
-            new = _moved_text(k)
+            new = _moved_text(k, stories)
             if new in out:
                 raise ValueError(f"settings exist for both {came_from[new]} and {k}, which become one file; "
                                  "merge them by hand first")
-            out[new], came_from[new] = _rewrite_paths(v), k
+            out[new], came_from[new] = _rewrite_paths(v, stories), k
         return out
     return value
 
@@ -171,17 +185,70 @@ def _new_path(rel: str) -> str:
     return rel
 
 
-def _ignore_rules(text: str) -> str:
-    """.gitignore rules that name a renamed folder or file by its path, under its new name."""
-    text = re.sub(r"(?m)^(!?/?)(vyrezy|zdroje|dokumenty)(?=/|\s*$)", lambda m: m.group(1) + NEW_NAME[m.group(2)], text)
-    for old, new in TEXTS + (STORIES, INVITES, PARISHES):
-        text = re.sub(rf"(?m)^(!?/?){re.escape(old)}(?=/|\s*$)", lambda m: m.group(1) + new, text)
-    return text
+OLD_BASENAMES = {"pracovni": "work", "zdroje": "sources", "vyrezy": "crops", "dokumenty": "documents",
+                 "pribehy": "stories", "novinky.md": "news.md", "pribeh.md": "story.md", "zajimavosti.md": "curiosities.md",
+                 "fary.json": "parishes.json", "pozvanky.json": "invites.json"}
+_ANCHORED = re.compile(r"^(!?/?(?:\*\*/)?)(data/(?:novinky|pribeh|zajimavosti)\.md|data/(?:fary|pozvanky)\.json|data/pribehy|"
+                       r"zdroje|vyrezy|dokumenty|pracovni)(?=/|$)")
+_UNANCHORED = re.compile(r"^(!?(?:\*\*/)?)(" + "|".join(re.escape(n) for n in OLD_BASENAMES) + r")(?=/|$)")
 
 
-def _escape_rule(rel: str) -> str:
-    """A path as a literal .gitignore rule."""
-    return re.sub(r" $", r"\\ ", re.sub(r"([\\*?\[\]])", r"\\\1", rel))
+def _translated_rule(line: str) -> Optional[str]:
+    """The same ignore rule for the English name of a renamed folder or file, or None when the rule names none."""
+    if not line.strip() or line.startswith("#"):
+        return None
+    m = _ANCHORED.match(line)
+    if m:
+        return m.group(1) + _new_path(m.group(2) + "/")[:-1] + line[m.end():]
+    m = _UNANCHORED.match(line)
+    rest = line[m.end():] if m else ""
+    if m and ("**/" in m.group(1) or "/" not in rest.rstrip("/")):   # a pattern without an inner slash matches anywhere
+        return m.group(1) + OLD_BASENAMES[m.group(2)] + rest
+    return None
+
+
+def _with_translations(text: str, extra: Tuple[str, ...] = ()) -> str:
+    """The rules as they are, then a copy of each rule that names an old path, under its new name. The old rules stay,
+    so a file keeps its protection at every step and after a failed run."""
+    lines = text.splitlines()
+    added = [t for t in (_translated_rule(line) for line in lines) if t] + list(extra)
+    new = [line for line in dict.fromkeys(added) if line not in lines]
+    return "\n".join(lines + new) + "\n" if new else text
+
+
+def _still_ignored(root: str, gitignore: str, exclude: str, paths: List[str]) -> List[str]:
+    """Which of these new paths Git would not ignore with the planned rules. A scratch repository gets the planned root
+    .gitignore, every other .gitignore of the workspace at its new place, the planned local exclusions, the workspace's
+    excludesFile, and an empty file at each path."""
+    if not paths:
+        return []
+    config = _git(root, "config", "--get", "core.excludesFile")
+    excludes_file = config.stdout.strip() if config and config.returncode == 0 else ""
+    with tempfile.TemporaryDirectory(prefix="migrate-check-") as scratch:
+        def make(rel: str, text: str = "") -> None:
+            path = os.path.join(scratch, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        subprocess.run(["git", "init", "-q", scratch], check=True, capture_output=True)
+        make(".gitignore", gitignore)
+        make(".git/info/exclude", exclude)
+        for dirpath, dirnames, names in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+            if ".gitignore" in names and rel_dir != ".":
+                with open(os.path.join(dirpath, ".gitignore"), encoding="utf-8") as f:
+                    make(_new_path(rel_dir + "/") + ".gitignore", f.read())
+        wanted = {}
+        for rel in paths:
+            probe = rel + "migrate-probe" if rel.endswith("/") else rel
+            make(probe)
+            wanted[probe] = rel
+        args = ["git", "-C", scratch, "--literal-pathspecs"] + (["-c", f"core.excludesFile={excludes_file}"]
+                                                                if excludes_file else [])
+        out = subprocess.run(args + ["ls-files", "-z", "--others", "--exclude-standard"], capture_output=True, text=True,
+                             check=True).stdout
+        return sorted(wanted[rel] for rel in out.split("\0") if rel in wanted)
 
 
 def _data_files(root: str, suffixes: Tuple[str, ...] = (".json", ".jsonl")):
@@ -284,16 +351,17 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
     after: List[Tuple[str, Callable[[], None]]] = []    # pracovni/ itself, the layout marker, the changelog
     written: List[str] = []                             # files to stage
 
-    def stage(rel: str) -> None:
-        """Stage a written file at once, so `git restore` in the undo text also removes files migrate created."""
+    def stage(rel: str, force: bool = False) -> None:
+        """Stage a written file at once, so `git restore` in the undo text also removes files migrate created. `force`
+        stages it although a rule covers it: the file it replaces was in Git despite that rule."""
         written.append(rel)
         if git:
-            _git_ok(root, "add", "--", rel)
+            _git_ok(root, "add", *(["-f"] if force else []), "--", rel)
 
-    def put(rel: str, text: str) -> Callable[[], None]:
+    def put(rel: str, text: str, force: bool = False) -> Callable[[], None]:
         def act():
             _write_text(os.path.join(root, rel), text)
-            stage(rel)
+            stage(rel, force)
         return act
 
     def move_folder(old: str, new: str) -> Callable[[], None]:
@@ -350,7 +418,7 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
             if private:
                 _write_text(os.path.join(root, new), text)
             else:
-                put(new, text)()
+                put(new, text, force=tracked)()
             if tracked:
                 _git_ok(root, "rm", "-q", old)
             else:   # no copy in Git: keep the original next to the new file
@@ -402,9 +470,12 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
             raise ValueError(f"{rel} is not in Git and names a renamed path, so a failed run could not restore it; commit "
                              "it, or move it out of the workspace until migrate is done")
 
+    story_root = os.path.join(root, STORIES[0])
+    stories = frozenset([STORIES[0]] + [os.path.relpath(os.path.join(d, n), root).replace(os.sep, "/")
+                                        for d, dirs, files in os.walk(story_root) for n in dirs + files])
     volumes = _read_json(os.path.join(root, "data", "volumes.json"), {}, "data/volumes.json")
     renamed = _rewrite_paths({k: ({("scans" if f == "snimku" else f): x for f, x in v.items()} if isinstance(v, dict) else v)
-                              for k, v in volumes.items()})
+                              for k, v in volumes.items()}, stories)
     if renamed != volumes:
         require_in_git("data/volumes.json")
         locked.append(("data/volumes.json: snimku -> scans, path values -> English folders",
@@ -422,11 +493,11 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         try:
             if rel.endswith(".jsonl"):
                 rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-                new_rows = [_rewrite_paths(r) for r in rows]
+                new_rows = [_rewrite_paths(r, stories) for r in rows]
                 new_text = "\n".join(json.dumps(r, ensure_ascii=False) for r in new_rows) + "\n" if new_rows != rows else None
             else:
                 data = json.loads(text)
-                new_data = _rewrite_paths(data)
+                new_data = _rewrite_paths(data, stories)
                 new_text = _json_text(new_data) if new_data != data else None
         except ValueError as exc:
             raise ValueError(f"{rel} is not valid JSON ({exc}); fix it, then run migrate again") from None
@@ -445,24 +516,40 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
 
     ignore = os.path.join(root, ".gitignore")
     ignore_text = open(ignore, encoding="utf-8").read() if os.path.isfile(ignore) else ""
-    new_ignore = _ignore_rules(ignore_text)
-    # A rule can name a file in other ways (pozvanky.json, **/private/, a nested .gitignore), so ask Git what it ignores
-    # and give every such path a rule of its own unless one covers its new name already.
-    folders = [rel for rel in (*(FOLDERS[kind][1] for kind in MEDIA_KINDS), STORIES[0]) if os.path.isdir(os.path.join(root, rel))]
-    rules = new_ignore.splitlines() + ([] if "work/" in ignore_text.split() else ["work/"])
-    for rel in hidden + (_ignored_under(root, folders) if git and folders else []):
-        new = _new_path(rel)
-        if new not in {line.strip().lstrip("/") for line in rules} and not _ignored(root, new):
-            rules.append("/" + _escape_rule(new))
-    if rules != ignore_text.splitlines():
-        renames = "" if rules == ignore_text.splitlines() + ["work/"] else "ignore rules for the renamed paths, "
-        locked.insert(0, (f".gitignore: {renames}work/",       # first, so no private file is ever visible
-                          put(".gitignore", "\n".join(rules) + "\n")))
+    new_ignore = _with_translations(ignore_text, () if "work/" in ignore_text.split() else ("work/",))
+    exclude_rel, exclude_text, new_exclude = "", "", ""
+    if git:
+        found = _git(root, "rev-parse", "--git-path", "info/exclude")
+        exclude_rel = found.stdout.strip() if found and found.returncode == 0 else ""
+        exclude_path = os.path.join(root, exclude_rel) if exclude_rel else ""
+        exclude_text = open(exclude_path, encoding="utf-8").read() if exclude_path and os.path.isfile(exclude_path) else ""
+        # local exclusions stay local; recovery copies of private files are never visible
+        new_exclude = _with_translations(exclude_text, ("*.before-migrate",) if hidden else ())
+        # Git decides: every path it ignores now must stay ignored under its new name, with the planned rules
+        sources = [rel for rel in [*(FOLDERS[kind][1] for kind in ("work",) + MEDIA_KINDS), STORIES[0],
+                                   *(old for old, _ in TEXTS + (INVITES, PARISHES))]
+                   if os.path.exists(os.path.join(root, rel))]
+        planned = [_new_path(rel) for rel in (_ignored_under(root, sources) if sources else [])]
+        planned += [rel for rel in hidden if rel.endswith(".before-migrate")]
+        exposed = _still_ignored(root, new_ignore, new_exclude, planned)
+        if exposed:
+            raise ValueError("these paths are ignored now but would no longer be ignored under their new names: "
+                             + ", ".join(exposed) + ". A later rule (!...) or another .gitignore shows them; add rules "
+                             "that keep them ignored, commit, then run migrate again")
+    if new_ignore != ignore_text:
+        only_work = new_ignore.splitlines() == ignore_text.splitlines() + ["work/"]
+        step = ".gitignore: " + ("" if only_work else "ignore rules for the renamed paths, ") + "work/"
+        locked.insert(0, (step, put(".gitignore", new_ignore)))   # first, so nothing turns visible on the way
+    if new_exclude != exclude_text:
+        def write_exclude():
+            os.makedirs(os.path.dirname(os.path.join(root, exclude_rel)), exist_ok=True)
+            _write_text(os.path.join(root, exclude_rel), new_exclude)
+        locked.insert(0, ("local Git exclusions (.git/info/exclude): the same rules for the renamed paths", write_exclude))
 
     if had_old_work:
         after.append(("pracovni/ -> work/", move_folder("pracovni", "work")))
     project = _read_json(os.path.join(root, "project.json"), {}, "project.json")
-    moved = _rewrite_paths(project)
+    moved = _rewrite_paths(project, stories)
     after.append(('project.json: "layout": "english"' + (", paths of the renamed files" if moved != project else ""),
                   put("project.json", _json_text(dict(moved, layout="english")))))
     changelog = os.path.join(root, "CHANGELOG.md")
@@ -521,7 +608,7 @@ def _migrate_locked(root: str, res: Dict[str, Any], git: bool, dry_run: bool, ha
         if not done and not written and " -> " not in failed:   # a single atomic write that did not happen
             raise ValueError(f"migrate stopped at its first step ({failed}) before changing anything: {exc}") from None
         ran = "; ".join(done) or "none"
-        undo = UNDO + "".join(f" If this run moved it, rename {new} back to {old}." for new, old in put_back) \
+        undo = (UNDO if git else "This workspace is not in Git: restore it from the backup you made before migrate.") + "".join(f" If this run moved it, rename {new} back to {old}." for new, old in put_back) \
             + "".join(f" Delete {new} if this run wrote it." for _, new in unstaged)
         raise ValueError(f"migrate stopped at {failed}: {exc}. Steps that ran: {ran}.{created} {undo}") from None
     return res
