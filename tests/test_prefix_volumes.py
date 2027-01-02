@@ -6,6 +6,7 @@ import pytest
 from test_jurisdiction_evidence import _make_workspace
 from test_place_merge import _snapshot
 from engine.__main__ import main
+from engine.core import volume_prefixes
 from engine.core.calendars import parse_date
 from engine.core.storage import read_json, write_json_atomic
 
@@ -41,7 +42,8 @@ def _volume_ids(store):
 
 def test_only_a_single_match_gets_its_prefix(store, capsys):
     _place(store, "south_14", "12", "13", "15", "99", 12)
-    write_json_atomic(store.documents_path(), [{"id": "doc", "caption": "Page", "extra": {"volume_id": "14"}}])
+    write_json_atomic(store.documents_path(), [{"id": "doc", "caption": "Page", "extra": {"volume_id": "14"}},
+                                               {"id": "doc_old", "caption": "Card", "extra": {"volume_id": 12}}])
     before = _snapshot(store.root)
     plan = _prefix(store, capsys, "--dry-run")
     assert _snapshot(store.root) == before and plan["dry_run"]
@@ -52,7 +54,8 @@ def test_only_a_single_match_gets_its_prefix(store, capsys):
         {"registry": "documents", "id": "doc", "from": "14", "to": "south_14", "title": "Hill baptisms"}]
     assert plan["left"] == [
         {"registry": "places", "id": "pl_lhota", "volume_id": "13", "matches": ["north_13", "south_13"]},
-        *({"registry": "places", "id": "pl_lhota", "volume_id": vid, "matches": []} for vid in ("15", "99", 12))]
+        *({"registry": "places", "id": "pl_lhota", "volume_id": vid, "matches": []} for vid in ("15", "99", 12)),
+        {"registry": "documents", "id": "doc_old", "volume_id": 12, "matches": []}]
     result = _prefix(store, capsys)
     assert result["changed"] == plan["changed"] and "dry_run" not in result and "sync" in result
     assert _volume_ids(store) == ["south_14", "north_12", "13", "15", "99", 12]
@@ -75,13 +78,13 @@ def test_a_corrected_id_is_not_listed_twice(store, capsys):
     assert _volume_ids(store) == ["north_12"]
 
 
-def _burial(store, volume):
+def _burial(store, volume, place="pl_lhota"):
     """A burial whose record comes from `volume`."""
     store.upsert_sharded_dict(store.record_shard_path(volume), {
         "act": {"id": "act", "volume_id": volume, "kind": "burial", "date": parse_date("1820")}})
     store.upsert_sharded_dict(store.person_shard_path("P"), {"P": {"id": "P", "full_name": "Ann Hill", "sex": "F"}})
     store.upsert_sharded_dict(store.event_shard_path({"id": "ev"}), {"ev": {
-        "id": "ev", "kind": "burial", "date": parse_date("1820"), "place_id": "pl_lhota",
+        "id": "ev", "kind": "burial", "date": parse_date("1820"), "place_id": place,
         "participants": [{"person_id": "P", "role": "principal"}], "evidence": [{"record_id": "act"}]}})
 
 
@@ -109,10 +112,39 @@ def test_new_mismatches_are_listed_and_need_allow_soft(store, capsys):
     assert _mismatches(store, capsys) == []
     before = _snapshot(store.root)
     plan = _prefix(store, capsys, "--dry-run")
-    assert [(f["rule_id"], f["entity_ids"]) for f in plan["new_findings"]] == [
-        ("jurisdiction_mismatch", ["act", "ev", "pl_lhota"])]
+    assert [(f["severity"], f["rule_id"], f["entity_ids"]) for f in plan["new_findings"]] == [
+        ("soft", "jurisdiction_mismatch", ["act", "ev", "pl_lhota"])]
     assert "--allow-soft" in _prefix(store, capsys, code=2)
     assert _snapshot(store.root) == before
     assert _prefix(store, capsys, "--allow-soft")["new_findings"] == plan["new_findings"]
     assert _volume_ids(store) == ["south_14"]
     assert _mismatches(store, capsys) == [["act", "ev", "pl_lhota"]]
+
+
+def test_info_findings_are_listed_and_do_not_block(store, capsys):
+    """A burial without a place whose volume the corrected list names as its parish register."""
+    write_json_atomic(store.volumes_path(), {"south_14": {"title": "Burials", "portal": "digi"}})
+    _place(store, "14")
+    _burial(store, "south_14", place=None)
+    plan = _prefix(store, capsys, "--dry-run")
+    assert [(f["severity"], f["rule_id"], f["entity_ids"]) for f in plan["new_findings"]] == [
+        ("info", "register_missing_place", ["ev"])]
+    assert _prefix(store, capsys)["new_findings"] == plan["new_findings"]
+    assert _volume_ids(store) == ["south_14"]
+
+
+def test_a_failed_write_names_the_files_already_written(store, capsys, monkeypatch):
+    _place(store, "12")
+    write_json_atomic(store.documents_path(), [{"id": "doc", "caption": "Page", "extra": {"volume_id": "14"}}])
+    real = volume_prefixes.write_json_atomic
+
+    def write(path, data):
+        if path == store.documents_path():
+            raise OSError("Disk full")
+        real(path, data)
+
+    monkeypatch.setattr(volume_prefixes, "write_json_atomic", write)
+    err = _prefix(store, capsys, code=2)
+    assert "Disk full. Written before the failure: data/places.json. Run the command again to finish." in err
+    monkeypatch.setattr(volume_prefixes, "write_json_atomic", real)
+    assert [c["to"] for c in _prefix(store, capsys)["changed"]] == ["south_14"]

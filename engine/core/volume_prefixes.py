@@ -15,7 +15,7 @@ def _replace_volume_ids(obj, replace):
             _replace_volume_ids(item, replace)
     elif isinstance(obj, dict):
         for field, value in obj.items():
-            if ("_" + field).endswith("_volume_id") and isinstance(value, str) and value:
+            if ("_" + field).endswith("_volume_id") and value not in (None, "") and not isinstance(value, (dict, list)):
                 obj[field] = replace(value)
             elif ("_" + field).endswith("_volume_ids") and isinstance(value, list):
                 kept = []
@@ -60,17 +60,26 @@ def prefix_volumes(root, prefixes=(), *, dry_run=False, allow_soft=False, db_pat
                 _replace_volume_ids(row, replace)
             if data != original:
                 changes[path] = data
-        new_soft = []
-        resolved = check_changes(root, changes, db_path=db_path, allow_soft=True, new_soft=new_soft) if changes else []
+        diff = {"added": [], "resolved": []}
+        if changes:
+            check_changes(root, changes, db_path=db_path, allow_soft=True, diff=diff)
+        new_soft = [f for f in diff["added"] if f["severity"] == "soft"]
         if new_soft and not (dry_run or allow_soft):
             raise ValueError("New soft violations: " + "; ".join(f["message"] for f in new_soft)
                              + " (pass --allow-soft after checking them)")
         plan = {"files": sorted(os.path.relpath(path, root).replace("\\", "/") for path in changes),
                 "prefixes": dict(Counter(c["to"].partition("_")[0] for c in changed)),
-                "changed": changed, "left": left, "resolved_findings": resolved,
-                "new_findings": [{key: f[key] for key in ("rule_id", "entity_ids", "message")} for f in new_soft]}
+                "changed": changed, "left": left, "resolved_findings": diff["resolved"],
+                "new_findings": [{key: f[key] for key in ("severity", "rule_id", "entity_ids", "message")}
+                                 for f in diff["added"]]}
         if dry_run:
             return dict(plan, dry_run=True)
+        written = []
         for path, data in changes.items():
-            write_json_atomic(path, data)
+            try:
+                write_json_atomic(path, data)
+            except OSError as exc:
+                raise OSError(f"{exc}. Written before the failure: {', '.join(written) or 'nothing'}. "
+                              "Run the command again to finish.") from exc
+            written.append(os.path.relpath(path, root).replace("\\", "/"))
         return dict(plan, **(_sync_result(root, db_path) if changes else {}))
